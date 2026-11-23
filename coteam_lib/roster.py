@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import uuid
 from contextlib import contextmanager
@@ -118,6 +119,8 @@ def check_hire(role, groups, cli, model, effort, icon=None):
         raise Err("a role is required")
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
+    if cli == "codex" and not shutil.which(CODEX):  # same lookup as the turn's command line
+        raise Err("codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude")
     return effort
 
 

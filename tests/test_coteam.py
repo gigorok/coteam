@@ -985,6 +985,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (mod.core.HOME / "team.json").write_text('{"autocompact": 120000}')
         self.assertEqual(mod.context_use(m)["limit"], 120000)
 
+    def test_hire_codex_needs_the_binary(self):
+        res = self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex", ok=False, COTEAM_CODEX="/nonexistent/codex")
+        self.assertIn("codex CLI not found", res.stderr)
+        self.assertNotIn("cx", self.coteam("ls").stdout)
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+
     def test_plan_limits(self):
         # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview
         self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
