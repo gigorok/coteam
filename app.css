@@ -397,7 +397,7 @@
   @media (max-width: 1000px) {
     body { grid-template-columns: 1fr; align-content: start; } /* else a short page stretches the nav row */
     nav { position: static; height: auto; flex-flow: row wrap; align-items: center; }
-    nav .group, #rail-teams { display: none; }
+    nav .group, #rail-teams, #ver { display: none; }
     .brand { padding-bottom: 0; } /* the logo centres with the links in the row */
     main { padding: 20px max(20px, env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
     /* viewport-fit=cover lets the page run under the iPhone status bar: start below it, and hide what scrolls up there behind an opaque strip in the nav's colour, so no seam at scroll 0 (iOS blurs whatever shows under the bar) */

@@ -97,6 +97,45 @@ class CoteamTest(unittest.TestCase):
         except OSError:
             return False
 
+    def test_version_is_served_from_git_or_unknown(self):
+        from coteam_lib import core
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init"); git("commit", "--allow-empty", "-m", "x"); git("tag", "v9.9.9")
+        core.version.cache_clear()
+        self.addCleanup(core.version.cache_clear)
+        (repo / "sub").mkdir()  # an export inside another repo has no .git of its own
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other, True)
+        for app, env, want in [(repo / "sub", {}, "unknown"), (repo, {"GIT_DIR": str(other)}, "v9.9.9")]:  # a foreign GIT_DIR is ignored
+            core.version.cache_clear()
+            with unittest.mock.patch.object(core, "APP", app), unittest.mock.patch.dict(os.environ, env):
+                self.assertEqual(core.version(), want)
+        core.version.cache_clear()
+        with unittest.mock.patch.object(core, "APP", repo):
+            self.assertEqual(core.version(), "v9.9.9")
+            repo.rename(repo.with_name(repo.name + "x"))  # cached: no second git run
+            self.assertEqual(core.version(), "v9.9.9")
+        core.version.cache_clear()
+        with unittest.mock.patch.object(core, "APP", Path(tempfile.gettempdir()) / "no-such-dir"):
+            self.assertEqual(core.version(), "unknown")
+        core.version.cache_clear()
+        shutil.rmtree(str(repo) + "x", True)
+        trap = Path(tempfile.mkdtemp())  # a git that leaves a mark: ordinary commands must not run it, --version must
+        self.addCleanup(shutil.rmtree, trap, True)
+        (trap / "git").write_text(f"#!/bin/sh\ntouch {trap}/ran\necho vtrap\n")
+        (trap / "git").chmod(0o755)
+        env = {**os.environ, "PATH": f"{trap}{os.pathsep}{os.environ['PATH']}", "COTEAM_HOME": str(self.home)}
+        subprocess.run([sys.executable, str(COTEAM), "ls"], env=env, capture_output=True)
+        self.assertFalse((trap / "ran").exists())
+        out = subprocess.run([sys.executable, str(COTEAM), "--version"], env=env, capture_output=True, text=True).stdout
+        self.assertEqual(out.strip(), "vtrap")
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_modv", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        self.assertTrue(mod.overview()["version"])
+
     def test_overview_lists_a_team_with_corrupt_files_as_unreadable(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod3", str(COTEAM)).load_module()

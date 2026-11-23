@@ -405,7 +405,7 @@ def overview():
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits,
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 

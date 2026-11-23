@@ -24,6 +24,7 @@ STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript
 
 def serve(port):
     allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    core.version()  # fill the cache now: the page shows the version the server started with
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 1  # a browser's idle preconnect socket would otherwise block this single-threaded server
