@@ -1,0 +1,2569 @@
+"""End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+COTEAM = ROOT / "coteam"
+PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
+
+
+def page_text():
+    return "\n".join((ROOT / f).read_text() for f in PAGE)
+
+
+class SyntaxTest(unittest.TestCase):
+    def test_parses_on_the_oldest_python_here(self):
+        # f-string rules changed in 3.12: code that parses there can be a SyntaxError on the 3.9 most Macs ship.
+        old = next((p for p in ("/usr/bin/python3", "/usr/bin/python3.9") if os.path.exists(p)), None)
+        if not old or old == sys.executable:
+            self.skipTest("no other python3 to parse with")
+        for f in (COTEAM, *sorted(ROOT.glob("coteam_lib/*.py")), *sorted(ROOT.glob("tests/*.py"))):
+            r = subprocess.run([old, "-c", "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')", str(f)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class MacAppTest(unittest.TestCase):
+    def test_quit_keeps_window_with_stopping_message(self):
+        # Swift can't run here, so check the source: the window must stay up while `coteam shutdown` runs.
+        src = (ROOT / "app" / "main.swift").read_text()
+        self.assertNotIn("orderOut", src)
+        self.assertIn("Stopping agents…", src)
+        self.assertLess(src.index("showStopping()\n"), src.index('coteam("shutdown")'))
+
+
+class CoteamTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.home = self.tmp / "team"
+        self.calls = self.tmp / "calls.jsonl"
+        self.env = {**os.environ, "COTEAM_HOME": str(self.home), "FAKE_CALLS": str(self.calls),
+                    "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
+                    "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
+                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex")}
+        for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "CODEX_SANDBOX"):  # set when a member runs the tests
+            self.env.pop(var, None)
+        self.repo = self.tmp / "repo"
+        for cmd in (["init", "-q", str(self.repo)], ["-C", str(self.repo), "commit", "-q", "--allow-empty", "-m", "init"]):
+            subprocess.run(["git", *cmd], check=True)
+        if self._testMethodName != "test_no_teams":
+            self.coteam("new-team", "main")
+
+    def coteam(self, *args, ok=True, **env):
+        res = subprocess.run([sys.executable, str(COTEAM), *args], env={**self.env, **env}, capture_output=True, text=True)
+        if ok:
+            self.assertEqual(res.returncode, 0, res.stderr)
+        else:
+            self.assertNotEqual(res.returncode, 0, res.stdout)
+        return res
+
+    def calls_list(self):
+        return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
+
+    def log(self, name):
+        return [json.loads(line) for line in (self.home / "logs" / f"{name}.jsonl").read_text().splitlines()]
+
+    def wait_for(self, cond, what):
+        for _ in range(100):
+            if cond():
+                return
+            time.sleep(0.1)
+        self.fail(f"timed out waiting for {what}")
+
+    def slow_turn(self, home, member="lead", text="SLOW", team="main"):
+        """Starts a long fake turn; returns its (drain pid, CLI pid)."""
+        self.coteam("--team", team, "say", member, text)
+        run = self.home / "teams" / f".run-{team}"  # pid files live outside the (member-writable) team folder
+        pidfile, drainfile = run / f"{member}.pid", run / f"{member}.drain"
+        self.wait_for(lambda: pidfile.exists() and pidfile.read_text() and drainfile.exists(), f"{member}'s turn")
+        return int(drainfile.read_text()), int(pidfile.read_text())
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def test_overview_lists_a_team_with_corrupt_files_as_unreadable(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod3", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        self.coteam("new-team", "bad")
+        bad = self.home / "teams" / "bad"
+        (bad / "team.json").write_text("{nope")  # tolerated: the team keeps its id as name
+        (bad / "logs" / "lead.jsonl").write_text('garbage\n[1]\n"x"\n{"ts": 1}\n')
+        (bad / "status" / "lead.md").unlink(missing_ok=True)
+        o = mod.overview()
+        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("main", False), ("bad", False)])
+        (bad / "roster.json").write_text("{nope")
+        o = mod.overview()
+        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("main", False), ("bad", True)])
+        self.assertEqual(o["teams"][0]["members"][0]["name"], "lead")
+        (bad / "roster.json").write_text("[]")  # valid JSON of the wrong shape is the same corruption
+        self.assertTrue(mod.overview()["teams"][1]["unreadable"])
+
+    def test_resume_and_shutdown_skip_a_team_with_a_corrupt_roster(self):
+        self.coteam("new-team", "bad")
+        (self.home / "teams" / "bad" / "roster.json").write_text("{nope")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "kick"}) + "\n")
+        res = self.coteam("resume")
+        self.assertIn("skipping team bad", res.stderr)
+        self.wait_for(lambda: self.calls_list(), "the good team's turn")
+        self.assertIn("skipping team bad", self.coteam("shutdown").stderr)
+
+    def test_shutdown_and_resume(self):
+        self.coteam("new-team", "other")
+        other = self.home / "teams" / "other"
+        pids = self.slow_turn(self.home) + self.slow_turn(other, team="other")
+        for team, text in (("main", "next up"), ("other", "other next")):
+            self.coteam("--team", team, "say", "lead", text)
+        out = self.coteam("shutdown", COTEAM_TEAM="no-such-team").stdout  # all teams, whatever team is set
+        self.assertIn("stopped 2 turn(s)", out)
+        self.wait_for(lambda: not any(self.alive(p) for p in pids), "drains and CLIs to die")
+        for home, text in ((self.home, "next up"), (other, "other next")):
+            log = [json.loads(line) for line in (home / "logs" / "lead.jsonl").read_text().splitlines()]
+            self.assertEqual(log[-1]["text"], "stopped: app closed")
+            self.assertEqual(json.loads((home / "queue" / "lead.jsonl").read_text())["text"], text)
+        time.sleep(0.5)  # the dead drains don't pop the next message
+        self.assertFalse(any(c["prompt"].endswith("next up") or c["prompt"].endswith("other next") for c in self.calls_list()))
+        self.coteam("resume")
+        self.wait_for(lambda: sum(c["prompt"].endswith(("next up", "other next")) for c in self.calls_list()) == 2, "the queues to run")
+        self.wait_for(lambda: not (self.home / "queue" / "lead.jsonl").read_text(), "the queue to empty")
+        self.assertIn("stopped 0 turn(s)", self.coteam("shutdown").stdout)  # idle: nothing to do, and quickly
+
+    def test_late_drainer_after_shutdown_leaves_the_queue(self):
+        kicked = time.time()  # a drainer kicked now but slow to start
+        self.coteam("say", "lead", "late", CODEX_SANDBOX="1")  # queues without kicking
+        self.coteam("shutdown")
+        self.coteam("_drain", "lead", str(kicked))  # runs to completion: must return at once
+        self.assertEqual(self.calls_list(), [])
+        self.assertIn("late", (self.home / "queue" / "lead.jsonl").read_text())
+        self.coteam("_drain", "lead", str(time.time()))  # kicked after the shutdown: runs
+        self.assertTrue(any(c["prompt"].endswith("late") for c in self.calls_list()))
+
+    def test_shutdown_refused_for_members(self):
+        _, cli = self.slow_turn(self.home)
+        res = self.coteam("shutdown", ok=False, COTEAM_MEMBER="rita")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("members can't run it", res.stderr)
+        time.sleep(0.5)
+        self.assertTrue(self.alive(cli))
+        self.coteam("shutdown")
+
+    def test_shutdown_force_kills_a_stubborn_cli(self):
+        _, cli = self.slow_turn(self.home, text="SLOW stubborn")
+        time.sleep(0.5)  # let the fake set its handler
+        self.coteam("shutdown")
+        self.wait_for(lambda: not self.alive(cli), "the CLI to be force-killed")
+
+    def test_shutdown_ignores_stale_pid_files(self):
+        victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for whatever reused the pid after a reboot
+        self.addCleanup(victim.wait)
+        self.addCleanup(victim.kill)
+        for f in ("lead.pid", "lead.drain"):
+            (self.home / "teams" / ".run-main").mkdir(parents=True, exist_ok=True)
+            (self.home / "teams" / ".run-main" / f).write_text(str(victim.pid))
+        self.assertIn("stopped 0 turn(s)", self.coteam("shutdown").stdout)
+        time.sleep(0.2)
+        self.assertIsNone(victim.poll())
+
+    def test_sandboxed_say_waits_for_the_senders_turn(self):
+        self.coteam("settings", "--sandbox", "on")
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "from bob", COTEAM_MEMBER="bob")  # maybe inside bob's sandbox: no drainer from there
+        time.sleep(0.5)
+        self.assertEqual(self.calls_list(), [])
+        self.coteam("say", "bob", "hi")  # bob's turn ends, then his drainer starts the lead
+        self.wait_for(lambda: any(c["prompt"].endswith("from bob") for c in self.calls_list()), "the lead's turn")
+
+    def test_pid_files_out_of_members_reach(self):
+        victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # what a member would like coteam to kill
+        self.addCleanup(victim.wait)
+        self.addCleanup(victim.kill)
+        _, cli = self.slow_turn(self.home)
+        for f in ("lead.pid", "lead.drain"):  # the team folder (locks/) is a member's to write
+            (self.home / "locks" / f).write_text(str(victim.pid))
+        pidfile = self.home / "teams" / ".run-main" / "lead.pid"
+        pidfile.write_text("garbage")
+        res = self.coteam("stop", "lead", ok=False)
+        self.assertIn("isn't working", res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+        pidfile.write_text(str(cli))
+        self.coteam("stop", "lead")
+        self.wait_for(lambda: not self.alive(cli), "the turn to stop")
+        self.coteam("shutdown")
+        time.sleep(0.2)
+        self.assertIsNone(victim.poll())
+
+    def test_resume_respects_the_spend_cap(self):
+        self.coteam("say", "lead", "first")
+        self.wait_for(lambda: self.calls_list(), "the first turn")
+        self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.home / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
+        self.coteam("settings", "--cap-usd", "0.1")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over cap"}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any("spend cap reached" in e["text"] for e in self.log("lead")), "the cap event")
+        self.assertEqual(len(self.calls_list()), 1)
+        self.assertIn("over cap", (self.home / "queue" / "lead.jsonl").read_text())
+
+    def test_idle_connection_does_not_block_the_server(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env,
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with socket.create_connection(("127.0.0.1", port)):  # like Chrome's preconnect: opens, sends nothing
+            time.sleep(0.2)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
+                self.assertEqual(r.status, 200)
+
+    def test_page_pages_files_links_and_activity_with_one_helper(self):
+        page = page_text()
+        self.assertEqual(page.count("function paged("), 1)
+        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team,'):
+            self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
+        self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
+
+    def test_page_dashboard_tapes_list_only_members_active_in_the_last_24_hours(self):
+        page = page_text()
+        self.assertIn('all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued")', page)
+        self.assertIn("Nobody worked in the last 24 hours.", page)
+
+    def test_page_dashboard_feed_shows_only_the_short_date_for_older_entries(self):
+        page = page_text()
+        self.assertIn("feedTime(e.ts)", page)
+        feed = page[page.index("function feedTime(ts) {"):page.index("function drawDash(")]
+        self.assertNotIn("year", feed)  # a previous-year date would overflow the phone-width column
+
+    def test_page_settings_groups_hold_every_field(self):
+        page = page_text()
+        keys = re.findall(r'^  \["(\w+)", "', page[page.index("const FIELDS = ["):page.index("const nLines")], re.M)
+        groups = page[page.index("const GROUPS = ["):page.index("function fields(")]
+        self.assertGreaterEqual(len(keys), 11)
+        for k in keys + ["name"]:
+            self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
+
+    def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
+        page = page_text()
+        head = page[page.index("function drawTeamHead"):]
+        head = head[:head.index("\n}\n")]
+        self.assertIn('t.unreadable ? [el("span", "muted", "unreadable files")]', head)
+        self.assertIn('$("archive").hidden = old || !!t.unreadable', head)
+        self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
+
+    def test_page_folder_field_suggests_existing_folders(self):
+        page = page_text()
+        self.assertIn('<datalist id="folders">', page)
+        self.assertIn('list: "folders"', page)  # both forms: it is in fields()
+        self.assertIn('filter(t => !t.archived && t.folder)', page)
+
+    def test_page_marks_sandboxed_teams_in_rail_teams_list_and_head(self):
+        page = page_text()
+        self.assertIn('const sbx = t => t.allow_domains && !t.unreadable ?', page)  # null allow_domains = sandbox off
+        self.assertIn('"aria-label": "sandbox on: network only to allowed domains"', page)
+        self.assertIn("t.name, sbx(t), leadUnread(t)", page)  # rail
+        self.assertIn('h("h3", null, t.name, sbx(t))', page)  # Teams page
+        head = page[page.index("function drawTeamHead"):]
+        self.assertLess(head.index('"no sandbox"'), head.index('"No default repo"'))  # first fact: survives truncation on a phone
+        self.assertRegex(page, r"nav \.bdot \{ flex: none;")  # the dots keep their size beside a long name and the pill
+        self.assertRegex(page, r"nav \.udot \{ flex: none;")
+
+    def test_page_marks_teams_with_an_unread_lead_answer_in_the_rail_and_tab_title(self):
+        page = page_text()
+        self.assertIn('const leadUnread = t => !t.archived && t.members.some(m => m.name === "lead" && unread(t, m))', page)  # archived never
+        self.assertIn('class: leadUnread(t) ? "un" : false', page)  # drawn from the poll, so it clears when the answer is seen
+        self.assertIn('shut && list.some(leadUnread) ? "folder un"', page)  # a folded folder shows it too
+        self.assertIn('"aria-label": "unread answer from the lead"', page)
+        self.assertIn('document.title = (n ? `(${n}) ` : "") + baseTitle', page)
+
+    def test_page_merges_files_and_links_into_one_tab(self):
+        page = page_text()
+        self.assertIn('const TABS = ["chat", "members", "files", "activity", "settings"]', page)
+        self.assertIn('"Files & links"', page)
+        self.assertIn('{ files: "files", links: "links", "files-links": "" }[tb]', page)  # old routes open it with the kind preselected
+        self.assertIn('const who = $("f-who").value, items = all.filter(', page)  # who is read after the options are rebuilt, so a stale member can't empty the list
+        for gone in ("tab-links", "l-who", "loadLinks", "drawLinks"):
+            self.assertNotIn(gone, page)
+
+    def test_page_shows_the_logo_and_wordmark_inline_and_keeps_its_title(self):
+        page = page_text()
+        brand = page[page.index('<div class="brand" role="img" aria-label="coteam">'):]  # named once, on the group
+        brand = brand[:brand.index("</div>")]
+        self.assertIn("<b>co</b>team", brand)
+        for line in (ROOT / "logo" / "coteam.svg").read_text().splitlines():  # same drawing as the logo file
+            if line.lstrip().startswith(("<rect", "<path")):
+                self.assertIn(line.strip(), brand)
+        self.assertIn("<title>coteam</title>", page)
+
+    def test_page_member_status_panel_gets_no_live_line_on_the_lead_tab(self):
+        page = page_text()  # a live line alone would unhide an empty panel
+        self.assertIn('drawStatus($("status"), other, other && progress(state(other.name))', page)
+        self.assertIn('const other = m?.name === "lead" ? null : m;', page)
+
+    def test_page_ctx_shows_the_compaction_limit(self):
+        page = page_text()  # "ctx 48k of 200k", no percent
+        self.assertIn("`ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : \"\"}`", page)
+        self.assertNotIn("c.tokens / c.window", page)
+
+    def test_page_turns_member_names_into_mention_chips(self):
+        page = page_text()
+        fn = page[page.index("function mentions"):page.index("function inline")]
+        self.assertIn("members.find(x => x.name === t.slice(1))", fn)  # only real members
+        self.assertIn("(?<=\\W)", fn)  # word start only: a@qa.com stays text
+        self.assertIn('class: "mention"', fn)
+        self.assertIn("select(m.name)", fn)
+        self.assertNotIn("innerHTML", fn)
+        self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
+        self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
+
+    def test_page_folds_only_long_messages_from_other_members(self):
+        page = page_text()
+        self.assertIn('from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(', page)
+        fold = page[page.index("function foldPeer"):page.index("async function loadLog")]
+        self.assertIn('"aria-expanded"', fold)
+        self.assertIn("scrollHeight <= body.clientHeight + line", fold)  # short ones lose the fold and get no button
+        self.assertNotIn("innerHTML", fold)
+
+    def test_page_pins_row_never_hands_false_to_replaceChildren(self):
+        # unlike h(), replaceChildren turns false into the text "false": the folded row must spread a list
+        page = page_text()
+        self.assertNotIn("pinsOpen && h(", page)
+        self.assertIn("...(pinsOpen ? [h(", page)
+
+    def test_page_toasts_only_other_teams_leads_after_the_first_poll(self):
+        page = page_text()
+        self.assertIn('role="status" aria-live="polite"', page)
+        self.assertIn('m.name === "lead"', page)
+        self.assertIn('ts && prev !== undefined && ts > prev && !(view === "team" && team === t.id)', page)
+        self.assertIn('leadTs[t.id] = ts || prev || ""', page)  # a baseline even before the lead's first answer
+
+    def test_page_toasts_stay_clear_of_the_composer_and_cap_the_stack(self):
+        page = page_text()
+        self.assertIn("#toasts { top: 72px; right: 16px; }", page)  # not bottom-right, where Send is
+        self.assertIn("if (box.children.length >= 3) box.firstChild.remove();", page)
+        self.assertIn('h("i", { class: "av", "aria-hidden": "true" }', page)  # the initial isn't read out
+        self.assertIn(".toast:hover::after { animation: none; }", page)  # the bar restarts with the timer
+
+    def test_page_send_is_guarded_and_poll_errors_clear_only_their_own_text(self):
+        page = page_text()
+        self.assertIn("if (sending) return;", page)  # a second Enter while the first is in flight
+        self.assertIn("finally { sending = false; }", page)
+        self.assertIn("pollErr.get(fn) === $(\"err\").textContent", page)  # a poll never clears an action's error
+
+    def test_page_jump_button_follows_pinned_and_keeps_new_as_its_own_flag(self):
+        page = page_text()
+        self.assertIn("b.hidden = pinned;", page)  # shown whenever the log is scrolled up
+        self.assertIn("Jump to the latest message", page)
+        self.assertIn("newmsg: unseen", page)  # a chat we come back to keeps its 'new' state
+        self.assertNotIn('$("newmsg").hidden', page)
+
+    def test_page_members_filter_shows_everyone_on_an_archived_team(self):
+        page = page_text()
+        self.assertIn('const show = t.archived ? "all" : memShow;', page)  # Active would be empty; the saved choice is not touched
+        self.assertIn('$("m-show").disabled = !!t.archived;', page)
+
+    def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
+        page = page_text()
+        self.assertIn("if (l.scrollTop !== lastTop) {", page)  # a scroll with no movement never unpins
+        self.assertIn("else if (pinned && dist >= 1) toBottom();", page)  # a restore measured in a taller box lands short
+        self.assertIn('new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"))', page)
+        self.assertIn(":root:not([data-theme=light]) #newmsg.round", page)  # dark-only contrast
+        self.assertRegex(page, r"#newmsg\.round \{[^}]*justify-content: center;")  # the base button rule only centers vertically
+
+    def test_page_member_row_keeps_the_dot_third_with_a_permanent_tag(self):
+        page = page_text()
+        self.assertIn('h("b", null, avatar(m), m.display, permTag(m)),', page)  # a grid child of its own would push the dot to row 2
+
+    def test_page_sidebar_fold_is_a_button_remembered_before_first_paint(self):
+        page = page_text()
+        self.assertIn('<button id="fold" type="button" aria-label="Fold the sidebar" aria-expanded="true">', page)
+        self.assertLess(page.index('localStorage.getItem("coteam.fold")'), page.index("</head>"))  # no flash on reload
+        self.assertIn('localStorage.setItem("coteam.fold"', page)
+
+    def test_page_lists_teams_by_folder_and_folds_folders_in_the_rail(self):
+        page = page_text()
+        self.assertIn('["folder", "Folder"', page)  # a settings field, so the new-team form has it too
+        self.assertIn('"aria-expanded": String(!shut)', page)
+        self.assertIn('localStorage.setItem(FOLDED', page)
+        self.assertIn("find(e => id(e) === id(had))?.focus()", page)  # a redraw keeps keyboard focus in the rail
+        self.assertIn('id = e => e.tagName + ":" + (e.dataset.folder', page)  # a folder named "#/teams/a" isn't team a's link
+        self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
+        self.assertIn('h("div", { class: "fgroup" }', page)  # a folder's heading and its teams are one group
+        self.assertIn("nav .fgroup > a { margin-left:", page)  # rows under a folder hang off the guide line
+        self.assertIn("folded = Object.create(null)", page)  # a folder named __proto__ must work
+        self.assertNotIn("list.map(row)", page)  # map would pass the index as a second argument
+        self.assertNotIn("infolder", page)  # the old indent rule is gone
+        self.assertEqual(page.count("byFolder(teams)"), 3)  # rail and teams page
+
+    def test_page_answers_are_tagged_with_what_they_reply_to(self):
+        page = page_text()
+        self.assertIn('h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView', page)  # a keyboard-reachable button
+        self.assertIn('if (name === "lead") box.classList.add("quiet")', page)  # the lead's chat dims member reports...
+        self.assertNotIn('src._in.from !== "you") box.classList.add("quiet")', page)  # ...not the lead's own summaries
+        self.assertIn("lastIn = [...old.nodes].reverse().find(n => n._in)", page)  # survives the chat cache
+        self.assertIn(".entry.quiet", page)
+
+    def test_page_ask_bar_floats_over_the_log_and_is_derived_per_chat(self):
+        page = page_text()
+        self.assertIn('<button id="askbar" type="button" hidden>', page)
+        self.assertIn("#askbar { position: absolute; top: 0;", page)  # floats: never shifts the text
+        self.assertIn("-webkit-line-clamp: 2", page)
+        fn = page[page.index("function askbar()"):page.index("function pin(v)")]
+        self.assertIn("requestAnimationFrame(askbar)", fn)
+        self.assertIn("(lo + hi) >> 1", fn)  # binary search over offsetTop
+        self.assertIn("if (l.offsetParent)", fn)  # no layout reads while the log is hidden
+        self.assertNotIn("scrollTop =", fn.split("$(\"askbar\").onclick")[0])  # only the click scrolls
+        self.assertNotIn("pin(", fn)
+        self.assertIn('name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam"', page)
+        self.assertIn("asks = [...old.nodes].filter(n => n._ask)", page)  # rebuilt on restore, not saved
+        self.assertNotIn("#askbar { font-weight", page)  # one rule
+        self.assertIn('log.scrollTop -= $("askbar").offsetHeight + 4', page)  # tall message stops below the bar
+        self.assertEqual(page.count('$("askbar").hidden = true'), 2)  # select and switchTeam clear it
+
+    def test_page_theme_button_cycles_and_is_applied_before_first_paint(self):
+        page = page_text()
+        self.assertIn('<button id="theme" type="button">', page)
+        self.assertNotIn("@media (prefers-color-scheme", page)  # one light palette, under data-theme
+        self.assertIn(":root[data-theme=light] { color-scheme: light;", page)
+        self.assertLess(page.index('localStorage.getItem("coteam.theme")'), page.index("</head>"))  # no flash on reload
+        self.assertIn('matchMedia("(prefers-color-scheme: light)").addEventListener("change"', page)  # Auto follows the OS live
+        self.assertIn('{ auto: "light", light: "dark" }', page)  # Auto -> Light -> Dark -> Auto
+        self.assertIn('localStorage.setItem("coteam.theme"', page)
+
+    def test_page_fields_are_16px_on_a_phone_so_ios_does_not_zoom_in(self):
+        # iOS Safari zooms in on focus when a field's font is under 16px and stays zoomed: Send and #askbar fall off the right edge.
+        # The suite can't lay out a page, so this checks the rule sits in the phone media query (the layout was checked in headless Chrome)
+        page = page_text()
+        phone = page[page.index("@media (max-width: 1000px) {"):page.index("@media (max-width: 389px)")]
+        self.assertIn("input, textarea, select { font-size: 16px; }", phone)
+
+    def test_page_phone_keeps_clear_of_the_status_bar_and_home_indicator(self):
+        # layout checked in headless Chrome with safe-area insets; here: the viewport opts in and the phone rules use the insets
+        page = page_text()
+        self.assertIn("viewport-fit=cover", page)
+        phone = page[page.index("@media (max-width: 1000px) {"):page.index("@media (max-width: 389px)")]
+        for rule in ("body { padding-top: env(safe-area-inset-top); }", "height: env(safe-area-inset-top); z-index: 10; background: var(--panel);", "env(safe-area-inset-bottom)"):
+            self.assertIn(rule, phone)
+
+    def test_page_theme_button_scrolls_away_on_a_phone(self):
+        # fixed, it sat on top of Disband, member rows and fields once the page scrolled
+        page = page_text()
+        self.assertIn("#theme, .folded #theme { position: absolute;", page)
+
+    def test_page_composer_grows_to_show_its_whole_placeholder(self):
+        # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy
+        # (never writing the real textarea's value: that aborts dictation/IME), and polls refit only when the hint changes
+        page = page_text()
+        fit = page[page.index("function fit()"):page.index('window.addEventListener("resize", fit)')]
+        self.assertIn("cloneNode", fit)
+        self.assertNotIn("m.value =", fit)
+        self.assertIn("MSG_SHORT", page[page.index("const hint"):page.index("function fit()")])
+        self.assertIn('if ($("msg").placeholder !== hint()) fit();', page)
+
+    def test_page_chat_scroll_is_pinned_only_by_the_user(self):
+        # checked in headless Chrome: only the log's own scroll events (and sending / picking a member) change `pinned`,
+        # so panels, the composer and thumbnails can't move a reader; a floating button leads back down
+        page = page_text()
+        self.assertIn('<button id="newmsg" type="button" hidden>', page)
+        self.assertNotIn("model-toggle", page)  # the chat header has no Model button; models are set at hire or with `coteam model`
+        self.assertIn(".two.three { grid-template-columns: repeat(3, 1fr); }", page)  # Model, Effort, Groups in one row; stacked on phones
+        self.assertIn("    .dash, .two, .two.three,", page)
+        self.assertIn("form.grid select { appearance: none;", page)  # same box as an input in WebKit too, so fields line up
+        # "anywhere" alone squeezes them; "break-word" alone lets one long path or branch widen the table past the page: both are needed
+        self.assertIn(".members td:nth-child(3), .members td.mono { overflow-wrap: anywhere; }", page)
+        self.assertIn(".members td:nth-child(3) { min-width: 200px; } .members td.mono { min-width: 9em; }", page)
+        self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
+        self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
+
+    def test_page_chat_position_is_kept_per_team_and_member(self):
+        page = page_text()
+        sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
+        self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
+        self.assertIn("saved.get(`${team}/${name}`)", sel)
+        self.assertLess(page.index("stash(); team = t;"), page.index("members = []; current = null;"))
+        stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
+        self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
+        self.assertIn("after !== next", page)  # a stale answer after leaving and returning is dropped
+        self.assertIn("saved.delete(logKey)", page)  # firing forgets the chat
+        self.assertIn("shortcut: memory only", page)
+
+    def test_page_tool_steps_fold_into_one_details_per_run(self):
+        # checked in headless Chrome: consecutive tool entries share a closed <details>; its summary is the count and the latest first line
+        page = page_text()
+        fold = page[page.index("function foldTool"):page.index("async function loadLog")]
+        self.assertIn('h("details", { class: "tools" }', fold)
+        self.assertIn("textContent", fold)
+        self.assertNotIn("innerHTML", fold)
+        self.assertIn('if (e.kind === "tool") foldTool(log, box, e.text);', page)
+        self.assertIn("details.tools > summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;", page)
+
+    def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
+        # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
+        # 200 before them above (in order, the message the reader had stays at the same height), the button goes at line 0, a poll appends
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = r"""
+class N {
+  constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; this.cls = this.props.class || ""; this.scrollTop = 0; }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get childNodes() { return [...this.kids]; } get firstChild() { return this.kids[0]; } get lastElementChild() { return this.children.at(-1) || null; }
+  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  set textContent(v) { this.kids = [v]; }
+  get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
+  get offsetTop() { return boxes().indexOf(this) * 50; }
+  get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
+  get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
+  take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
+  append(...ns) { this.kids.push(...this.take(ns)); } prepend(...ns) { this.kids.unshift(...this.take(ns)); }
+  after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
+  replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
+  remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
+  querySelector(sel) {
+    const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
+    if (sel.startsWith(":scope")) return this.children.find(has) || null;
+    const dfs = n => { for (const k of n.children) { if (has(k)) return k; const f = dfs(k); if (f) return f; } return null; };
+    return dfs(this);
+  }
+  getBoundingClientRect() {  // 50 px per box in the log; a display: contents wrapper is no box
+    return { top: boxes().indexOf(this) * 50 - log.scrollTop };
+  }
+}
+const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight = 0;
+const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
+const el = (tag, cls, text) => h(tag, { class: cls }, text);
+const $ = () => log, guard = f => f;
+let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
+const pin = v => { pinned = v; }, toBottom = () => { pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {};
+const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = () => {}, paintBlock = () => {};
+let LOG = [];
+const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
+  calls++; await 0;
+  const q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
+  const end = q.has("before") ? Math.min(+q.get("before"), LOG.length) : LOG.length, start = limit > 0 ? Math.max(0, end - limit) : after;
+  return { entries: LOG.slice(start, end), next: LOG.length, start };
+};
+""" + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
+const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
+const shown = () => boxes().map(label);
+const msgs = () => shown().filter(x => /^[qr]\d+$/.test(x)).map(x => +x.slice(1));
+const reset = n => { log.kids = []; next = 0; oldest = 0; asks = []; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
+const out = {};
+(async () => {
+  out.small = [];
+  for (const n of [0, 5, 200]) { reset(n); await loadLog(); out.small.push([n, shown().includes("BTN"), oldest, next]); }
+  reset(450); await loadLog();
+  out.first = [shown()[0], msgs()[0], msgs().at(-1), oldest, next];
+  const anchor = log.children[1], y = anchor.getBoundingClientRect().top;
+  await older();
+  const m = msgs();
+  out.second = [shown()[0], oldest, anchor.getBoundingClientRect().top === y, pinned, m[0], m.at(-1), m.every((v, i) => !i || v > m[i - 1]), asks.every((a, i) => !i || +a._ask.text.slice(1) > +asks[i - 1]._ask.text.slice(1)), asks.length];
+  await older();
+  out.third = [shown()[0], oldest, msgs()[0], msgs().length];
+  LOG.push(entry(450), entry(451)); pinned = true; await loadLog();
+  out.poll = [next, msgs().slice(-2), shown()[0]];
+  reset(450); await loadLog(); const p = older(); current = "other"; await p;
+  out.switched = [oldest, msgs()[0]];
+  current = "lead";
+  reset(450); await loadLog(); calls = 0; await jumpPin({ key: "t99" });  // a pin older than the window: one page back finds it
+  out.pinFound = [calls, pinGone, oldest, !!log.children.find(b => b._key === "t99")];
+  reset(450); await loadLog(); calls = 0; await Promise.all([older(), older()]);  // a second Show older shares the request in flight
+  out.shared = [calls, oldest];
+  reset(450); await loadLog(); const o = older(); pinGone = ""; await jumpPin({ key: "t99" }); await o;  // a pin jump waits for a pending page, no "no longer in the chat"
+  out.pinPending = [pinGone, oldest];
+  reset(450); await loadLog(); pinGone = "x"; const j = jumpPin({ key: "t9" }); current = "other"; await j; current = "lead";  // left mid-jump: pins untouched
+  out.pinLeft = [pinGone, oldest];
+  reset(450); await loadLog(); const q = older(); tab = "members"; await q; tab = "chat";  // hidden chat: the page is dropped, no scroll saved
+  out.hidden = [oldest, msgs()[0]];
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["small"], [[0, False, 0, 0], [5, False, 0, 5], [200, False, 0, 200]])  # empty, short, exactly a window: no button
+        self.assertEqual(out["first"], ["BTN", 251, 449, 250, 450])  # button first; lines 250-449 drawn; oldest 250, next 450
+        # [first box, oldest, the old top message did not move, unpinned, first and last message, ascending, asks in order, asks]
+        self.assertEqual(out["second"], ["BTN", 50, True, False, 50, 449, True, True, 133])
+        self.assertEqual(out["third"], ["q0", 0, 0, 300])  # all 300 messages once, the button is gone
+        self.assertEqual(out["poll"], [452, [449, 450], "q0"])  # new lines land at the bottom
+        self.assertEqual(out["switched"], [250, 251])  # left the chat mid-request: the answer is dropped
+        self.assertEqual(out["pinFound"], [1, "", 50, True])  # one page back, found, not marked gone
+        self.assertEqual(out["shared"], [1, 50])  # two Show older at once: one request
+        self.assertEqual(out["pinPending"], ["", 50])  # a pending page is waited for, not taken for the start of the log
+        self.assertEqual(out["pinLeft"], ["x", 250])  # another chat's history isn't loaded, its pins aren't touched
+        self.assertEqual(out["hidden"], [250, 251])  # a page that arrives while Chat is hidden is dropped
+
+    def test_page_images_open_in_a_viewer_dialog(self):
+        # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
+        # chat scroll and `pinned` untouched; real WKWebView not checked
+        page = page_text()
+        view = page[page.index("function viewImage(e)"):page.index('let view = "dash"')]
+        self.assertIn("lightbox.showModal()", view)
+        self.assertIn("e.preventDefault()", view)
+        self.assertIn("e.metaKey || e.ctrlKey || e.shiftKey", view)  # modified clicks keep the link's own behaviour
+        self.assertNotIn("innerHTML", view)
+        self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Files preview
+        self.assertIn("onclick: IMG.test(f.path) ? viewImage : null", page)  # Files path link, images only
+
+    def test_page_at_mentions_reuse_the_command_list(self):
+        # checked in headless Chrome: @ at the start or after whitespace lists members (not me@example.com), a pick replaces
+        # only the typed @part, keeps the text after the cursor and adds no second space; the / list works as before
+        page = page_text()
+        match = page[page.index("function cmdMatches()"):page.index("function showCmds()")]
+        self.assertIn(r"/(^|\s)@(\S*)$/.exec(v.slice(0, m.selectionStart))", match)
+        self.assertIn("members.filter", match)
+        pick = page[page.index("function pickCmd("):page.index("// The composer is one line")]
+        self.assertIn("m.value.slice(0, c.start) + text + rest", pick)
+        self.assertIn("setSelectionRange", pick)
+        self.assertIn(r"/^\s/.test(rest)", pick)
+
+    def test_page_chat_entries_have_no_timestamp_tooltip(self):
+        self.assertNotIn("title: e.ts", page_text())
+
+    def test_page_time_label_adds_the_date_for_earlier_days(self):
+        page = page_text()
+        fn = page[page.index("const time = (ts, clock)"):page.index("const progress")]
+        self.assertIn("d.toDateString() === now.toDateString()", fn)
+        self.assertIn("d.getFullYear() === now.getFullYear()", fn)
+        self.assertIn("(new Date(start.getTime() + hh * 36e5), true)", page)  # dashboard hour ticks stay clock-only
+
+    def test_queue_endpoint(self):
+        q = self.home / "queue"
+        q.mkdir(exist_ok=True)
+        (q / "lead.jsonl").write_text(
+            json.dumps({"ts": "2020-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "<b>one</b>\nline"}) + "\n"
+            + "{not json\n" + json.dumps({"from": "bob", "kind": "msg", "text": "two"}) + "\n")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def get(url):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}") as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        before = (q / "lead.jsonl").read_text()
+        status, items = get("/api/queue/lead?team=main")
+        self.assertEqual(status, 200)
+        self.assertEqual([(i["from"], i["text"]) for i in items], [("you", "<b>one</b>\nline"), ("bob", "two")])  # in order, bad line skipped
+        self.assertEqual(items[0]["ts"], "2020-01-01T00:00:00+00:00")
+        self.assertEqual((q / "lead.jsonl").read_text(), before)  # reading changes nothing
+        (q / "lead.jsonl").write_text("")
+        self.assertEqual(get("/api/queue/lead?team=main"), (200, []))
+        self.assertEqual(get("/api/queue/nobody?team=main")[0], 400)
+
+    def test_member_files(self):
+        shot = self.tmp / "shot.png"
+        shot.write_bytes(b"\x89PNG")
+        secret = self.tmp / "secret.txt"
+        secret.write_text("no")
+        page = self.tmp / "page.html"
+        page.write_text("<b>")
+        ancient = self.tmp / "ancient.txt"  # exists, but older than the team: only named, not made
+        ancient.write_text("sys")
+        os.utime(ancient, (946684800, 946684800))
+        later = time.time() + 60  # the lead joins when the first turn logs; these were made after that
+        os.utime(shot, (later, later))
+        os.utime(page, (later, later))
+        self.coteam("ls")
+        self.coteam("say", "lead", f"made {shot} and {page}, ignore {self.tmp}/nope.png and {ancient}.")
+        # the turn's last record_files runs before its pid file goes; writing files.json earlier loses to it
+        self.wait_for(lambda: (self.home / "logs" / "files.json").exists() and not (self.home / "teams" / ".run-main" / "lead.pid").exists(), "files record")
+        old = self.tmp / "old.png"  # named in a past answer of a fired member
+        old.write_bytes(b"x")
+        (self.home / "logs" / "gone.jsonl").write_text(json.dumps(
+            {"ts": "2020-01-01T00:00:00+00:00", "from": "gone", "kind": "msg", "text": f"made {old}"}) + "\n"
+            + json.dumps({"ts": "2020-01-02T00:00:00+00:00", "from": "you", "kind": "msg", "text": str(secret)}) + "\n")
+        os.utime(old, (1600000000, 1600000000))  # 2020-09, after the fired member joined (2020-01)
+        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved[str(old)] = {"by": "gone", "ts": "2020-01-01T00:00:00+00:00"}
+        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env,
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def get(url):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}") as r:
+                    return r.status, r.headers, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers, e.read()
+
+        files = json.loads(get("/api/files")[2])
+        by = {Path(f["path"]).name: f for f in files}
+        self.assertEqual(set(by), {"shot.png", "page.html", "old.png"})  # nope.png doesn't exist; you naming secret.txt doesn't count
+        self.assertEqual((by["shot.png"]["size"], by["shot.png"]["by"], by["old.png"]["by"]), (4, "lead", "gone"))
+        self.assertEqual(files[-1]["path"], str(old))  # newest first
+        q = lambda p: "/api/file?path=" + urllib.parse.quote(p)  # noqa: E731
+        status, headers, body = get(q(str(shot)))
+        self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", b"\x89PNG"))
+        status, headers, _ = get(q(by["page.html"]["path"]))  # html never runs in our origin
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/octet-stream"))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertEqual(get(q(str(secret)))[0], 404)  # exists, but not in the list
+        self.assertEqual(get("/api/file?name=lead&path=/etc/passwd")[0], 404)
+        self.assertIn("sandbox", headers["Content-Security-Policy"])
+        svg = self.tmp / "logo.svg"  # an svg can carry a script: it downloads too
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+        os.utime(svg, (later, later))
+        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved[str(svg)] = {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"}
+        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        self.assertEqual((get(q(str(svg)))[0], get(q(str(svg)))[1]["Content-Type"]), (200, "application/octet-stream"))
+        for sneaky in (f"{self.tmp}/../{self.tmp.name}/secret.txt", "../../../../etc/passwd", f"{shot}/../secret.txt"):  # listed names only, never a path that resolves elsewhere
+            self.assertEqual(get(q(sneaky))[0], 404, sneaky)
+        self.assertEqual(get("/api/file?path=/etc/passwd%00.png")[0], 404)
+        self.assertEqual(get(q(str(ancient)))[0], 404)  # saved in files.json (by the reply), but older than the lead
+        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved[str(ancient)] = {"by": "gone", "ts": "2020-02-01T00:00:00+00:00"}  # also older than the fired member
+        saved[str(self.tmp / "missing.txt")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
+        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        by = {Path(f["path"]).name: f for f in json.loads(get("/api/files")[2])}
+        self.assertEqual(set(by), {"shot.png", "page.html", "old.png", "missing.txt", "logo.svg"})
+        self.assertFalse(by["missing.txt"]["exists"])  # kept, greyed out
+        self.assertEqual(get(q(str(old)))[0], 200)  # a fired member's file made after they joined
+
+    def test_ui_on_a_busy_port_says_so_plainly(self):
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "waiting"}) + "\n")
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            res = subprocess.run([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertRegex(res.stderr, rf"^coteam: can't listen on 127.0.0.1:{port}.*is another `coteam ui` running\?")
+        self.assertNotIn("Traceback", res.stderr)
+        time.sleep(1)  # a failed start must not have restarted the queued message (resume runs after the bind)
+        self.assertEqual(len((self.home / "queue" / "lead.jsonl").read_text().splitlines()), 1)
+        self.assertEqual(self.calls_list(), [])
+
+    def test_toml_inline(self):
+        # codex parses -c values as TOML: emoji must not become JSON's surrogate pairs, DEL must be escaped
+        from importlib.machinery import SourceFileLoader
+        try:
+            import tomllib
+        except ImportError:
+            self.skipTest("tomllib needs Python 3.11")
+        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        v = {"/tmp/😀 ü\x7f\"\\x": "write", "net": {"on": True, "off": False, "d": {"é.example": "allow"}}}
+        self.assertEqual(tomllib.loads("v = " + m.toml_inline(v))["v"], v)
+
+    def test_links(self):
+        from importlib.machinery import SourceFileLoader
+        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        text = ("See https://a.example/x. And (https://b.example/y), [doc](https://c.example/z) `https://d.example/q` "
+                "**https://e.example/w**; https://en.wikipedia.org/wiki/Foo_(bar). http://localhost:3000/a http://127.0.0.1/b "
+                "ftp://f.example/c javascript:alert(1) https://a.example/x \"https://g.example/h\"?")
+        self.assertEqual(m.find_urls(text), ["https://a.example/x", "https://b.example/y", "https://c.example/z", "https://d.example/q",
+                                             "https://e.example/w", "https://en.wikipedia.org/wiki/Foo_(bar)", "https://g.example/h"])
+        self.assertEqual([m.link_label(u) for u in ("https://j.example/browse/ABC-12?x=1", "https://gitlab.example/g/p/-/merge_requests/7",
+                                                    "https://github.com/o/r/pull/9", "https://docs.example/a/b")],
+                         ["ABC-12", "MR !7", "PR #9", "docs.example"])
+        logs = self.home / "logs"
+        ev = lambda ts, frm, kind, text: json.dumps({"ts": ts, "from": frm, "kind": kind, "text": text}) + "\n"  # noqa: E731
+        (logs / "gone.jsonl").write_text(ev("2020-01-01T00:00:00+00:00", "gone", "reply", "https://a.example/x and https://old.example/")
+                                         + ev("2020-01-03T00:00:00+00:00", "gone", "tool", "https://tool.example/") + "not json http\n"
+                                         + json.dumps({"kind": "msg", "text": "https://nokeys.example/"}) + "\n"  # missing ts and from: skipped
+                                         + ev("2020-01-04T00:00:00+00:00", "you", "msg", "> https://old.example/\n> https://cut.example/ab\nthanks"))
+        (logs / "lead.jsonl").write_text(ev("2020-01-02T00:00:00+00:00", "you", "msg", "again https://a.example/x"))
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/links") as r:
+            links = json.loads(r.read())
+        self.assertEqual([(x["url"], x["by"], x["label"]) for x in links],
+                         [("https://a.example/x", "you", "a.example"), ("https://old.example/", "gone", "old.example")])
+
+    def test_renamed_script_drains_itself(self):
+        # _drain runs the script again by its own path: a copy under another name, with coteam_lib beside it, must answer
+        bin_ = self.tmp / "bin"
+        shutil.copytree(ROOT / "coteam_lib", bin_ / "coteam_lib", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(COTEAM, bin_ / "ct")
+        res = subprocess.run([sys.executable, str(bin_ / "ct"), "say", "lead", "hello from the copy"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.wait_for(lambda: any(e["text"] == "echo: hello from the copy" for e in self.log("lead")), "the copy's answer")
+
+    def test_mutable_globals_are_read_only_through_core(self):
+        # a star-imported TEAM would go stale after use_team, so core exports none of the mutable names
+        import coteam_lib
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_globals", str(COTEAM)).load_module()
+        for n in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF"):
+            self.assertFalse(hasattr(coteam_lib, n), n)
+            self.assertFalse(hasattr(mod, n), n)
+        mod.core.ROOT = self.home
+        self.coteam("new-team", "other")
+        old = mod.core.TEAM, mod.core.HOME
+        try:
+            mod.use_team("other")
+            self.assertEqual((mod.core.TEAM, mod.core.HOME), ("other", self.home / "teams" / "other"))
+        finally:
+            mod.core.TEAM, mod.core.HOME = old
+
+    def test_files_recorded_at_once(self):
+        self.coteam("ls")
+        script = ("import sys; from importlib.machinery import SourceFileLoader as L; m = L('c', sys.argv[1]).load_module(); "
+                  "m.use_team('main'); [m.record_files(sys.argv[2], '/', [sys.argv[3] + str(i)], '') for i in range(15)]")
+        files = []
+        for who in ("a", "b", "c"):
+            for i in range(15):
+                (self.tmp / f"{who}{i}").write_text("x")
+        procs = [subprocess.Popen([sys.executable, "-c", script, str(COTEAM), who, str(self.tmp / who)], env=self.env)
+                 for who in ("a", "b", "c")]
+        self.assertEqual([p.wait() for p in procs], [0, 0, 0])
+        self.assertEqual(len(json.loads((self.home / "logs" / "files.json").read_text())), 45)  # nobody's entries lost
+
+    def test_first_turn_died_after_session_created(self):
+        self.coteam("hire", "ghost", "--role", "x")
+        sid = json.loads((self.home / "roster.json").read_text())["ghost"]["session_id"]
+        t = Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / "x" / f"{sid}.jsonl"
+        t.parent.mkdir(parents=True)
+        t.write_text("{}\n")  # the CLI made the session, then coteam lost the first turn
+        self.coteam("say", "ghost", "hello")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "turn")
+        self.assertIn("--resume", self.calls_list()[0]["argv"])
+
+    def test_team_lifecycle(self):
+        self.assertIn("lead", self.coteam("ls").stdout)  # first run hires the lead
+        self.coteam("hire", "Rita!", "--role", "x", ok=False)
+        self.coteam("hire", "rita", "--role", "Security reviewer", "--repo", str(self.repo), "--groups", "backend")
+        self.coteam("hire", "rita", "--role", "again", ok=False)
+        worktree = self.home / "worktrees" / "rita"
+        self.assertTrue((worktree / ".git").exists())
+        (self.home / "groups" / "backend.md").write_text("We use Postgres.")
+
+        # first message starts the session, the second resumes it
+        self.coteam("say", "rita", "hello")
+        self.wait_for(lambda: len(self.calls_list()) == 1 and not (self.home / "queue" / "rita.jsonl").read_text(), "turn 1")
+        self.coteam("say", "rita", "--", "-v", "again")  # a leading dash must not be taken for a flag
+        self.wait_for(lambda: len(self.calls_list()) == 2, "turn 2")
+        c1, c2 = self.calls_list()
+        sid = json.loads((self.home / "roster.json").read_text())["rita"]["session_id"]
+        self.assertEqual(c1["argv"][c1["argv"].index("--session-id") + 1], sid)
+        self.assertEqual(c2["argv"][c2["argv"].index("--resume") + 1], sid)
+        self.assertEqual(Path(c1["cwd"]).resolve(), worktree.resolve())
+        self.assertEqual((c1["prompt"], c2["prompt"]), ("hello", "-v again"))
+        self.assertEqual(c1["argv"][c1["argv"].index("--allowedTools") + 1], "Bash(coteam *)")  # members may run coteam
+        self.assertEqual(c1["argv"][c1["argv"].index("--prompt-suggestions") + 1], "true")
+        self.assertIn("--autocompact=400k", c1["argv"])  # one argument; long sessions compact themselves
+        skills = Path(__file__).resolve().parent.parent / "skills"  # /hire and /fire load from <this dir>/.claude/skills
+        self.assertIn(str(skills), c1["argv"])
+        for n in ("hire", "fire"):
+            self.assertIn(f"name: {n}\n", (skills / ".claude" / "skills" / n / "SKILL.md").read_text())
+        system = c1["argv"][c1["argv"].index("--append-system-prompt") + 1]
+        self.assertIn("Security reviewer", system)
+        self.assertIn("We use Postgres.", system)
+        self.assertNotIn("Needs you:", system)
+        self.assertNotIn("coteam effort", system)
+        self.assertIn("write @name (e.g. @qa)", system)
+        self.wait_for(lambda: any(e["text"] == "echo: -v again" for e in self.log("rita")), "rita's answer in the log")
+        self.assertIn({"from": "rita", "kind": "tool", "text": "Bash: ls"},
+                      [{k: e[k] for k in ("from", "kind", "text")} for e in self.log("rita")])
+
+        # member to member: lead answers rita, rita gets the reply, and the reply is not bounced back
+        self.coteam("say", "lead", "ping", COTEAM_MEMBER="rita")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "lead's turn and rita's reply turn")
+        time.sleep(0.5)
+        lead_call, reply_call = self.calls_list()[2:]
+        self.assertEqual((lead_call["member"], lead_call["prompt"]), ("lead", "[from rita]\nping"))
+        self.assertEqual((reply_call["member"], reply_call["prompt"]), ("rita", "[reply from lead]\necho: [from rita]\nping"))
+        self.assertEqual(len(self.calls_list()), 4)
+        # suggestions are the human's next prompt: the lead's turn keeps one (it reports to the human), rita's reply turn doesn't
+        roster = json.loads((self.home / "roster.json").read_text())
+        self.assertEqual((roster["lead"]["suggestion"], roster["rita"]["suggestion"]), ("run the tests", ""))
+
+        self.coteam("fire", "lead", ok=False)
+        self.assertIn("worktree removed", self.coteam("fire", "rita").stdout)
+        self.assertFalse(worktree.exists())
+        self.assertNotIn("rita", self.coteam("ls").stdout)
+        self.coteam("say", "rita", "hi", ok=False)
+
+    def test_rehire_fired_member_with_repo(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        wt = self.home / "worktrees" / "rita"
+        git = lambda *a, cwd=wt: subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "rita work")
+        sha = git("rev-parse", "HEAD")
+        self.coteam("fire", "rita")
+        self.assertFalse(wt.exists())
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))  # branch kept by fire: continue on it
+        self.assertEqual(git("rev-parse", "HEAD"), sha)
+        self.assertEqual(git("branch", "--show-current"), "coteam/rita")
+
+    def test_members_view_skips_the_costly_reads_for_fired_members(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_fired", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("fire", "rita")
+        with unittest.mock.patch.object(mod.views, "context_use", return_value={"used": 1}) as cu, \
+                unittest.mock.patch.object(mod.views, "busy", return_value=True), \
+                unittest.mock.patch.object(mod.views, "queued", return_value=3):
+            ms = {m["name"]: m for m in mod.views.members()}
+        self.assertEqual(cu.call_count, 1)  # lead only
+        self.assertEqual(ms["lead"]["queued"], 3)
+        r = ms["rita"]
+        self.assertEqual((r["state"], r["busy"], r["queued"], r["subagents"], r["background"], r["context"]), ("fired", False, 0, 0, [], None))
+        self.assertEqual((r["display"], r["cli"], r["role"]), ("rita", "claude", "x"))
+
+    def test_page_late_overview_response_does_not_overwrite_a_newer_one(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "rail.js").read_text()
+        i = src.index("let overSeq")
+        js = """let over = null, seen = {}, view = "", toasts = 0, resolvers = [];
+const api = () => new Promise(r => resolvers.push(r)), $ = () => ({replaceChildren() {}}), h = () => 0;
+const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {};
+""" + src[i:src.index("\n}\n", i) + 3] + """
+(async () => {
+  const a = loadOverview(), b = loadOverview();
+  resolvers[1]({teams: [], v: "new"}); await b;
+  resolvers[0]({teams: [], v: "old"}); await a;
+  console.log(JSON.stringify([over.v, toasts]));
+})();"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["new", 1])
+
+    def test_page_polls_pause_while_hidden(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "app.js").read_text()
+        i = src.index("const live")
+        js = "const document = {hidden: true}; let n = 0;\n" + src[i:src.index("\n", i)] + """
+const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n);"""
+        self.assertEqual(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.strip(), "2")
+        self.assertIn('document.addEventListener("visibilitychange"', page_text())
+
+    def test_context_use_after_compact(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod.core.CLAUDE_DIR = self.tmp / "claude2"
+        d = mod.core.CLAUDE_DIR / "projects" / "p"
+        d.mkdir(parents=True)
+        use = {"type": "assistant", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 483000}}}
+        cut = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual", "preTokens": 483005, "postTokens": 20000}}
+        m = {"session_id": "s1", "window": 1000000}
+        for lines, want in (([use, cut], 20000), ([cut, use], 483005)):
+            (d / "s1.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+            self.assertEqual(mod.context_use(m), {"tokens": want, "window": 1000000, "limit": 400000})
+            self.assertEqual(mod.context_use({"session_id": "s1", "window": 10000})["limit"], 10000)  # a small window caps it
+            self.assertEqual(mod.context_use({"session_id": "s1"})["limit"], 400000)  # unknown window: the flag applies
+        mod.core.HOME = self.tmp / "team2"  # the team's autocompact is the limit
+        mod.core.HOME.mkdir()
+        (mod.core.HOME / "team.json").write_text('{"autocompact": 120000}')
+        self.assertEqual(mod.context_use(m)["limit"], 120000)
+
+    def test_plan_limits(self):
+        # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview
+        self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        self.coteam("say", "lead", "hi")
+        self.coteam("say", "bob", "hi")
+        lim = self.home / "limits.json"
+        self.wait_for(lambda: lim.exists() and "codex" in lim.read_text() and not self.coteam("ls").stdout.count("busy"), "limits")
+        got = json.loads(lim.read_text())
+        self.assertEqual(got["claude"]["seven_day"]["used"], 6.0)
+        self.assertEqual((got["claude"]["seven_day"]["label"], got["claude"]["seven_day"]["resets"]), ("week", 1793905200))
+        self.assertEqual([(w["label"], w["used"], w["resets"]) for w in got["codex"].values()], [("5h", 6.0, 1793906980), ("week", 2.0, 1794400000)])
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod3", str(ROOT / "coteam")).load_module()
+        mod.core.ROOT = self.home
+        old = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 5, "rateLimitType": "five_hour"}}
+        (kind, (tool, wins, merge)), = mod.claude_events(old)  # no unifiedWindows: status and reset only
+        self.assertEqual((kind, tool, merge, wins), ("limits", "claude", True, {"five_hour": {"label": "5h", "used": None, "resets": 5}}))
+        mod.save_limits(tool, wins, merge)  # merges: the week window stays
+        self.assertEqual(sorted(json.loads(lim.read_text())["claude"]), ["five_hour", "seven_day"])
+        self.assertEqual(list(mod.claude_events({"type": "rate_limit_event", "rate_limit_info": 3})), [])
+        self.assertEqual(mod.codex_limits({"session_id": "nope", "cli": "codex"}), {})
+        mod.core.CODEX_DIR = self.tmp / "codex"
+        self.assertEqual(list(mod.codex_limits({"cli": "codex", "session_id": "thread-1"}))[:2], ["primary", "secondary"])
+        lim.write_text("not json")
+        self.assertEqual(mod.overview()["limits"], {})  # unreadable: nothing, not an error
+
+    def test_codex_member(self):
+        self.coteam("hire", "bob", "--role", "Codex coder", "--repo", str(self.repo), "--cli", "codex")
+        self.coteam("hire", "eve", "--role", "x", "--cli", "gpt", ok=False)
+        self.assertIn("codex", self.coteam("ls").stdout)
+        self.coteam("say", "bob", "hello")
+        self.wait_for(lambda: len(self.calls_list()) == 1 and not self.coteam("ls").stdout.count("busy"), "turn 1")
+        self.coteam("say", "bob", "again")
+        self.wait_for(lambda: any(e["text"] == "codex: again" for e in self.log("bob")), "turn 2")
+        from importlib.machinery import SourceFileLoader  # codex context use: size and window both come from the rollout file
+        mod = SourceFileLoader("coteam_mod", str(ROOT / "coteam")).load_module()
+        mod.core.CODEX_DIR = self.tmp / "codex"
+        self.assertEqual(mod.context_use({"cli": "codex", "session_id": "thread-1"}), {"tokens": 2500, "window": 10000, "limit": 10000})
+        c1, c2 = self.calls_list()
+        self.assertEqual(c1["argv"][:2], ["exec", "-"])
+        self.assertEqual(c2["argv"][:4], ["exec", "resume", "thread-1", "-"])
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["session_id"], "thread-1")
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
+        self.assertEqual([r["tokens_cached"] for r in rows], [1500, 3000])  # running totals, like tokens_in
+        self.assertEqual({r["model"] for r in rows}, {"codex-default"})  # the model the turn's rollout shows, never null
+        self.assertFalse(any(r.get("model_guess") for r in rows))
+        self.assertEqual(Path(c1["cwd"]).resolve(), (self.home / "worktrees" / "bob").resolve())
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", c1["argv"])  # sandbox setting off: members can commit
+        self.assertNotIn("-c", [a for a in c1["argv"] if "sandbox" in a or "permissions" in a])
+        # instructions go into the first message, and again only when they change
+        self.assertIn("<coteam-instructions>", c1["prompt"])
+        self.assertIn("Codex coder", c1["prompt"])
+        self.assertNotIn("can't commit", c1["prompt"])
+        self.assertNotIn("You run in a sandbox", c1["prompt"])
+        self.assertEqual(c2["prompt"], "again")
+        (self.home / "shared.md").write_text("New shared fact.")
+        self.coteam("say", "bob", "third")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "turn 3")
+        self.assertIn("New shared fact.", self.calls_list()[2]["prompt"])
+        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"][:1], ["shell: ls"])
+
+        # a sandboxed `coteam say` waits for the turn to end, then lead runs and bob gets the reply
+        self.coteam("say", "bob", "PING")
+        self.wait_for(lambda: len(self.calls_list()) == 6, "bob's turn, lead's turn, bob's reply turn")
+        bob, lead, reply = self.calls_list()[3:]
+        self.assertEqual((lead["member"], lead["prompt"]), ("lead", "[from bob]\nping"))
+        self.assertEqual((reply["member"], reply["prompt"]), ("bob", "[reply from lead]\necho: [from bob]\nping"))
+
+    def test_teams(self):
+        self.coteam("--team", "web", "ls", ok=False)  # a typo doesn't create a team
+        self.coteam("new-team", "web")
+        self.coteam("new-team", "web", ok=False)
+        self.assertEqual(self.coteam("teams").stdout.split(), ["main", "web"])
+        self.coteam("hire", "rita", "--role", "main rita", "--repo", str(self.repo))
+        self.coteam("--team", "web", "hire", "rita", "--role", "web rita", "--repo", str(self.repo))
+        branches = subprocess.run(["git", "-C", str(self.repo), "branch", "--format=%(refname:short)"],
+                                  capture_output=True, text=True).stdout.split()
+        self.assertEqual(sorted(branches)[:2], ["coteam-web/rita", "coteam/rita"])
+        web = self.home / "teams" / "web"
+        self.assertTrue((web / "worktrees" / "rita" / ".git").exists())
+        self.assertIn("web rita", self.coteam("--team", "web", "ls").stdout)
+        self.assertIn("main rita", self.coteam("ls").stdout)
+
+        # a web member messaging lead reaches web's lead, and the reply comes back inside team web
+        self.coteam("say", "lead", "ping", COTEAM_MEMBER="rita", COTEAM_TEAM="web")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "web lead's turn and rita's reply turn")
+        lead_call, reply_call = self.calls_list()
+        self.assertEqual(Path(lead_call["cwd"]).resolve(), web.resolve())
+        self.assertIn("member of team web", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
+        self.assertIn("`Needs you:`", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
+        self.assertIn("coteam effort <name> <level>", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
+        self.assertEqual(Path(reply_call["cwd"]).resolve(), (web / "worktrees" / "rita").resolve())
+        self.assertFalse((self.home / "logs" / "lead.jsonl").read_text().count("ping"))
+
+        self.assertIn("coteam-web/rita kept", self.coteam("--team", "web", "fire", "rita").stdout)
+        self.assertIn("rita", self.coteam("ls").stdout)
+
+        # archive: everyone is fired, the team leaves the list, its files and branches stay
+        self.coteam("--team", "web", "hire", "sam", "--role", "x", "--repo", str(self.repo))
+        (web / "worktrees" / "sam" / "wip.txt").write_text("uncommitted")
+        self.coteam("disband", "web", ok=False)  # the old command is gone
+        out = self.coteam("archive", "web").stdout
+        self.assertIn("sam: worktree kept", out)  # git won't drop uncommitted work
+        self.assertTrue((web / "worktrees" / "sam" / "wip.txt").exists())
+        self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
+        roster = json.loads((web / "roster.json").read_text())
+        self.assertEqual({n: m["state"] for n, m in roster.items()}, {"lead": "fired", "rita": "fired", "sam": "fired"})
+        self.assertTrue((web / "logs" / "lead.jsonl").exists())
+        self.assertIn("web is archived; restore it", self.coteam("new-team", "web", ok=False).stderr)
+        self.coteam("archive", "web", ok=False)
+        self.assertIn("archived and read-only", self.coteam("--team", "web", "hire", "x", "--role", "x", ok=False).stderr)
+        self.assertIn("archived and read-only", self.coteam("--team", "web", "say", "lead", "hi", ok=False).stderr)
+
+        # restore: a fresh lead (new session), the others stay fired
+        old_session = roster["lead"]["session_id"]
+        lead_log = web / "logs" / "lead.jsonl"
+        lead_log.rename(web / "lead.jsonl.bak")
+        lead_log.mkdir()  # the hire's log append fails after the roster already has the new lead
+        self.coteam("restore", "web", ok=False)
+        lead_log.rmdir()
+        (web / "lead.jsonl.bak").rename(lead_log)
+        self.coteam("restore", "web")  # the retry keeps that lead and clears the mark
+        self.coteam("restore", "web", ok=False)  # not archived any more
+        roster = json.loads((web / "roster.json").read_text())
+        self.assertEqual({n: m["state"] for n, m in roster.items()}, {"lead": "active", "rita": "fired", "sam": "fired"})
+        self.assertNotEqual(roster["lead"]["session_id"], old_session)
+        self.assertNotIn("archived", json.loads((web / "team.json").read_text()))
+        self.assertEqual(self.coteam("teams").stdout.split(), ["main", "web"])
+
+        # a team disbanded by older code ('disbanded' in team.json) reads as archived and restores the same way
+        self.coteam("archive", "web")
+        info = json.loads((web / "team.json").read_text())
+        info["disbanded"] = info.pop("archived")
+        (web / "team.json").write_text(json.dumps(info))
+        self.coteam("new-team", "web", ok=False)
+        self.coteam("--team", "web", "ls", ok=False)
+        self.coteam("restore", "web")
+        self.assertNotIn("disbanded", json.loads((web / "team.json").read_text()))
+        self.assertIn("lead", self.coteam("--team", "web", "ls").stdout)
+
+        # main is a team like any other
+        self.coteam("archive", "main")
+        self.assertEqual(self.coteam("teams").stdout.split(), ["web"])
+        self.coteam("new-team", "main", ok=False)
+
+    def test_team_ids_may_start_with_a_digit_member_names_may_not(self):
+        self.coteam("new-team", "1plus1 web-app")
+        self.assertIn("1plus1-web-app", self.coteam("teams").stdout)
+        self.coteam("--team", "1plus1 web-app", "hire", "bob", "--role", "x")
+        self.assertIn("bob", self.coteam("--team", "1plus1-web-app", "ls").stdout)
+        self.coteam("new-team", "2024")  # digits only is fine
+        bad = self.coteam("--team", "1plus1-web-app", "hire", "1bob", "--role", "x", ok=False).stderr
+        self.assertIn("starting with a letter", bad)
+        self.assertNotIn("starting with a letter", self.coteam("new-team", "-x", ok=False).stderr)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/members?team=1plus1-web-app") as r:
+            self.assertIn("bob", [m["name"] for m in json.loads(r.read())])
+
+    def test_display_names(self):
+        self.coteam("new-team", "Web team")
+        self.assertIn("web-team             Web team", self.coteam("teams").stdout)
+        self.coteam("--team", "Web team", "hire", "Jane Doe", "--role", "Frontend work")
+        self.coteam("--team", "web-team", "hire", "jane_doe", "--role", "x", ok=False)  # same id
+        self.assertRegex(self.coteam("--team", "web-team", "ls").stdout, r"jane-doe +Jane Doe")
+        self.coteam("--team", "web-team", "say", "Jane Doe", "hello")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "jane's turn")
+        call = self.calls_list()[0]
+        self.assertIn("You are Jane Doe (`coteam` name: jane-doe)",
+                      call["argv"][call["argv"].index("--append-system-prompt") + 1])
+        self.coteam("hire", "Bad/Name", "--role", "x", ok=False)
+
+    def test_permanent(self):
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        self.coteam("hire", "qa", "--role", "x", "--permanent")
+        self.coteam("hire", "tmp", "--role", "x")
+        rows = {r.split()[0]: r for r in self.coteam("ls").stdout.splitlines()}
+        self.assertEqual((rows["qa"].index("permanent"), "permanent" in rows["tmp"]), (rows["lead"].index("idle") + 6, False))  # own aligned column
+        self.assertIn("permanent", self.coteam("fire", "qa", ok=False).stderr)
+        self.assertEqual(roster()["qa"]["state"], "active")
+        self.coteam("permanent", "tmp", "on")
+        self.coteam("fire", "tmp", ok=False)
+        self.coteam("fire", "tmp", "--force")
+        self.coteam("permanent", "qa", "off")
+        self.coteam("fire", "qa")
+        self.assertEqual(roster()["qa"]["state"], "fired")
+
+    def test_schedules(self):
+        from datetime import datetime
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_sched", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        mod.use_team("main")
+        patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainers it starts need the fake CLIs
+        patch.start()
+        os.environ.pop("CODEX_SANDBOX", None)  # it suppresses drainers
+        self.addCleanup(patch.stop)
+        # validation: member, time, days, text
+        self.coteam("schedule", "add", "ghost", "--at", "09:00", "hi", ok=False)
+        for bad in ("9:00", "24:00", "09:60", "noon"):
+            self.coteam("schedule", "add", "lead", "--at", bad, "hi", ok=False)
+        self.coteam("schedule", "add", "lead", "--at", "09:00", "--days", "someday", "hi", ok=False)
+        self.coteam("schedule", "add", "lead", "--at", "09:00", "  ", ok=False)
+        self.coteam("schedule", "rm", "nope", ok=False)
+        sid = self.coteam("schedule", "add", "lead", "--at", "09:00", "--days", "mon-fri", "check", "Sentry").stdout.split()[1].rstrip(":")
+        self.assertIn("check Sentry", self.coteam("schedule", "ls").stdout)
+        sc = {**mod.schedules()[0], "last": None}  # the CLI added it at the real time of day
+        mon, sat = datetime(2026, 11, 9, 8, 59), datetime(2026, 11, 14, 10, 0)  # 2026-11-09 is a Monday
+        self.assertFalse(mod.schedule_due(sc, mon))  # too early
+        self.assertTrue(mod.schedule_due(sc, mon.replace(hour=9, minute=0)))
+        self.assertTrue(mod.schedule_due(sc, mon.replace(hour=17)))  # catch-up later the same day
+        self.assertFalse(mod.schedule_due(sc, sat))  # not a listed day
+        self.assertFalse(mod.schedule_due({**sc, "last": "2026-11-09"}, mon.replace(hour=17)))  # already ran today
+        self.assertTrue(mod.schedule_due({**sc, "last": "2026-11-06"}, mon.replace(hour=17)))  # earlier days aren't replayed, just today runs
+        self.assertEqual(mod.check_days("sat-mon,wed"), {5, 6, 0, 2})
+        # added after its time today: it waits for the next listed day instead of firing at once
+        late = mod.schedule_add("lead", "09:00", "mon-fri", "late", mon.replace(hour=15))
+        early = mod.schedule_add("lead", "09:00", "mon-fri", "early", mon)
+        wkend = mod.schedule_add("lead", "09:00", "mon-fri", "weekend", sat)
+        last = {x["id"]: x["last"] for x in mod.schedules()}
+        self.assertEqual((last[late], last[early], last[wkend]), ("2026-11-09", None, None))
+        for x in (late, early, wkend):
+            mod.schedule_rm(x)
+        # end to end: delivered once, even if checked again; an archived team is skipped
+        self.coteam("new-team", "other")
+        self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "other team")
+        mod.run_schedules(mon.replace(hour=9, minute=1))
+        mod.run_schedules(mon.replace(hour=9, minute=2))
+        self.wait_for(lambda: len(self.calls_list()) == 2, "both teams' turns")
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls_list()), 2)
+        self.assertEqual([e["text"] for e in self.log("lead") if e["from"] == "you"], ["[schedule] check Sentry"])
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["schedules"][0]["last"], "2026-11-09")
+        # archived teams don't run
+        self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "later")
+        self.coteam("archive", "other")
+        n = len(self.calls_list())
+        mod.run_schedules(datetime(2026, 11, 10, 12, 0))
+        self.wait_for(lambda: len(self.calls_list()) > n, "main's turn on the next day")
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls_list()), n + 1)
+        self.coteam("schedule", "rm", sid)
+        self.assertNotIn(sid, self.coteam("schedule", "ls").stdout)
+
+    def test_schedule_claims_and_shared_lock(self):
+        import threading
+        from datetime import datetime
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_sched2", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        mod.use_team("main")
+        mon = datetime(2026, 11, 9, 10, 0)
+        sid = mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
+        stale = mod.schedules()  # what a second server would have read before the first one claimed it
+        sent = []
+        sched = sys.modules["coteam_lib.schedules"]  # run_schedules looks send and schedules up in its own module
+        with unittest.mock.patch.object(sched, "send", lambda *a, **k: sent.append(a + (k,))):
+            mod.run_schedules(mon)
+            with unittest.mock.patch.object(sched, "schedules", lambda: stale):
+                mod.run_schedules(mon)  # stale snapshot, already claimed: no second send
+            self.assertEqual(len(sent), 1)
+            # sent like a human's message (no reply routing to a sender called "schedule"), labelled in the text
+            self.assertEqual(sent[0][:3], ("lead", "[schedule] go", "you"))
+            mod.edit_schedules(lambda lst: lst[0].update(last=None))
+            mod.schedule_rm(sid)
+            with unittest.mock.patch.object(mod, "schedules", lambda: stale):
+                mod.run_schedules(mon)  # removed after the snapshot: no send
+            self.assertEqual(len(sent), 1)
+        # every team.json writer takes the schedules' lock, so a settings save can't erase a schedule added meanwhile
+        mod.schedule_add("lead", "09:00", "daily", "keep", mon)
+        done = []
+        with mod.locked("team.json"):
+            for fn in (lambda: mod.apply_settings({"folder": "x"}), ):
+                t = threading.Thread(target=lambda: (fn(), done.append(1)))
+                t.start()
+            time.sleep(0.5)
+            self.assertEqual(done, [])  # waiting for the lock
+        t.join(5)
+        self.assertEqual(done, [1])
+        info = json.loads((self.home / "team.json").read_text())
+        self.assertEqual((info["folder"], [x["text"] for x in info["schedules"]]), ("x", ["keep"]))
+
+    def test_rename_team(self):
+        self.coteam("settings", "--folder", "Work", "--cap-usd", "5")
+        self.coteam("settings", "--name", "  Fancy Team ")
+        info = json.loads((self.home / "team.json").read_text())
+        self.assertEqual((info["name"], info["folder"], info["cap_usd"]), ("Fancy Team", "Work", 5.0))
+        self.assertTrue((self.home / "roster.json").exists())  # same folder, same id
+        self.assertIn("name: Fancy Team", self.coteam("settings").stdout)
+        for bad in ("", "  ", "x" * 61, "a\nb"):
+            self.coteam("settings", "--name", bad, ok=False)
+        self.coteam("settings", "--folder", "Other")  # no --name: the name stays
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_rn", str(COTEAM)).load_module()
+        self.assertEqual(mod.clean_settings({"name": " N "}), {"name": "N"})
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.apply_settings({"name": None})  # never wipes it
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
+
+    def test_effort(self):
+        self.coteam("hire", "bob", "--role", "x", "--effort", "low")
+        self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--effort", "high")
+        self.coteam("hire", "eve", "--role", "x", "--effort", "huge", ok=False)
+        self.coteam("hire", "dot", "--role", "x", "--effort", "default")  # the same word `coteam effort` takes
+        self.assertIsNone(json.loads((self.home / "roster.json").read_text())["dot"]["effort"])
+        self.coteam("hire", "ned", "--role", "x")
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        self.assertEqual((roster()["bob"]["effort"], roster()["harry"]["effort"], roster()["ned"]["effort"]), ("low", "high", None))
+        for who in ("bob", "harry", "ned"):
+            self.coteam("say", who, "one")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "three turns")
+        by = {c["member"]: c["argv"] for c in self.calls_list()}
+        self.assertEqual(by["bob"][by["bob"].index("--effort") + 1], "low")
+        self.assertIn("model_reasoning_effort=high", by["harry"])
+        self.assertEqual(by["harry"][by["harry"].index("model_reasoning_effort=high") - 1], "-c")
+        self.assertNotIn("--effort", by["ned"])
+        # change it: applies from the next turn; "default" clears it; levels are checked per member
+        self.coteam("effort", "bob", "max")
+        self.coteam("effort", "bob", "minimal", ok=False)
+        self.coteam("effort", "nobody", "low", ok=False)
+        self.assertEqual(roster()["bob"]["effort"], "max")
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "bob's turn on max")
+        argv = self.calls_list()[3]["argv"]
+        self.assertEqual(argv[argv.index("--effort") + 1], "max")
+        self.coteam("effort", "harry", "default")
+        self.assertIsNone(roster()["harry"]["effort"])
+        self.coteam("say", "harry", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "harry's turn on the default")
+        self.assertFalse([a for a in self.calls_list()[4]["argv"] if str(a).startswith("model_reasoning_effort")])
+        self.assertIn("effort set to max", (self.home / "logs" / "bob.jsonl").read_text())
+
+    def test_icon(self):
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        self.coteam("hire", "tess", "--role", "QA: tests the pages", "--icon", "🧪")
+        self.coteam("hire", "dee", "--role", "Writes the docs")
+        self.coteam("hire", "zed", "--role", "Something else")
+        for bad in ("abc", "a b", "🧪🧪🧪🧪🧪🧪🧪🧪🧪", "x🧪", "7"):
+            self.coteam("hire", "bad", "--role", "x", "--icon", bad, ok=False)
+        self.assertEqual(roster()["tess"]["icon"], "🧪")
+        self.assertIsNone(roster()["dee"]["icon"])
+        # the fallback is computed on read, never stored
+        import importlib.machinery, importlib.util
+        spec = importlib.util.spec_from_loader("coteam_mod", importlib.machinery.SourceFileLoader("coteam_mod", str(COTEAM)))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual([mod.icon_of(n, {}, r) for n, r in (("lead", "x"), ("a", "Team lead for X"), ("b", "QA engineer"), ("c", "Code reviewer"), ("d", "Writes docs"),
+                                                              ("e", "Bug fixer"), ("f", "UI work"), ("g", "API server"), ("h", "Advisor"), ("i", "Gardener"))],
+                         ["🧭", "🧭", "🧪", "🔍", "📝", "🔧", "🎨", "🛠️", "💬", "👤"])
+        self.coteam("icon", "zed", "🎯")
+        self.assertEqual(roster()["zed"]["icon"], "🎯")
+        self.coteam("icon", "zed", "nope", ok=False)
+        self.coteam("icon", "nobody", "🎯", ok=False)
+        self.coteam("icon", "zed", "default")
+        self.assertIsNone(roster()["zed"]["icon"])
+        self.assertIn("icon set to default", (self.home / "logs" / "zed.jsonl").read_text())
+        # the page's data carries the icon, set or guessed
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        get = lambda url: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{url}").read())  # noqa: E731
+        icons = {m["name"]: m["icon"] for m in get("/api/members?team=main")}
+        self.assertEqual((icons["lead"], icons["tess"], icons["dee"], icons["zed"]), ("🧭", "🧪", "📝", "👤"))
+        over = {m["name"]: m["icon"] for t in get("/api/overview")["teams"] if t["id"] == "main" for m in t["members"]}
+        self.assertEqual((over["tess"], over["dee"]), ("🧪", "📝"))
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/hire", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"team": "main", "name": "lst", "role": "x", "icon": ["🧪"]}).encode())
+        with self.assertRaises(urllib.error.HTTPError) as ctx:  # not coerced to "['🧪']"
+            urllib.request.urlopen(req)
+        self.assertEqual(ctx.exception.code, 400)
+        self.assertNotIn("lst", json.loads((self.home / "roster.json").read_text()))
+        # a template keeps an explicit icon only
+        self.coteam("template-save", "withicons")
+        saved = {m["name"]: m.get("icon") for m in json.loads((self.home / "templates" / "withicons.json").read_text())["members"]}
+        self.assertEqual((saved["tess"], saved["dee"]), ("🧪", None))
+
+    def test_models(self):
+        self.coteam("hire", "bob", "--role", "x", "--model", "sonnet")
+        self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--model", "gpt-5-codex")
+        self.coteam("hire", "eve", "--role", "x", "--model", "so net", ok=False)
+        self.assertIn("claude:sonnet", self.coteam("ls").stdout)
+        self.coteam("say", "bob", "one")
+        self.coteam("say", "harry", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "both turns")
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "bob's second turn")
+        by = {}
+        for c in self.calls_list():
+            by.setdefault(c["member"], []).append(c["argv"])
+        for argv in by["bob"]:  # on the first turn and on every resume
+            self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.assertEqual(by["harry"][0][by["harry"][0].index("-m") + 1], "gpt-5-codex")
+        self.assertNotIn("--model", by.get("lead", [[]])[0])
+
+        # change the model of an existing member: it applies from the next turn, "default" removes it
+        self.coteam("model", "bob", "opus")
+        self.assertIn("claude:opus", self.coteam("ls").stdout)
+        self.coteam("model", "bob", "bad model", ok=False)
+        self.coteam("say", "bob", "three")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "bob's turn on opus")
+        argv = self.calls_list()[3]["argv"]
+        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--resume") + 1]),
+                         ("opus", json.loads((self.home / "roster.json").read_text())["bob"]["session_id"]))
+        self.coteam("model", "harry", "default")
+        self.coteam("say", "harry", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "harry's turn on the default")
+        self.assertNotIn("-m", self.calls_list()[4]["argv"])
+        self.assertIn("model set to opus", (self.home / "logs" / "bob.jsonl").read_text())
+
+        # spend: claude turns cost $0.25 and 1060 tokens each, codex turns 2030 tokens and no cost
+        self.coteam("fire", "harry")  # fired members still count in the team total
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"bob +\$ +0\.75 +3,030 in +150 out +3 turns")
+        self.assertRegex(out, r"harry +\$ +0\.00 +4,000 in +60 out +2 turns")
+        self.assertRegex(out, r"TOTAL +\$ +0\.75 +7,030 in +210 out +5 turns")
+
+        # members without a chosen model show the one their last turn ran on
+        self.coteam("hire", "kim", "--role", "x")
+        self.coteam("hire", "cody", "--role", "x", "--cli", "codex")
+        self.assertRegex(self.coteam("ls").stdout, r"kim +kim +claude:default +idle")  # no turn, no config
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "settings.json").write_text(json.dumps({"model": "opus"}))
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-x"\n[profiles.fast]\nmodel = "gpt-y"\n')
+        self.assertRegex(self.coteam("ls").stdout, r"kim +kim +claude:opus +idle")  # the CLI's configured default
+        self.assertRegex(self.coteam("ls").stdout, r"cody +cody +codex:gpt-x +idle")
+        self.coteam("say", "kim", "hi")
+        self.coteam("say", "cody", "hi")
+        self.wait_for(lambda: "claude:claude-default" in self.coteam("ls").stdout
+                      and "codex:codex-default" in self.coteam("ls").stdout, "models seen in session files")
+
+
+    def test_subagent_text_is_not_the_members(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("say", "rita", "NESTED", COTEAM_MEMBER="lead", FAKE_WRITE="sub.txt")  # written by the "subagent"
+        self.wait_for(lambda: self.rita_replies() and not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
+        self.assertIn("sub.txt", (self.home / "logs" / "files.json").read_text())  # its file is the member's work
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nNESTED"])
+        self.assertFalse(any("subagent says hi" in e["text"] for e in self.log("rita")))
+
+    def test_every_result_is_its_own_reply(self):
+        # a background command ending after the first result makes claude emit a second one in the same run
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        replies = lambda: [e["text"] for e in self.log("lead") if e["from"] == "rita" and e["kind"] == "reply"]  # noqa: E731
+        for text, want in [
+                ("ping", ["echo: [from lead]\nping"]),                       # normal turn: unchanged
+                ("TWO", ["echo: [from lead]\nTWO", "second report"]),        # both, in order, no interim text
+                ("SAME", ["echo: [from lead]\nSAME"]),                       # a repeated result is sent once
+                ("LATERFAIL", ["echo: [from lead]\nLATERFAIL"])]:            # a later error keeps the report
+            before = len(replies())
+            self.coteam("say", "rita", text, COTEAM_MEMBER="lead")
+            self.wait_for(lambda: len(replies()) == before + len(want), f"replies to {text}")
+            self.assertEqual(replies()[before:], want)
+        self.wait_for(lambda: any("a later result failed" in e["text"] for e in self.log("rita") if e["kind"] == "error"), "later error")
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines()]
+        self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
+        self.assertEqual(sum(e["text"] == "second report" for e in self.log("rita")), 1)  # logged, though no text event said it
+
+    def bg_turn(self, text="BGRUN"):
+        """A turn that answers, then keeps its process alive on a background command. Returns the gate file that ends it."""
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", text, COTEAM_MEMBER="lead", FAKE_WRITE="made.txt")
+        self.wait_for(lambda: self.rita_replies(), "the first reply")
+        return gate
+
+    def rita_replies(self):
+        log = self.home / "logs" / "lead.jsonl"
+        return [e["text"] for e in self.log("lead") if e["from"] == "rita" and e["kind"] == "reply"] if log.exists() else []
+
+    def test_reply_arrives_before_the_process_ends(self):
+        gate = self.bg_turn()
+        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text())))
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
+        self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
+        usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
+        self.assertEqual(usage(), [1])
+        # still running: a new message waits in the queue instead of starting a second process in the session
+        self.coteam("say", "rita", "next")
+        self.assertRegex(self.coteam("ls").stdout, r"rita\b.* busy ")
+        self.assertIn('"next"', (self.home / "queue" / "rita.jsonl").read_text())
+        time.sleep(0.3)
+        rita_calls = lambda: [c for c in self.calls_list() if c["member"] == "rita"]  # noqa: E731
+        self.assertEqual(len(rita_calls()), 1)
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
+        gate.write_text("")
+        self.wait_for(lambda: self.rita_replies()[1:] == ["second report"], "the follow-up")
+        self.assertEqual(usage()[:2], [1, 0])  # the follow-up costs money but isn't another turn
+        self.wait_for(lambda: len(rita_calls()) == 2, "the queued message's turn")
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "second report"])  # the human's "next" gets no reply
+        self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
+
+    def background_api(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def member():
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/members?team=main") as r:
+                return next(m for m in json.loads(r.read()) if m["name"] == "rita")
+        self.api_member = member
+        return lambda: member()["background"]
+
+    def test_background_tasks_listed_while_running(self):
+        gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background(), "the task")
+        (task,) = background()
+        self.assertEqual(task["description"], "rspec spec/models")
+        self.assertTrue(task["since"])
+        gate.write_text("")  # the command ends: the CLI's list empties, then the process exits
+        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.assertEqual(background(), [])
+        self.assertFalse((self.home / "logs" / "rita.background.json").exists())  # cleared at exit
+
+    def test_subagents_counted_while_running(self):
+        self.env["FAKE_BG_TYPE"] = "local_agent"  # one background subagent, plus a foreground one the CLI doesn't list
+        gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: len(background()) == 2, "both subagents")
+        self.assertEqual([t["agent"] for t in background()], [True, True])
+        self.assertEqual(self.api_member()["subagents"], 2)
+        gate.write_text("")
+        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.assertEqual(background(), [])
+
+    def test_background_tasks_after_a_crash_or_stale_file(self):
+        self.bg_turn("BGDIE")
+        self.wait_for(lambda: len(self.rita_replies()) == 2, "the notice")
+        self.assertFalse((self.home / "logs" / "rita.background.json").exists())
+        # a file a hard kill left behind: not busy, so nothing shows; the next turn starts clean
+        stale = self.home / "logs" / "rita.background.json"
+        stale.write_text(json.dumps([{"description": "old", "since": "2020-01-01T00:00:00+00:00"}]))
+        self.assertEqual(self.background_api()(), [])
+        self.coteam("say", "rita", "ping", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: len(self.rita_replies()) == 3, "the next reply")
+        self.assertFalse(stale.exists())
+
+    def test_stop_after_first_reply(self):
+        self.bg_turn()
+        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        self.coteam("stop", "rita")
+        self.wait_for(lambda: not self.alive(pid), "the CLI to die")
+        self.coteam("say", "rita", "after", COTEAM_MEMBER="lead")  # runs only once the stopped turn is finished
+        self.wait_for(lambda: len(self.rita_replies()) == 2, "the next turn's reply")
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "echo: [from lead]\nafter"])  # no "after stop"
+        self.assertFalse(any(e["text"] == "after stop" for e in self.log("rita")))
+
+    def test_process_dying_after_first_reply(self):
+        self.bg_turn("BGDIE")
+        self.wait_for(lambda: len(self.rita_replies()) == 2, "the notice")
+        self.assertEqual(self.rita_replies()[0], "echo: [from lead]\nBGDIE")  # kept, and sent once
+        self.assertIn("exit 3", self.rita_replies()[1])
+        self.assertIn("exit 3", [e for e in self.log("rita") if e["kind"] == "error"][-1]["text"])
+
+    def test_usage_running_totals(self):
+        # Claude's cost is the session's running total: each turn counts only its rise
+        row = lambda m, c, **k: json.dumps({"member": m, "cost_usd": c, "tokens_in": 1, "tokens_out": 1, **k}) + "\n"  # noqa: E731
+        (self.home / "usage.jsonl").write_text(
+            row("a", 0.25) + row("a", 0.5) + row("a", 1.0)         # 1.00
+            + row("a", 0.25) + row("a", 0.75)                       # lower figure: new session, 0.25 + 0.5
+            + row("x", None) + row("a", 0.75)                       # codex row leaves the running total alone, a: +0
+            + row("b", 9.0, backfill=True, turns=3) + row("b", 9.5))  # backfill is whole and joins the total: 9.5
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"a +\$ +1\.75 ")
+        self.assertRegex(out, r"b +\$ +9\.50 ")
+        self.assertRegex(out, r"TOTAL +\$ +11\.25 ")
+
+    def test_usage_codex_tokens_are_running_totals(self):
+        # codex's tokens are the session's running total (claude's are per turn): a turn counts the rise, a lower figure whole
+        row = lambda m, i, o, cli="codex", sid="s": json.dumps({"member": m, "cli": cli, "session": sid, "tokens_in": i, "tokens_out": o}) + "\n"  # noqa: E731
+        (self.home / "usage.jsonl").write_text(row("c", 100, 10) + row("c", 250, 30) + row("c", 400, 35)  # 400 / 35
+                                               + row("c", 50, 5, sid="t") + row("c", 70, 6, sid="t")  # new session: 70 / 6
+                                               + row("k", 5, 1, "claude") + row("k", 5, 1, "claude"))  # claude: per turn
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"c +\$ +0\.00 +470 in +41 out")
+        self.assertRegex(out, r"k +\$ +0\.00 +10 in +2 out")
+        # a session-less row's figure carries into the first row with a session; a backfill is whole and joins the baseline
+        (self.home / "usage.jsonl").write_text(row("d", 100, 0, sid=None) + row("d", 150, 0, sid="S") + row("d", 200, 0, sid="S")
+                                               + row("e", 100, 0) + json.dumps({"member": "e", "cli": "codex", "session": "s", "tokens_in": 50, "backfill": True}) + "\n" + row("e", 200, 0))
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"d +\$ +0\.00 +200 in")
+        self.assertRegex(out, r"e +\$ +0\.00 +200 in")
+        (self.home / "usage.jsonl").write_text(row("c", 100, 10) + row("c", 250, 30) + row("c", 400, 35)
+                                               + row("c", 50, 5, sid="t") + row("c", 70, 6, sid="t")
+                                               + row("k", 5, 1, "claude") + row("k", 5, 1, "claude"))
+        self.coteam("settings", "--cap-tokens", "523")  # 480 in + 43 out, not the 1,000+ of summed running totals
+        self.assertIn("(reached: 523 of 523 tokens)", self.coteam("usage").stdout)
+
+    def test_codex_row_records_the_model_the_turn_ran_on(self):
+        # a profile or project override: the config default says sol, the turn ran on astra; the next turn runs on sol again
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-6.1-sol"\n')
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+        for n, model in enumerate(["gpt-6-astra", "gpt-6.1-sol"], 1):
+            self.coteam("say", "bob", f"turn {n}", FAKE_CODEX_MODEL=model)
+            self.wait_for(lambda: (self.home / "usage.jsonl").exists() and len([x for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]) == n, f"turn {n}")
+            self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "bob.pid").exists(), f"turn {n} ends")
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
+        self.assertEqual([r["model"] for r in rows], ["gpt-6-astra", "gpt-6.1-sol"])  # not the previous turn's or the default
+        self.assertFalse(any(r.get("model_guess") for r in rows))
+        self.assertNotIn("~", self.coteam("usage").stdout.split("bob")[1].split("\n")[0])
+
+    def test_usage_codex_estimates(self):
+        # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod.core.HOME = self.home
+        row = lambda i, c, **k: json.dumps({"member": "a", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
+                                            **({"tokens_cached": c} if c is not None else {}), "tokens_out": 0, "cost_usd": None, **k}) + "\n"
+        est = lambda: [bool(u.get("estimate")) for u in mod.usage_rows()]  # noqa: E731
+        (self.home / "usage.jsonl").write_text(row(1_000_000, None) + row(2_000_000, 1_000_000) + row(3_000_000, 1_500_000))
+        self.assertEqual(est(), [True, True, False])
+        # a session that always had cached counts is exact; so is one whose first row has it
+        (self.home / "usage.jsonl").write_text(row(1_000_000, 500_000) + row(2_000_000, 1_000_000))
+        self.assertEqual(est(), [False, False])
+        # a model that could only be guessed (no rollout) is an estimate
+        (self.home / "usage.jsonl").write_text(row(1_000_000, 500_000, model_guess=True))
+        self.assertEqual(est(), [True])
+
+    def test_usage_codex_dollars(self):
+        # Codex $ = API list price of the turn's tokens; cached input is a part of input at the cached rate
+        row = lambda m, i, c, o, **k: json.dumps({"member": m, "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
+                                                  "tokens_cached": c, "tokens_out": o, "cost_usd": None, **k}) + "\n"
+        old = json.dumps({"member": "o", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": 1_000_000, "tokens_out": 100_000, "cost_usd": None}) + "\n"
+        (self.home / "usage.jsonl").write_text(
+            row("a", 1_000_000, 800_000, 100_000) + row("a", 1_500_000, 1_200_000, 150_000)  # turn 2: 500k in (400k cached), 50k out
+            + old                                                                              # no cached count: all input at full price
+            + row("u", 1_000_000, 0, 1_000_000, model="gpt-unknown")                           # not in the table: no $
+            + row("n", 1_000_000, 0, 0, model=None)                                            # no model: the default one is unknown here
+            + row("rr", 1_000_000, 1_000_000, 0, model=None))                                  # no model: the roster's, an estimate
+        self.coteam("hire", "rr", "--role", "x", "--cli", "codex", "--model", "gpt-6.1-sol")
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"rr +~\$ +0\.10 ")
+        self.assertRegex(out, r"a +\$ +2\.22 ")   # 200k*2 + 800k*.1 + 100k*10 = 1.48, then 100k*2 + 400k*.1 + 50k*10 = 0.74 (per 1M)
+        self.assertRegex(out, r"o +~\$ +3\.00 ")  # 1M*2 + 100k*10, an estimate
+        self.assertRegex(out, r"u +\$ +0\.00 ")
+        self.assertRegex(out, r"n +\$ +0\.00 ")
+        self.assertRegex(out, r"TOTAL +~\$ +")
+        self.assertNotRegex(out.split("\n")[0], "~")  # a's line: not an estimate
+        # the dollar cap counts Codex: $5.32 reaches a $4 cap
+        self.coteam("settings", "--cap-usd", "4")
+        self.assertIn("(reached: $5.32 of $4.00)", self.coteam("usage").stdout)
+
+    def test_usage_rehired_name_counts_each_session(self):
+        # the same name rehired gets a new session: its running total starts again, so $5 then $6 is $11
+        row = lambda c, sid: json.dumps({"member": "a", "cost_usd": c, "session": sid}) + "\n"  # noqa: E731
+        (self.home / "usage.backfilled").touch()
+        (self.home / "usage.jsonl").write_text(row(5.0, "s1") + row(6.0, "s2") + row(7.0, "s2") + row(5.5, "s1"))
+        self.assertRegex(self.coteam("usage").stdout, r"a +\$ +12\.50 ")  # 5 + 6 + 1 + 0.5
+
+    def test_usage_upgrade_keeps_live_session_total(self):
+        # rows written before sessions were recorded: the same live session's next row must not count again
+        row = lambda c, **k: json.dumps({"member": "a", "cost_usd": c, **k}) + "\n"  # noqa: E731
+        (self.home / "usage.backfilled").touch()
+        (self.home / "usage.jsonl").write_text(row(10.0) + row(12.0, session="S") + row(13.0, session="S"))
+        self.assertRegex(self.coteam("usage").stdout, r"a +\$ +13\.00 ")
+
+    def test_json_files_are_replaced_whole(self):
+        # team.json is written through a temp file, so no .tmp is left and a failed write keeps the old file
+        self.coteam("settings", "--cap-usd", "7")
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["cap_usd"], 7)
+        self.assertEqual([p for p in os.listdir(self.home) if p.endswith(".tmp")], [])
+
+    def user_templates(self):  # the `coteam templates` lines without the starters shipped in the repo
+        return "".join(line + "\n" for line in self.coteam("templates").stdout.splitlines() if "(starter)" not in line)
+
+    def test_templates(self):
+        self.coteam("settings", "--context", "Ctx", "--cap-usd", "2", "--repo", str(self.repo))
+        self.coteam("hire", "ann", "--role", "writes", "--model", "sonnet", "--groups", "dev")
+        self.coteam("hire", "Bob Lee", "--role", "reviews", "--cli", "codex", "--permanent")
+        self.coteam("template-save", "kit", "--members", "ann")
+        self.assertEqual(self.user_templates().split(), ["kit", "1", "members"])
+        self.coteam("template-save", "kit", "--members", "")  # explicitly none: settings only
+        self.assertEqual(self.user_templates().split(), ["kit", "0", "members"])
+        self.coteam("template-save", "kit", "--members", "ann,Ann,bob-lee")  # duplicates collapse
+        self.assertEqual(self.user_templates().split(), ["kit", "2", "members"])
+        self.coteam("template-save", "kit")  # re-save overwrites: now both
+        self.assertEqual(self.user_templates().split(), ["kit", "2", "members"])
+        saved = json.loads((self.home / "templates" / "kit.json").read_text())
+        self.assertNotIn("repo", saved["settings"])
+        self.coteam("settings", "--folder", "  Work ")
+        self.assertIn("folder: Work", self.coteam("settings").stdout)  # trimmed
+        self.coteam("template-save", "kit2")
+        self.assertNotIn("folder", json.loads((self.home / "templates" / "kit2.json").read_text())["settings"])
+        for bad in ("x" * 41, "a\nb"):
+            self.coteam("settings", "--folder", bad, ok=False)
+        self.coteam("settings", "--folder", "")
+        self.assertIn("folder: -", self.coteam("settings").stdout)
+        self.coteam("template-rm", "kit2")
+        self.assertEqual(saved["settings"]["cap_usd"], 2.0)
+        for bad in ("../x", "a/b", "", ".."):
+            self.coteam("template-save", bad, ok=False)
+            self.coteam("new-team", "t1", "--template", bad, ok=False)
+        self.coteam("template-save", "x", "--members", "lead", ok=False)
+        self.coteam("new-team", "t1", "--template", "nope", ok=False)
+        self.coteam("new-team", "t1", "--template", "kit", "--cap-usd", "5")
+        out = self.coteam("--team", "t1", "settings").stdout
+        self.assertIn("context: Ctx", out)
+        self.assertIn("cap_usd: 5.0", out)  # explicit setting overrides the template
+        self.assertIn("repo: -", out)
+        ls = self.coteam("--team", "t1", "ls").stdout
+        for n in ("ann", "Bob Lee", "lead"):
+            self.assertIn(n, ls)
+        roster = json.loads((self.home / "teams" / "t1" / "roster.json").read_text())
+        self.assertEqual((roster["ann"]["model"], roster["ann"]["groups"], roster["bob-lee"]["cli"], roster["bob-lee"]["permanent"]),
+                         ("sonnet", ["dev"], "codex", True))
+        self.coteam("template-rm", "kit")
+        self.coteam("template-rm", "kit", ok=False)
+        self.assertEqual(self.user_templates(), "")
+
+    def test_templates_api_without_main_team(self):
+        (self.home / "roster.json").unlink()
+        self.assertEqual(self.user_templates(), "")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.terminate)
+        def get():
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/templates", timeout=5) as r:
+                    return [t for t in json.loads(r.read()) if not t.get("starter")]
+            except urllib.error.HTTPError as e:
+                self.fail(f"HTTP {e.code}")
+            except urllib.error.URLError:
+                return None
+        self.wait_for(lambda: get() == [], "server")
+
+    def test_templates_api(self):
+        self.coteam("hire", "ann", "--role", "writes")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            def call(url, body=None):
+                got = call_raw(url, body)
+                return [t for t in got if not t.get("starter")] if url == "/api/templates" and isinstance(got, list) else got
+
+            def call_raw(url, body=None):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", json.dumps(body).encode() if body is not None else None,
+                                             {"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code
+                except urllib.error.URLError:
+                    return None  # not listening yet
+            self.wait_for(lambda: call("/api/templates") == [], "server")
+            self.assertIn({"name": "feature-team", "members": 4, "starter": True}, call_raw("/api/templates"))
+            self.assertEqual(call("/api/template-delete", {"name": "feature-team"}), 400)
+            self.assertEqual(call("/api/template-save", {"name": "../x"}), 400)
+            self.assertEqual(call("/api/template-save", {"name": "kit", "members": "ann"}), 400)
+            call("/api/template-save", {"name": "empty", "members": []})
+            self.assertEqual(call("/api/templates"), [{"name": "empty", "members": 0}])
+            call("/api/template-delete", {"name": "empty"})
+            call("/api/template-save", {"name": "kit"})
+            self.assertEqual(call("/api/templates"), [{"name": "kit", "members": 1}])
+            self.assertEqual(call("/api/template?name=kit")["members"][0]["name"], "ann")
+            self.assertEqual(call("/api/template?name=..%2Fx"), 400)
+            self.assertEqual(call("/api/template?name=nope"), 400)
+            call("/api/teams", {"name": "t2", "template": "kit", "members": []})  # members override: none
+            self.assertEqual(sorted(json.loads((self.home / "teams" / "t2" / "roster.json").read_text())), ["lead"])
+            ann = {"name": "ann", "role": "x"}
+            ok = {"name": "q", "role": "r"}
+            for bad in ([{**ok, "cli": "bad"}], [{**ok, "effort": "zzz"}], [{**ok, "model": 5}], [{**ok, "groups": "g"}],
+                        [{**ok, "groups": ["A/b"]}], [ok, {"name": "w", "role": "r", "cli": "bad"}]):
+                self.assertEqual(call("/api/teams", {"name": "u1", "members": bad}), 400)
+            self.assertFalse((self.home / "teams" / "u1").exists())
+            for bad in ("x", [1], [{"name": "a"}], [{"name": "", "role": "x"}], [ann, {**ann, "name": "Ann"}], [{**ann, "name": "lead"}]):
+                self.assertEqual(call("/api/teams", {"name": "t4", "members": bad}), 400)
+            self.assertFalse((self.home / "teams" / "t4").exists())  # nothing was created
+            call("/api/teams", {"name": "t3", "template": "kit"})
+            self.assertIn("ann", json.loads((self.home / "teams" / "t3" / "roster.json").read_text()))
+            call("/api/template-delete", {"name": "kit"})
+            self.assertEqual(call("/api/templates"), [])
+        finally:
+            server.terminate()
+            server.wait()
+
+    def test_starter_templates(self):
+        starters = {"bugfix-sprint": 2, "dependency-upkeep": 2, "feature-team": 4, "research-spike": 3, "review-and-audit": 4}
+        out = self.coteam("templates").stdout
+        for n, k in starters.items():
+            self.assertIn(f"{n} ", out)
+            self.assertRegex(out, rf"{n}\s+{k} members \(starter\)")
+        # every shipped file passes the checks new_team applies, so a bad starter fails CI
+        for f in sorted((ROOT / "templates").glob("*.json")):
+            d = json.loads(f.read_text())
+            self.assertEqual(set(d), {"settings", "members"}, f.name)
+            self.assertFalse({"repo", "base"} & set(d["settings"]), f.name)
+            self.coteam("new-team", "chk " + f.stem, "--template", f.stem)
+            self.assertEqual(len(json.loads((self.home / "teams" / ("chk-" + f.stem) / "roster.json").read_text())), len(d["members"]) + 1)
+        self.coteam("new-team", "ft", "--template", "feature-team")
+        roster = json.loads((self.home / "teams" / "ft" / "roster.json").read_text())
+        self.assertEqual(sorted(roster), ["advisor", "docs", "lead", "qa", "reviewer"])
+        self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], roster["qa"]["permanent"]), ("codex", "opus", True))
+        self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.1-sol", "medium"))
+        self.assertIn("Fire the members who aren't permanent", self.coteam("--team", "ft", "settings").stdout)
+        self.assertIn("cap_usd: 20.0", self.coteam("new-team", "bs", "--template", "bugfix-sprint") and self.coteam("--team", "bs", "settings").stdout)
+        # starters can't be deleted; a saved copy wins and can be
+        self.coteam("template-rm", "feature-team", ok=False)
+        self.coteam("--team", "ft", "template-save", "feature-team", "--members", "qa")
+        self.assertRegex(self.coteam("templates").stdout, r"feature-team\s+1 members\n")
+        self.coteam("template-rm", "feature-team")
+        self.assertRegex(self.coteam("templates").stdout, r"feature-team\s+4 members \(starter\)")
+
+    def test_team_settings(self):
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True, check=True).stdout.strip()  # noqa: E731
+        git("checkout", "-q", "-b", "dev")
+        git("commit", "-q", "--allow-empty", "-m", "on dev")
+        dev = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-")  # back to the default branch, so the worktree must come from --base
+        self.coteam("new-team", "ops", "--repo", str(self.tmp / "nope"), ok=False)  # bad repo: no team is made
+        self.coteam("new-team", "ops", "--base", "dev", ok=False)  # a base needs a repo
+        self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
+        self.coteam("new-team", "ops", "--context", "Prices are in cents.", "--lead-instructions", "Keep 2 members max.",
+                    "--repo", str(self.repo), "--base", "dev", "--cap-usd", "0.4")
+        ops = self.home / "teams" / "ops"
+        self.assertEqual((ops / "shared.md").read_text(), "Prices are in cents.\n")
+        out = self.coteam("--team", "ops", "settings").stdout
+        self.assertIn("lead_instructions: Keep 2 members max.", out)
+        self.assertIn("cap_usd: 0.4", out)
+
+        # default repo and base: a member hired without --repo gets a worktree from dev; the lead stays in the folder
+        self.coteam("--team", "ops", "settings", "--base", "nope", ok=False)  # --base alone is checked against the stored repo
+        self.coteam("--team", "ops", "settings", "--base", "dev")
+        self.coteam("--team", "ops", "hire", "ann", "--role", "x")
+        self.assertEqual(subprocess.run(["git", "-C", str(ops / "worktrees" / "ann"), "rev-parse", "HEAD"],
+                                        capture_output=True, text=True).stdout.strip(), dev)
+        self.assertFalse((ops / "worktrees" / "lead").exists())
+
+        # context reaches everyone, lead instructions and team repo reach the lead
+        self.coteam("--team", "ops", "say", "lead", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "lead's turn")
+        system = self.calls_list()[0]["argv"][self.calls_list()[0]["argv"].index("--append-system-prompt") + 1]
+        for text in ("Prices are in cents.", "Keep 2 members max.", f"Team repo: {self.repo.resolve()}, base dev"):
+            self.assertIn(text, system)
+
+        # spend cap: each fake turn costs $0.25, so after two turns ($0.50 >= $0.40) new turns wait
+        self.coteam("--team", "ops", "say", "lead", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "second turn")
+        self.wait_for(lambda: "0.50" in self.coteam("--team", "ops", "usage").stdout, "spend recorded")
+        self.coteam("--team", "ops", "say", "ann", "three")
+        self.wait_for(lambda: "spend cap reached ($0.50 of $0.40)" in (ops / "logs" / "ann.jsonl").read_text(), "cap note")
+        self.assertEqual(len(self.calls_list()), 2)
+        self.assertEqual((ops / "queue" / "ann.jsonl").read_text().count("three"), 1)  # still waiting
+        self.assertNotIn("spend cap", (ops / "logs" / "lead.jsonl").read_text())  # nothing was waiting for lead
+        self.coteam("--team", "ops", "settings", "--cap-usd", "")  # clearing the cap releases the message
+        self.wait_for(lambda: len(self.calls_list()) == 3, "ann's turn after the cap is lifted")
+        self.coteam("--team", "ops", "settings", "--cap-usd", "-1", ok=False)
+
+        # autocompact: default 400k; the team's value reaches the next Claude turn; out of range is refused
+        self.assertIn("--autocompact=400k", self.calls_list()[0]["argv"])
+        for bad in ("49999", "1000001", "lots", "-5"):
+            self.coteam("--team", "ops", "settings", "--autocompact", bad, ok=False)
+        self.coteam("--team", "ops", "settings", "--autocompact", "120000")
+        self.assertIn("autocompact: 120000", self.coteam("--team", "ops", "settings").stdout)
+        self.coteam("--team", "ops", "say", "lead", "four")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "turn after autocompact change")
+        self.assertIn("--autocompact=120k", self.calls_list()[3]["argv"])
+        self.coteam("--team", "ops", "settings", "--autocompact", "")  # cleared: back to the default
+        self.coteam("--team", "ops", "say", "lead", "five")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "turn after clearing")
+        self.assertIn("--autocompact=400k", self.calls_list()[4]["argv"])
+
+    def test_successful_output_quoting_the_phrase_is_not_a_block(self):
+        self.coteam("settings", "--sandbox", "on")
+        self.coteam("hire", "ann", "--role", "x")
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+        for who in ("ann", "bob"):
+            self.coteam("say", who, "OKTEXT")
+        self.wait_for(lambda: all(any(e["from"] == w and e["kind"] == "msg" for e in self.log(w)) for w in ("ann", "bob")), "answers")
+        for who in ("ann", "bob"):
+            self.assertEqual([e for e in self.log(who) if e["kind"] == "block"], [])
+
+    def test_blocked_domain_is_logged_once_and_shown_in_the_overview(self):
+        self.coteam("settings", "--sandbox", "on", "--allow-domains", "pypi.org")
+        self.coteam("hire", "ann", "--role", "x")
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+        for who in ("ann", "bob"):
+            self.coteam("say", who, "BLOCKME")
+        self.wait_for(lambda: all(any(e["kind"] == "block" for e in self.log(w)) for w in ("ann", "bob")), "block entries")
+        for who, cmd in (("ann", "Bash: ls"), ("bob", "shell: git fetch")):
+            self.assertEqual([e["text"] for e in self.log(who) if e["kind"] == "block"], [f"github.com\n{cmd}"])  # the command that ran last
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview") as r:
+            team = next(t for t in json.loads(r.read())["teams"] if t["id"] == "main")
+        self.assertEqual(team["allow_domains"], ["pypi.org"])
+        self.assertEqual([m["blocks"][0]["domain"] for m in team["members"] if m["name"] in ("ann", "bob")], ["github.com", "github.com"])
+
+    def test_sandbox_setting(self):
+        def last(name, text):  # one turn for the member, then its recorded call
+            n = len(self.calls_list())
+            self.coteam("say", name, text)
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, f"{name}'s turn")
+            return self.calls_list()[-1]
+        self.coteam("hire", "ann", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        self.assertIn("sandbox: -", self.coteam("settings").stdout)
+        # off (absent or false): Claude's argv has no sandbox flag at all
+        off = last("ann", "one")
+        self.assertNotIn("--settings", off["argv"])
+        self.coteam("settings", "--sandbox", "off")
+        self.assertEqual(last("ann", "two")["argv"][:-2], off["argv"][:-2])  # all but the session flag and id
+        for bad in ("maybe", "2"):
+            self.coteam("settings", "--sandbox", bad, ok=False)
+        # on: Claude gets its own sandbox as --settings JSON; `coteam *` is always excluded
+        self.coteam("settings", "--sandbox", "on", "--allow-domains", "example.com, *.github.com\nexample.com", "--unsandboxed", "docker *")
+        out = self.coteam("settings").stdout
+        self.assertIn("sandbox: true", out)
+        self.assertIn("allow_domains: example.com, *.github.com", out)  # deduplicated, one per line in the file
+        a = last("ann", "three")
+        box = json.loads(a["argv"][a["argv"].index("--settings") + 1])["sandbox"]
+        self.assertEqual((box["enabled"], box["allowUnsandboxedCommands"], box["failIfUnavailable"]), (True, False, True))
+        cfg_a = json.loads(a["argv"][a["argv"].index("--settings") + 1])
+        # only the coteam commands that must write the roster or start a receiver; settings stays sandboxed
+        self.assertEqual(box["excludedCommands"][:2], ["docker *", "coteam say *"])
+        self.assertIn("coteam hire *", box["excludedCommands"])
+        self.assertFalse([c for c in box["excludedCommands"] if c.startswith(("coteam *", "coteam settings"))])
+        # no localhost (the coteam server's API), and unlisted hosts refused outright
+        self.assertEqual(box["network"], {"allowedDomains": ["example.com", "*.github.com"], "allowLocalBinding": False, "strictAllowlist": True})
+        home, gitdir = self.home.resolve(), Path(self.repo, ".git").resolve()
+        locked = [str(home / "team.json"), str(home / "roster.json"), str(home / "roster.json.tmp"), str(home / "worktrees" / "*" / ".git"),
+                  str(home / "worktrees" / "*" / ".claude"), str(gitdir / "hooks"), str(gitdir / "config"),
+                  str(gitdir / "worktrees" / "*" / "commondir"), str(home / "teams"), str(home / "shutdown")]
+        for p in locked:  # in the sandbox and for the file tools, which the sandbox doesn't cover
+            self.assertIn(p, box["filesystem"]["denyWrite"])
+            self.assertIn(f"Edit(/{p})", cfg_a["permissions"]["deny"])
+        # a glob locks the name only: a locked folder's contents too, and the worktrees stay put (their own contents writable)
+        self.assertIn(str(home / "worktrees" / "*" / ".claude" / "**"), box["filesystem"]["denyWrite"])
+        self.assertNotIn(str(home / "worktrees" / "*"), box["filesystem"]["denyWrite"])  # it would lock the member's own worktree
+        self.assertNotIn(f"Edit(/{home / 'worktrees' / '*'}/**)", cfg_a["permissions"]["deny"])
+        self.assertIn("WebFetch", cfg_a["permissions"]["deny"])  # it would skip the domain list
+        self.assertTrue(cfg_a["permissions"]["blockWritesOutsideWorkingDirectories"])
+        self.assertIn("You run in a sandbox", a["argv"][a["argv"].index("--append-system-prompt") + 1])
+        self.assertIn("Run coteam commands plain, as their own command: no `cd x &&`", a["argv"][a["argv"].index("--append-system-prompt") + 1])
+        # members can't change a sandboxed team's settings; locally listed hosts are refused (they reach the coteam server)
+        self.assertIn("can't change", self.coteam("settings", "--sandbox", "off", ok=False, COTEAM_MEMBER="ann").stderr)
+        for d in ("localhost", "127.0.0.1", "*", "*.localhost", "localhost:7777", "[::1]:7777", "*.localhost:7777", "::1",
+                  "0.0.0.0:80", "127.1", "2130706433", "::ffff:127.0.0.1", "LOCALHOST."):
+            self.assertIn("coteam server", self.coteam("settings", "--allow-domains", f"example.com,{d}", ok=False).stderr)
+        # hire takes no new repo: git there would run a member's hooks outside the sandbox
+        other = self.tmp / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.assertIn("--repo must be", self.coteam("hire", "eve", "--role", "x", "--repo", str(other), ok=False).stderr)
+        self.coteam("hire", "eve", "--role", "x", "--repo", str(self.repo))
+        self.assertIn("worktree kept", self.coteam("fire", "eve").stdout)  # no git in a sandboxed member's worktree
+        self.assertTrue((self.home / "worktrees" / "eve").is_dir())
+        # Codex: a permission profile with the same domains; the worktree's git dir is writable for commits, hooks and config are not
+        (self.home / "worktrees" / "bob" / ".git").write_text(f"gitdir: {self.tmp}\n")  # roots come from the roster's repo, not this file
+        b = last("bob", "four")
+        cfg = [b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c"]
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", b["argv"])
+        self.assertIn('default_permissions="coteam"', cfg)
+        self.assertIn("features.network_proxy=true", cfg)
+        fs = next(c for c in cfg if c.startswith("permissions.coteam.filesystem="))
+        for w in (home, home / "worktrees" / "bob", gitdir / "worktrees" / "bob", gitdir / "objects", gitdir / "refs", gitdir / "logs"):
+            self.assertIn(f'{json.dumps(str(w))}="write"', fs)
+        for r in (home / "worktrees", home / "team.json", home / "worktrees" / "bob" / ".git", home / "worktrees" / "bob" / ".codex",
+                  gitdir / "worktrees" / "bob" / "commondir"):  # a narrower read wins over a write root
+            self.assertIn(f'{json.dumps(str(r))}="read"', fs)
+        self.assertNotIn("hooks", fs)
+        self.assertNotIn("*", fs)  # codex takes globs for deny only
+        net = next(c for c in cfg if c.startswith("permissions.coteam.network="))
+        self.assertIn('"example.com"="allow", "*.github.com"="allow"', net)
+        self.assertIn('"allow_local_binding"=false', net)
+        self.assertIn("You run in a sandbox", b["prompt"])
+        # templates carry the settings (as text), so a new team starts sandboxed too
+        self.coteam("template-save", "boxed")
+        self.coteam("new-team", "Boxed", "--template", "boxed")
+        out = self.coteam("--team", "boxed", "settings").stdout
+        self.assertIn("sandbox: true", out)
+        self.assertIn("unsandboxed: docker *", out)
+        # turning it off again returns to the plain argv
+        self.coteam("settings", "--sandbox", "")
+        self.assertNotIn("--settings", last("ann", "five")["argv"])
+
+    def test_local_host(self):
+        from importlib.machinery import SourceFileLoader
+        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        for d in ("example.com", "example.com:443", "*.npmjs.org", "1.2.3.4:80", "[2001:db8::1]:443", "x.localhost.example.com"):
+            self.assertFalse(m.local_host(d), d)
+        for d in ("[::]:80", "*.0.0.1", "*.1:7777", "*.0.1."):
+            self.assertTrue(m.local_host(d), d)
+
+    def test_sandbox_symlinks(self):
+        # coteam writes into the team folder unsandboxed, so a link a sandboxed member planted there must never be followed
+        self.coteam("settings", "--sandbox", "on")
+        team = (self.home / "team.json").read_bytes()
+        role = '{"name":"main","sandbox":null}'
+        (self.home / "roles" / "eve.md").symlink_to(self.home / "team.json")
+        self.assertIn("not a plain file", self.coteam("hire", "eve", "--role", role, ok=False).stderr)
+        (self.home / "roles" / "eve.md").unlink()
+        os.link(self.home / "team.json", self.home / "status" / "eve.md")  # a hard link is refused too
+        self.assertIn("hard link", self.coteam("hire", "eve", "--role", role, ok=False).stderr)
+        self.assertEqual((self.home / "team.json").read_bytes(), team)
+        self.assertNotIn("eve", json.loads((self.home / "roster.json").read_text()))
+        (self.home / "status" / "eve.md").unlink()
+        # a symlinked folder: no write lands in its target
+        evil = self.tmp / "evil"
+        evil.mkdir()
+        (self.home / "queue").rename(self.home / "queue.real")
+        (self.home / "queue").symlink_to(evil)
+        self.assertIn("not a plain folder", self.coteam("say", "lead", "hi", ok=False).stderr)
+        self.assertEqual(list(evil.iterdir()), [])
+        (self.home / "queue").unlink()
+        (self.home / "queue.real").rename(self.home / "queue")
+        # git would check a new worktree out through a planted symlink
+        self.coteam("settings", "--repo", str(self.repo))
+        (self.home / "worktrees" / "eve").symlink_to(evil)
+        self.assertIn("is a symlink", self.coteam("hire", "eve", "--role", "x", "--repo", str(self.repo), ok=False).stderr)
+        self.assertEqual(list(evil.iterdir()), [])
+        (self.home / "worktrees" / "eve").unlink()
+        # planted while git checks out (a post-checkout hook stands in for the member): the rename refuses it
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        subprocess.run(["git", "-C", str(self.repo), "config", "core.hooksPath", str(hook.parent)], check=True)  # over a global one
+        for plant in (f"ln -s '{evil}' '{self.home}/worktrees/eve'", f"mkdir -p '{self.home}/worktrees/eve/x'"):
+            hook.write_text(f"#!/bin/sh\n{plant}\n"); hook.chmod(0o755)
+            self.assertIn("appeared during the checkout", self.coteam("hire", "eve", "--role", "x", "--repo", str(self.repo), ok=False).stderr)
+            self.assertEqual(list(evil.iterdir()), [])
+            self.assertNotIn("eve", json.loads((self.home / "roster.json").read_text()))
+            p = self.home / "worktrees" / "eve"
+            p.unlink() if p.is_symlink() else shutil.rmtree(p)
+            stage = next((self.home / "teams").glob(".stage-*"))
+            subprocess.run(["git", "-C", str(self.repo), "worktree", "remove", str(stage / "eve")], check=True)
+            stage.rmdir()
+        hook.unlink()
+        subprocess.run(["git", "-C", str(self.repo), "config", "--unset", "core.hooksPath"], check=True)
+        # a worktree swapped for a symlink would move the next turn's writable folder: the turn doesn't start
+        self.coteam("hire", "ann", "--role", "x", "--repo", str(self.repo))
+        wt = self.home / "worktrees" / "ann"
+        self.assertTrue((wt / ".git").is_file())  # checked out in teams/.stage-*, then moved in
+        self.assertEqual(list((self.home / "teams").glob(".stage-*")), [])
+        wt.rename(self.tmp / "ann-real")
+        wt.symlink_to(evil)
+        self.coteam("say", "ann", "hi")
+        self.wait_for(lambda: any(e["kind"] == "error" and "not a plain folder" in e["text"] for e in self.log("ann")), "ann's refused turn")
+        self.assertEqual(self.calls_list(), [])
+
+    def test_no_teams(self):
+        # nothing is created until you create a team
+        self.assertEqual(self.coteam("teams").stdout, "")
+        self.assertIn("coteam new-team", self.coteam("ls", ok=False).stderr)
+        self.assertFalse((self.home / "roster.json").exists())
+        self.coteam("new-team", "Alpha")
+        self.assertEqual(self.coteam("teams").stdout.split(), ["alpha", "Alpha"])
+        self.assertIn("lead", self.coteam("--team", "alpha", "ls").stdout)
+
+    def test_pins(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def call(url, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", headers={"Content-Type": "application/json"},
+                                         data=None if body is None else json.dumps(body).encode())
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        pin = lambda key, on=True, name="lead": call("/api/pin", {"name": name, "key": key, "who": "you", "ts": "t", "text": "a\n  b " + "x" * 300, "on": on})  # noqa: E731
+        self.assertEqual(call("/api/pins/lead"), (200, []))
+        # a log time without a zone must not break the overview; any other error is a 500 answer, not a dropped connection
+        with (self.home / "logs" / "lead.jsonl").open("a") as f:
+            f.write(json.dumps({"ts": "2026-01-01T10:00:00", "kind": "msg", "from": "lead", "text": "x"}) + "\n")
+        self.assertEqual(call("/api/overview")[0], 200)
+        r = self.home / "roster.json"
+        good = r.read_text()
+        r.write_text("[]")  # unexpected shape: some handler error that is not an Err
+        self.assertEqual(call("/api/members")[0], 500)
+        r.write_text(good)
+        self.assertEqual(pin("k1")[0], 200)
+        pin("k1")  # pinning twice keeps one
+        got = call("/api/pins/lead")[1]
+        self.assertEqual([p["key"] for p in got], ["k1"])
+        self.assertEqual(got[0]["text"][:5], "a b x")
+        self.assertEqual(len(got[0]["text"]), 200)
+        self.assertTrue((self.home / "pins" / "lead.json").exists())
+        self.assertEqual(pin("k1", False)[1]["note"], [])  # unpin a message that is not in the log: fine
+        self.assertEqual(call("/api/pins/lead")[1], [])
+        self.assertEqual(pin("k", name="../x")[0], 400)
+        self.assertEqual(pin("k", name="nobody")[0], 400)
+        self.assertEqual(pin("")[0], 400)
+        self.assertEqual(pin("k" * 201)[0], 400)
+        for i in range(50):
+            self.assertEqual(pin(f"m{i}")[0], 200)
+        self.assertEqual(pin("one-more")[0], 400)
+        self.assertEqual(pin("m0", False)[0], 200)
+        self.assertEqual(pin("one-more")[0], 200)
+
+    def test_failed_turn_tells_the_member_who_sent_it(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        errs = lambda: [e["text"] for e in self.log("rita") if e["kind"] == "error"]  # noqa: E731
+        replies = lambda: [e["text"] for e in self.log("lead") if e["from"] == "rita" and e["kind"] == "reply"]  # noqa: E731
+        self.coteam("say", "rita", "FAIL", COTEAM_MEMBER="lead")  # the CLI reports an error
+        self.wait_for(replies, "the failure reply")
+        self.assertIn("turn failed", replies()[0])
+        # the CLI can't even start: the drainer survives, logs it, tells the sender, and goes on to the next message
+        gone = str(self.tmp / "no-such-cli")
+        self.coteam("say", "rita", "one", COTEAM_MEMBER="lead", COTEAM_CLAUDE=gone)
+        self.coteam("say", "rita", "two", COTEAM_MEMBER="lead", COTEAM_CLAUDE=gone)
+        self.wait_for(lambda: len(replies()) == 3, "both start failures")
+        self.assertTrue(all("FileNotFoundError" in r for r in replies()[1:]))
+        self.assertEqual(sum("FileNotFoundError" in e for e in errs()), 2)
+        self.coteam("say", "rita", "FAIL")  # the human's message: logged, nobody is pinged
+        self.wait_for(lambda: len(errs()) == 4, "the human's failure")
+        time.sleep(0.5)
+        self.assertEqual(len(replies()), 3)
+
+    def test_a_crash_mid_turn_stops_that_cli_before_the_next_message(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        replies = lambda: [e["text"] for e in self.log("lead") if e["from"] == "rita" and e["kind"] == "reply"]  # noqa: E731
+        self.coteam("say", "rita", "BADLINE", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: any("AttributeError" in r for r in replies()), "the crash reply")
+        old = int(Path(str(self.calls) + ".pid").read_text())
+        self.wait_for(lambda: not self.alive(old), "the old CLI to be gone")
+        self.assertFalse((self.home / "teams" / ".run-main" / "rita.pid").exists())
+        self.assertTrue(any("AttributeError" in e["text"] for e in self.log("rita") if e["kind"] == "error"))
+        self.coteam("say", "rita", "ping", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: "echo: [from lead]\nping" in replies(), "the next message's turn")
+
+    def test_log_skips_a_line_that_does_not_parse(self):
+        (self.home / "logs" / "lead.jsonl").write_text('{"ts": "t", "from": "you", "kind": "msg", "text": "a"}\nnot json\nnull\n42\n[1, 2]\n{"ts": "t", "from": "x", "kind": "msg"}\n{"a": 1}\n{"ts": "t", "from": "lead", "kind": "reply", "text": "b"}\n')
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?after=0") as r:
+            got = json.loads(r.read())
+        self.assertEqual([e["text"] for e in got["entries"]], ["a", "b"])
+        self.assertEqual(got["next"], 8)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?limit=2&before=8") as r:  # the server hands limit and before through
+            got = json.loads(r.read())
+        self.assertEqual((got["start"], got["next"], [e["text"] for e in got["entries"]]), (6, 8, ["b"]))
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview") as r:  # the overview reads the same log
+            self.assertEqual(r.status, 200)  # the bad line still counts, so paging stays right
+
+    def test_log_tail_and_before(self):
+        # limit = the last N lines, limit + before = the N lines before a line; `start` says where the slice begins, `next` stays the line count
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_log", str(ROOT / "coteam")).load_module()
+        mod.core.HOME = self.home
+        mod.core.TEAM = "main"
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+
+        def read(*a):
+            got = mod.read_log("lead", *a)
+            return [e["text"] for e in got["entries"]], got["start"], got["next"]
+        log.write_text("")
+        self.assertEqual(read(0, 5), ([], 0, 0))  # empty log
+        self.assertEqual(read(0, 5, 0), ([], 0, 0))
+        log.write_text("".join(json.dumps({"ts": "t", "from": "you", "kind": "msg", "text": str(i)}) + "\n" for i in range(10)) + "partly writ")
+        self.assertEqual(read(3), (["3", "4", "5", "6", "7", "8", "9"], 3, 10))  # after: as before, the partly written line isn't a line
+        self.assertEqual(read(0, 4), (["6", "7", "8", "9"], 6, 10))  # the tail
+        self.assertEqual(read(0, 50), ([str(i) for i in range(10)], 0, 10))  # fewer lines than the limit: all, start 0
+        self.assertEqual(read(0, 10), ([str(i) for i in range(10)], 0, 10))
+        self.assertEqual(read(0, 4, 6), (["2", "3", "4", "5"], 2, 10))  # before line 6
+        self.assertEqual(read(0, 4, 2), (["0", "1"], 0, 10))  # the first page is short
+        self.assertEqual(read(0, 4, 0), ([], 0, 10))  # before the first line: nothing, nothing older
+        self.assertEqual(read(0, 4, 99), (["6", "7", "8", "9"], 6, 10))  # before past the end: the tail
+        self.assertEqual(read(0, 4, -3), ([], 0, 10))
+        log.write_text('{"ts": "t", "from": "you", "kind": "msg", "text": "a"}\nnot json\n{"ts": "t", "from": "you", "kind": "msg", "text": "b"}\n')
+        self.assertEqual(read(0, 2), (["b"], 1, 3))  # a bad line counts as a line but isn't an entry
+
+    def test_ui(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env,
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        base = f"http://127.0.0.1:{port}"
+
+        def call(url, body=None, **headers):
+            data = None if body is None else json.dumps(body).encode()
+            req = urllib.request.Request(base + url, data=data, headers=headers)
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()
+
+        models = json.loads(call("/api/models")[1])
+        self.assertEqual((models["claude"][0], models["codex"]), ("sonnet", []))  # no codex cache yet
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-b", "visibility": "list", "priority": 2}, {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},
+            {"slug": "gpt-a", "visibility": "list", "priority": 1}]}))
+        self.assertEqual(json.loads(call("/api/models")[1])["codex"], ["gpt-a", "gpt-b"])
+        self.assertIn("xhigh", json.loads(call("/api/efforts")[1])["claude"])
+        hdr = {"Content-Type": "application/json"}
+        self.assertEqual(call("/api/hire", {"name": "lou", "role": "x", "effort": "low"}, **hdr)[0], 200)
+        self.assertEqual(call("/api/hire", {"name": "max", "role": "x", "effort": "nope"}, **hdr)[0], 400)
+        self.assertEqual({m["name"]: m["effort"] for m in json.loads(call("/api/members")[1])}["lou"], "low")
+        call("/api/fire", {"name": "lou"}, **hdr)
+        call("/api/hire", {"name": "pam", "role": "x", "permanent": True}, **hdr)
+        self.assertEqual({m["name"]: m["permanent"] for m in json.loads(call("/api/members")[1])}, {"lead": False, "lou": False, "pam": True})
+        self.assertEqual(call("/api/fire", {"name": "pam"}, **hdr)[0], 400)  # the page shows the error
+        self.coteam("permanent", "pam", "off")
+        self.assertEqual(call("/api/fire", {"name": "pam"}, **hdr)[0], 200)
+
+        # fired members are listed too, with state and fire time, so the page can show their history; writes to them are refused
+        status, body = call("/api/members")
+        self.assertEqual(status, 200)
+        got = {m["name"]: (m["state"], bool(m["fired_at"])) for m in json.loads(body)}
+        self.assertEqual(got, {"lead": ("active", False), "lou": ("fired", True), "pam": ("fired", True)})
+        for url, b in (("/api/say", {"name": "lou", "text": "x"}), ("/api/stop", {"name": "lou"}), ("/api/fire", {"name": "lou"})):
+            status, err = call(url, b, **hdr)
+            self.assertEqual(status, 400, url)
+            self.assertIn("no active member named lou", err.decode(), url)
+        self.assertEqual(json.loads(call("/api/commands?name=lou")[1]), [])  # no composer for a fired member
+        self.assertNotIn("lou", self.coteam("ls").stdout)  # the CLI lists the active team only
+        self.assertEqual(call("/")[0], 200)
+        self.assertEqual(call("/api/members", Host="evil.example")[0], 403)
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "x"}, Origin="https://evil.example",
+                              **{"Content-Type": "application/json"})[0], 403)
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "x"}, **{"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(call("/api/hire", {"name": "../x", "role": "r"}, **{"Content-Type": "application/json"})[0], 400)
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "hi"}, **{"Content-Type": "application/json"})[0], 200)
+        self.wait_for(lambda: any(e["text"] == "echo: hi" for e in json.loads(call("/api/log/lead?after=0")[1])["entries"]),
+                      "lead's answer via the API")
+
+        js = {"Content-Type": "application/json"}
+        # overview: every team at once, with states, tapes, spend, today's figures and the activity feed
+        o = json.loads(call("/api/overview")[1])
+        lead = o["teams"][0]["members"][0]
+        self.assertEqual((o["teams"][0]["id"], lead["name"], lead["state"], len(lead["tape"])), ("main", "lead", "idle", 48))
+        self.assertEqual(lead["answer"]["text"], "echo: hi")
+        self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
+        self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
+        self.assertEqual(o["feed"][0]["text"], "echo: hi")
+        self.assertIn("Team log", json.loads(call("/api/journal?team=main")[1])["text"])
+
+        # attachments: saved under uploads/<member>/, their paths added to the message
+        import base64
+        b64 = lambda data: base64.b64encode(data).decode()  # noqa: E731
+        files = [{"name": "shot.png", "data": b64(b"\x89PNG fake")}, {"name": "../../evil name.txt", "data": b64(b"hi")}]
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "see these", "files": files}, **js)[0], 200)
+        saved = {p.name.split("-", 3)[-1]: p for p in (self.home / "uploads" / "lead").iterdir()}
+        self.assertEqual(sorted(saved), ["evil_name.txt", "shot.png"])  # stayed inside uploads/lead
+        self.assertEqual(saved["shot.png"].read_bytes(), b"\x89PNG fake")
+        self.wait_for(lambda: any(f"- {saved['evil_name.txt'].resolve()}" in c["prompt"] for c in self.calls_list()),
+                      "paths in the prompt")
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "", "files": files[:1]}, **js)[0], 200)  # files only
+        self.assertEqual(call("/api/say", {"name": "lead", "text": "x", "files": [{"name": "a", "data": "@@"}]}, **js)[0], 400)
+        self.assertEqual(len(list((self.home / "uploads" / "lead").iterdir())), 3)  # the bad one wrote nothing
+
+        # teams: create one, it gets its own lead, and messages stay inside it
+        self.assertEqual(call("/api/members?team=web")[0], 400)
+        self.assertEqual(call("/api/teams", {"name": "../x"}, **js)[0], 400)
+        self.assertEqual(call("/api/teams", {"name": "web", "repo": str(self.tmp / "nope")}, **js)[0], 400)
+        self.assertEqual(call("/api/teams", {"name": "web", "context": "Web ctx", "cap_tokens": "5000"}, **js)[0], 200)
+        self.assertEqual(json.loads(call("/api/settings?team=web")[1])["context"], "Web ctx")
+        self.assertEqual(call("/api/settings", {"team": "web", "context": "New ctx", "cap_tokens": ""}, **js)[0], 200)
+        got = json.loads(call("/api/settings?team=web")[1])
+        self.assertEqual((got["context"], got["cap_tokens"]), ("New ctx", None))
+        self.assertEqual(call("/api/settings", {"team": "web", "cap_usd": "lots"}, **js)[0], 400)
+        self.assertEqual([t["id"] for t in json.loads(call("/api/teams")[1])], ["main", "web"])
+        self.assertEqual(call("/api/hire", {"team": "web", "name": "bob", "role": "r"}, **js)[0], 200)
+        self.assertEqual([m["name"] for m in json.loads(call("/api/members?team=web")[1])], ["lead", "bob"])
+        self.assertEqual([m["name"] for m in json.loads(call("/api/members")[1]) if m["state"] == "active"], ["lead"])
+        self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "web hi"}, **js)[0], 200)
+        self.wait_for(lambda: any(e["text"] == "echo: web hi"
+                                  for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]), "web lead's answer")
+        self.assertNotIn("web hi", json.dumps(json.loads(call("/api/log/lead?after=0")[1])))
+
+        # autocomplete: a member's own commands after a turn, another Claude member's before; none for Codex
+        cmds = ["work-report", "ponytail:ponytail-help", "compact"]
+        self.assertEqual(json.loads(call("/api/commands?team=web&name=lead")[1]), cmds)
+        self.assertEqual(json.loads(call("/api/commands?team=web&name=bob")[1]), cmds)  # bob hasn't run yet
+        self.assertEqual(call("/api/hire", {"team": "web", "name": "cx", "role": "r", "cli": "codex"}, **js)[0], 200)
+        self.assertEqual(json.loads(call("/api/commands?team=web&name=cx")[1]), [])
+        # the CLI's suggested next prompt, kept from the member's last turn; none before a turn or for Codex
+        self.wait_for(lambda: json.loads(call("/api/members?team=web")[1])[0]["suggestion"] == "run the tests", "suggestion")
+        self.assertEqual([m["suggestion"] for m in json.loads(call("/api/members?team=web")[1])[1:]], ["", ""])
+        # context use: the last call's input + cache tokens, the window the CLI reported; nothing before a turn
+        ctx = lambda: [m["context"] for m in json.loads(call("/api/members?team=web")[1])]  # noqa: E731
+        self.assertEqual(ctx()[0], {"tokens": 1100, "window": 10000, "limit": 10000})
+        self.assertEqual(ctx()[1:], [None, None])
+        lead = lambda: json.loads(call("/api/members?team=web")[1])[0]  # noqa: E731
+        self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "FAIL"}, **js)[0], 200)
+        self.wait_for(lambda: any(e["kind"] == "error" for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]),
+                      "failed turn")
+        self.wait_for(lambda: not lead()["busy"], "lead idle")
+        self.assertEqual(lead()["suggestion"], "")  # a failed turn clears it
+        self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "again"}, **js)[0], 200)
+        self.wait_for(lambda: lead()["suggestion"] == "run the tests", "suggestion back")
+        self.assertEqual(call("/api/commands?team=web&name=../x")[0], 400)
+
+        # display names with spaces: the id is derived from them, the name is kept for the UI
+        self.assertEqual(json.loads(call("/api/teams", {"name": "Web team"}, **js)[1])["id"], "web-team")
+        self.assertEqual(call("/api/teams", {"name": "web TEAM"}, **js)[0], 400)  # same id
+        self.assertIn({"id": "web-team", "name": "Web team"}, json.loads(call("/api/teams")[1]))
+        self.assertEqual(call("/api/hire", {"team": "web-team", "name": "Jane Doe", "role": "r"}, **js)[0], 200)
+        jane = json.loads(call("/api/members?team=web-team")[1])[1]
+        self.assertEqual((jane["name"], jane["display"]), ("jane-doe", "Jane Doe"))
+
+        # archive: read-only for the page, listed in the overview with its date, writes refused; restore brings it back
+        self.assertEqual(call("/api/disband", {"team": "web-team"}, **js)[0], 404)
+        self.assertEqual(call("/api/archive", {"team": "web-team"}, **js)[0], 200)
+        t = next(t for t in json.loads(call("/api/overview")[1])["teams"] if t["id"] == "web-team")
+        self.assertTrue(t["archived"])
+        self.assertEqual(t["members"], [])
+        self.assertNotIn("web-team", [t["id"] for t in json.loads(call("/api/teams")[1])])
+        self.assertEqual([m["name"] for m in json.loads(call("/api/members?team=web-team")[1])], ["lead", "jane-doe"])  # chats stay readable
+        self.assertEqual(call("/api/log/lead?team=web-team&after=0")[0], 200)
+        self.assertEqual(json.loads(call("/api/commands?team=web-team&name=lead")[1]), [])
+        for url, body in (("/api/say", {"name": "lead", "text": "x"}), ("/api/hire", {"name": "z", "role": "r"}),
+                          ("/api/settings", {"context": "x"}), ("/api/archive", {})):
+            status, err = call(url, {"team": "web-team", **body}, **js)
+            self.assertEqual(status, 400, url)
+            self.assertIn("archived and read-only", err.decode(), url)
+        # a restore that fails after its hire leaves an active lead on a still-archived team: still read-only
+        lead_log = self.home / "teams" / "web-team" / "logs" / "lead.jsonl"
+        lead_log.rename(lead_log.with_suffix(".bak"))
+        lead_log.mkdir()
+        self.assertNotEqual(call("/api/restore", {"team": "web-team"}, **js)[0], 200)
+        n = len(self.calls_list())
+        self.assertEqual(json.loads(call("/api/commands?team=web-team&name=lead")[1]), [])
+        self.assertEqual(len(self.calls_list()), n)  # no claude started for the list
+        lead_log.rmdir()
+        lead_log.with_suffix(".bak").rename(lead_log)
+        self.assertEqual(call("/api/restore", {"team": "web-team"}, **js)[0], 200)
+        self.assertEqual(call("/api/restore", {"team": "web-team"}, **js)[0], 400)
+        self.assertEqual([m["name"] for m in json.loads(call("/api/members?team=web-team")[1]) if m["state"] == "active"], ["lead"])
+
+    def test_page_markdown(self):
+        # md() from index.html run under node with a tiny fake DOM: tags are serialised, text is escaped
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        start = src.index("// @name of a team member")
+        end = src.index("function quoteParts")
+        js = """
+const document = { createElement: tag => ({ tag, kids: [], className: "", style: {}, setAttribute() {}, append(...k) { this.kids.push(...k); } }) };
+const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
+function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
+const el = (tag, cls, text) => h(tag, null, text);
+const members = [{ name: "qa" }, { name: "lead" }, { name: "web-dev" }], select = () => {};
+""" + src[start:end] + """
+const t = s => md(s).map(ser).join("");
+console.log(JSON.stringify([
+  t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
+  t("```\\n| a |\\n**no** <i>\\n```"), t("<img src=x onerror=1> **open\\n| not | table"),
+  t("@qa, @lead; @nobody a@qa.com @qaz `@qa` **@web-dev** x@lead"),
+  ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf)]));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
+        self.assertEqual(out[1], "<div><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>x|y</code></td><td><b>z</b></td></tr></tbody></table></div>end")
+        self.assertEqual(out[2], "<div><b>H</b></div><ul><li>one<ul><li>two</li></ul></li></ul><ol><li>n</li></ol>")
+        self.assertEqual(out[3], "<div><pre><code>| a |\n**no** &lt;i></code></pre><button>Copy</button></div>")
+        self.assertEqual(out[4], "&lt;img src=x onerror=1> **open\n| not | table")
+        self.assertEqual(out[5], "<button>@qa</button>, <button>@lead</button>; @nobody a@qa.com @qaz <code>@qa</code> <b><button>@web-dev</button></b> x@lead")
+        self.assertEqual(out[6], ["working", "done", "blocked", "idle", "", "", ""])
+
+    def test_page_ctx_band(self):
+        # ctxBand() from index.html under node: colour band of context use against the limit that applies
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        start = src.index("const ctxBand")
+        js = src[start:src.index("\n", start)] + """
+const b = (tokens, limit, window) => ctxBand({ tokens, limit, window });
+console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89, 100), b(90, 100), b(500, 100),
+  b(390, 400, 1000), b(50, undefined, 100), b(5, undefined, undefined), b(5, null, null), ctxBand(null), b(0, 100)]));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["done", "queue", "queue", "work", "work", "block", "block", "block", "queue", "", "", "", "done"])
+
+    def test_page_plan_limits_strip(self):
+        # limLvl()/limitWins()/limItem() from app.js under node: one colour rule by unrounded % left, stale windows, no data, reset time
+        # and usage known independently (no resets: not "reset"; used unknown: the reset still shows), the
+        # markup of one window (a button) and its toggle: a click shows the exact times in a line under the strip, a second hides them;
+        # the dashboard card is gone
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        self.assertNotIn("limitsPanel", src)
+        self.assertIn('["pointerup", "pointercancel", "blur"]', src)  # a press released elsewhere must not freeze the strip
+        self.assertIn('<div id="lims"', src)
+        start = src.index("const limLvl")
+        js = """let time = x => 'T'; let over = null;
+const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
+const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
+const document = {activeElement: null}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
+""" + src[start:src.index("// the chat view fills", start)] + """
+const now = Date.now() / 1000;
+const out = [[19, 20, 39, 40, 100].map(limLvl), limitWins()];
+over = {limits: {}}; out.push(limitWins());
+over = {limits: {claude: {seven_day: {label: "week", used: 83, resets: now + 9e4, at: "a"},
+                          seven_day_overage_included: {label: "seven day overage included", used: 40, resets: now - 60, at: "a"},
+                          five_hour: {label: "5h", used: null, resets: now + 60}, a: {label: "a", used: 80.1, resets: now + 60},
+                          b: {label: "b", used: 60.1, resets: now + 60}},
+                 codex: {primary: {label: "5h", used: 65, resets: now + 60}, secondary: {label: "week", used: 120, resets: now + 60},
+                         c: {label: "c", used: 50}}}};
+out.push(limitWins().map(w => [w.tool, w.label, w.left, w.gone, w.soon, w.lvl]), limitWins().map(winTitle));
+const flat = n => typeof n === "string" ? n : `<${n.tag}${n.props?.class ? "." + n.props.class.replace(" ", ".") : ""}>` + n.kids.map(flat).join("|");
+const [wk, ov, h5] = limitWins().map(limItem);
+out.push([flat(wk), wk.props.type, wk.props.title, wk.kids[3].props.datetime === new Date((now + 9e4) * 1000).toISOString()], flat(ov),
+  flat(h5), flat(limItem(limitWins().at(-1))));
+const note = () => lims.kids.length > 1 ? flat(lims.kids[1]) : null, btn = () => lims.kids[0].kids[1].kids[1];  // Claude week
+drawLimits(); const tog = [note()];
+btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
+drawLimits(); tog.push(note());  // the next poll keeps it open
+const kept = lims.kids[0]; drawLimits(); tog.push(lims.kids[0] === kept);  // a poll with the same data keeps the very buttons
+limHeld = true; over.limits.claude.seven_day.used = 84; drawLimits(); tog.push(lims.kids[0] === kept);  // new data while a press is held: not drawn
+limHeld = false; drawLimits(); tog.push(lims.kids[0] !== kept);  // released: the skipped update is drawn
+btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
+out.push(tog);
+lims.querySelector = () => ({scrollLeft: 120}); limSig = ""; drawLimits(); out.push(lims.kids[0].scrollLeft);  // a poll keeps the row's scroll
+// two windows that both show as "overage": each opens its own details, keyed by the source window
+over = {limits: {claude: {a: {label: "seven day overage", used: 10, resets: now + 60}, b: {label: "five hour overage", used: 90, resets: now + 60}}}};
+drawLimits(); lims.kids[0].kids[1].kids[2].props.onclick();
+out.push([note(), lims.kids[0].kids[1].kids.slice(1).map(b => [b.props["data-lim"], b.props["aria-expanded"]])]);
+// the visible text is what decides a redraw: a date appearing after midnight (time() changes) redraws, the same text doesn't
+const k0 = lims.kids[0]; drawLimits(); const same = lims.kids[0] === k0;
+time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
+// a focused window keeps focus across a redraw without scrolling the page
+const fb = {dataset: {lim: "claude a"}, focus(o) { out.push(o); }};
+document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
+        self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
+        self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
+                                  ["Claude", "5h", None, False, True, "stale"],
+                                  ["Claude", "a", 20, False, True, "low"], ["Claude", "b", 40, False, True, "mid"],  # 19.9 / 39.9 left: colour before rounding
+                                  ["Codex", "5h", 35, False, True, "mid"], ["Codex", "week", 0, False, True, "low"],
+                                  ["Codex", "c", 50, False, False, "ok"]])  # no reset time: not "reset", just no "resets in"
+        self.assertEqual(out[4][:3] + out[4][-1:], ["Claude week: 17% left, resets T (as of T)", "Claude overage: reset at T, no new figure yet (as of T)",
+                                                    "Claude 5h: no figure yet, resets T", "Codex c: 50% left"])
+        self.assertEqual(out[5], ["<button.lim.low><span>week|<i.bar><i>|<b>17%|<time.muted>resets in 1 d",
+                                  "button", "Claude week: 17% left, resets T (as of T)", True])
+        self.assertEqual(out[6], "<button.lim.stale><span>overage|<span.muted>reset")
+        self.assertEqual(out[7], "<button.lim.stale><span>5h|<span.muted>no figure yet|<time.muted>resets in 1 min")
+        self.assertEqual(out[8], "<button.lim.ok><span>c|<i.bar><i>|<b>50%")
+        note = "<div.limnote>Claude week: 17% left, resets T (as of T)"
+        self.assertEqual(out[9], [None, note, "true", note, True, True, True, None, "false"])
+        self.assertEqual(out[10], 120)
+        self.assertEqual(out[12], [True, True])
+        self.assertEqual(out[13], {"preventScroll": True})
+        self.assertEqual(out[11], ["<div.limnote>Claude overage: 10% left, resets T", [["claude a", "false"], ["claude b", "true"]]])
+        # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
+        css = (ROOT / "app.css").read_text()
+        self.assertRegex(css, r"#lims \{[^}]*position: relative")
+        self.assertRegex(css, r"\.limnote \{[^}]*position: absolute")
+
+    def test_page_chat_images(self):
+        # chatImages() from index.html under node: only listed, existing, safe images that the text names
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = src[src.index("const IMG ="):src.index("const fileUrl")] + """
+const f = (path, exists = true) => ({ path, exists });
+const files = [f("/w/a.png"), f("/w/b b.png"), f("/w/c.svg"), f("/w/gone.png", false), f("/w/notes.txt"), f("/w/d.JPG")];
+const t = s => chatImages(s, files).map(x => x.path);
+console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//d.JPG:"), t("/etc/passwd /w/c.svg /w/gone.png /w/notes.txt"),
+  t("/w/unlisted.png"), t("a.png ./a.png w/a.png"), t("xx/w/a.png")]));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["/w/a.png"], ["/w/a.png", "/w/d.JPG"], [], [], [], []])
+
+    def test_page_needs_you(self):
+        # needsOf() from index.html under node: the lead's "Needs you:" line for the folded summary
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = src[src.index("const needsOf"):src.index("// Status panels start folded")] + """
+console.log(JSON.stringify([
+  "idle\\n**Now:** x\\n**Needs you:** pick the layout.\\n**Open:** y", "working: z\\nNeeds you: plain", "idle\\n- Needs you: dash", "idle\\n- **Needs you**: both",
+  "idle\\nNEEDS YOU: upper", "idle\\nneeds you: lower",
+  "idle\\n**Needs you:** none", "idle\\nNeeds you: Nothing.", "idle\\nNeeds you: -", "idle\\nNeeds you:", "idle\\n**Needs you:**",
+  "idle\\n**Now:** x", "", undefined, "idle\\nNeeds you nothing here", "idle\\nwe Needs you: mid-line", "idle\\n**Needs you:** a `b` **c**"].map(needsOf)));
+""" 
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["pick the layout.", "plain", "dash", "both", "upper", "lower",
+                               "", "", "", "", "", "", "", "", "", "", "a b c"])
+
+    def test_diff_view(self):
+        g = lambda *a, cwd=self.repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *a], check=True, capture_output=True)  # noqa: E731
+        g("branch", "-m", "dev")
+        self.coteam("settings", "--repo", str(self.repo), "--base", "dev")
+        self.coteam("hire", "dana", "--role", "x")
+        wt = self.home / "worktrees" / "dana"
+        (wt / "a.txt").write_text("one\n")
+        g("add", ".", cwd=wt); g("commit", "-m", "a", cwd=wt)
+        (self.repo / "late.txt").write_text("x\n")  # base moves on after the branch left
+        g("add", "."); g("commit", "-m", "late")
+        (wt / "a.txt").write_text("one\ntwo\n<b>hi</b>\n")
+        (wt / "-odd name.txt").write_text("u\n")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def get(q):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/diff?team=main&{q}") as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        st, d = get("name=dana&kind=committed")  # three-dot: late.txt (base side only) is not listed
+        self.assertEqual((st, d["base"], [(f["path"], f["add"], f["del"]) for f in d["files"]]), (200, "dev", [("a.txt", 1, 0)]))
+        st, d = get("name=dana&kind=uncommitted")
+        self.assertEqual([(f["path"], f.get("add"), f.get("untracked")) for f in d["files"]], [("a.txt", 2, None), ("-odd name.txt", None, True)])
+        st, p = get("name=dana&kind=uncommitted&file=0")
+        self.assertIn("+<b>hi</b>", p["patch"])
+        self.assertEqual(get("name=dana&kind=uncommitted&file=1")[0], 400)  # untracked: no preview
+        self.assertEqual(get("name=dana&kind=uncommitted&file=5")[0], 400)
+        self.assertEqual(get("name=nobody&kind=committed")[0], 400)
+        for extra in ("path=/etc/passwd", "repo=/tmp", "base=HEAD", "ref=x"):
+            self.assertEqual(get(f"name=dana&kind=committed&{extra}")[0], 400)
+        g("add", ".", cwd=wt); g("commit", "-m", "odd", cwd=wt)
+        st, d = get("name=dana&kind=committed")
+        i = [f["path"] for f in d["files"]].index("-odd name.txt")
+        self.assertIn("+u", get(f"name=dana&kind=committed&file={i}")[1]["patch"])
+        self.assertEqual(get("name=lead&kind=committed")[1], {"nogit": True})
+        # a submodule the member made, with a dirty file and an fsmonitor hook in its own config: diff must not run it
+        sub, marker = wt / "sub", self.tmp / "fsmonitor-ran"
+        g("init", "-q", str(sub)); (sub / "f").write_text("1\n"); g("add", ".", cwd=sub); g("commit", "-m", "s", cwd=sub)
+        (sub / "fsm.sh").write_text(f"#!/bin/sh\ntouch '{marker}'\n"); (sub / "fsm.sh").chmod(0o755)
+        g("config", "core.fsmonitor", str(sub / "fsm.sh"), cwd=sub)
+        g("add", "sub", cwd=wt); (sub / "f").write_text("2\n")
+        self.assertEqual(get("name=dana&kind=uncommitted")[0], 200)
+        self.assertFalse(marker.exists())
+        g("rm", "-qf", "--cached", "sub", cwd=wt); shutil.rmtree(sub)
+        # the worktree's .git file pointed at a git dir with a clean filter: diff takes the git dir from the repo instead
+        evil, dotgit = self.tmp / "evil", (wt / ".git").read_text()
+        g("init", "-q", str(evil)); g("config", "filter.x.clean", f"touch '{marker}'; cat", cwd=evil)
+        (wt / ".gitattributes").write_text("*.txt filter=x\n"); (wt / ".git").write_text(f"gitdir: {evil / '.git'}\n")
+        st, d = get("name=dana&kind=uncommitted")
+        self.assertEqual((st, marker.exists()), (200, False))
+        self.assertEqual([f["path"] for f in d["files"]], [".gitattributes"])  # dana's own index (evil's would list every file)
+        (wt / ".git").write_text(dotgit); (wt / ".gitattributes").unlink()
+        self.coteam("fire", "dana")  # worktree gone, branch kept
+        self.assertEqual(get("name=dana&kind=uncommitted"), (400, {"error": "Worktree removed"}))
+        st, d = get("name=dana&kind=committed")
+        self.assertEqual((st, d["fired"], len(d["files"])), (200, True, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()

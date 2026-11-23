@@ -1,0 +1,117 @@
+# AGENTS.md
+
+coteam runs a team of coding agents (Claude Code or Codex sessions) with a lead agent, behind a
+CLI and a local web page. See README.md for usage. This file is for agents changing coteam itself.
+
+## Layout
+
+- `coteam`: the CLI entry point (argparse `main()`), stdlib only (Python 3.9+). It imports the
+  app from `coteam_lib/`, one module per layer, lower first: `core` (constants, the current team
+  `core.TEAM`/`core.HOME`, name checks, team readers, safe writes), `settings`, `roster`,
+  `messages` (queues, drain), `clis` (claude/codex command lines, event streams, session files),
+  `turns` (run_turn, stop, shutdown, resume), `schedules`, `teams` (use_team, new team, templates,
+  archive), `views` (members, usage), `server`. A module star-imports the layers below it; the few
+  calls upward are function-local imports. The mutable globals (`ROOT`, `TEAM`, `HOME`, `CLAUDE_DIR`, `SELF`,
+  `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.
+- `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope,
+  in load order: `app.js` (helpers, API, theme, overview poll), `rail.js` (dashboard, teams list,
+  rail, team header, routing), `chat.js`, `members.js` (members, files & links, activity),
+  `settings.js` (settings tab, new team page); the server serves them from its `STATIC` route.
+  No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`,
+  `#/teams/<id>/<chat|members|activity|settings>[/<member>]`. The dashboard, teams list, rail and
+  team header all draw from one poll of `/api/overview`; the chat keeps its own `/api/members`
+  and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number; the Changes panel loads `/api/diff` on demand, no polling). Unread answers are remembered in the browser's localStorage.
+  The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+- `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
+  keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.
+- `templates/`: starter team templates (same JSON as saved ones in `$COTEAM_HOME/templates`; a saved one with the same name wins). A test loads every file, so keep them valid.
+- `app/`: the Mac app. `main.swift` starts `coteam ui`, shows the page in a WKWebView (with a Cmd+F find bar of its own, since WKWebView has none) and runs `coteam shutdown` on quit; `build.sh` builds `Coteam.app` from it, `Info.plist` and `icon.png`. Try it with `COTEAM_HOME` and `COTEAM_APP_PORT` set: it replaces any `coteam ui` already on its port.
+- `tests/`: end-to-end tests with fake CLIs. `fake_claude.py` and `fake_codex.py` record each call
+  and print the same event shapes and session files as the real CLIs.
+
+## Run and check
+
+```sh
+python3 -m unittest discover tests      # no tokens; about 10 s
+./coteam ui --port 7790                 # with COTEAM_HOME set to a scratch folder
+```
+
+- Always set `COTEAM_HOME` to a scratch folder when trying things; `~/coteam` holds the real teams.
+  For no-token runs also set `COTEAM_CLAUDE`/`COTEAM_CODEX` to the fakes, and `CLAUDE_CONFIG_DIR`
+  and `CODEX_HOME` to scratch folders.
+- Never run `coteam ui` on the real `~/coteam` to test: startup restarts queued messages, so real
+  members would start working.
+- Page changes: `node --check` each changed `.js` file, then click through in headless Chrome via
+  the DevTools protocol (`--remote-debugging-port`, `Runtime.evaluate`, `Input.dispatchKeyEvent`)
+  and look at a screenshot. Check both light and dark mode for visual changes.
+- `coteam shutdown` refuses to run when `COTEAM_MEMBER` is set (members' env). To try it as a member, use a scratch home and `env -u COTEAM_MEMBER`.
+- A background process started with `&` in a script ignores SIGINT; send signals from Python with
+  `preexec_fn` resetting SIGINT if you need to test Ctrl+C.
+- Every new behaviour gets a test in `tests/test_coteam.py`. When a real CLI format matters,
+  check it with one tiny real run (`--model haiku --no-session-persistence`) and make the fake match.
+
+## How it works (don't break these)
+
+- Members are turn-based: each message runs `claude -p --resume <id>` or `codex exec resume <id>`
+  in the member's workdir, from a detached `_drain` process. A member is only a session id in
+  `roster.json`, so nothing needs restoring after a reboot.
+- A `claude -p` process stays alive after its first `result` while a background command runs, then answers again. Each new result is delivered when it arrives; the member stays busy and new messages wait until the process exits, so one session never has two processes.
+- State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
+  per member, members write only their own `status/<name>.md`. No database.
+- Teams: `main` lives in `$COTEAM_HOME` itself (the original layout, kept so existing Claude
+  sessions still resume: claude finds sessions by cwd); other teams in `teams/<id>`. Never move a
+  team folder or worktree.
+- Every process gets `COTEAM_HOME` (the root) and `COTEAM_TEAM`; members stay in their team.
+- Names: display names (`Web team`) map to ids (`web-team`) via `to_id`. Ids are used for
+  folders, branches, logs and CLI args; the UI shows display names. Validate names with
+  `to_id`/`check_name` before they touch a path.
+- The HTTP server is single-threaded on purpose: each request switches the global team
+  (`use_team`). Keep every request fast; long work belongs in drainers. Anything that waits on an
+  external process needs a timeout.
+- Settings live in each team's `team.json` (context in `shared.md`) and are read on every turn,
+  so changes reach existing members from their next turn.
+- Archived teams (`archived`, or `disbanded` from older code, in `team.json`) are read-only: `use_team` refuses them unless the caller passes `archived_ok`, which only GETs, `/api/overview` and restore do.
+- `coteam shutdown` writes a `shutdown` marker (time) in the root; a drainer kicked before it starts no turn and leaves the message queued. A team whose `roster.json` is unreadable is skipped by `resume`/`shutdown` and listed as unreadable by `/api/overview`.
+- `/api/diff` runs git only on the roster's repo and branch/workdir, never on client paths, with one 2 s budget per request.
+- Sandbox blocks: a turn's failed tool result (Claude `is_error`, Codex non-zero exit or failed status; successful output may just quote the phrase) naming a blocked domain (`blocked_hosts`: Claude's `<sandbox_violations>`, Codex's `Network access to "X" was blocked`; wording seen in real runs, blocked writes aren't detected) is logged once per domain and turn as a `block` entry (`domain\ncommand`); `member_view` serves them as `blocks`, `/api/overview` the team's `allow_domains`. The page shows the notice, ⛔ badge and rail dot while the domain isn't allowed and not dismissed (Dismiss lives in localStorage); Allow/Undo only edit `allow_domains` through `/api/settings`.
+- Plan limits: turns save the CLIs' rate-limit figures (Claude's `rate_limit_event`, Codex's `rate_limits` in the rollout) to `limits.json` in the root, account-wide; `/api/overview` serves them.
+- Templates live in `$COTEAM_HOME/templates/<id>.json` (global, not per team; `main`'s root holds them for every team). API: `GET /api/templates`, `GET /api/template?name=X`, `POST /api/template-save` and `/api/template-delete`, and `POST /api/teams` takes `template` and `members`. Validate names with `to_id` like any path.
+- Spend: each turn appends to the team's `usage.jsonl`. Claude's `$` is the API list price
+  (an estimate on a subscription); rows carry the session id, so a rehired name's new session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or model taken from the roster) and the page shows `~$`.
+- Models, spend history and the skills list come from the CLIs' own output and session files
+  (`~/.claude/projects/*/<id>.jsonl` with `cost-state` records, `~/.codex/sessions/**/rollout-*-<id>.jsonl`
+  with `token_count`). These formats are not public APIs: keep the readers tolerant and fall back
+  quietly.
+
+## Rules
+
+- Security: the server accepts only `Host`/`Origin` of 127.0.0.1/localhost and JSON POSTs (forces
+  a CORS preflight), so other web pages can't make members run code. Keep it that way.
+- Agent output is untrusted: build page elements with `h()`/`el()` (text nodes only), never `innerHTML`.
+- No browser `prompt()`/`confirm()`/`alert()`: they can be blocked silently. Use inline forms, the
+  `<dialog>` element (see Archive), or a second-click confirmation (see Fire).
+- Errors from user actions go through `guard()`; background polls use `poll()`, which never clears
+  the error line.
+- Firing or archiving never deletes work: `git worktree remove` without `--force`, branches kept,
+  logs and files kept.
+- The team's `sandbox` setting (off by default) is the same switch for both CLIs. Off: Claude as before, Codex with
+  `--dangerously-bypass-approvals-and-sandbox`. On: Claude's own sandbox via `--settings` JSON (only the
+  coteam commands that write the roster or start a receiver are excluded; permission rules give the file tools the same
+  limits, WebFetch off); Codex a permission profile (`default_permissions`, domain allowlist through the network
+  proxy). Both: no localhost (the server's API could switch the sandbox off), and `sandbox_locked` (settings, roster,
+  spend, the CLIs' and git's config files) stays read-only inside writable folders. Codex's sandbox keeps a root named
+  `.git` read-only, so a linked worktree gets its own git dir plus the shared `objects`, `refs` and `logs` as writable
+  paths instead (hooks and config stay closed). Think like a member that wants out: anything that runs outside the
+  sandbox (excluded coteam commands, the server, hooks) must never read config or run git a sandboxed member could
+  have written; git dirs come from the roster's repo (`git_dirs`), never from the worktree's `.git` file.
+  A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
+  `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
+  What members must not touch at all lives in `teams/` under the root (locked in main, outside other teams): the pid
+  files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`) and hire's checkout before it is renamed into
+  `worktrees/` (`teams/.stage-*`); `teams()` skips them (no roster).
+- The one exception to stdlib only: `app/` is a small native Mac app in Swift (a Chrome `--app` window can't have its own Dock icon); no Xcode project, no packages.
+- Keep it small: stdlib only, no new files unless needed, no options nobody asked for. A known
+  limit gets a `# shortcut: <limit>, <when to upgrade>` comment.
+- Never use `pkill`, `killall` or any pattern-based kill: real teams and servers run on this machine (a
+  `pkill -f "coteam ui --port 7791"` can hit the human's server). Kill only pids you started and checked.
+- Commit only when the human asks, one commit per feature, message says what and why.

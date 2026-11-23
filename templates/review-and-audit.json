@@ -1,0 +1,47 @@
+{
+  "settings": {
+    "context": "",
+    "lead_instructions": "This is read-only: nobody changes code.\nGive each member one area to read.\nEach one returns a single ranked findings list with file:line and a way to repeat each problem.\nCollect the lists into one report for the human.",
+    "cap_usd": null,
+    "cap_tokens": null,
+    "autocompact": null
+  },
+  "members": [
+    {
+      "name": "auditor",
+      "role": "You read the code for correctness bugs: wrong results, unhandled cases, broken edge cases. You never change code. Report findings ranked by severity, each with file:line and a way to repeat it. Skip style opinions.",
+      "cli": "claude",
+      "model": "opus",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "reviewer",
+      "role": "You are the independent second read. Look at the same code without the auditor's notes and find what they missed. You never change code. Report findings ranked by severity, each with file:line and a way to repeat it.",
+      "cli": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "security",
+      "role": "You look at trust boundaries, secrets and injection: what input arrives from outside, where it ends up, and what it can do there. You never change code. Report findings ranked by severity, each with file:line and how to exploit it.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "perf",
+      "role": "You look for slow paths and what breaks under load: loops over big data, repeated work, waits without a timeout. You never change code. Report findings ranked by impact, each with file:line and how to measure it.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    }
+  ]
+}

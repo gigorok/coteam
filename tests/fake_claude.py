@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Stands in for `claude -p --output-format stream-json`: records how it was called and echoes the prompt."""
+import json
+import os
+import signal
+import sys
+import time
+
+prompt = sys.stdin.read()
+sid = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a in ("--session-id", "--resume")), "none")
+model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "claude-default"
+transcript = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "x", sid + ".jsonl")  # like claude's session file
+os.makedirs(os.path.dirname(transcript), exist_ok=True)
+if "--session-id" in sys.argv and os.path.exists(transcript):  # like the real CLI
+    print(f"Error: Session ID {sid} is already in use.", file=sys.stderr)
+    sys.exit(1)
+with open(transcript, "a") as f:
+    f.write(json.dumps({"type": "assistant", "message": {"model": model, "usage": {"input_tokens": 5, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 95, "output_tokens": 7}}}, separators=(",", ":")) + "\n")
+cost = transcript + ".cost"  # the real CLI reports the session's running total, not the turn's cost
+total = (float(open(cost).read()) if os.path.exists(cost) else 0) + 0.25
+open(cost, "w").write(str(total))
+with open(os.environ["FAKE_CALLS"], "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
+                        "member": os.environ.get("COTEAM_MEMBER")}) + "\n")
+if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" also ignores SIGTERM
+    if "stubborn" in prompt:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(120)
+if prompt.endswith("BADLINE"):  # a JSON line that isn't an object breaks the reader while this process lives on
+    open(os.environ["FAKE_CALLS"] + ".pid", "w").write(str(os.getpid()))
+    print(42, flush=True)
+    time.sleep(120)
+write = os.environ.get("FAKE_WRITE")  # a file the "member" writes with the Write tool, relative to its workdir
+if write:
+    open(write, "w").write("<b>hi</b>")
+
+
+def result(text, is_error):
+    return {"type": "result", "subtype": "success", "is_error": is_error, "result": text,
+            "total_cost_usd": total, "usage": {"input_tokens": 10, "cache_read_input_tokens": 1000, "output_tokens": 50},
+            "modelUsage": {model: {"contextWindow": 10000}}}
+
+
+TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
+        "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
+bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
+for event in (
+    {"type": "system", "subtype": "init", "slash_commands": ["work-report", "ponytail:ponytail-help", "compact", "doctor"],
+     "terminal_slash_commands": ["doctor"]},
+    *([{"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 900, "post_tokens": 100}}]
+      if prompt == "/compact" else []),
+    {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1793905200, "rateLimitType": "seven_day",
+     "unifiedWindows": {"seven_day": {"utilization": 0.06, "resetsAt": 1793905200, "status": "allowed"}}}},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}},
+    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
+      if write and "NESTED" not in prompt else []),
+    # a network call the sandbox stopped, as the real CLI words it
+    *([{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content":
+        "Exit code 56\ncurl: (56) CONNECT tunnel failed, response 403\n<sandbox_violations>\ndeny network-outbound github.com:443 (host is not on the allow list)\n</sandbox_violations>"}]}}]
+      if "BLOCKME" in prompt else []),
+    # a successful read that merely quotes the phrase (a doc about the sandbox)
+    *([{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content":
+        "deny network-outbound github.com:443 (host is not on the allow list)"}]}}]
+      if "OKTEXT" in prompt else []),
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}},
+    # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
+    *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
+        {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
+      if "NESTED" in prompt else []),
+    result("" if prompt == "/compact" else "echo: " + prompt, prompt.split("\n")[-1] == "FAIL"),  # like the real /compact: no text at all
+    # a background command ending after the first result wakes the model: the same process emits another result
+    # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
+    *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
+       {"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "r1", "description": TASK["description"],
+        "is_backgrounded": True, "task_type": "local_bash"}] if bg or prompt == "[from lead]\nBGDIE" else []),
+    *([{"type": "die"}] if prompt == "[from lead]\nBGDIE" else []),  # crashes while a background command runs
+    # a foreground subagent runs until the gate opens (the CLI lists only background tasks in background_tasks_changed)
+    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "fg1", "name": "Agent", "input": {"description": "look around"}}]}}]
+      if bg and os.environ.get("FAKE_BG_TYPE") else []),
+    *([{"type": "gate"},
+       *([{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "fg1", "content": "hi"}]}}] if os.environ.get("FAKE_BG_TYPE") else []),
+       {"type": "system", "subtype": "task_updated", "task_id": "bg1", "run_id": "r1", "patch": {"status": "completed"}},
+       {"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "r1", "status": "completed"},
+       {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
+       {"type": "system", "subtype": "init", "slash_commands": ["compact"]}] if bg else []),
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note"}]}},
+       result("echo: " + prompt if "SAME" in prompt else "second report", "LATERFAIL" in prompt)]
+      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL")) else []),
+    {"type": "prompt_suggestion", "suggestion": "run the tests"},
+):
+    if event["type"] == "die":
+        os._exit(3)
+    if event["type"] == "gate":  # the background command runs until the test creates FAKE_GATE; a Stop can catch a last result in the pipe
+        signal.signal(signal.SIGTERM, lambda *_: (print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+        for _ in range(1200):
+            if os.path.exists(os.environ["FAKE_GATE"]):
+                break
+            time.sleep(0.05)
+        continue
+    print(json.dumps(event), flush=True)

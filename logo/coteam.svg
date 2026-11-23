@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>coteam — Open table</title>
+  <desc>A blue coordinating bracket faces three independent team tiles.</desc>
+  <rect x="48" y="48" width="928" height="928" rx="208" fill="#232D3C"/>
+  <path d="M512 192H320C249 192 192 249 192 320V704C192 775 249 832 320 832H512V704H336C327 704 320 697 320 688V336C320 327 327 320 336 320H512Z" fill="#8FB5FF"/>
+  <rect x="640" y="192" width="192" height="128" rx="32" fill="#8FB5FF"/>
+  <rect x="640" y="448" width="192" height="128" rx="32" fill="#7BD3A6"/>
+  <rect x="640" y="704" width="192" height="128" rx="32" fill="#F0BE69"/>
+</svg>

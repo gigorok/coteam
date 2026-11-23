@@ -1,0 +1,705 @@
+// ---------- chat tab ----------
+let memSeq = 0;
+async function loadMembers() {
+  if (view !== "team" || !team) return;
+  const t = team, n = ++memSeq, list = await api("/api/members");
+  if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
+  members = list;
+  if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
+  if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
+  render();
+  if (tab === "members" && teamOf(team)) drawMembersTab(teamOf(team));
+}
+// /api/members lists fired members too; the chat list shows only active ones, except in an archived team where everyone is fired.
+const listed = m => m.state === "active" || !!teamOf(team)?.archived;
+
+// The lead's "Needs you:" line (bold markers and a leading "- " allowed), shown on the folded summary; "" when absent or none.
+const needsOf = s => {
+  for (const l of (s || "").split("\n")) {
+    const m = /^\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i.exec(l);
+    if (m) { const t = m[1].replace(/\*\*|`/g, "").trim(); return /^(none|nothing|-|—)?\.?$/i.test(t) ? "" : t; }
+  }
+  return "";
+};
+// Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
+// Storage that fails means folded.
+const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen" }, isOpen = {};
+for (const w in openKey) { try { isOpen[w] = localStorage.getItem(openKey[w]) === "1"; } catch (e) { isOpen[w] = false; } }
+function toggleStatus(w) {
+  isOpen[w] = !isOpen[w];
+  try { localStorage.setItem(openKey[w], isOpen[w] ? "1" : "0"); } catch (e) {}
+  render();
+}
+// Fill a status panel from a member; redraws only when the text changed, so polling keeps scroll and selection.
+// which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
+function drawStatus(box, m, live, label, which) {
+  const [head, ...rest] = (m?.status || "").trim().split("\n"), sc = stateOf(head), notes = rest.join("\n").trim();
+  const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
+  const k = JSON.stringify([label, head, notes, folded]);  // need comes from head and notes
+  box.hidden = !head && !live;
+  if (box.dataset.k !== k) {  // the live line ticks every poll, so it's updated in place below, outside the key
+    const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
+    box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
+    const line = h("button", { class: "sfold sline", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
+      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), el("span", "sh", head || label || "status"), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+    box.replaceChildren(...(folded ? [line] : [label && el("div", "live", label), el("div", "live ticker"), line,
+      notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
+    if (had) box.querySelector("button")?.focus();
+  }
+  const l = box.querySelector(".ticker");
+  if (l) { l.textContent = live || ""; l.hidden = !live; }
+}
+
+// Sandbox blocks: the server logs a "block" entry (domain, then the command) when a turn's command hit a domain not on allow_domains.
+// A block is open while its domain isn't allowed and it's newer than the last Dismiss (kept in this browser, like unread).
+const BLK = "coteam.blockgone";
+let blkGone = {}; try { blkGone = JSON.parse(localStorage.getItem(BLK) || "{}") || {}; } catch (e) {}
+const domOk = (list, d) => list.some(p => p === d || (p.startsWith("*.") && d.endsWith(p.slice(1))));
+const gone = (t, name, d, ts) => (blkGone[`${t}/${name}/${d}`] || "") >= ts;
+const openBlocks = (t, m) => !t.allow_domains || t.archived ? [] : (m.blocks || []).filter(b => !domOk(t.allow_domains, b.domain) && !gone(t.id, m.name, b.domain, b.ts));
+const nBlocked = (t, m) => new Set(openBlocks(t, m).map(b => b.domain)).size;
+const bdot = () => h("i", { class: "bdot", role: "img", title: "a command was blocked by the sandbox", "aria-label": "a command was blocked by the sandbox" });
+async function setDomains(t, fn) {  // the page's only write: one line of allow_domains, through the settings API
+  const cur = ((await api("/api/settings", null, t)).allow_domains || "").split(/[\n,]/).map(x => x.trim()).filter(Boolean), list = fn(cur);
+  await api("/api/settings", { allow_domains: list.join("\n") }, t);
+  const ot = teamOf(t); if (ot) ot.allow_domains = list;
+}
+const redraw = () => { paintBlocks(); render(); drawRail(); };  // function declarations below are hoisted
+function paintBlock(box) {
+  const { t, name, domain, cmd, ts } = box._blk, ot = teamOf(t), mem = nameOf(name);
+  if (!ot?.allow_domains) { box.hidden = true; return; }  // sandbox off now: an old notice means nothing
+  box.hidden = false;
+  const allowed = domOk(ot.allow_domains, domain), undo = box._until > Date.now() && !ot.archived;
+  const quiet = gone(t, name, domain, ts) || ot.archived;  // an archived team is read-only: no buttons
+  box.className = "entry block" + (allowed ? (undo ? " ok" : " quiet") : quiet ? " quiet" : "");
+  const act = (label, fn, cls) => h("button", { class: "small " + cls, type: "button", onclick: guard(fn) }, label);
+  if (allowed && undo) {
+    box.replaceChildren(el("span", "", "✓ "), h("span", null, h("b", null, domain), ` allowed - applies from ${mem}'s next turn`),
+      h("span", { class: "acts" }, act("Undo", async () => { box._until = 0; await setDomains(t, l => l.filter(x => x !== domain)); redraw(); })));
+    setTimeout(paintBlocks, 8100);
+  } else if (allowed) box.replaceChildren(h("span", null, h("b", null, domain), " was blocked, allowed now"));
+  else if (quiet) box.replaceChildren(h("span", null, h("b", null, domain), ot.archived ? " was blocked by the sandbox" : " was blocked, dismissed"));
+  else box.replaceChildren(el("span", "", "⛔ "), h("span", null, h("b", null, domain), " blocked by the sandbox ", el("span", "muted", `(${mem}, `), el("span", "mono muted", cmd.slice(0, 80)), el("span", "muted", ")")),
+    h("span", { class: "acts" },
+      act(`Allow ${domain}`, async () => { await setDomains(t, l => l.includes(domain) ? l : [...l, domain]); box._until = Date.now() + 8000; redraw(); }, "primary"),
+      act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
+}
+const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
+const subs = m => m.subagents ? ` · ${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
+function render() {
+  const focused = document.activeElement?.dataset?.name;
+  const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
+  $("members").replaceChildren(...members.filter(listed).map(m => {
+    const o = state(m.name);
+    return h("li", null, h("button", { "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
+      st(o?.state || (m.busy ? "working" : "idle")), h("b", null, avatar(m), m.display, permTag(m)),
+      ot && o && nBlocked(ot, o) ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nBlocked(ot, o)} blocked by the sandbox` }, `⛔ ${nBlocked(ot, o)}`)
+        : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : el("span", ""),
+      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), el("span", "s", progress(o) || first(m.status))));
+  }));
+  if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
+  const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
+  $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
+  const c = m?.context, band = ctxBand(c), cut = c?.limit || c?.window;
+  const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
+  const front = m ? [[m.branch || (m.repo ? m.workdir : "team folder"), m.groups.length ? `groups: ${m.groups.join(", ")}` : ""].filter(Boolean).join("   "), usage].filter(Boolean).join("   ") : "";
+  $("where").replaceChildren(...[front && el("span", "", front), c && h("span", { class: "tail" }, front ? ", " : "", h("span", { class: band && `ctx-${band}`,
+    title: cut ? (m.cli === "codex" ? `Context window ${tok(cut)}` : `Compacts automatically at ${tok(cut)}`) : null },
+    `ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : ""}`))].filter(Boolean));
+  // Background commands and subagents of the running turn: they go on after the member has replied.
+  const bg = m?.background || [], line = bg.length ? `${bg.length} running: ${bg.map(t => `${t.description} (${span(t.since)})`).join(", ")}` : "";
+  $("bg").hidden = !line; $("bg").textContent = line; $("bg").title = line;
+  // The lead's status is the top panel on every tab, so the member header skips it.
+  const lead = members.find(m => m.name === "lead");
+  drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead", "lead");
+  const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
+  drawStatus($("status"), other, other && progress(state(other.name)), "", "member");
+  changesBtn();
+  $("stop").disabled = !m?.busy;
+  $("stop").hidden = !m;
+  $("fire").hidden = !m || m.name === "lead";
+  // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
+  suggestion = m && !m.busy && !m.queued ? m.suggestion || "" : "";
+  if ($("msg").placeholder !== hint()) fit();  // not on every poll: refitting would jump a scrolled box
+}
+
+// Changes panel: the member's git changes, loaded on open, mode switch and Refresh (no polling).
+// One span per patch line; the class comes only from the line's first characters.
+const patchLines = t => { let body = false;  // file headers only before the first @@
+  return t.split("\n").map(l => { if (l.startsWith("@@")) body = true;
+    return el("span", !body ? "hd" : l[0] === "+" ? "a" : l[0] === "-" ? "r" : l.startsWith("@@") ? "hk" : "", l || " "); }); };
+let diffMode = "uncommitted", diffOpen = false, diffSeq = 0;  // diffSeq: only the latest request draws
+async function loadChanges() {
+  const m = members.find(m => m.name === current), box = $("changes");
+  if (!diffOpen || !m) return;
+  const url = `/api/diff?name=${encodeURIComponent(m.name)}&kind=${diffMode}`;
+  const mode = (k, label) => h("button", { class: "small", type: "button", "aria-pressed": String(diffMode === k), onclick: () => { diffMode = k; loadChanges(); } }, label);
+  const bar = (...x) => h("div", { class: "bar" }, mode("uncommitted", "Uncommitted"), mode("committed", "Committed"),
+    h("button", { class: "small", type: "button", onclick: () => loadChanges() }, "Refresh"), ...x);
+  box.replaceChildren(bar(" loading…"));
+  const seq = ++diffSeq;
+  let d;
+  try { d = await api(url); } catch (e) { if (seq === diffSeq && m.name === current && diffOpen) box.replaceChildren(bar(), el("div", "note", e.message)); return; }
+  if (seq !== diffSeq || m.name !== current || !diffOpen) return;
+  if (d.nogit) return box.replaceChildren(bar(), el("div", "note", "No Git worktree for this member."));
+  const rows = d.files.map((f, i) => {
+    const tag = f.untracked ? el("span", "tag", " untracked") : f.binary ? el("span", "tag", " binary") : [h("span", { class: "add" }, ` +${f.add}`), h("span", { class: "del" }, ` −${f.del}`)];
+    if (f.untracked) return h("div", { class: "mono" }, f.path, tag);
+    const pre = el("pre", "", ""), note = el("div", "note", "");
+    const det = h("details", null, h("summary", null, f.path, tag), pre, note);
+    det.ontoggle = async () => {
+      if (!det.open || pre.dataset.done) return;
+      pre.dataset.done = "1"; pre.textContent = "loading…";
+      try { const p = await api(`${url}&file=${i}`); pre.replaceChildren(...patchLines(p.patch)); note.textContent = p.truncated ? "Patch truncated (128 KB / 2,000 lines)." : ""; }
+      catch (e) { delete pre.dataset.done; pre.textContent = e.message; }
+    };
+    return det;
+  });
+  box.replaceChildren(bar(el("span", "", `${d.base} ${d.sha}`)), d.files.length ? h("div", null, ...rows) : el("div", "note", "No changes."),
+    d.truncated ? el("div", "note", "Showing the first 100 files (truncated).") : "");
+}
+function changesBtn() {
+  const m = members.find(m => m.name === current), ok = m && m.name !== "lead" && m.repo;
+  $("changes-btn").hidden = !ok;
+  if (!ok && diffOpen) toggleChanges(false);
+}
+function toggleChanges(on) {
+  diffOpen = on; $("changes").hidden = !on; $("changes-btn").setAttribute("aria-expanded", String(on));
+  document.querySelector(".conv").classList.toggle("diffing", on);
+  if (on) loadChanges(); else $("changes").replaceChildren();
+}
+$("changes-btn").onclick = guard(() => toggleChanges(!diffOpen));
+
+function select(name) {
+  if (name === current) return;
+  if (diffOpen) toggleChanges(false);
+  stash(); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
+  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); asks = []; lastIn = null; $("askbar").hidden = true;
+  const old = name && saved.get(`${team}/${name}`);
+  if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
+    $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); asks = [...old.nodes].filter(n => n._ask); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
+    unseen = old.newmsg; drawJump(); restoreScroll();
+  }
+  logKey = name && `${team}/${name}`;
+  if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
+  render();
+  poll(loadCommands)();
+  loadLog();
+}
+
+// Thumbnails under replies. A reply can be drawn before the page has the file list (the list grows when a turn ends),
+// so replies naming an image stay pending and the list is fetched again on the next polls for a minute.
+let thumbWait = [], thumbsBusy = false, pinned = true;  // pinned: the log was at the bottom
+// pinned changes only here: a scroll event that moved the log up unpins it unless it is still at the very bottom (layout clamping
+// after a shrink); one that moved it down pins at the bottom. Layout changes alone never flip it.
+let lastTop = 0;
+// Chats we left, by team/member, so coming back continues where the reader was.
+// shortcut: memory only, a reload starts every chat at the bottom; persist it if that becomes a complaint.
+const saved = new Map();
+let logKey = null;  // whose nodes are in #log now
+function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) on other tabs and views
+  if (logKey) saved.set(logKey, { nodes: [...$("log").childNodes], next, oldest, thumbWait, pinned, lastTop, newmsg: unseen });
+  logKey = null;
+}
+// Only once the log is shown and laid out; a no-op while it is hidden, drawTabs tries again when chat shows.
+function restoreScroll() { const l = $("log"); if (l.offsetParent) { pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop); } askbar(); }
+// Bar over the top of the log: the latest message that started this stretch (the human's in the lead's chat, anyone's but the
+// member's own elsewhere) once it has scrolled off above. Pure view: never touches scrollTop or pinned.
+let asks = [], askFrame = 0;  // asks: this chat's boxes with an _ask, in document order
+function askbar() {
+  askFrame = 0;
+  const l = $("log"), b = $("askbar");
+  let lo = 0, hi = asks.length, box = null;
+  if (l.offsetParent) {  // hidden log: no layout to read
+    while (lo < hi) { const m = (lo + hi) >> 1; if (asks[m].offsetTop - l.offsetTop + asks[m].offsetHeight <= l.scrollTop) lo = m + 1; else hi = m; }
+    box = asks[lo - 1];
+  }
+  b.hidden = !box; b._box = box;
+  if (box) { b.firstChild.replaceChildren(el("b", "", box._ask.who + ": "), box._ask.text); b.setAttribute("aria-label", `Jump to message from ${box._ask.who}`); }
+}
+const askSoon = () => { askFrame = askFrame || requestAnimationFrame(askbar); };
+$("askbar").onclick = ev => { const b = ev.currentTarget._box, l = $("log"); if (b) l.scrollTop = b.offsetTop - l.offsetTop - 6; };
+// The button under the log: shown whenever it isn't at the bottom; a round ↓, or "New messages ↓" once something arrived meanwhile.
+let unseen = false;
+function drawJump() {
+  const b = $("newmsg");
+  b.hidden = pinned; b.classList.toggle("round", !unseen);
+  b.textContent = unseen ? "New messages ↓" : "↓";
+  unseen ? b.removeAttribute("aria-label") : b.setAttribute("aria-label", "Jump to the latest message");
+}
+function pin(v) { pinned = v; if (v) unseen = false; drawJump(); }
+function toBottom() { const l = $("log"); l.scrollTop = l.scrollHeight; lastTop = l.scrollTop; pin(true); }
+$("log").onscroll = ev => {
+  const l = ev.target, dist = l.scrollHeight - l.scrollTop - l.clientHeight, up = l.scrollTop < lastTop;
+  // No movement: the event of our own toBottom/restore, delivered after the layout changed (a row appeared, the log got shorter),
+  // so dist looks like a scroll away from the bottom. Not the reader's doing: leave pinned alone, and if it was at the bottom
+  // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
+  if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
+  else if (pinned && dist >= 1) toBottom();
+  askSoon();
+};
+// A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
+new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
+$("newmsg").onclick = () => { toBottom(); };
+async function showThumbs() {
+  if (thumbsBusy || !thumbWait.length || view !== "team") return;
+  thumbsBusy = true;
+  const t = team;
+  try {
+    const files = await api(`/api/files?team=${encodeURIComponent(t)}`);
+    if (t !== team) return;
+    teamFiles = files;
+    thumbWait = thumbWait.filter(p => {
+      const found = chatImages(p.text, files);
+      p.box.replaceChildren(...found.map(f => {
+        const a = h("a", { href: fileUrl(f), target: "_blank", rel: "noopener", onclick: viewImage },
+          h("img", { src: fileUrl(f), alt: f.path.split("/").pop(), loading: "lazy",
+            onload: () => { if (pinned) toBottom(); }, onerror: () => a.remove() }));
+        return a;
+      }));
+      return !found.length && Date.now() - Date.parse(p.ts) < 60000;
+    });
+    if (pinned) toBottom();
+  } finally { thumbsBusy = false; }
+}
+
+// Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
+let queueOpen = false, qAll = new Set(), qBusy = false;
+try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
+function drawQueue(items) {
+  const box = $("queue"), k = JSON.stringify([items, queueOpen, [...qAll]]);
+  box.hidden = !items.length;
+  if (box.dataset.k === k) return;  // polls redraw only on change: scroll and selection survive
+  box.dataset.k = k;
+  const had = box.contains(document.activeElement);
+  const fold = h("button", { class: "sfold", type: "button", "aria-expanded": String(queueOpen), onclick: () => {
+    queueOpen = !queueOpen;
+    try { localStorage.setItem("coteam.queueopen", queueOpen ? "1" : "0"); } catch (e) {}
+    drawQueue(items);
+  } }, el("span", "chev", queueOpen ? "▾" : "▸"), `${items.length} queued`);
+  box.replaceChildren(fold, ...(queueOpen ? [h("ol", null, ...items.map(e => {
+    const key = `${e.ts}|${e.text}`, all = qAll.has(key), long = e.text.length > 200 || e.text.split("\n").length > 3;
+    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`),
+      el("div", `qt${all ? " all" : ""}`, e.text),
+      long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"));
+  }))] : []));
+  if (had) box.querySelector("button")?.focus();
+}
+async function loadQueue() {
+  const name = current, t = team, m = members.find(x => x.name === name);
+  if (view !== "team" || tab !== "chat" || !m || qBusy || (!m.queued && $("queue").hidden)) return;
+  qBusy = true;
+  try {
+    const items = m.queued ? await api(`/api/queue/${name}`) : [];
+    if (name === current && t === team) drawQueue(items);  // a late answer for the member we left is dropped
+  } finally { qBusy = false; }
+}
+
+// Consecutive tool entries share one <details>; the last group in the log takes the next step. Closed unless the reader opened it.
+function foldTool(log, box, text) {
+  let g = log.lastElementChild;
+  if (!g?.classList.contains("tools")) { g = h("details", { class: "tools" }, el("summary", "", "")); log.append(g); }
+  g.append(box);
+  g.firstChild.textContent = `${g.children.length - 1} step${g.children.length > 2 ? "s" : ""} · ${text.split("\n")[0]}`;
+}
+
+// A long message from another member shows its first lines and a Show more button.
+function foldPeer(box, log) {
+  const body = h("div", { class: "body fold" }, ...[...box.childNodes].filter(n => !n.classList?.contains("meta") && !n.classList?.contains("thumbs")));
+  box.querySelector(".meta").after(body);
+  log.append(box);  // measured in place; the caller's append of a node already here just moves it to the same spot
+  const line = parseFloat(getComputedStyle(body).lineHeight) || 20;  // hide only when the rest is worth a click: more than a line
+  if (body.scrollHeight <= body.clientHeight + line) return body.classList.remove("fold");
+  const b = h("button", { class: "small more", type: "button", "aria-expanded": "false", onclick: () => {
+    b.setAttribute("aria-expanded", String(body.classList.toggle("fold") === false));
+    b.textContent = body.classList.contains("fold") ? "Show more" : "Show less";
+  } }, "Show more");
+  body.after(b);
+}
+
+// Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
+function draw(entries, log, name, t, fresh) {
+  for (const e of entries) {
+    const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
+    if (e.kind === "block") {
+      const [domain, cmd = ""] = e.text.split("\n"), box = el("div", "entry block");
+      box._blk = { t, name, domain, cmd: cmd.replace(/^\w+: /, ""), ts: e.ts }; box._key = pinKey(e);
+      log.append(box); paintBlock(box);
+      continue;
+    }
+    const thumbs = el("div", "thumbs");
+    if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
+    const box = h("div", { class: `entry ${e.kind}${from}` },
+      h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts),
+        ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
+        ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
+      ...(e.from === "you" ? quoteParts(e.text) : [e.text]).map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k) : k), thumbs);
+    if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
+    if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
+      const q = quoteParts(e.text);  // the person's own words, not the quote they replied to
+      box._ask = { who: nameOf(e.from), text: (q[1] || q[0].textContent || q[0]).trim() };
+      asks.push(box);
+    }
+    if (from !== "" && ["msg", "reply"].includes(e.kind)) { box._in = e; lastIn = box; }  // an incoming entry waits for the member's first own entry
+    else if (e.kind === "msg" && e.from === name && lastIn) {  // only the first own entry of a turn answering someone is tagged
+      const src = lastIn, words = src._ask ? src._ask.text : src._in.text.trim();
+      if (!src._open) box.querySelector(".meta").append(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
+      src._open = true;
+    }
+    box._key = pinKey(e);
+    if (e.kind === "tool") foldTool(log, box, e.text);
+    else log.append(box);
+    if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
+    if (e.kind === "msg" && e.from === name) markSeen(t, name, e.ts);
+  }
+}
+// The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
+// shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
+const WINDOW = 200;
+let oldest = 0, loadingOlder = null;  // oldest: the log line the first drawn entry starts at, 0 = nothing older; loadingOlder: the request in flight (a second caller waits for it)
+function older() {
+  const k = `${team}/${current}`;
+  if (loadingOlder?.k !== k) { const p = loadOlder().finally(() => { if (loadingOlder === p) loadingOlder = null; }); p.k = k; loadingOlder = p; }
+  return loadingOlder;
+}
+async function loadOlder() {
+  const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older");
+  if (!btn) return;
+  const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}`);
+  if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
+  const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = [asks, lastIn];
+  btn.after(w); asks = []; lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
+  draw(d.entries, w, name, t, []);
+  asks = [...asks, ...keep[0]]; lastIn = keep[1];
+  w.replaceWith(...w.childNodes);
+  oldest = d.start;
+  if (!oldest) btn.remove();
+  pin(false);  // reading history: new messages say so instead of pulling the log down
+  if (top) { log.scrollTop += top.getBoundingClientRect().top - y; lastTop = log.scrollTop; }  // the same message stays where it was
+  drawPins(); showThumbs(); askbar();
+}
+
+async function loadLog() {
+  if (view !== "team" || tab !== "chat" || !current || loadingLog) return;
+  loadQueue();
+  loadPins();
+  showThumbs();  // still-pending replies: the list may have caught up
+  loadingLog = true;
+  const name = current, t = team, after = next;
+  try {
+    const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}`);  // the first load: only the last WINDOW lines
+    if (name !== current || t !== team || after !== next) return;  // after: left and came back meanwhile
+    const log = $("log"), was = pinned, first = next === 0, fresh = [];
+    if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
+    draw(d.entries, log, name, t, fresh);
+    next = d.next;
+    if (d.entries.length && was) {
+      toBottom();
+      // a message taller than the log stops with its top in view
+      const tall = !first && fresh.find(b => b.offsetHeight > log.clientHeight);
+      if (tall) {
+        log.scrollTop += tall.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
+        askbar();  // its asker is just above: stop below the bar, not under it
+        if (!$("askbar").hidden) { log.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
+        lastTop = log.scrollTop;
+        unseen = true; pin(false);
+      }
+    } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
+    showThumbs();
+    askbar();
+  } finally {
+    loadingLog = false;
+    if (current !== name || team !== t) poll(loadLog)();  // switched member mid-request: load the new one now, not on the next poll
+  }
+}
+
+let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
+$("say").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  if (sending) return;
+  sending = true;
+  try { await sendMessage(); } finally { sending = false; }
+});
+async function sendMessage() {
+  let text = $("msg").value.trim();
+  if ((!text && !pending.length) || !current) return;
+  if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
+  if (pending.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
+  const files = await Promise.all(pending.map(async f => ({ name: f.name, data: await b64(f) })));
+  await api("/api/say", { name: current, text, files });
+  $("msg").value = ""; fit(); $("cmds").hidden = true; pending = []; showChips(); setReply();
+  toBottom(); loadLog(); loadMembers();
+}
+
+// Pins: kept on the server per member (so the phone and the Mac agree). A message has no id; its key is ts|from|text hash,
+// which only collides for the same sender repeating the same text within one second (both get pinned together).
+// A pin older than the drawn window is loaded back to (jumpPin), so every message that still exists can be jumped to.
+let pins = [], pinsOpen = false, pinGone = "";
+const pinKey = e => { let x = 0; for (const c of e.text) x = (x * 31 + c.codePointAt(0)) | 0; return `${e.ts}|${e.from}|${x}`; };
+function drawPins() {
+  for (const b of $("log").querySelectorAll(".pin-btn")) {
+    const on = pins.some(p => p.key === b.parentNode.parentNode._key);
+    b.textContent = on ? "Unpin" : "Pin";
+  }
+  const box = $("pins"), k = JSON.stringify([pins, pinsOpen, pinGone]);
+  box.hidden = !pins.length;
+  if (box.dataset.k === k) return;
+  box.dataset.k = k;
+  box.replaceChildren(h("button", { class: "sfold", type: "button", "aria-expanded": String(pinsOpen), onclick: () => { pinsOpen = !pinsOpen; drawPins(); } },
+    el("span", "chev", pinsOpen ? "▾" : "▸"), `Pinned (${pins.length})`),
+    ...(pinsOpen ? [h("ul", null, ...pins.map(p => h("li", null,
+      h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
+        el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
+      h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin"))))] : []));
+}
+async function loadPins() {
+  const name = current, t = team, d = await api(`/api/pins/${name}`);
+  if (name === current && t === team) { pins = d; drawPins(); }
+}
+async function setPin(p, on) {
+  const name = current, t = team, r = await api("/api/pin", { name, ...p, on });
+  if (name === current && t === team) { pins = r.note; drawPins(); }
+}
+const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: e.text }, btn.textContent === "Pin"));
+async function jumpPin(p) {
+  const l = $("log"), name = current, t = team, find = () => [...l.children].find(x => x._key === p.key);
+  while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // a pin older than the window: load back to it
+    const was = oldest;
+    await older();
+    if (name !== current || t !== team || view !== "team" || tab !== "chat") return;  // left meanwhile: this chat's jump is over
+    if (oldest === was) break;
+  }
+  const b = find();
+  pinGone = b ? "" : p.key; drawPins();
+  if (!b) return;
+  l.scrollTop = b.offsetTop - l.offsetTop - 6; askbar();
+  if (!$("askbar").hidden) { l.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
+  lastTop = l.scrollTop; pin(false);
+  b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
+}
+
+// Reply: the original travels as leading "> " lines of the message text; there is no thread model.
+let replyTo = null;
+function setReply(who, text) {
+  replyTo = who ? { who, text } : null;
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(text).slice(0, 120)}`),
+    h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
+  if (replyTo) $("msg").focus();
+}
+function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
+  const q = r.text.length > 300 ? r.text.slice(0, 300) + "…" : r.text;
+  return [`[${r.who}]`, ...q.split("\n")].map(l => "> " + l).join("\n") + "\n\n" + text;
+}
+// md(text): the few markdown forms members write (tables, **bold**, `code`, # headings, lists, ``` fences) as DOM nodes.
+// shortcut: no links, no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
+// @name of a team member (only at a word start, whole names) becomes a chip that opens their chat.
+function mentions(p) {
+  return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
+    const m = t[0] === "@" && members.find(x => x.name === t.slice(1));
+    return m ? h("button", { type: "button", class: "mention", onclick: () => select(m.name) }, t) : t;
+  });
+}
+function inline(s) {
+  return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*)/).map(p =>
+    p[0] === "`" && p.length > 2 ? el("code", "", p.slice(1, -1)) : p.startsWith("**") && p.length > 4 ? h("b", null, inline(p.slice(2, -2))) : mentions(p)).flat();
+}
+// Copy: navigator.clipboard, else a temporary textarea (the Mac app's WKWebView may not offer it).
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return; } catch (e) {}
+  const ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = t;
+  document.body.append(ta); ta.select();
+  try { if (!document.execCommand("copy")) throw 0; } finally { ta.remove(); }
+}
+function codeBox(code) {
+  const b = el("button", "copy", "Copy"); b.type = "button";
+  b.onclick = async () => {
+    try { await copyText(code); b.textContent = "Copied"; } catch (e) { b.textContent = "Failed"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1500);  // a detached button (chat re-rendered) is harmless
+  };
+  return h("div", { class: "codebox" }, h("pre", null, el("code", "", code)), b);
+}
+// The status file's first line is the state ("working: ...", "done: ..."); anything else gets the plain look.
+const ctxBand = c => { const d = c?.limit || c?.window, r = d ? c.tokens / d : -1; return r < 0 ? "" : r < .5 ? "done" : r < .7 ? "queue" : r < .9 ? "work" : "block"; };
+const stateOf = s => (/^\s*(working|done|blocked|failed|idle)\b/i.exec(s) || [])[1]?.toLowerCase() || "";
+function md(text) {
+  const lines = text.split("\n"), out = [];
+  let buf = [], i = 0;
+  const flush = () => { if (buf.length) out.push(inline(buf.join("\n"))); buf = []; };
+  const cells = row => row.replace(/`[^`]*`/g, m => m.replace(/\|/g, "\0")).trim().replace(/^\||\|$/g, "").split("|").map(c => c.replace(/\0/g, "|").trim());
+  const isSep = l => l != null && l.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
+  const item = /^(\s*)([-*]|\d+\.) +(.*)/;
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (l.startsWith("```")) {
+      flush(); const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
+      i++; out.push(codeBox(code.join("\n")));
+    } else if (l.includes("|") && isSep(lines[i + 1])) {
+      flush(); const al = cells(lines[i + 1]).map(c => c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : "");
+      const row = (tag, r) => h("tr", null, cells(r).map((c, j) => h(tag, { style: al[j] && `text-align:${al[j]}` }, inline(c))));
+      const rows = []; i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(row("td", lines[i++]));
+      out.push(h("div", { class: "tbl" }, h("table", null, h("thead", null, row("th", l)), h("tbody", null, rows))));
+    } else if ((m = /^#{1,3} +(.*)/.exec(l))) {
+      flush(); out.push(h("div", null, h("b", null, inline(m[1])))); i++;
+    } else if (item.test(l)) {
+      flush(); const items = [];
+      for (; i < lines.length && (m = item.exec(lines[i])); i++) {
+        const sub = m[1].length >= 2 && items.length;
+        if (!sub && items.length && items[0].o !== /\d/.test(m[2])) break;  // bullets then numbers: a new list
+        (sub ? items[items.length - 1].kids : items).push({ n: m[3], o: /\d/.test(m[2]), kids: [] });
+      }
+      const list = its => h(its[0].o ? "ol" : "ul", null, its.map(x => h("li", null, inline(x.n), x.kids && x.kids.length ? list(x.kids) : null)));
+      out.push(list(items));
+    } else { buf.push(l); i++; }
+  }
+  flush();
+  return out.flat();
+}
+function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines
+  const lines = text.split("\n"); let n = 0;
+  while (n < lines.length && lines[n].startsWith("> ")) n++;
+  if (!n) return [text];
+  return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
+}
+
+// Attachments: picked, pasted or dropped files wait as chips and go with the next message.
+let pending = [];
+const size = n => n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+function addFiles(list) { pending.push(...list); showChips(); }
+function showChips() {
+  $("chips").replaceChildren(...pending.map((f, i) => h("span", { class: "chip" }, `${f.name}, ${size(f.size)}`,
+    h("button", { type: "button", "aria-label": `Remove ${f.name}`, onclick: () => { pending.splice(i, 1); showChips(); $("msg").focus(); } }, "×"))));
+}
+const b64 = f => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.split(",", 2)[1] ?? "");
+  r.onerror = () => fail(r.error);
+  r.readAsDataURL(f);
+});
+$("attach").onclick = () => $("files").click();
+$("files").onchange = () => { addFiles($("files").files); $("files").value = ""; };
+$("msg").onpaste = ev => { const fs = [...ev.clipboardData.files]; if (fs.length) { ev.preventDefault(); addFiles(fs); } };
+$("say").ondragover = ev => { if (ev.dataTransfer.types.includes("Files")) { ev.preventDefault(); $("say").classList.add("drop"); } };
+$("say").ondragleave = () => $("say").classList.remove("drop");
+$("say").ondrop = ev => { ev.preventDefault(); $("say").classList.remove("drop"); addFiles(ev.dataTransfer.files); };
+// a file dropped anywhere else would make the browser open it and leave the page
+window.addEventListener("dragover", ev => ev.preventDefault());
+window.addEventListener("drop", ev => ev.preventDefault());
+
+// Skills and commands autocomplete: "/" at the start of a message lists what the member's session can run.
+let cmdList = [], cmdPick = 0;
+async function loadCommands() {
+  const name = current;
+  cmdList = [];
+  const list = name ? await api(`/api/commands?name=${encodeURIComponent(name)}`) : [];
+  if (name === current) cmdList = list;
+}
+function cmdMatches() {
+  const m = $("msg"), v = m.value, at = /(^|\s)@(\S*)$/.exec(v.slice(0, m.selectionStart));  // "@" at the start or after whitespace, so me@example.com opens nothing
+  if (at) {
+    const q = at[2].toLowerCase(), end = m.selectionStart, start = end - at[2].length - 1;
+    const hit = x => `${x.name} ${x.display}`.toLowerCase().includes(q);
+    return members.filter(x => x.state === "active" && hit(x)).map(x => ({ label: "@" + x.name + (x.display !== x.name ? `  ${x.display}` : ""), start, end, text: `@${x.name} ` }));
+  }
+  const typed = /^\/(\S*)$/.exec(v);  // only while typing the first word
+  if (!typed) return [];
+  const q = typed[1].toLowerCase();
+  const starts = cmdList.filter(c => c.toLowerCase().startsWith(q));
+  return [...starts, ...cmdList.filter(c => !starts.includes(c) && c.toLowerCase().includes(q))]
+    .map(c => ({ label: "/" + c, start: 0, end: v.length, text: `/${c} ` }));
+}
+function showCmds() {
+  const list = cmdMatches(), ul = $("cmds");
+  ul.hidden = !list.length;
+  cmdPick = Math.min(cmdPick, Math.max(list.length - 1, 0));
+  ul.replaceChildren(...list.map((c, i) => h("li", { id: `cmd-${i}`, role: "option", "aria-selected": String(i === cmdPick),
+    onmousedown: ev => { ev.preventDefault(); pickCmd(c); } }, c.label)));  // mousedown: before the textarea loses focus
+  if (list.length) $("msg").setAttribute("aria-activedescendant", `cmd-${cmdPick}`); else $("msg").removeAttribute("aria-activedescendant");
+  ul.children[cmdPick]?.scrollIntoView({ block: "nearest" });
+}
+function pickCmd(c) {
+  const m = $("msg"), rest = m.value.slice(c.end), text = /^\s/.test(rest) ? c.text.trimEnd() : c.text;  // no second space before existing whitespace
+  const pos = c.start + text.length;
+  m.value = m.value.slice(0, c.start) + text + rest;
+  m.setSelectionRange(pos, pos); fit(); $("cmds").hidden = true; m.removeAttribute("aria-activedescendant"); m.focus();
+}
+// The composer is one line and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
+let ghost;
+const hint = () => suggestion || ($("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT);  // the hint has a short form when narrow
+function fit() {
+  const m = $("msg");
+  if (!m.offsetParent) return;  // chat tab hidden: nothing to measure
+  m.placeholder = hint();
+  if (m.value) { m.style.height = "auto"; m.style.height = `${m.scrollHeight + m.offsetHeight - m.clientHeight}px`; }
+  else {  // empty: grow to the whole placeholder, which scrollHeight ignores, so measure it as text in a hidden copy (never touch the real value)
+    ghost = ghost || Object.assign(m.cloneNode(false), { id: "", value: "" });
+    ghost.style.cssText = `position:absolute;visibility:hidden;height:auto;width:${m.offsetWidth}px`;
+    m.after(ghost); ghost.value = m.placeholder;
+    m.style.height = `${ghost.scrollHeight + m.offsetHeight - m.clientHeight}px`;
+    ghost.remove();
+  }
+  if (pinned) toBottom();  // the log shrank under the bottom
+}
+window.addEventListener("resize", fit);
+$("msg").oninput = () => { cmdPick = 0; showCmds(); fit(); };
+$("msg").onblur = () => { $("cmds").hidden = true; };
+$("msg").onkeydown = ev => {
+  const list = $("cmds").hidden ? [] : cmdMatches();
+  if (list.length) {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault(); cmdPick = (cmdPick + (ev.key === "ArrowDown" ? 1 : list.length - 1)) % list.length; showCmds(); return;
+    }
+    if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing)) { ev.preventDefault(); pickCmd(list[cmdPick]); return; }
+    if (ev.key === "Escape") { ev.preventDefault(); $("cmds").hidden = true; return; }
+  }
+  if (ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value) { ev.preventDefault(); $("msg").value = suggestion; fit(); return; }
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("say").requestSubmit(); }
+};
+
+// Two clicks within 5 s confirm a destructive button; browser dialogs can be blocked silently.
+const armed = {};
+function arm(id, question) {
+  if (armed[id]) { disarm(id); return true; }
+  armed[id] = { label: $(id).textContent, timer: setTimeout(() => disarm(id), 5000) };
+  $(id).textContent = question;
+  return false;
+}
+function disarm(id) { if (!armed[id]) return; clearTimeout(armed[id].timer); $(id).textContent = armed[id].label; delete armed[id]; }
+
+$("stop").onclick = guard(async () => { await api("/api/stop", { name: current }); loadMembers(); });
+$("fire").onclick = guard(async () => {
+  if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
+  const r = await api("/api/fire", { name: current });
+  $("err").textContent = r.note ? `Fired ${nameOf(current)}: ${r.note}` : "";
+  saved.delete(logKey); logKey = null;  // a rehired member of the same name starts a fresh chat
+  current = null; await loadMembers(); poll(loadOverview)();
+});
+// Archive asks first in a modal: Cancel or Esc closes it, focus starts on Cancel.
+let archiveBox;
+$("archive").onclick = () => {
+  const id = team, name = teamOf(id)?.name ?? id;  // the team named in the dialog, even if the page moves on while it is open
+  if (!archiveBox) {
+    archiveBox = h("dialog", { class: "modal", "aria-labelledby": "archive-h" });
+    archiveBox.onclose = () => { archiveBox.replaceChildren(); if (!$("archive").hidden) $("archive").focus(); };
+    document.body.append(archiveBox);
+  }
+  const cancel = h("button", { type: "button", onclick: () => archiveBox.close() }, "Cancel");
+  archiveBox.replaceChildren(h("h2", { id: "archive-h" }, `Archive ${name}?`),
+    el("p", "", "Everyone on the team is fired, the lead too. Their files, logs and branches are kept."),
+    el("p", "", "The team moves to Archived in the side list, where you can still read it, and Restore brings it back with a new lead."),
+    h("div", { class: "actions" }, cancel, h("button", { class: "danger", type: "button", onclick: guard(async () => {
+      archiveBox.close();
+      const r = await api("/api/archive", { team: id });
+      await poll(loadOverview)();
+      $("err").textContent = r.notes.length ? `Archived ${name}. ${r.notes.join("; ")}` : "";
+      await loadMembers();
+    }) }, "Archive")));
+  archiveBox.showModal(); cancel.focus();
+};
+$("restore").onclick = guard(async () => { await api("/api/restore", {}); await poll(loadOverview)(); await loadMembers(); });
+
+let modelList = { claude: [], codex: [] };
+const options = list => list.map(x => h("option", { value: x }));

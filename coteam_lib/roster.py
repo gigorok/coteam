@@ -1,0 +1,232 @@
+"""The roster: locks, hire/fire and the per-member settings (model, effort, icon, permanent)."""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import core
+from .core import *
+from .settings import *
+
+
+@contextmanager
+def locked(name, block=True):
+    """flock on locks/<name>. Yields False when block=False and someone else holds it."""
+    with open_safe(path("locks", name), "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def busy(name):
+    with locked(f"{name}.run", block=False) as got:
+        return not got
+
+
+
+def roster():
+    try:
+        return json.loads(path("roster.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+@contextmanager
+def edit_roster():
+    with locked("roster"):
+        r = roster()
+        yield r
+        write_json(path("roster.json"), r, indent=2)
+
+
+def member(name, r=None):
+    m = (roster() if r is None else r).get(check_name(name))
+    if not m or m["state"] != "active":
+        raise Err(f"no active member named {name}")
+    return m
+
+
+def log(name, frm, text, kind="msg"):
+    with open_safe(path("logs", f"{name}.jsonl"), "a") as f:
+        f.write(json.dumps({"ts": now(), "from": frm, "kind": kind, "text": text}) + "\n")
+
+
+def init():
+    for d in ("roles", "groups", "status", "logs", "locks", "queue", "worktrees"):
+        os.close(dir_fd(path(d), make=True))
+    for f, text in (("shared.md", "# Shared context for every member\n"), ("log.md", "# Team log\n")):
+        if not path(f).exists():
+            write_safe(path(f), text)
+    if "lead" not in roster():
+        hire("lead", (APP / "lead.md").read_text())
+
+
+def check_effort(cli, effort):
+    """The level to store: None for none, "" or "default" (the CLI's default), else the level if this CLI takes it."""
+    effort = None if effort in (None, "", "default") else effort
+    if effort and effort not in EFFORTS[cli]:
+        raise Err(f"bad effort {effort!r} for {cli}; use one of {', '.join(EFFORTS[cli])}")
+    return effort
+
+
+# shortcut: rough emoji check (no letters, digits, spaces or control chars, at most 8 code points); not a real grapheme check
+def check_icon(icon):
+    """The icon to store: None for none, "" or "default", else the stripped emoji."""
+    if icon in (None, "", "default"):
+        return None
+    icon = icon.strip() if isinstance(icon, str) else icon
+    if not isinstance(icon, str) or not icon or len(icon) > 8 or re.search(r"[\s\x00-\x1f\x7f-\x9f]|[A-Za-z0-9]", icon):
+        raise Err(f"bad icon {icon!r}; use one emoji")
+    return icon
+
+
+# first keyword found in the role wins; the lead is matched by name or role in icon_of
+ICONS = [("test", "🧪"), ("qa", "🧪"), ("review", "🔍"), ("doc", "📝"), ("fix", "🔧"), ("bug", "🔧"), ("design", "🎨"),
+         ("page", "🎨"), ("ui", "🎨"), ("server", "🛠️"), ("api", "🛠️"), ("advis", "💬")]
+
+
+def icon_of(name, m, role):
+    """A member's icon: the one set at hire, else a guess from the role (computed on read, never stored)."""
+    if m.get("icon"):
+        return m["icon"]
+    role = role.lower()
+    if name == "lead" or role.startswith("team lead"):
+        return "🧭"
+    return next((i for k, i in ICONS if re.search(r"\b" + k, role)), "👤")
+
+
+def check_hire(role, groups, cli, model, effort, icon=None):
+    """Validate a member's fields; returns the effort to store."""
+    check_icon(icon)
+    if not isinstance(role, str) or not isinstance(model or "", str) or not isinstance(effort or "", str) \
+            or not isinstance(groups, (list, tuple)):
+        raise Err("bad member: role, model and effort must be text, groups a list")
+    if model and not MODEL.fullmatch(model):
+        raise Err(f"bad model {model!r}")
+    if cli in CLIS:
+        effort = check_effort(cli, effort)
+    for g in groups:
+        check_name(g)
+    if not role.strip():
+        raise Err("a role is required")
+    if cli not in CLIS:
+        raise Err(f"cli must be one of {', '.join(CLIS)}")
+    return effort
+
+
+def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
+    display, name = name.strip(), to_id(name)
+    effort = check_hire(role, groups, cli, model, effort, icon)
+    with edit_roster() as r:
+        if r.get(name, {}).get("state") == "active":
+            raise Err(f"{display} is already on the team")
+        workdir = core.HOME
+        branch = f"coteam/{name}" if core.TEAM == "main" else f"coteam-{core.TEAM}/{name}"  # same member name in two teams
+        info = team_info(core.HOME)
+        if not repo and name != "lead":  # the lead coordinates from the team folder
+            repo = info.get("repo")
+        if repo:
+            repo = Path(repo).expanduser().resolve()
+            # hire runs outside a member's sandbox and git runs a repo's hooks and config, so no repo a member could have made
+            if sandbox_on() and str(repo) not in {info.get("repo"), *(x.get("repo") for x in r.values())}:
+                raise Err("with the sandbox on, --repo must be the team's repo or one a member already works in")
+            workdir = path("worktrees", name)
+            os.close(dir_fd(workdir.parent, make=True))
+            if workdir.is_symlink():  # git would check out through it, anywhere
+                raise Err(f"{workdir} is a symlink; remove it first")
+            base = [info["base"]] if info.get("base") and str(repo) == info.get("repo") else []
+            g = ["git", "-C", str(repo)]
+            # a fired member's branch is kept on purpose: rehiring continues on it (never reset)
+            old = subprocess.run([*g, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"], capture_output=True).returncode == 0
+            # a member can plant worktrees/<name> (a symlink) after the check above: check out in a folder no member can
+            # write (teams/ is locked in main, the root in other teams), then move it in; a rename never follows a symlink
+            stage = core.ROOT / "teams" / f".stage-{core.TEAM}-{os.getpid()}" / name  # same basename: git names its worktrees/<name> by it
+            os.close(dir_fd(stage.parent, make=True))
+            res = subprocess.run([*g, "worktree", "add", *([str(stage), branch] if old else ["-b", branch, str(stage), *base])],
+                                 capture_output=True, text=True)
+            if res.returncode:
+                raise Err(f"git worktree add failed: {res.stderr.strip()}")
+            src, dst = dir_fd(stage.parent), dir_fd(workdir.parent)
+            try:  # not `git worktree move`: it moves into an existing folder or a symlink's target
+                os.rename(name, name, src_dir_fd=src, dst_dir_fd=dst)  # a symlink or full folder there: ENOTDIR, ENOTEMPTY
+            except OSError as e:
+                raise Err(f"{workdir} appeared during the checkout ({e.strerror}); the checkout is left in {stage}") from None
+            finally:
+                os.close(src), os.close(dst)
+            stage.parent.rmdir()
+            res = subprocess.run([*g, "worktree", "repair", str(workdir)], capture_output=True, text=True)
+            if res.returncode:
+                raise Err(f"git worktree repair failed: {res.stderr.strip()}")
+        write_safe(path("roles", f"{name}.md"), role.strip() + "\n")
+        write_safe(path("status", f"{name}.md"), "new: just hired\n")
+        r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "permanent": bool(permanent) or None, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
+                   "branch": branch if repo else None,
+                   # codex picks its own thread id; we learn it from the first turn
+                   "session_id": str(uuid.uuid4()) if cli == "claude" else None, "started": False, "state": "active",
+                   "hired_at": now(), "hired_by": who()}
+    log(name, "coteam", f"hired by {who()}", "event")
+    return name
+
+
+def set_model(name, model):
+    """Change a member's model; it applies from their next turn. None or "default" means the CLI's default."""
+    model = None if model in (None, "", "default") else model
+    if model and not MODEL.fullmatch(model):
+        raise Err(f"bad model {model!r}")
+    with edit_roster() as r:
+        # last_model is the old model's; clear it so the label shows the new one until the next turn
+        member(name, r).update(model=model, last_model="")
+    log(name, "coteam", f"model set to {model or 'default'} by {who()}", "event")
+
+
+def set_icon(name, icon):
+    """Change a member's icon. None or "default" goes back to the guess from the role."""
+    icon = check_icon(icon)
+    with edit_roster() as r:
+        member(name, r)["icon"] = icon
+    log(name, "coteam", f"icon set to {icon or 'default'} by {who()}", "event")
+
+
+def set_effort(name, effort):
+    """Change a member's effort level; it applies from their next turn. None or "default" means the CLI's default."""
+    with edit_roster() as r:
+        effort = check_effort(member(name, r)["cli"], effort)
+        member(name, r)["effort"] = effort
+    log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
+
+
+def set_permanent(name, on):
+    with edit_roster() as r:
+        member(name, r)["permanent"] = on or None
+    log(name, "coteam", f"permanent {'on' if on else 'off'} by {who()}", "event")
+
+
+def fire(name, lead_ok=False, force=False):
+    if name == "lead" and not lead_ok:
+        raise Err("the lead can't be fired")
+    with edit_roster() as r:
+        m = member(name, r)
+        if m.get("permanent") and not force:
+            raise Err(f"{name} is permanent; use `coteam permanent {name} off` or fire --force")
+        if busy(name):
+            raise Err(f"{name} is working; stop them first")
+        m.update(state="fired", fired_at=now())
+    unlink_safe(path("queue", f"{name}.jsonl"))
+    note = ""
+    if m["repo"] and sandbox_on():
+        # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
+        note = f"worktree kept at {m['workdir']}: the team is sandboxed, so coteam runs no git in it; remove it by hand"
+    elif m["repo"]:
+        # without --force git refuses to drop uncommitted work, so nothing is lost
+        res = subprocess.run(["git", "-C", m["repo"], "worktree", "remove", m["workdir"]], capture_output=True, text=True)
+        note = (f"worktree removed, branch {m.get('branch') or 'coteam/' + name} kept" if res.returncode == 0
+                else f"worktree kept at {m['workdir']}: {res.stderr.strip()}")
+    log(name, "coteam", f"fired by {who()}" + (f"; {note}" if note else ""), "event")
+    return note

@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "context": "",
+    "lead_instructions": "Give each dependency bump to one member, on its own branch.\nEvery bump reads the real upstream diff and runs the full tests.\nThe reviewer cross-checks each upstream diff.\nReport the risk of each bump: safe, needs a look, or breaking.",
+    "cap_usd": null,
+    "cap_tokens": null,
+    "autocompact": null
+  },
+  "members": [
+    {
+      "name": "deps",
+      "role": "You bump one dependency per branch. Read the real upstream diff between the two versions, not only the changelog, then run the full tests. Flag breaking changes and anything that touches how we use the package. Report the risk in two lines.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "reviewer",
+      "role": "You cross-check each upstream diff on your own and say if the deps member missed a breaking change. You don't edit anything. Report findings ranked by severity, each with the file in the upstream diff.",
+      "cli": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "groups": [],
+      "permanent": false
+    }
+  ]
+}

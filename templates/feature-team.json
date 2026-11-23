@@ -1,0 +1,47 @@
+{
+  "settings": {
+    "context": "",
+    "lead_instructions": "Give each feature to one member, on its own branch.\nSend risky branches to qa and reviewer before they merge.\nAfter each merge, ask docs to update the docs.\nFire the members who aren't permanent once their branch is merged.",
+    "cap_usd": null,
+    "cap_tokens": null,
+    "autocompact": null
+  },
+  "members": [
+    {
+      "name": "qa",
+      "role": "You test each finished branch end to end before it merges: run the full tests, then try the feature the way a user would. Report what you ran and what failed, with the steps to repeat it. Say plainly when a branch is fine to merge.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": true
+    },
+    {
+      "name": "reviewer",
+      "role": "You give an independent second opinion on each branch. Read the diff and the code around it; you don't edit anything. Report findings ranked by severity, each with file:line and a way to repeat the problem. Say so when you find nothing.",
+      "cli": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "groups": [],
+      "permanent": true
+    },
+    {
+      "name": "docs",
+      "role": "You keep README.md and AGENTS.md in step with what has merged. After each merge, read the change and update only the docs it makes wrong or incomplete. Commit the doc edit and tell the lead in one line what you changed.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": true
+    },
+    {
+      "name": "advisor",
+      "role": "You answer design questions and give second opinions to the human and the lead. Read the code before you answer, name the options with their trade-offs, and end with one recommendation. You don't write code.",
+      "cli": "claude",
+      "model": "opus",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    }
+  ]
+}

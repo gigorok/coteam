@@ -1,0 +1,377 @@
+"""A member's turn: files and links it names, run_turn, stop/halt, shutdown and resume."""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from . import core
+from .core import *
+from .roster import *
+from .messages import *
+from .clis import *
+
+
+def named_files(workdir, paths, text):
+    """Absolute paths of the tool-written files and the paths an answer names."""
+    # shortcut: answer paths with spaces are missed, and files only a shell command touched aren't listed
+    found = [p for p in paths if isinstance(p, str) and p]
+    found += re.findall(r"(?<![\w/.~-])/[\w.@+/-]+", text)
+    return [os.path.normpath(os.path.join(workdir, p.rstrip(".,:;)"))) for p in found]
+
+
+def read_files():
+    try:
+        return json.loads(path("logs", "files.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write_files(saved):
+    write_json(path("logs", "files.json"), saved)
+
+
+def load_files():
+    saved = read_files()
+    return {} if saved is None else saved
+
+
+def record_files(name, workdir, paths, answer):
+    """Remember the files a turn wrote (tool paths) or named in its answer; the latest writer wins."""
+    with locked("files"):  # members finish turns in separate processes
+        saved = read_files() or {}
+        for p in named_files(workdir, paths, answer):
+            if os.path.isfile(p) or p in saved:
+                saved[p] = {"by": name, "ts": now()}
+        write_files(saved)
+
+
+def joined(name):
+    """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
+    try:
+        with open(path("logs", f"{name}.jsonl")) as f:
+            return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def team_files():
+    """Files the team made, newest first."""
+    out, since = [], {}
+    for p, v in load_files().items():
+        try:
+            size = os.stat(p).st_size
+            # Naming a file isn't making it: it counts only if modified since its recorder joined.
+            # shortcut: a system file that changes after they joined, or a secret file they changed, still counts; upgrade by recording only paths a tool wrote
+            if v["by"] not in since:
+                since[v["by"]] = joined(v["by"])
+            if since[v["by"]] is None or int(os.stat(p).st_mtime) < since[v["by"]]:
+                continue
+        except OSError:
+            size = 0
+        out.append({"path": p, "by": v["by"], "ts": v["ts"], "size": size, "exists": os.path.isfile(p)})
+    return sorted(out, key=lambda x: x["ts"], reverse=True)
+
+
+URL_RE = re.compile(r"https?://[^\s<>\"'`\[\]]+")
+
+
+def find_urls(text):
+    """http(s) URLs in a message, without the punctuation, quotes or markdown around them; no localhost."""
+    out = []
+    for u in URL_RE.findall(text):
+        while u:
+            if u[-1] in ".,;:!?*_\"'`":
+                u = u[:-1]
+            elif u[-1] in ")}" and u.count(u[-1]) > u.count("({"[")}".index(u[-1])]):  # keep balanced (...) inside a URL
+                u = u[:-1]
+            else:
+                break
+        try:
+            host = urlsplit(u).hostname
+        except ValueError:
+            continue
+        if host and host != "localhost" and not host.startswith("127.") and host != "::1" and u not in out:
+            out.append(u)
+    return out
+
+
+def link_label(url):
+    u = urlsplit(url)
+    m = re.search(r"/browse/([A-Z][A-Z0-9]*-\d+)", u.path)
+    if m:
+        return m.group(1)
+    m = re.search(r"/-/merge_requests/(\d+)", u.path)
+    if m:
+        return f"MR !{m.group(1)}"
+    m = re.search(r"/pull/(\d+)", u.path)
+    return f"PR #{m.group(1)}" if m else u.hostname
+
+
+def team_links():
+    """Links from msg and reply events in every member's log (fired ones too), each once at its newest mention."""
+    seen = {}
+    # shortcut: reads every log on each request (lines without "http" are skipped before parsing); cache by file size if logs get huge
+    for p in path("logs").glob("*.jsonl"):
+        with open(p, errors="replace") as f:
+            for line in f:
+                if "http" not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                    if e["kind"] not in ("msg", "reply"):
+                        continue
+                    # a Reply's "> " quote lines repeat (and cut) an older message: not a mention
+                    urls = find_urls("\n".join(x for x in e["text"].split("\n") if not x.startswith("> ")))
+                    ts, frm = e["ts"], e["from"]
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                for u in urls:
+                    if u not in seen or ts > seen[u]["ts"]:
+                        seen[u] = {"url": u, "label": link_label(u), "by": frm, "ts": ts}
+    return sorted(seen.values(), key=lambda x: x["ts"], reverse=True)
+
+
+def run_turn(name, msg):
+    m = member(name)
+    cli = m.get("cli", "claude")
+    log(name, msg["from"], msg["text"], msg["kind"])
+    with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
+        r[name]["suggestion"] = ""
+    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
+    events = codex_events if cli == "codex" else claude_events
+    env = {**team_env(), "COTEAM_MEMBER": name,
+           "PATH": f"{APP}{os.pathsep}{os.environ.get('PATH', '')}"}
+    pidfile = run_file(f"{name}.pid")
+    bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
+    unlink_safe(bgfile)
+    since, tasks, fg = {}, [], {}  # fg: running foreground subagents by tool_use id
+
+    def write_bg():
+        shown = [{"description": str(t.get("description") or t.get("task_type") or "task")[:300], "since": since[t["task_id"]],
+                  "agent": t.get("task_type") == "local_agent"} for t in tasks]
+        shown += [{"description": d[:300], "since": s, "agent": True} for d, s in fg.values()]
+        write_safe(bgfile, json.dumps(shown))
+    # a worktree swapped for a symlink would move the sandbox's writable folder: open it once, without following
+    # symlinks, and start the CLI in that very folder
+    wd = dir_fd(m["workdir"]) if Path(m["workdir"]).is_relative_to(core.ROOT) else None
+    # shortcut: codex still gets cwd= (a swap right after the check would win; its profile names the worktree by path, and
+    # codex refuses a symlinked writable root), so only Claude starts from the fd; do codex too if it ever follows one
+    at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and m["cli"] == "claude" else {"cwd": m["workdir"]}
+    try:
+        proc = subprocess.Popen(cmd, env=env, text=True, start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
+    finally:
+        if wd is not None:
+            os.close(wd)
+    write_safe(pidfile, str(proc.pid))
+    proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
+    proc.stdin.close()
+
+    reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
+
+    usages = 0
+    answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
+    hit, last_tool = set(), ""
+    for line in proc.stdout:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        for kind, value in events(e):
+            if kind == "started" and (not m["started"] or (value and value != m["session_id"])):
+                with edit_roster() as r:
+                    r[name]["started"] = m["started"] = True
+                    if value:
+                        r[name]["session_id"] = m["session_id"] = value
+            elif kind == "text" and value.strip():
+                log(name, name, value)
+                answer = value
+            elif kind == "tool":
+                log(name, name, value, "tool")
+                last_tool = value
+            elif kind == "blocked" and value not in hit:  # once per domain and turn; the page shows Allow
+                hit.add(value)
+                log(name, "coteam", f"{value}\n{last_tool}", "block")
+            elif kind == "done":
+                # Each result goes out at once: the CLI stays alive until its background commands end, then answers again.
+                # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
+                done = True
+                text = value or answer
+                if text not in results and pidfile.exists():  # stop() removed it: a result still in the pipe stays undelivered
+                    results.append(text)
+                    if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
+                        log(name, name, value)
+                    record_files(name, m["workdir"], written, text)
+                    reply(text or "(no answer)")
+            elif kind == "error":
+                if done:  # a later result failing must not lose the report already written
+                    log(name, "coteam", f"a later result failed: {value}", "error")
+                else:
+                    error = value
+            elif kind == "compacted":
+                log(name, "coteam", value, "event")  # /compact's own result is empty: this is its answer
+            elif kind == "file":
+                written.append(value)
+            elif kind == "suggestion":
+                suggestion = value
+            elif kind == "limits":
+                save_limits(*value)
+            elif kind == "background":
+                tasks = value
+                since = {t["task_id"]: since.get(t["task_id"]) or now() for t in value}
+                write_bg()
+            elif kind == "agent":
+                fg[value[0]] = (value[1], now())
+                write_bg()
+            elif kind == "agent_done" and fg.pop(value, None):
+                write_bg()
+            elif kind == "commands":
+                write_safe(path("logs", f"{name}.commands.json"), json.dumps(value))
+            elif kind == "usage":
+                window = value.get("window")
+                model, guess = m.get("model"), False
+                if cli == "codex":  # priced by model: the one this turn's rollout shows (a profile or project can override the config)
+                    model = transcript_model(m) or model
+                    guess = not model  # truly unknown: the previous turn's or the config default, and the row is an estimate
+                    model = model or m.get("last_model") or default_model("codex")
+                with open_safe(path("usage.jsonl"), "a") as f:  # turns 0 after the first: one message is one turn
+                    f.write(json.dumps({"ts": now(), "member": name, "cli": cli, "model": model, **({"model_guess": True} if guess else {}), "session": m.get("session_id"), **value,
+                                        "turns": int(not usages)}) + "\n")
+                usages += 1
+    record_files(name, m["workdir"], written, answer)
+    rc = proc.wait()
+    unlink_safe(bgfile)
+    if not pidfile.exists():  # stop() removed it
+        return
+    unlink_safe(pidfile)
+    if error or not done:
+        detail = error or f"see {path('logs', name + '.stderr')}"
+        log(name, "coteam", f"turn failed (exit {rc}): {detail}", "error")
+        reply(f"(turn failed: {detail})")
+        return
+    if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
+        note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
+        log(name, "coteam", note, "error")
+        reply(f"({note})")
+    seen = transcript_model(m)
+    wins = codex_limits(m) if cli == "codex" else {}
+    if wins:
+        save_limits("codex", wins)
+    with edit_roster() as r:
+        r[name]["last_model"] = seen
+        if window:
+            r[name]["window"] = window
+        if msg["from"] == "you" or name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
+            r[name]["suggestion"] = suggestion
+        if digest:
+            r[name]["context_hash"] = digest
+
+
+def stop(name):
+    member(name)
+    with locked(f"{name}.queue"):
+        unlink_safe(path("queue", f"{name}.jsonl"))
+    pidfile = run_file(f"{name}.pid")
+    # busy() guards against a stale pid file left by a reboot pointing at an unrelated process
+    pid = read_pid(pidfile)
+    if not busy(name) or pid is None:
+        raise Err(f"{name} isn't working")
+    unlink_safe(pidfile)
+    os.killpg(pid, signal.SIGTERM)
+    log(name, "coteam", f"stopped by {who()}", "event")
+
+
+def run_file(name):
+    """A drain's or turn's pid file. Not in locks/, which members can write: stop, halt and shutdown signal these pids."""
+    d = core.ROOT / "teams" / f".run-{core.TEAM}"  # teams/ is locked in main, the root in other teams; teams() skips it (no roster)
+    os.close(dir_fd(d, make=True))
+    return d / name
+
+
+def read_pid(p):
+    try:
+        pid = int(p.read_text())
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 1 else None  # killpg(0) or (-1) would hit us or everything
+
+
+def signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+        return True
+    except OSError:
+        return False
+
+
+def halt(name):
+    """Kill a member's drain, then its CLI's group; the queue stays. Returns the group, if a turn was running."""
+    # Only for a busy member, so stale pid files are ignored.
+    # shortcut: a drain that holds the lock but hasn't yet replaced a stale .drain file would get us to signal that stale pid; the gap is one line of drain().
+    drain_pid = read_pid(run_file(f"{name}.drain"))
+    if drain_pid is None:
+        return None  # just started and about to write it (the next round gets it), or started by older code
+    with locked(f"{name}.queue"):  # or the drain could die halfway through rewriting the queue
+        try:
+            os.kill(drain_pid, signal.SIGTERM)
+        except OSError:
+            pass
+    pidfile = run_file(f"{name}.pid")
+    pid = read_pid(pidfile)  # a CLI started just before the drain died and not recorded exits by itself: its stdin closed
+    if pid is None:
+        return None
+    unlink_safe(pidfile)
+    signal_group(pid, signal.SIGTERM)
+    log(name, "coteam", "stopped: app closed", "event")
+    return pid
+
+
+def team_members(t):
+    """Switch to team t and return its member names; a team whose roster can't be read is skipped with a line on stderr."""
+    from .teams import use_team
+    use_team(t["id"])
+    try:
+        return list(roster())
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        print(f"skipping team {t['id']}: roster.json is unreadable", file=sys.stderr)
+        return []
+
+
+def shutdown():
+    """Stop every running turn in every team. Queues stay, for `coteam resume` or the next `say`."""
+    groups, stopped, deadline = set(), 0, time.time() + 5
+    write_safe(core.ROOT / "shutdown", str(time.time()))  # one marker for every team: drain() compares it to its kick time
+    while True:  # until nothing runs: a turn on its way out can still have kicked another member
+        running = False
+        for t in teams():
+            for name in team_members(t):
+                if busy(name):
+                    running = True
+                    group = halt(name)
+                    if group:
+                        groups.add(group)
+                        stopped += 1
+        groups = {g for g in groups if signal_group(g, 0)}
+        if not running and not groups:
+            break
+        if time.time() > deadline:
+            for g in groups:
+                signal_group(g, signal.SIGKILL)  # ignored SIGTERM
+            break
+        time.sleep(0.2)
+    print(f"stopped {stopped} turn(s)")
+
+
+def resume():
+    """Start every member with queued messages, in every team. The spend cap still applies: drain() checks it."""
+    for t in teams():
+        for n in team_members(t):
+            if queued(n):
+                kick(n)

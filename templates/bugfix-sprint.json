@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "context": "",
+    "lead_instructions": "Give each bug to one member.\nThey reproduce it in a failing test first, then make the smallest fix that passes.\nEvery report names the root cause in two lines.\nSend each fix to qa and reviewer before it merges.",
+    "cap_usd": 20,
+    "cap_tokens": null,
+    "autocompact": null
+  },
+  "members": [
+    {
+      "name": "qa",
+      "role": "You check each bug fix before it merges: the new test fails without the fix and passes with it, the full tests pass, and the bug is gone when you try it by hand. Report what you ran and the result.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": true
+    },
+    {
+      "name": "reviewer",
+      "role": "You give an independent second read of each fix. Check that it addresses the root cause and not only the symptom, and that nothing nearby breaks. You don't edit anything. Report findings ranked by severity, each with file:line and a way to repeat it.",
+      "cli": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "groups": [],
+      "permanent": true
+    }
+  ]
+}

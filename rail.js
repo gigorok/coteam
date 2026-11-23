@@ -1,0 +1,234 @@
+// ---------- overview: rail, dashboard, teams list, team header ----------
+let overSeq = 0;
+async function loadOverview() {
+  const n = ++overSeq, d = await api("/api/overview");
+  if (n !== overSeq) return;  // a newer load started meanwhile (a poll, the refresh on return): its data wins
+  over = d;
+  $("folders").replaceChildren(...[...new Set(over.teams.filter(t => !t.archived && t.folder).map(t => t.folder))].sort((a, b) => a.localeCompare(b)).map(f => h("option", { value: f })));  // suggestions for the Folder fields
+  if (!seen) {  // first visit: start with nothing unread
+    seen = {};
+    for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
+    try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
+  }
+  if (view === "team" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
+  toastLeads();
+  paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
+  drawRail();
+  drawLimits();
+  if (view === "dash") drawDash();
+  if (view === "teams") drawTeams();
+  if (view === "team") drawTeamHead();
+}
+
+// Teams by folder: no folder first, then folders by name, archived teams last. Folded folders are remembered in this browser.
+const FOLDED = "coteam.folded";
+const ARCH = " Archived";  // the server trims folder names, so no real folder starts with a space
+let folded = Object.create(null); try { Object.assign(folded, JSON.parse(localStorage.getItem(FOLDED) || "{}")); } catch (e) {}
+function byFolder(teams) {
+  const m = new Map();
+  for (const t of teams) { const k = t.archived ? ARCH : t.folder || ""; m.set(k, [...(m.get(k) || []), t]); }
+  const rank = k => k === "" ? 0 : k === ARCH ? 2 : 1;
+  return [...m].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+}
+// A team is unread when its lead has an answer not yet seen (archived teams never are); the tab title counts them.
+const leadUnread = t => !t.archived && t.members.some(m => m.name === "lead" && unread(t, m));
+const udot = () => h("i", { class: "udot", role: "img", title: "unread answer from the lead", "aria-label": "unread answer from the lead" });
+const sbx = t => t.allow_domains && !t.unreadable ? h("i", { class: "sbx", role: "img", title: "sandbox on: network only to allowed domains", "aria-label": "sandbox on: network only to allowed domains" }, "sandbox") : null;  // allow_domains is null with the sandbox off
+let baseTitle = "coteam";
+function setTitle(b) { baseTitle = b || baseTitle; const n = (over?.teams || []).filter(leadUnread).length; document.title = (n ? `(${n}) ` : "") + baseTitle; }
+function drawRail() {
+  const teams = over?.teams || [];
+  $("rail-group").hidden = !teams.length;
+  const row = t => {
+    const working = t.members.filter(m => m.state === "working").length;
+    return h("a", { href: `#/teams/${t.id}`, class: leadUnread(t) ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
+      h("span", "", t.name, sbx(t), leadUnread(t) && udot()), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""));
+  };
+  const out = [];
+  for (const [f, list] of byFolder(teams)) {
+    if (!f) { out.push(...list.map(t => row(t))); continue; }
+    const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded
+    const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0);
+    out.push(h("div", { class: "fgroup" },
+      h("button", { class: shut && list.some(leadUnread) ? "folder un" : "folder", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
+        el("span", "chev", shut ? "▸" : "▾"), h("span", "", f.trim(), shut && list.some(leadUnread) && udot()), el("span", "n", shut && working ? `${working} working` : "")),
+      list.filter(t => !shut || (view === "team" && team === t.id)).map(t => row(t))));
+  }
+  // the redraw (a toggle, or the 3 s poll) replaces every row: keep keyboard focus on the same heading or link
+  const rt = $("rail-teams"), had = rt.contains(document.activeElement) ? document.activeElement : null, id = e => e.tagName + ":" + (e.dataset.folder ?? e.getAttribute("href"));  // tag too: a folder may be named like an href
+  rt.replaceChildren(...out);
+  if (had) [...rt.querySelectorAll("a, button")].find(e => id(e) === id(had))?.focus();
+  setTitle();
+  for (const a of document.querySelectorAll("nav [data-view]")) a.toggleAttribute("aria-current", a.dataset.view === view);
+  for (const a of document.querySelectorAll("nav [aria-current]")) a.setAttribute("aria-current", "page");
+}
+
+function needsYou() {
+  const items = [];
+  for (const t of over.teams) {
+    for (const m of t.members) {
+      if (unread(t, m)) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
+      if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
+      if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
+    }
+    const waiting = t.members.reduce((n, m) => n + m.queued, 0);
+    if (t.over && waiting) items.push({ st: "queued", t, what: "Spend cap reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
+  }
+  return items.sort((a, b) => (b.when || "").localeCompare(a.when || ""));
+}
+
+// the feed's time column is narrow: the clock today, only the short date before, never the year (the title has it all)
+function feedTime(ts) {
+  const d = new Date(ts), now = new Date();
+  return d.toDateString() === now.toDateString() ? time(ts) : d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function drawDash() {
+  const v = $("v-dash"), teams = over.teams;
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  if (!teams.length) {
+    v.replaceChildren(h("div", { class: "head" }, h("div", null, el("h1", "", greet))),
+      h("div", { class: "empty" }, el("p", "", "No teams yet. A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
+    return;
+  }
+  const all = teams.flatMap(t => t.members.map(m => ({ ...m, t })));
+  const needs = needsYou(), working = all.filter(m => m.state === "working").length, waiting = all.reduce((n, m) => n + m.queued, 0);
+  const lede = [needs.length ? `${needs.length} thing${needs.length > 1 ? "s need" : " needs"} you.` : "Nothing needs you.",
+    working ? `${working} member${working === 1 ? " is" : "s are"} working` : "No one is working", waiting ? `, ${waiting} message${waiting > 1 ? "s are" : " is"} waiting.` : "."].join(" ").replace(" ,", ",");
+  const week = over.week, max = Math.max(...week.map(d => d.cost_usd), 0.01);
+  const weekCost = week.reduce((n, d) => n + d.cost_usd, 0), weekTok = week.reduce((n, d) => n + d.tokens, 0);
+  const order = { working: 0, queued: 1, failed: 2, blocked: 3, done: 4, idle: 5 };
+  const tapes = all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued").sort((a, b) => order[a.state] - order[b.state] || (b.last || "").localeCompare(a.last || ""));
+  const start = new Date(Date.parse(over.now) - 864e5);
+  const scale = [0, 6, 12, 18].map(hh => time(new Date(start.getTime() + hh * 36e5), true));
+  v.replaceChildren(
+    h("div", { class: "head" }, h("div", null, el("h1", "", greet), el("p", "lede", lede))),
+    h("div", { class: "dash" },
+      h("section", { "aria-labelledby": "needs-h" },
+        h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", "count", String(needs.length)) : null),
+        needs.length ? h("div", { class: "list" }, needs.map(n => h("div", { class: "need" },
+          st(n.st), h("div", null, el("span", "what", n.what), " ", el("span", "muted", `in ${n.t.name}`)), el("span", "when", ago(n.when)),
+          el("div", "quote", n.quote),
+          h("div", { class: "actions" }, n.settings
+            ? h("a", { class: "btn small", href: `#/teams/${n.t.id}/settings` }, "Open settings")
+            : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}` }, "Open chat")))))
+        : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. Unread answers, blocked members, failed turns and spend caps show up here."))),
+      h("aside", { class: "side" },
+        h("section", { class: "panel", "aria-labelledby": "spend-h" },
+          h("h2", { id: "spend-h" }, "Spend this week"),
+          h("div", { class: "total" }, h("b", { title: week.some(d => d.estimate) ? ESTIMATE : null }, usd(weekCost, week.some(d => d.estimate))), el("span", "muted", `at API prices${weekTok ? `, ${tok(weekTok)} tokens` : ""}`)),
+          h("div", { class: "bars", role: "img", "aria-label": `Spend per day: ${week.map(d => usd(d.cost_usd, d.estimate)).join(", ")}` },
+            week.map((d, i) => h("span", { class: i === 6 ? "today" : "", style: `height:${d.cost_usd / max * 100}%`, title: `${d.day}: ${usd(d.cost_usd, d.estimate)}, ${tok(d.tokens)} tokens${d.estimate ? ` (${ESTIMATE})` : ""}` }))),
+          h("div", { class: "days" }, week.map((d, i) => el("span", "", i === 6 ? "Today" : new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "short" })))),
+          teams.map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}` }, t.name), el("span", "muted", spendText(t)), meter(t)))),
+        h("section", { class: "panel", "aria-labelledby": "today-h" },
+          h("h2", { id: "today-h" }, "Today (approx.)"),
+          h("div", { class: "fig" },
+            h("div", null, h("b", null, String(over.today.turns)), el("span", "", "turns")),
+            h("div", null, h("b", { title: over.today.estimate ? ESTIMATE : null }, usd(over.today.cost_usd, over.today.estimate)), el("span", "", "at API prices")),
+            h("div", null, h("b", null, String(over.today.from_you)), el("span", "", "messages from you")),
+            h("div", null, h("b", null, String(over.today.failed)), el("span", "", "failed turns"))))),
+      h("section", { class: "wide", "aria-labelledby": "tapes-h" },
+        h("h2", { id: "tapes-h" }, "The last 24 hours"),
+        h("div", { class: "legend" }, [["var(--work)", "working"], ["var(--done)", "answered"], ["var(--block)", "failed"]]
+          .map(([c, t]) => h("span", null, h("i", { style: `background:${c}` }), t))),
+        tapes.length ? h("div", { class: "list" }, tapes.map(m => h("a", { class: "tape-row", href: `#/teams/${m.t.id}/chat/${m.name}` },
+          h("div", { class: "tape-who" }, st(m.state), h("b", null, m.display), el("span", "", m.t.name)),
+          h("div", { class: "tape", "aria-hidden": "true" }, m.tape.map((c, i) => h("i", { class: (c + (m.state === "working" && i === 47 ? " live" : "")).trim() || false }))),
+          el("div", "now", m.state === "working" ? `working ${m.since ? ago(m.since.ts).replace(" ago", "") : ""}` : m.state === "queued" ? `${m.queued} waiting` : m.state))))
+          : h("div", { class: "empty" }, el("p", "", "Nobody worked in the last 24 hours.")),
+        h("div", { class: "tape-scale" }, el("span", ""), h("div", null, scale.map(s => el("span", "", s)), el("span", "", "now")), el("span", ""))),
+      h("section", { class: "wide feed", "aria-labelledby": "feed-h" },
+        h("h2", { id: "feed-h" }, "Recent activity"),
+        over.feed.length ? h("ol", { class: "list" }, over.feed.slice(0, 15).map(e => h("li", null,
+          h("time", { datetime: e.ts, title: new Date(e.ts).toLocaleString() }, feedTime(e.ts)),
+          // events and errors are about the member whose log they're in; messages show who wrote to whom
+          h("a", { href: `#/teams/${e.team}/chat/${e.member}` }, ...(e.kind !== "msg" || e.who === e.to
+            ? [h("b", null, e.to), " ", el("span", "muted", e.team_name)]
+            : [h("b", null, e.who), " ", el("span", "muted", `to ${e.to}, ${e.team_name}`)])),
+          el("span", `txt ${e.kind}`, e.text))))
+        : h("div", { class: "empty" }, el("p", "", "Nothing has happened yet.")))));
+}
+
+function drawTeams() {
+  const teams = over.teams;
+  $("v-teams").replaceChildren(
+    h("div", { class: "head" }, h("div", null, el("h1", "", "Teams"),
+      el("p", "lede", teams.length ? `${teams.length} team${teams.length > 1 ? "s" : ""}, ${teams.reduce((n, t) => n + t.members.length, 0)} members.` : "No teams yet.")),
+      h("a", { class: "btn primary", href: "#/new" }, "New team")),
+    teams.length ? h("div", { class: "teams" }, byFolder(teams).flatMap(([f, list]) => [f ? el("h2", "folder-h", f.trim()) : null, ...list.map(t => h("a", { class: "trow", href: `#/teams/${t.id}` },
+      h("div", null, h("h3", null, t.name, sbx(t)), el("p", "ctx", first(t.context) || "No team context yet"),
+        t.repo ? el("div", "mono muted", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : null),
+      h("div", { class: "roster" }, t.members.map(m => h("span", null, st(m.state), m.display))),
+      h("div", null, el("div", t.unreadable ? "muted" : "", spendText(t)), meter(t)),
+      el("span", "ago", t.archived ? `archived ${ago(t.archived)}` : `active ${ago(t.last)}`)))]))
+    : h("div", { class: "empty" }, el("p", "", "A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
+}
+
+function drawTeamHead() {
+  const t = teamOf(team);
+  if (!t) { $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren(); return; }
+  $("t-name").textContent = $("t-name").title = t.name; setTitle(`${t.name} · coteam`);
+  $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
+  $("t-facts").replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : [
+    t.allow_domains ? h("span", { title: "network only to allowed domains" }, "sandbox on") : el("span", "muted", "no sandbox"),
+    t.repo ? el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : el("span", "", "No default repo"),
+    el("span", "", `${t.members.length} member${t.members.length === 1 ? "" : "s"}`),
+    el("span", t.over ? "over" : "", spendText(t) + (t.over ? ", cap reached: new turns wait" : t.cap_usd == null && t.cap_tokens == null ? ", no cap" : " cap")),
+    el("span", "", `active ${ago(t.last)}`)]);
+  $("t-facts").title = $("t-facts").textContent;  // truncated in a narrow row
+  if ($("tabs").children[1]) $("tabs").children[1].textContent = tabName("members");
+  const old = !!t.archived;
+  if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
+  $("archive").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
+  $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
+  $("settings-form").inert = $("sch-form").inert = old || !!t.unreadable;
+  if (tab === "members") drawMembersTab(t);
+}
+
+// ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<tab>[/<member>]] ----------
+function route() {
+  const hash = location.hash.slice(1);
+  if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
+  const [, page = "", id, tb = "chat", member] = hash.split("/").map(decodeURIComponent);
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : "dash";
+  for (const v of ["dash", "teams", "new", "team"]) $(`v-${v}`).hidden = v !== view;
+  $("err").textContent = flash; flash = "";
+  setTitle("coteam");
+  if (view === "team") {
+    if (id !== team) switchTeam(id);
+    const kind = { files: "files", links: "links", "files-links": "" }[tb];  // old #/files and #/links preselect the kind
+    if (kind !== undefined) $("f-kind").value = kind;
+    tab = kind !== undefined ? "files" : TABS.includes(tb) ? tb : "chat";
+    drawTabs();
+    if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
+  } else team = null;
+  if (diffOpen && !(view === "team" && tab === "chat")) toggleChanges(false);  // leaving the chat closes Changes
+  if (view === "new") drawNewTeam();
+  if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
+const TABS = ["chat", "members", "files", "activity", "settings"];
+const tabName = x => x === "members" && teamOf(team) ? `Members (${teamOf(team).members.length})` : x === "files" ? "Files & links" : x[0].toUpperCase() + x.slice(1);  // active members only
+function drawTabs() {
+  $("tabs").replaceChildren(...TABS.map(x =>
+    h("a", { role: "tab", href: `#/teams/${team}/${x === "files" ? "files-links" : x}`, "aria-selected": String(x === tab) }, tabName(x))));
+  for (const x of TABS) $(`tab-${x}`).hidden = x !== tab;
+  $("v-team").dataset.tab = tab;
+  if (tab === "chat") { fit(); restoreScroll(); }
+  if (tab === "activity") poll(loadJournal)();
+  if (tab === "files") poll(loadFiles)();
+  if (tab === "settings") poll(fillSettings)();
+  if (tab === "members") { const t = teamOf(team); if (t) drawMembersTab(t); }
+}
+
+function switchTeam(t) {
+  stash(); team = t;
+  members = []; current = null; next = 0; wantMember = null; setReply();
+  $("log").replaceChildren(); asks = []; $("askbar").hidden = true;
+  render();
+  guard(loadMembers)();
+}

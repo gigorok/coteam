@@ -1,0 +1,157 @@
+"""Messages: attachments, queues, kicking a drainer and the drain loop that runs turns one by one."""
+import base64
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from . import core
+from .core import *
+from .settings import *
+from .roster import *
+
+
+MAX_UPLOAD = 25 * 2**20  # bytes of files per message
+MAX_SERVE = 50 * 2**20  # shortcut: whole file is read into memory to serve it; stream if members make bigger ones
+
+
+def attach(name, text, files):
+    """Save files sent with a message into uploads/<member>/ and list their paths at the end of the text."""
+    member(name)
+    if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
+        raise Err("files must be a list of {name, data}")
+    decoded = []
+    for f in files:  # decode everything before writing anything
+        try:
+            decoded.append(base64.b64decode(str(f.get("data") or ""), validate=True))
+        except ValueError:
+            raise Err(f"file {f.get('name')!r} is not valid base64") from None
+    if sum(map(len, decoded)) > MAX_UPLOAD:
+        raise Err(f"files are over {MAX_UPLOAD // 2**20} MB")
+    folder = path("uploads", name)
+    os.close(dir_fd(folder, make=True))
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    paths = []
+    for f, data in zip(files, decoded):
+        # only a plain file name survives: no folders, no leading dots
+        safe = re.sub(r"[^\w.-]+", "_", Path(str(f.get("name") or "file")).name).lstrip(".")[:100] or "file"
+        p = folder / f"{stamp}-{uuid.uuid4().hex[:6]}-{safe}"  # never overwrite an earlier upload
+        with open_safe(p, "wb") as fh:
+            fh.write(data)
+        paths.append(str(p))
+    return text.strip() + "\n\nAttached files:\n" + "\n".join(f"- {p}" for p in paths) if paths else text
+
+
+def send(name, text, frm=None, kind="msg"):
+    """Queue a message for a member and make sure a drainer is running. Returns at once."""
+    member(name)
+    if not isinstance(text, str) or not text.strip():
+        raise Err("empty message")
+    with locked(f"{name}.queue"):
+        with open_safe(path("queue", f"{name}.jsonl"), "a") as f:
+            f.write(json.dumps({"ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n")
+    # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
+    # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
+    if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):
+        kick(name)
+
+
+def team_env():
+    return {**os.environ, "COTEAM_HOME": str(core.ROOT), "COTEAM_TEAM": core.TEAM}
+
+
+def kick(name):
+    with open_safe(path("logs", f"{name}.stderr"), "a") as err:
+        subprocess.Popen([sys.executable, str(core.SELF), "_drain", name, str(time.time())], start_new_session=True, env=team_env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+
+
+def queued(name):
+    q = path("queue", f"{name}.jsonl")
+    return len(q.read_text().splitlines()) if q.exists() else 0
+
+
+def queue_list(name):
+    """What is waiting, next first. Read under the queue lock so pop()'s rewrite is never seen half done; writes nothing."""
+    member(name)
+    with locked(f"{name}.queue"):
+        q = path("queue", f"{name}.jsonl")
+        lines = q.read_text().splitlines() if q.exists() else []
+    out = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+            out.append({"from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
+        except (ValueError, KeyError, TypeError):
+            continue  # a damaged line is skipped here; pop() would still raise on it
+    return out
+
+
+def pop(name):
+    with locked(f"{name}.queue"):
+        q = path("queue", f"{name}.jsonl")
+        lines = q.read_text().splitlines() if q.exists() else []
+        if not lines:
+            return None
+        write_safe(q, "".join(line + "\n" for line in lines[1:]))
+        return json.loads(lines[0])
+
+
+def tell_sender(name, msg, text):
+    """Answer the member who sent msg (never the human or coteam; replies to replies would ping-pong)."""
+    if msg["kind"] == "msg" and msg["from"] not in ("you", "coteam"):
+        try:
+            send(msg["from"], text, frm=name, kind="reply")
+        except Err as e:
+            log(name, "coteam", f"reply not delivered: {e}", "error")
+
+
+def drain(name, kicked=None):
+    from .turns import read_pid, run_file, run_turn, signal_group
+    def stale():
+        # A drainer kicked before the last shutdown started late (slow Python startup): it must not run a turn
+        # the shutdown meant to stop. Checked under the run lock, before each pop: shutdown either sees us busy or we see its marker.
+        try:
+            return bool(kicked) and float(kicked) < float((core.ROOT / "shutdown").read_text())
+        except (OSError, ValueError):
+            return False
+    while True:
+        with locked(f"{name}.run", block=False) as got:
+            if not got:
+                return  # another drainer is on it
+            write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
+            unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
+            while True:
+                if stale():
+                    return  # the message stays queued for `coteam resume`
+                cap = queued(name) and over_cap()
+                if cap:
+                    last = (path("logs", f"{name}.jsonl").read_text().splitlines() or [""])[-1]
+                    if "spend cap reached" not in last:
+                        log(name, "coteam", f"spend cap reached ({cap}); messages wait until the cap is raised "
+                                            "in team settings", "event")
+                    return  # the message stays queued; apply_settings kicks us again
+                msg = pop(name)
+                if not msg:
+                    break
+                try:
+                    run_turn(name, msg)
+                except Exception as e:  # e.g. the CLI is missing (FileNotFoundError): the next message still runs
+                    detail = str(e) if isinstance(e, Err) else f"{type(e).__name__}: {e}"
+                    pid = read_pid(run_file(f"{name}.pid"))
+                    if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
+                        signal_group(pid, signal.SIGTERM)
+                        unlink_safe(run_file(f"{name}.pid"))
+                    log(name, "coteam", detail, "error")
+                    tell_sender(name, msg, f"(turn failed: {detail})")
+                for other in roster():  # messages this turn queued from a sandbox
+                    if other != name and queued(other) and not busy(other):
+                        kick(other)
+        if not queued(name):  # re-check: a message may have landed after our last pop
+            return

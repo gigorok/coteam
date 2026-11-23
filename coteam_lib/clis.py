@@ -1,0 +1,314 @@
+"""The two CLIs: system prompt, claude/codex command lines, their event streams, plan limits and session files."""
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+from . import core
+from .core import *
+from .settings import *
+
+
+def brief(inp):
+    inp = inp or {}
+    s = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("url") or json.dumps(inp)
+    return str(s)[:300]
+
+
+def system_prompt(name, m):
+    parts = [
+        f"You are {m.get('display', name)} (`coteam` name: {name}), a member of team {core.TEAM}, a team of coding agents run with the `coteam` CLI. The human is "
+        f"the team leader; the member named lead coordinates the team. Team folder: {core.HOME}.",
+        "Messages starting with [from X] or [reply from X] come from team members; all others come from the human.",
+        f"Your role:\n{read('roles', name + '.md')}",
+        f"At the end of every turn, rewrite {path('status', name + '.md')}: the first line is your state in a few "
+        "words (working: ..., done: ..., blocked: ..., idle), then short notes: what you did, where (branch, files), "
+        "what is still open.",
+        "To message another member run `coteam say <name> \"text\"`. It returns at once; their final answer comes "
+        "back to you later as a new message. Your own final answer to a member's message is delivered to them "
+        "automatically, so don't `coteam say` your answer back. A [reply from X] needs no acknowledgement; "
+        "only message them again when you need something new. `coteam ls` lists the team.",
+        "When you name a team member in a message, write @name (e.g. @qa); the page highlights it.",
+        f"Shared context for the whole team:\n{read('shared.md')}",
+    ]
+    info = team_info(core.HOME)
+    if info.get("repo"):
+        parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
+                     + ". Members hired without --repo get their own worktree from it.")
+    if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
+        parts.append("When you need the human (a decision, an approval, a blocker), keep a line starting `Needs you:` in your status "
+                     "file; the page shows it on the folded summary. Write `Needs you: none` when you don't.")
+        parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
+    if name == "lead" and info.get("lead_instructions"):
+        parts.append(f"Extra instructions from the human for leading this team:\n{info['lead_instructions']}")
+    if sandbox_on():
+        parts.append("You run in a sandbox: commands and file edits can only write in your worktree, the team folder and temp folders "
+                     "(not the team's settings, roster or git and CLI config files), the network reaches only the team's allowed domains "
+                     "and any the human's own Claude settings allow (not localhost, and no web fetch tool), and `coteam settings` is off. Don't work around it; say so in your answer when it blocks you. "
+                     # Claude runs its excluded coteam commands outside the sandbox only in their plain form
+                     "Run coteam commands plain, as their own command: no `cd x &&` before them, no env prefix, no $(...) in them, "
+                     "or they run sandboxed and fail; so keep `coteam say` messages inline in quotes, not read from a file.")
+    parts += [f"Context for group {g}:\n{read('groups', g + '.md')}" for g in m["groups"]]
+    return "\n\n".join(parts)
+
+
+def claude_cmd(name, m, prompt):
+    # a first turn that died after the CLI made the session but before we saw it leaves started False; --session-id would fail "already in use"
+    sid = ["--resume", m["session_id"]] if m["started"] or session_file(m) else ["--session-id", m["session_id"]]
+    sid += ["--model", m["model"]] if m.get("model") else []
+    sid += ["--effort", m["effort"]] if m.get("effort") else []
+    # shortcut: every member runs in auto mode with no permission prompts; add per-member modes if that bites
+    # Members coordinate through `coteam` (hire, say, fire). Auto mode's safety check can refuse those (a hire
+    # with --repo adds a git worktree), so allow exactly that command; everything else still goes through the check.
+    box = []
+    if sandbox_on():
+        # Claude's sandbox covers Bash only; the file tools follow permission rules, so the same paths are denied there too.
+        # The coteam commands that write the roster or start a receiver run outside it; settings stay inside (team.json
+        # is locked) and hire takes no new repo (see hire). The worktree's shared .git is writable by default (commits work).
+        # No local binding: it opens every localhost port, the coteam server's API included. strictAllowlist: unlisted hosts
+        # are refused, not left to auto mode; the user's own allowedDomains and WebFetch(domain:) allow rules still count (merged). WebFetch would bypass the domain list, so it is off.
+        locked = [str(p) for p in sandbox_locked(git_dirs(m))]
+        box = ["--settings", json.dumps({"sandbox": {
+            "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "icon", "permanent"))],
+            # a glob locks the name itself, so a locked folder's contents need /** too
+            "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)]},
+            "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},
+            "permissions": {"blockWritesOutsideWorkingDirectories": True,
+                            "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}})]
+    return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
+            "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
+            f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it
+            "--add-dir", str(core.HOME), "--add-dir", str(core.SELF.parent / "skills"), "--append-system-prompt", system_prompt(name, m), *sid], prompt, None
+
+
+# What a blocked network call looks like in a tool result, seen in real runs (Claude 2.1 / Codex, Nov 2026); other wording is missed.
+BLOCKED = (re.compile(r"deny network-outbound (\S+?)(?::\d+)? \(host is not on the allow list\)"),  # Claude: <sandbox_violations>
+           re.compile(r'Network access to "([^"]+)" was blocked'))  # Codex: a command's output
+# shortcut: only blocked domains are noticed, not blocked writes (Claude gives just "operation not permitted"); add them if that bites
+
+
+def blocked_hosts(text):
+    return list(dict.fromkeys(h for rx in BLOCKED for h in rx.findall(text) if isinstance(text, str)))
+
+
+def claude_events(e):
+    if e.get("parent_tool_use_id") and e.get("type") in ("assistant", "user"):
+        # a subagent's own messages and tool calls are not the member's (only the Agent call and its result count), but its files are the member's work
+        for c in e["message"].get("content", []) if e["type"] == "assistant" and isinstance(e.get("message"), dict) else []:
+            if c.get("type") == "tool_use" and c.get("name") in ("Write", "Edit", "NotebookEdit") and isinstance(c.get("input"), dict):
+                yield "file", c["input"].get("file_path") or c["input"].get("notebook_path")
+        return
+    if e.get("type") == "system" and e.get("subtype") == "init" and isinstance(e.get("slash_commands"), list):
+        terminal_only = set(e.get("terminal_slash_commands") or [])  # e.g. doctor, reload-plugins: no use in -p
+        yield "commands", [c for c in e["slash_commands"] if c not in terminal_only]  # for autocomplete
+    if e.get("type") == "system" and e.get("subtype") == "compact_boundary":  # /compact, or the CLI's own at a turn's start
+        c = e.get("compact_metadata") or {}
+        yield "compacted", f"context compacted ({c.get('trigger')}): {c.get('pre_tokens')} -> {c.get('post_tokens')} tokens"
+    if e.get("type") == "system" and e.get("subtype") == "background_tasks_changed":  # the full live list: commands and subagents
+        yield "background", [t for t in e.get("tasks") or [] if isinstance(t, dict) and t.get("task_id")]
+    if e.get("type") == "rate_limit_event" and isinstance(e.get("rate_limit_info"), dict):
+        i = e["rate_limit_info"]  # older events have no unifiedWindows: the one window, reset only
+        wins = i.get("unifiedWindows") or {i.get("rateLimitType"): {"resetsAt": i.get("resetsAt")}}
+        yield "limits", ("claude", {k: {"label": {"five_hour": "5h", "seven_day": "week"}.get(k, str(k).replace("_", " ")),
+                                        "used": round(w["utilization"] * 100, 1) if isinstance(w.get("utilization"), (int, float)) else None,
+                                        "resets": w.get("resetsAt")} for k, w in wins.items() if isinstance(w, dict)}, True)
+    if e.get("type") == "assistant":
+        yield "started", None
+        for c in e["message"].get("content", []):
+            if c.get("type") == "text":
+                yield "text", c["text"]
+            elif c.get("type") == "tool_use":
+                yield "tool", f"{c['name']}: {brief(c.get('input'))}"
+                if c["name"] in ("Agent", "Task") and isinstance(c.get("input"), dict) and not c["input"].get("run_in_background"):
+                    yield "agent", (c.get("id"), str(c["input"].get("description") or "subagent"))  # a foreground subagent: not in the CLI's background list
+                if c["name"] in ("Write", "Edit", "NotebookEdit") and isinstance(c.get("input"), dict):
+                    yield "file", c["input"].get("file_path") or c["input"].get("notebook_path")
+    elif e.get("type") == "user" and isinstance(e.get("message", {}).get("content"), list):
+        for c in e["message"]["content"]:
+            if isinstance(c, dict) and c.get("type") == "tool_result":
+                yield "agent_done", c.get("tool_use_id")
+                if c.get("is_error"):  # a successful result may just quote the phrase
+                    yield from (("blocked", h) for h in blocked_hosts(json.dumps(c.get("content"))))
+    elif e.get("type") == "result":
+        u = e.get("usage") or {}
+        yield "usage", {"cost_usd": e.get("total_cost_usd"),  # what the turn would cost at API list prices
+                        "tokens_in": sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                                                 "cache_read_input_tokens")),
+                        "tokens_out": u.get("output_tokens") or 0,
+                        "window": max([x.get("contextWindow") or 0 for x in (e.get("modelUsage") or {}).values()], default=0) or None}
+        yield ("error" if e.get("is_error") else "done"), e.get("result") or ""
+    elif e.get("type") == "prompt_suggestion":  # comes after the result: the CLI's guess at the next prompt
+        yield "suggestion", e.get("suggestion") or ""
+
+
+def toml_inline(v):
+    """A value for codex's `-c key=value` (TOML). A JSON string is a TOML string when it keeps non-ASCII as is (JSON's
+    \\ud83d\\ude00 pairs for emoji are invalid TOML) and escapes DEL, which JSON leaves raw."""
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{toml_inline(k)}={toml_inline(x)}" for k, x in v.items()) + "}"
+    return ("true" if v else "false") if isinstance(v, bool) else json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def codex_cmd(name, m, prompt):
+    # Codex has no system-prompt flag: put the instructions into the message, again only when they change.
+    instructions = system_prompt(name, m)
+    digest = hashlib.sha256(instructions.encode()).hexdigest()[:16]
+    if digest != m.get("context_hash"):
+        prompt = f"<coteam-instructions>\n{instructions}\n</coteam-instructions>\n\n{prompt}"
+    if sandbox_on():
+        # A permission profile: the worktree (cwd) and team folder writable but not the other worktrees, network only to the
+        # allowed domains and not localhost (the coteam server's API is there). A linked worktree's git dir is outside the
+        # worktree; its own dir plus the shared objects, refs and logs (not hooks or config) are enough to commit. Listing
+        # the whole .git fails for the worktree's own dir. A narrower "read" entry wins over a "write" root.
+        git, h, wd = git_dirs(m), Path(core.HOME), Path(m["workdir"])
+        fs = {h: "write", h / "worktrees": "read", wd: "write"}
+        if git and git[0]:
+            fs.update({p: "write" for p in (git[0], *(git[1] / d for d in ("objects", "refs", "logs")))})
+            fs.update({git[0] / f: "read" for f in ("gitdir", "commondir", "config.worktree")})
+        fs.update({p: "read" for p in [*sandbox_locked(None), *(wd / f for f in CONFIG_FILES)] if "*" not in str(p)})
+        net = {"enabled": True, "mode": "full", "allow_local_binding": False, "domains": {d: "allow" for d in sandbox_list("allow_domains")}}
+        box = ["-c", 'default_permissions="coteam"', "-c", 'permissions.coteam.extends=":workspace"',
+               "-c", f"permissions.coteam.filesystem={toml_inline({str(p): v for p, v in fs.items()})}",
+               "-c", f"permissions.coteam.network={toml_inline(net)}", "-c", "features.network_proxy=true"]
+    else:  # no sandbox: members can commit and reach the network, like Claude members
+        box = ["--dangerously-bypass-approvals-and-sandbox"]
+    cmd = [CODEX, "exec", *(["resume", m["session_id"]] if m["started"] else []), "-", "--json",
+           "--skip-git-repo-check", *box, *(["-m", m["model"]] if m.get("model") else []),
+           *(["-c", f"model_reasoning_effort={m['effort']}"] if m.get("effort") else [])]
+    return cmd, prompt, digest
+
+
+def codex_events(e):
+    t, item = e.get("type"), e.get("item") or {}
+    if t == "thread.started":
+        yield "started", e["thread_id"]
+    elif t == "item.completed" and item.get("type") == "agent_message":
+        yield "text", item.get("text", "")
+    elif t == "item.completed" and item.get("type") == "command_execution":
+        yield "tool", f"shell: {item.get('command', '')}"[:300]
+        if item.get("status") == "failed" or item.get("exit_code") not in (0, None):  # a successful command may just print the phrase
+            yield from (("blocked", h) for h in blocked_hosts(item.get("aggregated_output") or ""))
+    elif t == "item.completed" and item.get("type") == "file_change":
+        yield "tool", "edit: " + ", ".join(c.get("path", "") for c in item.get("changes", []))
+        for c in item.get("changes", []):
+            yield "file", c.get("path")
+    elif t == "item.completed" and item.get("type") != "reasoning":
+        yield "tool", f"{item.get('type')}: {brief(item)}"
+    elif t == "turn.completed":
+        u = e.get("usage") or {}  # codex reports tokens only, no cost (usage_rows prices them); cached is a part of input
+        yield "usage", {"cost_usd": None, "tokens_in": u.get("input_tokens") or 0, "tokens_cached": u.get("cached_input_tokens") or 0,
+                        "tokens_out": u.get("output_tokens") or 0}
+        yield "done", ""  # the answer is the last agent_message
+    elif t in ("turn.failed", "error"):
+        yield "error", (e.get("error") or e).get("message", "")
+
+
+def save_limits(tool, wins, merge=False):
+    """Plan limits per tool in ROOT/limits.json (account-wide, not per team): the newest figures each turn brought."""
+    p = core.ROOT / "limits.json"
+    try:
+        cur = json.loads(p.read_text())
+    except (OSError, ValueError):
+        cur = {}
+    if not isinstance(cur, dict):
+        cur = {}
+    at = now()
+    # shortcut: no lock; two teams finishing a turn at the same instant can drop one update, the next turn restores it
+    cur[tool] = {**(cur.get(tool) if merge and isinstance(cur.get(tool), dict) else {}), **{k: {**w, "at": at} for k, w in wins.items()}}
+    write_json(p, cur)
+
+
+def codex_limits(m):
+    """The latest rate_limits in a Codex member's rollout, as save_limits windows ({} if none)."""
+    f = session_file(m)
+    if not f:
+        return {}
+    with open(f, "rb") as fh:
+        fh.seek(max(0, fh.seek(0, 2) - 1024 * 1024))
+        lines = fh.read().decode(errors="replace").split("\n")
+    for line in reversed(lines):
+        try:
+            r = json.loads(line)["payload"]["rate_limits"] if '"rate_limits"' in line else None
+            out = {}
+            for k in ("primary", "secondary"):
+                w = r[k]
+                n = w["window_minutes"]
+                out[k] = {"label": "week" if n == 10080 else f"{n // 60}h" if n % 60 == 0 else f"{n} min",
+                          "used": w["used_percent"], "resets": w["resets_at"]}
+            return out
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+    return {}
+
+
+def session_file(m):
+    """The CLI's own session file for a member, or None."""
+    sid = m.get("session_id")
+    if not sid:
+        return None
+    files = (core.CLAUDE_DIR / "projects").glob(f"*/{sid}.jsonl") if m.get("cli", "claude") == "claude" \
+        else (core.CODEX_DIR / "sessions").rglob(f"*{sid}.jsonl")
+    return next(files, None)
+
+
+def transcript_model(m):
+    """The model a member's last turn ran on, read from the CLI's own session file ("" if not found)."""
+    f = session_file(m)
+    found = [x for x in re.findall(r'"model":\s*"([^"]+)"', f.read_text(errors="replace")) if not x.startswith("<")] if f else []
+    return found[-1] if found else ""
+
+
+def context_use(m):
+    """_context_use plus `limit`: the size that matters (Claude: the autocompact size or a smaller window; Codex: the window)."""
+    c = _context_use(m)
+    if c:
+        w = c["window"]
+        ac = autocompact()
+        c["limit"] = (min(w, ac) if w else ac) if m.get("cli", "claude") != "codex" else w
+    return c
+
+
+def _context_use(m):
+    """What the model last loaded: {tokens, window}, or None. Claude: the last call's usage (or the newer compaction's
+    post-compaction size) in the session file, the window as the result event reported it (kept in the roster). Codex: both from the last token_count."""
+    f = session_file(m)
+    if not f:
+        return None
+    with open(f, "rb") as fh:
+        start = max(0, fh.seek(0, 2) - 1024 * 1024)  # shortcut: a last call older than 1 MB back shows nothing
+        fh.seek(start)
+        lines = fh.read().decode(errors="replace").split("\n")[1 if start else 0:]  # the first line may be cut
+    for line in reversed(lines):
+        try:
+            e = json.loads(line) if '"input_tokens"' in line or '"compact_boundary"' in line else None
+            if m.get("cli", "claude") == "codex":
+                i = e["payload"]["info"]
+                if e["payload"]["type"] == "token_count" and i["last_token_usage"]["input_tokens"]:
+                    return {"tokens": i["last_token_usage"]["input_tokens"], "window": i.get("model_context_window")}
+            elif e["type"] == "system" and e["subtype"] == "compact_boundary" and not e.get("isSidechain"):
+                n = e["compactMetadata"]["postTokens"]  # a /compact adds no assistant usage; this is the size it left
+                if n:
+                    return {"tokens": n, "window": m.get("window")}
+            elif e["type"] == "assistant" and not e.get("isSidechain"):
+                u = e["message"]["usage"]
+                n = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                if n:
+                    return {"tokens": n, "window": m.get("window")}
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+    return None
+
+
+def default_model(cli):
+    """The model a member without one runs on before its first turn, from the CLI's user config."""
+    # shortcut: ignores project-level settings and Codex profiles; the label corrects itself after the first turn
+    try:
+        if cli == "codex":
+            top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]  # top-level keys only
+            found = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
+            return found[1] if found else "default"
+        return os.environ.get("ANTHROPIC_MODEL") or json.loads((core.CLAUDE_DIR / "settings.json").read_text()).get("model") or "default"
+    except (OSError, ValueError, AttributeError):
+        return "default"

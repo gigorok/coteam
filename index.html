@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>coteam</title>
+<link rel="stylesheet" href="/app.css">
+<script>
+// Theme: choice auto|light|dark in localStorage; <html> gets data-pref (the choice) and data-theme (what shows). Auto follows the OS live.
+var applyTheme = (p) => { var r = document.documentElement; r.dataset.pref = p; r.dataset.theme = p === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : p; };
+var pref = "auto"; try { pref = localStorage.getItem("coteam.theme") || "auto"; } catch (e) {}
+applyTheme(["light", "dark"].includes(pref) ? pref : "auto");
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(document.documentElement.dataset.pref));
+</script>
+<script>try { if (localStorage.getItem("coteam.fold") === "1") document.documentElement.classList.add("folded"); } catch (e) {}</script>
+</head>
+<body>
+<button id="fold" type="button" aria-label="Fold the sidebar" aria-expanded="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2"/><path d="M5.5 2v10"/></svg></button>
+<button id="theme" type="button"><svg class="a" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/><path d="M7 1.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg><svg class="l" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="2.6"/><path d="M7 1v1.4M7 11.6V13M1 7h1.4M11.6 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1"/></svg><svg class="d" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 8.6A5 5 0 0 1 5.4 2.5a5 5 0 1 0 6.1 6.1z"/></svg></button>
+<nav aria-label="Main">
+  <div class="brand" role="img" aria-label="coteam">
+    <svg viewBox="0 0 1024 1024">
+      <rect x="48" y="48" width="928" height="928" rx="208" fill="#232D3C"/>
+      <path d="M512 192H320C249 192 192 249 192 320V704C192 775 249 832 320 832H512V704H336C327 704 320 697 320 688V336C320 327 327 320 336 320H512Z" fill="#8FB5FF"/>
+      <rect x="640" y="192" width="192" height="128" rx="32" fill="#8FB5FF"/>
+      <rect x="640" y="448" width="192" height="128" rx="32" fill="#7BD3A6"/>
+      <rect x="640" y="704" width="192" height="128" rx="32" fill="#F0BE69"/>
+    </svg>
+    <span aria-hidden="true"><b>co</b>team</span>
+  </div>
+  <a href="#/" data-view="dash">Dashboard</a>
+  <a href="#/teams" data-view="teams">Teams</a>
+  <div class="group" id="rail-group">Your teams</div>
+  <div id="rail-teams"></div>
+  <a href="#/new" class="new" data-view="new">New team</a>
+</nav>
+
+<main>
+  <div id="lims" role="group" aria-label="Plan limits" hidden></div>
+  <p id="err" role="alert"></p>
+  <div id="toasts" role="status" aria-live="polite"></div>
+
+  <section id="v-dash" hidden></section>
+  <section id="v-teams" hidden></section>
+
+  <section id="v-new" hidden>
+    <div class="crumbs"><a href="#/teams">Teams</a> / New team</div>
+    <div class="head"><div><h1>New team</h1><p class="lede">It starts with its own lead. Everything but the name can change later.</p></div></div>
+    <datalist id="folders"></datalist>
+    <form class="grid" id="new-form">
+      <label>Template <small>Start from a saved team setup. The fields below can still be changed.</small>
+        <span class="two"><select id="n-template"></select><button class="danger" id="tpl-del" type="button" hidden>Delete template</button></span></label>
+      <ul id="n-members" class="tpl-members" hidden></ul>
+      <label>Name <small>Letters, digits, spaces, - and _. The id is made from it.</small>
+        <input id="n-name" required pattern="[A-Za-z0-9][A-Za-z0-9 _\-]{0,47}" placeholder="e.g. Web team"></label>
+    </form>
+  </section>
+
+  <section id="v-team" hidden>
+    <div class="thead">
+      <div class="tname"><h1 id="t-name"></h1><div class="facts" id="t-facts"></div></div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button><button class="danger" id="archive" type="button">Archive</button></div>
+    </div>
+    <div id="lead-status" class="status" hidden></div>
+
+    <div id="tab-chat" role="tabpanel">
+      <div class="chat">
+        <ul id="members" aria-label="Team members"></ul>
+        <div class="conv">
+          <div id="conv-head">
+            <div class="grow"><h2 id="title"></h2><div id="where"></div></div>
+            <button class="small" id="changes-btn" type="button" aria-expanded="false" hidden>Changes</button>
+            <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
+            <button class="small danger" id="fire" type="button">Fire</button>
+          </div>
+          <div id="bg" hidden></div>
+          <div id="status" class="status" hidden></div>
+          <div id="pins" hidden></div>
+          <div id="changes" hidden></div>
+          <div id="logbox"><div id="log" role="log" aria-live="off"></div><button id="newmsg" type="button" hidden>↓</button><button id="askbar" type="button" hidden><span></span></button></div>
+          <div id="queue" hidden></div>
+          <form id="say">
+            <ul id="cmds" role="listbox" aria-label="Skills, commands and members" hidden></ul>
+            <div id="compose">
+              <div id="replyto"></div>
+              <div id="chips" aria-label="Files to send" aria-live="polite"></div>
+              <textarea id="msg" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+            </div>
+            <input type="file" id="files" multiple hidden>
+            <button type="button" id="attach" aria-label="Attach files" title="Attach files (or paste or drop them on the message)">📎</button>
+            <button class="primary">Send</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-members" role="tabpanel" hidden>
+      <div class="head" style="margin-bottom:12px"><span class="muted">Everyone on the team, what they cost and where they work.</span>
+        <div class="actions"><select id="m-show" aria-label="Show members"><option value="active">Active</option><option value="fired">Fired</option><option value="all">All</option></select>
+        <button class="primary" id="hire-toggle" type="button" aria-expanded="false" aria-controls="hire-panel">Hire</button></div></div>
+      <div class="panel" id="hire-panel" hidden>
+        <h2>Hire a member</h2>
+        <form class="grid" id="hire">
+          <div class="two">
+            <label>Name <small>Letters, digits, spaces, - and _, starting with a letter.</small><input id="h-name" required pattern="[A-Za-z][A-Za-z0-9 _\-]{0,47}"></label>
+            <label>Runs on<select id="h-cli"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
+          </div>
+          <label>Role and instructions<textarea id="h-role" rows="4" required></textarea></label>
+          <div class="two three">
+            <label>Model <small>Optional.</small><input id="h-model" list="models" placeholder="CLI default"><datalist id="models"></datalist></label>
+            <label>Effort <small>Optional.</small><select id="h-effort"><option value="">CLI default</option></select></label>
+            <label>Groups <small>Optional, comma-separated.</small><input id="h-groups" placeholder="backend"></label>
+          </div>
+          <label>Icon <small>Optional; one emoji. Default: guessed from the role.</small><input id="h-icon" placeholder="🧪"></label>
+          <label>Git repo <small>Optional; default: the team's repo. The member gets its own worktree.</small><input id="h-repo" placeholder="~/code/myrepos/project"></label>
+          <label class="check"><input type="checkbox" id="h-perm"> Permanent <small>Can't be fired without --force.</small></label>
+          <div class="actions"><button class="primary">Hire</button><button type="button" id="hire-cancel">Cancel</button></div>
+        </form>
+      </div>
+      <table class="members">
+        <thead><tr><th>Member</th><th>Runs on</th><th>Now</th><th class="num">Turns</th><th class="num">Spend</th><th>Works in</th><th></th></tr></thead>
+        <tbody id="m-rows"></tbody>
+      </table>
+    </div>
+
+    <div id="tab-files" role="tabpanel" hidden>
+      <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
+      <label>From <select id="f-who"></select></label>
+      <div id="f-list"></div>
+    </div>
+
+    <div id="tab-activity" role="tabpanel" hidden>
+      <p class="muted">The lead's journal (log.md in the team folder), newest first.</p>
+      <ol class="journal" id="journal"></ol>
+    </div>
+
+    <div id="tab-settings" role="tabpanel" hidden>
+      <form class="grid" id="settings-form"></form>
+      <form class="grid" id="sch-form"></form>
+      <form class="grid" id="tpl-form"></form>
+    </div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+<script src="/rail.js"></script>
+<script src="/chat.js"></script>
+<script src="/members.js"></script>
+<script src="/settings.js"></script>
+<script>
+route();
+poll(loadOverview)();
+const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000]];
+for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
+document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
+</script>
+</body>
+</html>

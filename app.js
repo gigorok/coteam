@@ -1,0 +1,202 @@
+// Shared by every view: element builders, API calls, formatters, theme and fold, unread marks, the overview poll.
+const $ = id => document.getElementById(id);
+const first = s => (s || "").split("\n")[0];
+// Builds elements from text nodes only: everything agents write is untrusted, so no innerHTML anywhere.
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e[k] = v;
+    else if (v != null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""));
+  return e;
+}
+const el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
+
+// Image viewer: a plain click on an image link opens it here; Cmd/Ctrl/Shift/middle click keep the link's own behaviour.
+let lightbox, lightFrom;
+function viewImage(e) {
+  if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const a = e.currentTarget, name = (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
+  if (!lightbox) {
+    lightbox = h("dialog", { id: "lightbox", "aria-label": "Image" });
+    lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "box") lightbox.close(); };
+    lightbox.onclose = () => { lightbox.replaceChildren(); if (lightFrom && lightFrom.isConnected) lightFrom.focus({ preventScroll: true }); };
+    document.body.append(lightbox);
+  }
+  const img = h("img", { src: a.href, alt: name });
+  const close = h("button", { type: "button", "aria-label": "Close", onclick: () => lightbox.close() }, "Close");
+  img.onload = () => { img.style.maxWidth = Math.min(img.naturalWidth, img.parentNode.clientWidth) + "px"; };  // never above natural size
+  img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));
+  lightFrom = a;
+  lightbox.replaceChildren(h("div", { class: "box" }, h("div", { class: "bar" }, h("span", null, name), close), img));
+  lightbox.showModal();
+  close.focus();
+}
+
+let view = "dash", team = null, tab = "chat", over = null;  // over: the last /api/overview
+let lastIn = null, current = null, next = 0, members = [], loadingLog = false, wantMember = null;
+let suggestion = "";  // the current member's suggested next prompt
+const MSG_HINT = $("msg").placeholder, MSG_SHORT = "Message (/ skills, @ members)";
+let flash = "";  // a message for the next page, shown after the route change clears the error line
+
+async function api(url, body, t = team) {  // t: a request that must stay with one team even if the page switches meanwhile
+  if (!body && t) url += (url.includes("?") ? "&" : "?") + "team=" + encodeURIComponent(t);
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team: t, ...body }) } : {});
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); } };
+// A background refresh shows its error, and clears it on its next success, but only while #err still holds that very text:
+// a failed action's message (guard) is never cleared by a poll, or it would vanish within a second.
+const live = fn => () => { if (!document.hidden) return fn(); };  // timers do nothing while the page is hidden
+const pollErr = new Map();  // poller -> the text it wrote, so one poller's success never hides another's lasting failure
+const poll = fn => async () => {
+  try { await fn(); if (pollErr.get(fn) === $("err").textContent) $("err").textContent = ""; pollErr.delete(fn); }
+  catch (e) { $("err").textContent = e.message; pollErr.set(fn, e.message); }
+};
+
+const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+const usd = (n, est) => `${est ? "~" : ""}$${(n || 0).toFixed(2)}`;  // est: includes guessed Codex turns
+const ESTIMATE = "includes estimates for older Codex turns";
+// A round emoji avatar; its colour comes from a hash of the name, so two members with one emoji still differ. Muted, translucent: fine on light and dark.
+const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${[210, 265, 330, 15, 45, 150, 185][([...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % 7]} 55% 55% / .28)` }, m.icon || "👤");
+const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
+const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
+const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
+const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids
+const teamOf = id => over?.teams.find(t => t.id === id);
+// time of day; with the date too (year only if not this one) when the local day isn't today. clock=true: never the date
+const time = (ts, clock) => {
+  const d = new Date(ts), now = new Date(), o = { hour: "2-digit", minute: "2-digit" };
+  if (clock || d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], o);
+  return d.toLocaleString([], { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }), ...o });
+};
+function ago(ts) {
+  if (!ts) return "never";
+  const s = (Date.now() - new Date(ts)) / 1000;
+  return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+}
+function span(ts) {  // how long since ts, for things happening now: "8 s", "12 min", "1 h 5 min"
+  const s = Math.max(0, Math.round((Date.now() - new Date(ts)) / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+}
+// A working member's status file is only rewritten at the end of a turn, so show live progress instead.
+const progress = o => o?.state === "working" ? `working${o.since ? ` for ${span(o.since.ts)}` : ""}${o.last ? `, last step ${span(o.last)} ago` : ""}` : null;
+const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
+// Plan limits (over.limits, from the last turns' CLI output) in a strip on top of every page, by % left.
+// The one colour rule: low under 20% left, mid under 40%, ok otherwise.
+const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
+// Every window of both CLIs. Reset time and usage are independent: gone = a known reset already passed (the figure is stale),
+// soon = a known reset still ahead; left (% left, rounded for display) only while used is known and the window isn't gone.
+// The colour comes from the unrounded value, so 19.9% left is still red.
+function limitWins() {
+  return [["claude", "Claude"], ["codex", "Codex"]].flatMap(([k, tool]) => Object.entries(over?.limits?.[k] || {}).map(([id, w]) => {
+    const known = w.resets != null, gone = known && w.resets * 1000 <= Date.now(), raw = gone || w.used == null ? null : Math.max(0, 100 - w.used);
+    // key: the source window (two labels can both shorten to "overage"); label: for display only
+    const o = { tool, key: `${k} ${id}`, label: /overage/.test(w.label) ? "overage" : w.label, left: raw == null ? null : Math.round(raw), gone, soon: known && !gone,
+      resets: w.resets, at: w.at, lvl: raw == null ? "stale" : limLvl(raw) };
+    // the texts are made once, so the redraw check (drawLimits) sees exactly what is shown, even a date appearing after midnight
+    return { ...o, title: winTitle(o), in: o.soon ? until(o.resets) : null };
+  }));
+}
+const winTitle = w => `${w.tool} ${w.label}: ` + [w.left != null && `${w.left}% left`, w.gone ? `reset at ${time(w.resets * 1000)}, no new figure yet` : w.left == null && "no figure yet",
+  w.soon && `resets ${time(w.resets * 1000)}`].filter(Boolean).join(", ") + (w.at ? ` (as of ${time(w.at)})` : "");
+const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
+let limOpen = null, limSig = "", limHeld = false;  // the window (its key) whose exact times show in the line under the strip
+function drawLimits() {
+  if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
+  const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
+  const foc = document.activeElement?.dataset?.lim, sl = $("lims").querySelector(".limrow")?.scrollLeft || 0;
+  const row = h("div", { class: "limrow" }, el("span", "limhead", "Plan left"),
+    tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
+  $("lims").hidden = !ws.length;
+  const sig = JSON.stringify([ws, open?.key]);  // same picture: keep the buttons
+  if (sig === limSig) return;
+  limSig = sig;
+  $("lims").replaceChildren(row, ...(open ? [el("div", "limnote", open.title)] : []));
+  row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
+  [...$("lims").querySelectorAll("button")].find(b => b.dataset.lim === foc)?.focus({ preventScroll: true });  // a redraw keeps keyboard focus, not jumping the page to the top
+}
+// one window: a button, so a tap, click or Enter shows its exact times without hover; again hides them
+function limItem(w) {
+  return h("button", { type: "button", class: `lim ${w.lvl}`, title: w.title, "data-lim": w.key, "aria-expanded": String(w.key === limOpen),
+    onclick: () => { limOpen = limOpen === w.key ? null : w.key; drawLimits(); } }, el("span", "", w.label),
+    w.left == null ? el("span", "muted", w.gone ? "reset" : "no figure yet")
+      : [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", `${w.left}%`)],
+    w.soon && h("time", { class: "muted", datetime: new Date(w.resets * 1000).toISOString() }, `resets in ${w.in}`));
+}
+// the chat view fills the window: take the strip's height off it
+new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").offsetHeight ? `${$("lims").offsetHeight + 4}px` : "0px")).observe($("lims"));
+$("lims").addEventListener("pointerdown", () => { limHeld = true; });
+for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
+
+function meter(t) {
+  if (t.unreadable) return null;
+  const p = t.cap_usd ? t.total.cost_usd / t.cap_usd : t.cap_tokens ? (t.total.tokens_in + t.total.tokens_out) / t.cap_tokens : 0;
+  return h("div", { class: "meter", role: "img", "aria-label": `${Math.round(p * 100)}% of the cap` },
+    h("i", { class: p >= 1 ? "over" : p >= .7 ? "warn" : "", style: `width:${Math.min(100, p * 100)}%` }));
+}
+
+// Fold the sidebar; the choice is remembered. Only the class on <html> carries the state, so re-renders can't lose it.
+const fold = document.getElementById("fold");
+function drawFold() {
+  const f = document.documentElement.classList.contains("folded");
+  fold.setAttribute("aria-expanded", String(!f)); fold.setAttribute("aria-label", f ? "Unfold the sidebar" : "Fold the sidebar");
+}
+fold.onclick = () => {
+  const f = document.documentElement.classList.toggle("folded");
+  try { localStorage.setItem("coteam.fold", f ? "1" : "0"); } catch (e) {}
+  drawFold();
+};
+drawFold();
+
+// Theme button: Auto -> Light -> Dark. The early script in <head> applies it before first paint.
+const theme = document.getElementById("theme");
+function drawTheme() {
+  const p = document.documentElement.dataset.pref, t = `Theme: ${p[0].toUpperCase() + p.slice(1)} (click for ${p === "auto" ? "Light" : p === "light" ? "Dark" : "Auto"})`;
+  theme.setAttribute("aria-label", t); theme.title = t;
+}
+theme.onclick = () => {
+  const p = ({ auto: "light", light: "dark" })[document.documentElement.dataset.pref] || "auto";
+  applyTheme(p);
+  try { localStorage.setItem("coteam.theme", p); } catch (e) {}
+  drawTheme();
+};
+drawTheme();
+
+// Unread answers are remembered in this browser. The first visit counts everything as read.
+const SEEN = "coteam.seen";
+let seen = JSON.parse(localStorage.getItem(SEEN) || "null");
+const unread = (t, m) => m.answer && seen && (!seen[`${t.id}/${m.name}`] || seen[`${t.id}/${m.name}`] < m.answer.ts);
+function markSeen(teamId, name, ts) {
+  if (!ts || !seen || (seen[`${teamId}/${name}`] || "") >= ts) return;
+  seen[`${teamId}/${name}`] = ts; try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
+}
+
+// Toast when another team's lead answers. Last answer ts per team is kept in memory; the first poll only records.
+const leadTs = {};
+function toast(t, m) {
+  const card = h("div", { class: "toast" });
+  let timer;
+  const close = () => { clearTimeout(timer); card.remove(); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(close, 6000); };
+  card.append(
+    h("button", { class: "go", type: "button", onclick: () => { location.hash = `#/teams/${t.id}/chat/${m.name}`; close(); } },
+      h("i", { class: "av", "aria-hidden": "true" }, [...t.name][0].toUpperCase()), el("b", "", t.name), el("span", "", first(m.answer.text))),
+    h("button", { class: "btn x", type: "button", "aria-label": "Close", onclick: close }, "×"));
+  card.onmouseenter = () => clearTimeout(timer); card.onmouseleave = arm;
+  const box = $("toasts");
+  if (box.children.length >= 3) box.firstChild.remove();  // the oldest goes first: a burst never runs down the page
+  box.append(card); arm();
+}
+function toastLeads() {
+  for (const t of over.teams) {
+    const m = t.members.find(m => m.name === "lead"), prev = leadTs[t.id], ts = m?.answer?.ts;
+    leadTs[t.id] = ts || prev || "";  // a baseline for every team seen, so a first answer later still toasts
+    if (ts && prev !== undefined && ts > prev && !(view === "team" && team === t.id)) toast(t, m);
+  }
+}

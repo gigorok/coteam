@@ -1,0 +1,106 @@
+"""Scheduled messages (team.json 'schedules'), run by the server once a minute."""
+import re
+import secrets
+from datetime import datetime
+
+from . import core
+from .core import *
+from .roster import *
+from .messages import *
+
+
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def check_days(days):
+    """'daily', a list ('mon,wed') or a range ('mon-fri', may wrap: 'sat-mon') -> the weekdays (0 = mon) it names."""
+    days = (days or "daily").strip().lower()
+    if days == "daily":
+        return set(range(7))
+    out = set()
+    for part in days.split(","):
+        a, _, b = part.strip().partition("-")
+        if a not in DAYS or (b and b not in DAYS):
+            raise Err(f"bad days {days!r}; use daily, a list like mon,wed or a range like mon-fri")
+        i, j = DAYS.index(a), DAYS.index(b or a)
+        out |= {(i + k) % 7 for k in range((j - i) % 7 + 1)}
+    return out
+
+
+def check_at(at):
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at or ""):
+        raise Err(f"bad time {at!r}; use HH:MM, 24 hours, local time")
+    return at
+
+
+def edit_info(fn):
+    """Read-modify-write team.json under one lock: the server (maybe two) and the CLI all write it. fn changes the dict in place."""
+    with locked("team.json"):
+        info = team_info(core.HOME)
+        res = fn(info)
+        write_json(path("team.json"), info)
+        return res
+
+
+def edit_schedules(fn):
+    def go(info):
+        if not isinstance(info.get("schedules"), list):
+            info["schedules"] = []
+        return fn(info["schedules"])
+    return edit_info(go)
+
+
+def schedule_add(to, at, days, text, at_time=None):
+    """Added after its time today: it first runs on the next listed day, not at once (last = today)."""
+    member(to)
+    check_at(at), check_days(days)
+    if not (text or "").strip():
+        raise Err("empty message")
+    sid = secrets.token_hex(3)
+    at_time = at_time or datetime.now()
+    last = at_time.date().isoformat() if schedule_due({"at": at, "days": days or "daily", "last": None}, at_time) else None
+    edit_schedules(lambda lst: lst.append({"id": sid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last}))
+    return sid
+
+
+def schedule_rm(sid):
+    def rm(lst):
+        keep = [x for x in lst if x.get("id") != sid]
+        if len(keep) == len(lst):
+            raise Err(f"no schedule {sid}")
+        lst[:] = keep
+    edit_schedules(rm)
+
+
+def schedules():
+    lst = team_info(core.HOME).get("schedules")
+    return [x for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
+
+
+def schedule_due(sc, at_time):
+    """at_time: local naive datetime. Due when today is one of its days, it is past the time and it hasn't run today.
+    A late check (app was down at 09:00) still runs it once; earlier days are never replayed."""
+    return (at_time.weekday() in check_days(sc["days"]) and at_time.strftime("%H:%M") >= sc["at"]
+            and sc.get("last") != at_time.date().isoformat())
+
+
+def run_schedules(at_time=None):
+    """Send what is due, in every team that isn't archived. It goes like a human's message (a sender like "schedule" would get
+    the member's answer routed to it), with a "[schedule] " prefix to show where it came from."""
+    from .teams import use_team
+    at_time = at_time or datetime.now()
+    for t in teams():
+        use_team(t["id"])
+        for sc in schedules():
+            try:
+                def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
+                    cur = next((x for x in lst if x.get("id") == sc["id"]), None)
+                    if cur is None or not schedule_due(cur, at_time):
+                        return None
+                    cur["last"] = at_time.date().isoformat()  # claimed before the send: a failed send (member fired) must not retry every minute
+                    return cur
+                cur = edit_schedules(claim)
+                if cur:
+                    send(cur["to"], "[schedule] " + cur["text"], "you")
+            except (Err, KeyError, TypeError, AttributeError):  # a broken entry or a gone member must not stop the others
+                pass

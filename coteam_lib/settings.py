@@ -1,0 +1,170 @@
+"""Team settings (team.json and shared.md) and the sandbox lists built from them."""
+import ipaddress
+import re
+import socket
+import subprocess
+from pathlib import Path
+
+from . import core
+from .core import *
+
+
+SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "folder", "name")
+
+
+def clean_settings(changes, stored_repo=None):
+    """Validate settings given as strings ("" clears one). Returns the values to store; raises Err on bad input."""
+    out = {}
+    for k, v in changes.items():
+        if k not in SETTINGS:
+            raise Err(f"unknown setting {k}")
+        v = (v or "").strip()
+        if k == "name" and (not v or len(v) > 60 or not v.isprintable()):
+            raise Err("name must be 1 to 60 characters on one line")
+        if k in ("cap_usd", "cap_tokens", "autocompact") and v:
+            try:
+                v = float(v) if k == "cap_usd" else int(v)
+            except ValueError:
+                raise Err(f"{k} must be a number") from None
+            if v < 0:
+                raise Err(f"{k} can't be negative")
+            if k == "autocompact" and not 50_000 <= v <= 1_000_000:
+                raise Err("autocompact must be between 50000 and 1000000 tokens")
+        if k == "sandbox":  # on/off; stored as "true" or not at all
+            if v.lower() not in ("", "on", "off", "true", "false", "yes", "no", "1", "0"):
+                raise Err("sandbox must be on or off")
+            v = "true" if v.lower() in ("on", "true", "yes", "1") else ""
+        if k in ("allow_domains", "unsandboxed"):  # one per line or comma-separated; stored one per line
+            # shortcut: a comma always splits, so an excluded command can't contain one; quote it differently if that bites
+            v = "\n".join(dict.fromkeys(x.strip() for x in re.split(r"[\n,]", v) if x.strip()))
+        if k == "allow_domains":  # through the proxy these reach the coteam server, which can switch the sandbox off
+            # shortcut: a listed name that resolves to 127.0.0.1 (e.g. *.nip.io) still gets through; resolve names here if that matters
+            local = [d for d in v.split("\n") if local_host(d)]
+            if local:
+                raise Err(f"allowed domains can't include {local[0]}: it would reach the coteam server on localhost")
+        if k == "folder" and (len(v) > 40 or not v.isprintable()):
+            raise Err("folder must be at most 40 characters on one line")
+        out[k] = v if v != "" else None
+    repo = out["repo"] if "repo" in out else stored_repo  # --base alone checks against the team's repo
+    if out.get("repo"):
+        repo = out["repo"] = str(Path(repo).expanduser().resolve())
+        if subprocess.run(["git", "-C", repo, "rev-parse", "--git-dir"], capture_output=True).returncode:
+            raise Err(f"{repo} is not a git repo")
+    base = out.get("base")
+    if base:
+        if not repo:
+            raise Err("a base branch needs a repo")
+        if subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", base + "^{commit}"],
+                          capture_output=True).returncode:
+            raise Err(f"no branch or commit {base} in {repo}")
+    return out
+
+
+def local_host(d):
+    """Whether an allowed-domain entry (maybe with a :port, maybe [IPv6]) names this machine."""
+    host = d[1:].partition("]")[0] if d.startswith("[") else d.rpartition(":")[0] if d.count(":") == 1 else d
+    host = host.lower().rstrip(".")
+    if host in ("*", "localhost") or host.endswith(".localhost") or host.startswith("127."):
+        return True
+    if host.startswith("*.") and host.rpartition(".")[2].isdigit():  # *.0.0.1 would match 127.0.0.1
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        ip = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:127.0.0.1
+        return ip.is_loopback or ip.is_unspecified
+    except ValueError:
+        pass
+    try:
+        return socket.inet_aton(host)[0] in (0, 127)  # the short forms curl takes too: 127.1, 2130706433, 0x7f.1, 0
+    except OSError:
+        return False
+
+
+def apply_settings(clean):
+    """Store settings for the team in use. Context goes to shared.md, the rest to team.json."""
+    from .roster import busy, roster
+    from .messages import kick, queued
+    from .schedules import edit_info
+    if "context" in clean:
+        write_safe(path("shared.md"), (clean.pop("context") or "") + "\n")
+    def put(info):
+        for k, v in clean.items():
+            if v is None:
+                if k != "name":  # a team always keeps its name
+                    info.pop(k, None)
+            else:
+                info[k] = v
+    edit_info(put)
+    for n, m in roster().items():  # a raised spend cap releases waiting messages
+        if m["state"] == "active" and queued(n) and not busy(n):
+            kick(n)
+
+
+def settings():
+    info = team_info(core.HOME)
+    return {"context": read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1]}, "name": info.get("name") or core.TEAM}
+
+
+def sandbox_on():
+    """Whether this team's members run sandboxed (Claude's own sandbox, Codex's workspace-write profile)."""
+    return team_info(core.HOME).get("sandbox") == "true"
+
+
+def sandbox_list(k):
+    return [x for x in (team_info(core.HOME).get(k) or "").split("\n") if x]
+
+
+def git_dirs(m):
+    """(the member's worktree git dir or None, the repo's shared git dir), or None without a repo. Found from the roster's
+    repo, never from the .git file or commondir in the worktree: a sandboxed member could point those anywhere."""
+    if not m.get("repo"):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", m["repo"], "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode:
+        return None
+    common, wd = Path(r.stdout.strip()).resolve(), Path(m["workdir"]).resolve()
+    for d in (common / "worktrees").glob("*"):
+        try:
+            p = Path((d / "gitdir").read_text().strip())
+        except OSError:
+            continue
+        if p.name == ".git" and p.parent.resolve() == wd:
+            return d, common
+    return None, common
+
+
+# In a folder, git and the CLIs load config and hooks from these, and hooks run outside the sandbox.
+CONFIG_FILES = (".git", ".claude", ".mcp.json", ".codex")
+
+
+def sandbox_locked(git):
+    """Paths a sandboxed member may not write though they sit in a writable folder: the team's settings, roster and spend
+    (or the member could switch the sandbox off or skip the cap), CLI and git config the next turn or an unsandboxed git
+    would load, and in main (the root folder) the other teams and the templates. Globs (*) only work for Claude."""
+    h = Path(core.HOME)
+    locked = [h / "team.json", h / "roster.json", h / "team.json.tmp", h / "roster.json.tmp", h / "usage.jsonl", core.SELF.parent / "skills",
+              *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES)]
+    locked += [h / "teams", h / "templates", h / "shutdown"] if core.TEAM == "main" else []  # the marker would stop every drain
+    if git:
+        locked += [git[1] / "hooks", git[1] / "config", *(git[1] / "worktrees" / "*" / f for f in ("gitdir", "commondir", "config.worktree"))]
+    return locked
+
+
+def autocompact():
+    """Tokens where this team's Claude members compact on their own."""
+    return team_info(core.HOME).get("autocompact") or AUTOCOMPACT
+
+
+def over_cap():
+    """Why the team may not start new turns, or None."""
+    from .views import usage
+    info, t = team_info(core.HOME), usage()["total"]
+    if info.get("cap_usd") is not None and t["cost_usd"] >= info["cap_usd"]:
+        return f"${t['cost_usd']:.2f} of ${info['cap_usd']:.2f}"
+    if info.get("cap_tokens") is not None and t["tokens_in"] + t["tokens_out"] >= info["cap_tokens"]:
+        return f"{t['tokens_in'] + t['tokens_out']:,} of {info['cap_tokens']:,} tokens"
+    return None

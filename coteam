@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""coteam: a team of coding agents (Claude Code or Codex sessions) coordinated by a lead agent.
+
+Members are turn-based: each message runs `claude -p --resume <session>` or
+`codex exec resume <session>` in the member's worktree. A member is just a session id in
+roster.json, so a reboot loses nothing but a turn that was running at that moment.
+"""
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the tests load this file from another folder
+from coteam_lib import *
+from coteam_lib import core
+core.SELF = Path(__file__).resolve()  # a renamed copy of this script still runs itself for _drain
+
+def main():
+    ap = argparse.ArgumentParser(prog="coteam", description="A team of coding agents run by a lead agent.")
+    ap.add_argument("--team", default=os.environ.get("COTEAM_TEAM", "main"), help="team to work on (default: main)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ls", help="list the team")
+    sub.add_parser("teams", help="list the teams")
+    sub.add_parser("usage", help="what the team has spent, per member")
+    def settings_args(p, with_name=False):
+        p.add_argument("--context", help="context every member sees (the team's shared.md)")
+        p.add_argument("--lead-instructions", dest="lead_instructions", help="extra instructions for the lead")
+        p.add_argument("--repo", help="default git repo: members hired without --repo get a worktree from it")
+        p.add_argument("--base", help="branch or commit new worktrees start from, e.g. origin/master")
+        p.add_argument("--cap-usd", dest="cap_usd", help="stop starting turns at this spend (Claude, API prices)")
+        p.add_argument("--cap-tokens", dest="cap_tokens", help="stop starting turns at this many tokens")
+        p.add_argument("--autocompact", help="Claude members summarize their session at this many tokens, 50000-1000000 (default 400000; lower: cheaper turns, more summaries; not Codex)")
+        p.add_argument("--sandbox", help="on or off (default off): sandbox members' commands (Claude: its own sandbox; Codex: workspace-write profile)")
+        p.add_argument("--allow-domains", dest="allow_domains", help="with the sandbox on: domains commands may reach, comma-separated (default: none)")
+        p.add_argument("--unsandboxed", help="with the sandbox on: commands that run outside it, comma-separated; `coteam *` always does (Claude only)")
+        if with_name:
+            p.add_argument("--name", help="the team's display name (its id and folders don't change)")
+        p.add_argument("--folder", help="folder the team is listed under in the page's side list (short text; '' clears it)")
+    nt = sub.add_parser("new-team", help="create a team with its own lead")
+    nt.add_argument("name")
+    nt.add_argument("--template", help="start from a saved template (see `coteam templates`)")
+    settings_args(nt)
+    sub.add_parser("templates", help="list the saved team templates")
+    ts = sub.add_parser("template-save", help="save the team's settings and members as a template")
+    ts.add_argument("name")
+    ts.add_argument("--members", help="comma-separated members to include (default: all but the lead)")
+    sub.add_parser("template-rm", help="delete a template").add_argument("name")
+    settings_args(sub.add_parser("settings", help="show the team's settings, or change them ('' clears one)"), True)
+    sub.add_parser("archive", help="fire a whole team, lead included, and make it read-only; files and branches are kept").add_argument("name")
+    sub.add_parser("restore", help="bring an archived team back with a fresh lead").add_argument("name")
+    h = sub.add_parser("hire", help="add a member")
+    h.add_argument("name")
+    h.add_argument("--role", required=True, help="role and standing instructions")
+    h.add_argument("--repo", help="git repo; the member works in its own worktree on branch coteam/<name>")
+    h.add_argument("--groups", default="", help="comma-separated groups; each reads groups/<group>.md")
+    h.add_argument("--cli", default="claude", choices=CLIS, help="agent CLI the member runs on")
+    h.add_argument("--model", help="model for this member, e.g. sonnet or fable (default: the CLI's default)")
+    h.add_argument("--effort", help="effort level, e.g. low or high (default: the CLI's default)")
+    h.add_argument("--icon", help="one emoji shown beside the name (default: a guess from the role)")
+    h.add_argument("--permanent", action="store_true", help="mark as permanent: fire refuses without --force")
+    f = sub.add_parser("fire", help="remove a member (keeps their branch)")
+    f.add_argument("name")
+    f.add_argument("--force", action="store_true", help="fire a permanent member")
+    pm = sub.add_parser("permanent", help="mark a member permanent (protected from fire) or not")
+    pm.add_argument("name")
+    pm.add_argument("on", choices=["on", "off"])
+    s = sub.add_parser("say", help="queue a message for a member; returns at once")
+    s.add_argument("name")
+    s.add_argument("text", nargs="+")
+    sub.add_parser("stop", help="stop a member's current turn and drop queued messages").add_argument("name")
+    mo = sub.add_parser("model", help="change a member's model from their next turn")
+    mo.add_argument("name")
+    mo.add_argument("model", help="e.g. sonnet, or 'default' for the CLI's default")
+    ef = sub.add_parser("effort", help="change a member's effort level from their next turn")
+    ef.add_argument("name")
+    ef.add_argument("effort", help="e.g. low, high or max, or 'default' for the CLI's default")
+    ic = sub.add_parser("icon", help="change a member's icon")
+    ic.add_argument("name")
+    ic.add_argument("icon", help="one emoji, or 'default' for the guess from the role")
+    sc = sub.add_parser("schedule", help="send a member a message on a schedule (checked by the running `coteam ui`)").add_subparsers(dest="sub", required=True)
+    sa = sc.add_parser("add", help="e.g. coteam schedule add lead --at 09:00 --days mon-fri \"check Sentry\"")
+    sa.add_argument("name")
+    sa.add_argument("--at", required=True, help="HH:MM, local time")
+    sa.add_argument("--days", default="daily", help="daily (default), a list like mon,wed or a range like mon-fri")
+    sa.add_argument("text", nargs="+")
+    sc.add_parser("ls", help="list the team's schedules")
+    sc.add_parser("rm", help="remove a schedule").add_argument("id")
+    sub.add_parser("ui", help="serve the web UI").add_argument("--port", type=int, default=7777)
+    sub.add_parser("shutdown", help="stop every running turn in all teams; queued messages stay")
+    sub.add_parser("resume", help="start every member with queued messages, in all teams")
+    sub.add_parser("_drain").add_argument("name")
+    sub.choices["_drain"].add_argument("kicked", nargs="?")
+    a = ap.parse_args()
+    try:
+        if a.cmd == "ui":
+            return serve(a.port)
+        if a.cmd == "shutdown" and os.environ.get("COTEAM_MEMBER"):
+            # shortcut: stops accidents only; an agent could unset the variable, so upgrade if that matters
+            raise Err("coteam shutdown stops every team, so members can't run it; ask the human")
+        if a.cmd in ("shutdown", "resume"):  # all teams, so before --team is looked up
+            return shutdown() if a.cmd == "shutdown" else resume()
+        if a.cmd == "teams":
+            for t in teams():
+                print(t["id"] if t["name"] == t["id"] else f"{t['id']:20} {t['name']}")
+            return
+        if a.cmd == "templates":
+            for t in templates():
+                print(f"{t['name']:20} {t['members']} members{' (starter)' if t.get('starter') else ''}")
+            return
+        if a.cmd == "template-rm":
+            delete_template(a.name)
+            print(f"deleted template {a.name}")
+            return
+        given = {k: getattr(a, k) for k in SETTINGS if getattr(a, k, None) is not None}
+        if a.cmd == "new-team":
+            tid = new_team(a.name, given, a.template)
+            print(f"created team {a.name}; use --team {tid}")
+            return
+        if a.cmd == "archive":
+            use_team(a.name)
+            notes = archive()
+            print("\n".join([f"archived {a.name}; its files stay in {core.HOME}; `coteam restore {core.TEAM}` brings it back", *notes]))
+            return
+        if a.cmd == "restore":
+            use_team(a.name, archived_ok=True)
+            restore()
+            print(f"restored {a.name} with a new lead")
+            return
+        use_team(a.team)
+        if a.cmd == "template-save":
+            names = None if a.members is None else [n for n in a.members.split(",") if n.strip()]
+            print(f"saved template {save_template(a.name, names)}")
+            return
+        if a.cmd in ("fire", "say", "stop", "model", "effort", "icon", "permanent") or (a.cmd == "schedule" and a.sub == "add"):
+            a.name = to_id(a.name)  # accept display names too: coteam say "Jane Doe" ...
+        if a.cmd == "settings":
+            if given and sandbox_on() and os.environ.get("COTEAM_MEMBER"):  # a clear error; team.json is locked in the sandbox anyway
+                raise Err("members of a sandboxed team can't change its settings")
+            if given:
+                apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
+            for k, v in settings().items():
+                print(f"{k}: {str(v).replace(chr(10), ', ') if v is not None else '-'}")
+        elif a.cmd == "ls":
+            ls()
+        elif a.cmd == "usage":
+            print_usage()
+        elif a.cmd == "hire":
+            hire(a.name, a.role, a.repo, [g.strip() for g in a.groups.split(",") if g.strip()], a.cli, a.model, a.effort, a.permanent, a.icon)
+            print(f"hired {a.name}")
+        elif a.cmd == "fire":
+            note = fire(a.name, force=a.force)
+            print(f"fired {a.name}" + (f" ({note})" if note else ""))
+        elif a.cmd == "say":
+            send(a.name, " ".join(a.text))
+            print(f"queued for {a.name}")
+        elif a.cmd == "schedule":
+            if a.sub == "add":
+                print(f"schedule {schedule_add(a.name, a.at, a.days, ' '.join(a.text))}: {a.name} at {a.at} {a.days}")
+            elif a.sub == "rm":
+                schedule_rm(a.id)
+                print(f"removed {a.id}")
+            else:
+                for x in schedules():
+                    print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {first_line(x['text'])[:50]}")
+        elif a.cmd == "stop":
+            stop(a.name)
+            print(f"stopped {a.name}")
+        elif a.cmd == "model":
+            set_model(a.name, a.model)
+            print(f"{a.name} uses {a.model} from the next turn")
+        elif a.cmd == "icon":
+            set_icon(a.name, a.icon)
+            print(f"{a.name} shows {a.icon}")
+        elif a.cmd == "effort":
+            set_effort(a.name, a.effort)
+            print(f"{a.name} uses effort {a.effort} from the next turn")
+        elif a.cmd == "permanent":
+            set_permanent(a.name, a.on == "on")
+            print(f"{a.name} is {'now' if a.on == 'on' else 'no longer'} permanent")
+        elif a.cmd == "_drain":
+            drain(a.name, a.kicked)
+    except Err as e:
+        sys.exit(f"coteam: {e}")
+
+
+if __name__ == "__main__":
+    main()

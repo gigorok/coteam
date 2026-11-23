@@ -1,0 +1,190 @@
+"""The HTTP server behind the page: single-threaded, localhost only, JSON POSTs."""
+import json
+import mimetypes
+import os
+import re
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import core
+from .core import *
+from .settings import *
+from .roster import *
+from .messages import *
+from .turns import *
+from .schedules import *
+from .teams import *
+from .views import *
+
+
+STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")}}
+
+
+def serve(port):
+    allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 1  # a browser's idle preconnect socket would otherwise block this single-threaded server
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, code, body, ctype="application/json", headers=()):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def trusted(self):
+            # Any web page you visit could otherwise POST here (or DNS-rebind to it) and make members run code.
+            origin = self.headers.get("Origin")
+            if self.headers.get("Host") in allowed and (origin is None or origin.split("//", 1)[-1] in allowed):
+                return True
+            self.reply(403, {"error": "forbidden"})
+            return False
+
+        def do_GET(self):
+            if not self.trusted():
+                return
+            u = urlsplit(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            try:
+                if u.path == "/":
+                    return self.reply(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if u.path in STATIC:  # the page's own files, by name only; read per request like the page, so an edit shows on reload
+                    return self.reply(200, (APP / u.path[1:]).read_bytes(), STATIC[u.path], [("Cache-Control", "no-store")])
+                if u.path == "/api/teams":
+                    return self.reply(200, teams())
+                if u.path == "/api/templates":  # global, so before the team switch
+                    return self.reply(200, templates())
+                if u.path == "/api/template":
+                    return self.reply(200, load_template(q.get("name", "")))
+                if u.path == "/api/overview":
+                    return self.reply(200, overview())
+                if u.path == "/api/models":
+                    return self.reply(200, models())
+                if u.path == "/api/efforts":
+                    return self.reply(200, EFFORTS)
+                use_team(q.get("team", "main"), archived_ok=True)  # GETs only read, so archived teams can be viewed
+                if u.path == "/api/members":
+                    return self.reply(200, members())
+                if u.path == "/api/diff":
+                    return self.reply(200, diff(q))
+                if u.path == "/api/usage":
+                    return self.reply(200, usage())
+                if u.path == "/api/settings":
+                    return self.reply(200, settings())
+                if u.path == "/api/schedules":
+                    return self.reply(200, schedules())
+                if u.path == "/api/commands":
+                    return self.reply(200, commands(q.get("name", "")))
+                if u.path == "/api/files":
+                    return self.reply(200, team_files())
+                if u.path == "/api/links":
+                    return self.reply(200, team_links())
+                if u.path == "/api/file":
+                    p = q.get("path", "")
+                    if not any(f["path"] == p and f["exists"] for f in team_files()):
+                        return self.reply(404, {"error": "not one of the team's files"})
+                    if os.path.getsize(p) > MAX_SERVE:
+                        return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
+                    kind = mimetypes.guess_type(p)[0] or ""
+                    safe = kind.startswith("image/") and "svg" not in kind
+                    if kind.startswith("text/") and kind != "text/html":  # code, markdown, csv: show as plain text
+                        kind, safe = "text/plain; charset=utf-8", True
+                    return self.reply(200, Path(p).read_bytes(), kind if safe else "application/octet-stream", [
+                        ("X-Content-Type-Options", "nosniff"), ("Content-Security-Policy", "sandbox"),
+                        ("Content-Disposition", ("inline" if safe else "attachment") + '; filename="' + re.sub(r"[^\w.-]", "_", os.path.basename(p)) + '"')])
+                if u.path == "/api/journal":
+                    return self.reply(200, {"text": read("log.md")})
+                m = re.fullmatch(r"/api/queue/([a-z0-9-]+)", u.path)
+                if m:
+                    return self.reply(200, queue_list(m[1]))
+                m = re.fullmatch(r"/api/pins/([a-z0-9-]+)", u.path)
+                if m:
+                    return self.reply(200, read_pins(m[1]))
+                m = re.fullmatch(r"/api/log/([a-z0-9-]+)", u.path)
+                if m:
+                    return self.reply(200, read_log(m[1], int(q.get("after", 0)), int(q.get("limit", 0)), int(q["before"]) if "before" in q else None))
+                self.reply(404, {"error": "not found"})
+            except (Err, ValueError) as e:
+                self.reply(400, {"error": str(e)})
+            except Exception as e:  # answer instead of dropping the connection
+                self.reply(500, {"error": f"{type(e).__name__}: {e}"})
+
+        def do_POST(self):
+            if not self.trusted():
+                return
+            if self.headers.get("Content-Type") != "application/json":  # forces a CORS preflight cross-site
+                return self.reply(415, {"error": "send application/json"})
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > MAX_UPLOAD * 4 // 3 + 2**20:  # base64 is 4/3 of the bytes, plus the rest of the JSON
+                return self.reply(413, {"error": f"files are over {MAX_UPLOAD // 2**20} MB"})
+            try:
+                b = json.loads(self.rfile.read(size) or b"{}")
+                if not isinstance(b, dict):
+                    raise Err("expected a JSON object")
+                s = lambda k: str(b.get(k) or "")  # noqa: E731
+                given = {k: s(k) for k in SETTINGS if k in b}
+                if self.path == "/api/teams":
+                    return self.reply(200, {"ok": True, "id": new_team(s("name"), given, s("template") or None, b.get("members"))})
+                if self.path == "/api/template-delete":
+                    return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
+                if self.path == "/api/restore":
+                    use_team(s("team") or "main", archived_ok=True)
+                    return self.reply(200, {"ok": True, "note": restore()})
+                use_team(s("team") or "main")  # refuses an archived team: every POST below writes
+                if self.path == "/api/template-save":
+                    return self.reply(200, {"ok": True, "name": save_template(s("name"), b.get("members"))})
+                if self.path == "/api/settings":
+                    apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
+                    return self.reply(200, {"ok": True})
+                if self.path == "/api/schedule-add":
+                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"))})
+                if self.path == "/api/schedule-rm":
+                    return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
+                if self.path == "/api/archive":
+                    return self.reply(200, {"ok": True, "notes": archive()})
+                actions = {
+                    "/api/say": lambda: send(to_id(s("name")), attach(to_id(s("name")), s("text"), b.get("files") or [])),
+                    "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
+                                              [g.strip() for g in s("groups").split(",") if g.strip()],
+                                              s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),
+                    "/api/fire": lambda: fire(to_id(s("name"))),
+                    "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
+                    "/api/stop": lambda: stop(to_id(s("name"))),
+                }
+                if self.path not in actions:
+                    return self.reply(404, {"error": "not found"})
+                self.reply(200, {"ok": True, "note": actions[self.path]()})
+            except (Err, ValueError) as e:
+                self.reply(400, {"error": str(e)})
+            except Exception as e:  # answer instead of dropping the connection
+                self.reply(500, {"error": f"{type(e).__name__}: {e}"})
+
+    # Single-threaded on purpose: each request switches the global team. Every request is quick (turns run in drainers).
+    try:
+        server = HTTPServer(("127.0.0.1", port), Handler)
+    except OSError as e:  # a plain message, not a traceback
+        raise Err(f"can't listen on 127.0.0.1:{port}: {e}; is another `coteam ui` running?") from None
+    resume()  # messages queued before a reboot
+    print(f"coteam UI: http://127.0.0.1:{port}  (teams in {core.ROOT})", flush=True)
+    server.timeout = 60  # handle_request() wakes at least once a minute for the schedules
+    checked = 0
+    try:
+        while True:
+            server.handle_request()
+            if time.monotonic() - checked >= 60:
+                checked = time.monotonic()
+                try:
+                    run_schedules()
+                except Exception as e:  # never take the server down
+                    print(f"schedules: {type(e).__name__}: {e}", flush=True)
+    except KeyboardInterrupt:  # Ctrl+C: quit quietly
+        print()

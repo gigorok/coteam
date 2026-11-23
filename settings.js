@@ -1,0 +1,148 @@
+// ---------- settings: the team's settings tab, and the same fields on the new-team page ----------
+const FIELDS = [
+  ["context", "Team context", "Every member reads it on every turn.", "textarea", "What the team works on, rules to follow, useful links"],
+  ["lead_instructions", "Extra instructions for the lead", "", "textarea", "e.g. keep at most 3 members; ask me before firing anyone"],
+  ["repo", "Default repo", "Members hired without one get a worktree from it.", "input", "~/code/myrepos/project"],
+  ["base", "Start new worktrees from", "Branch or commit, e.g. origin/master. Default: what the repo has checked out.", "input", ""],
+  ["cap_usd", "Spend cap in $", "At API prices (Claude). New turns wait once it's reached.", "number", "No cap"],
+  ["cap_tokens", "Token cap", "Counts Codex too.", "number", "No cap"],
+  ["autocompact", "Auto-compact at (tokens)", "Claude members summarize their session at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from each member's next turn; Codex isn't affected.", "number", "400000"],
+  ["sandbox", "Sandbox members' commands", "Off: Claude members as before, Codex members unsandboxed (they can commit). On: writes only in the member's worktree and the team folder (not its settings, roster or git and CLI config), network only to the domains below plus any your own Claude settings allow (sandbox allowedDomains, WebFetch domain rules; coteam can't clear them), never localhost, no WebFetch, and members can't change these settings. MCP tools aren't covered. Applies from each member's next turn.", "checkbox"],
+  ["allow_domains", "Allowed domains", "With the sandbox on. One per line, e.g. github.com or *.npmjs.org.", "textarea", "github.com\n*.npmjs.org"],
+  ["unsandboxed", "Commands outside the sandbox", "With the sandbox on, Claude only. One per line, e.g. docker *. coteam say, hire and fire always run outside.", "textarea", "docker *"],
+  ["folder", "Folder", "Teams with the same folder are listed together in the side list. Empty: no folder.", "input", "e.g. Work"],
+];
+// Settings groups, folded unless open; each shows a one-line summary of its values. Every FIELDS key (and name) must be in one.
+const nLines = t => t.split("\n").filter(l => l.trim()).length;
+const GROUPS = [
+  ["General", true, ["name", "folder"], v => [v.name, v.folder ? "folder " + v.folder : "no folder"].filter(Boolean).join(" · ")],
+  ["Instructions", true, ["context", "lead_instructions"], v => [v.context && `context ${v.context.length} chars`, v.lead_instructions && "lead has extra instructions"].filter(Boolean).join(" · ") || "none"],
+  ["Repo & worktrees", false, [["repo", "base"]], v => v.repo ? v.repo + (v.base ? " from " + v.base : "") : "no default repo"],
+  ["Limits", false, [["cap_usd", "cap_tokens"], "autocompact"], v => [v.cap_usd ? "$" + v.cap_usd : "no $ cap", v.cap_tokens ? v.cap_tokens + " tokens" : "no token cap", v.autocompact && "compact at " + v.autocompact].filter(Boolean).join(" · ")],
+  ["Security", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `sandbox on · ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "sandbox off"],
+];
+function fields(prefix, name) {
+  const f = ([k, label, help, kind, ph]) => kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
+    kind === "textarea" ? h("textarea", { id: prefix + k, rows: k === "context" ? 6 : 3, placeholder: ph })
+      : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: k === "cap_usd" ? "0.01" : "1" } : {}) }));
+  const by = Object.fromEntries(FIELDS.map(x => [x[0], f(x)]));
+  by.name = name;
+  return GROUPS.map(([title, open, keys, sum]) => {
+    const span = el("span", "muted", ""), d = h("details", { class: "grp", open }, h("summary", null, el("b", "", title), span),
+      h("div", { class: "body" }, keys.map(k => Array.isArray(k) ? h("div", { class: "two" }, k.map(x => by[x])) : by[k])));
+    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: $(prefix + "name").value }); };
+    return d;
+  });
+}
+const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = v === "true"; else e.value = v ?? ""; };
+const values = prefix => Object.fromEntries(FIELDS.map(([k]) => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
+const refresh = form => form.querySelectorAll(".grp").forEach(d => d.refresh?.());
+const foldForm = (form, title, sum) => { const span = el("span", "muted", sum);  // a group around a separate form (templates, schedules)
+  $("tab-settings").append(h("details", { class: "grp", id: form.id + "-grp" }, h("summary", null, el("b", "", title), span), h("div", { class: "body" }, form))); return span; };
+$("settings-form").append(...fields("s-", h("label", null, "Team name", el("small", "", "Shown in the lists and header. The team's id and folders don't change."),
+    h("input", { id: "s-name", required: true, maxlength: 60 }))), h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save settings")));
+$("new-form").append(...fields("n-", $("n-name").parentNode), h("div", { class: "actions" }, h("button", { class: "primary" }, "Create team"), h("a", { class: "btn", href: "#/teams" }, "Cancel")));
+for (const f of [$("settings-form"), $("new-form")]) { f.oninput = () => refresh(f); refresh(f); }
+// a required field in a folded group can't be focused: open the group so the browser can show its message
+document.addEventListener("invalid", e => e.target.closest("details")?.setAttribute("open", ""), true);
+let tplNames = [];
+const tplLabel = () => { $("tpl-save").textContent = tplNames.includes($("tpl-name").value.trim().toLowerCase().replace(/[ _-]+/g, "-")) ? "Overwrite template" : "Save as template"; };
+$("tpl-form").append(
+  h("label", null, "Template name", el("small", "", "New teams can start from it with these settings and the ticked members. The repo isn't saved. An existing name is overwritten."),
+    h("input", { id: "tpl-name", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. Web feature team", oninput: tplLabel })),
+  h("div", { id: "tpl-members", class: "grid" }),
+  h("div", { class: "actions" }, h("button", { class: "primary", id: "tpl-save" }, "Save as template")));
+foldForm($("tpl-form"), "Templates", "start new teams from this setup");
+// Schedules: the running `coteam ui` sends the text at that local time on those days (once a day, late if it was down).
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+$("sch-form").append(
+  h("p", { class: "muted", style: "margin:0" }, "A message sent to a member at a set local time. It goes out while coteam is running; if it wasn't, it goes out at the next check that day."),
+  h("ul", { id: "sch-list", class: "tpl-members" }),
+  h("div", { class: "two three" },
+    h("label", null, "Member", h("select", { id: "sch-to" })),
+    h("label", null, "Time", h("input", { id: "sch-at", type: "time", value: "09:00", required: true })),
+    h("label", null, "Days", h("input", { id: "sch-days", value: "daily", placeholder: "daily, mon-fri or mon,thu" }))),
+  h("label", null, "Message", h("textarea", { id: "sch-text", rows: 3, required: true, placeholder: "What the member should do" })),
+  h("div", { class: "actions" }, h("button", { class: "primary" }, "Add schedule")));
+const schSum = foldForm($("sch-form"), "Schedules", "");
+async function fillSchedules() {
+  const list = await api("/api/schedules");
+  schSum.textContent = list.length ? `${list.length} schedule${list.length === 1 ? "" : "s"}` : "none";
+  $("sch-list").replaceChildren(...(list.length ? list.map(x => h("li", null,
+    h("span", null, h("b", null, `${x.at} ${x.days}`), " ", x.to, " ", el("span", "muted", first(x.text))),
+    el("span", "muted", x.last ? "last " + x.last : "not yet"),
+    h("button", { type: "button", class: "small", "aria-label": `Remove schedule for ${x.to} at ${x.at}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await fillSchedules(); }) }, "Remove")))
+    : [el("li", "muted", "None yet.")]));
+  const sel = $("sch-to"), keep = sel.value;
+  sel.replaceChildren(...members.filter(m => m.state === "active").map(m => h("option", { value: m.name }, m.display)));
+  if (keep) sel.value = keep;
+}
+$("sch-form").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  await api("/api/schedule-add", { to: $("sch-to").value, at: $("sch-at").value, days: $("sch-days").value, text: $("sch-text").value });
+  $("sch-text").value = ""; await fillSchedules();
+});
+async function fillSettings() {
+  await fillSchedules();
+  const cur = await api("/api/settings");
+  for (const k of ["name", ...FIELDS.map(f => f[0])]) setField("s-" + k, cur[k]);
+  refresh($("settings-form"));
+  tplNames = (await api("/api/templates")).map(t => t.name); tplLabel();
+  $("tpl-members").replaceChildren(...members.filter(m => m.name !== "lead" && m.state === "active").map(m =>
+    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: true }), m.display, permTag(m))));
+}
+$("tpl-form").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  const names = [...$("tpl-members").querySelectorAll("input:checked")].map(i => i.value);
+  const r = await api("/api/template-save", { name: $("tpl-name").value, members: names });
+  tplNames = [...new Set([...tplNames, r.name])];
+  const b = $("tpl-save"); b.textContent = "Saved"; setTimeout(tplLabel, 1500);
+});
+$("settings-form").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  await api("/api/settings", { ...values("s-"), name: $("s-name").value });
+  $("err").textContent = ""; poll(loadOverview)();
+  const b = $("settings-form").querySelector(".primary");
+  b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save settings"; }, 1500);
+});
+let tplMembers = null;  // members of the picked template that are still in; sent as the override
+function drawTplMembers() {
+  const box = $("n-members");
+  box.hidden = !tplMembers;
+  box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
+    h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
+    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ")),
+    h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
+  if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
+}
+async function loadTemplates() {
+  const list = await api("/api/templates"), sel = $("n-template");
+  sel.replaceChildren(h("option", { value: "" }, "No template"), ...list.map(t => h("option", { value: t.name, "data-starter": t.starter }, `${t.name} (${t.members} member${t.members === 1 ? "" : "s"}${t.starter ? ", starter" : ""})`)));
+  return list;
+}
+async function drawNewTeam() {
+  $("new-form").reset(); refresh($("new-form")); tplMembers = null; drawTplMembers(); disarm("tpl-del"); $("tpl-del").hidden = true;
+  setTimeout(() => $("n-name").focus());
+  await poll(loadTemplates)();
+}
+$("n-template").onchange = guard(async () => {
+  const name = $("n-template").value;
+  $("tpl-del").hidden = !name || $("n-template").selectedOptions[0].hasAttribute("data-starter"); disarm("tpl-del");
+  const t = name ? await api("/api/template?name=" + encodeURIComponent(name)) : { settings: {}, members: null };
+  for (const [k] of FIELDS) setField("n-" + k, t.settings[k]);
+  refresh($("new-form"));
+  tplMembers = t.members; drawTplMembers();
+});
+$("tpl-del").onclick = guard(async () => {
+  if (!arm("tpl-del", "Delete? (click again)")) return;
+  try { await api("/api/template-delete", { name: $("n-template").value }); }
+  finally { await drawNewTeam(); }  // also when it was already gone: refresh the list
+});
+$("new-form").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  team = null;
+  const tpl = $("n-template").value ? { template: $("n-template").value, members: tplMembers } : {};
+  const r = await api("/api/teams", { name: $("n-name").value, ...values("n-"), ...tpl });
+  await loadOverview();
+  location.hash = `#/teams/${r.id}`;
+});

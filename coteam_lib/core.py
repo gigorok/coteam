@@ -1,0 +1,188 @@
+"""Shared by every coteam module: constants, the current team (TEAM, HOME), name checks, the team readers and the safe file writes.
+
+The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X from other modules: use_team() and the
+tests change them, and a star-imported copy would go stale.
+"""
+import json
+import os
+import re
+import stat
+from datetime import datetime, timezone
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent
+SELF = APP / "coteam"  # the CLI script: _drain runs it again; the script sets core.SELF to its real path (a copy may be renamed)
+ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().resolve()
+# The team in use: team "main" lives in ROOT itself (the original single-team layout), others in ROOT/teams/<name>.
+TEAM, HOME = "main", ROOT
+AUTOCOMPACT = 400_000  # tokens: where Claude members compact on their own (the page colours ctx against it)
+CLAUDE = os.environ.get("COTEAM_CLAUDE", "claude")
+CODEX = os.environ.get("COTEAM_CODEX", "codex")
+CLIS = ("claude", "codex")
+# shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
+EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max")}
+# USD per 1M tokens (input, cached input, output) at OpenAI API list prices; Codex reports tokens only, so its $ comes from here.
+# shortcut: prices by hand from https://developers.openai.com/api/docs/pricing on 2026-11-11 (standard tier, up to 272K input; the
+# long-context surcharge is not applied); update when OpenAI changes them. A model not listed gets no $ (tokens only).
+CODEX_PRICES = {"gpt-6-astra": (10, 1, 50), "gpt-6.1-sol": (2, .10, 10), "gpt-6.1-terra": (1, .05, 5), "gpt-6-luna": (.10, .01, .50),
+                "gpt-6-sol": (2, .20, 10), "gpt-5.6-sol": (4, .40, 20), "gpt-5.6-terra": (2, .20, 12), "gpt-5.6-luna": (.20, .02, 1.20)}
+# Where the CLIs keep session files; same env vars and defaults as the CLIs themselves.
+CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).expanduser()
+CODEX_DIR = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
+NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")  # ids: folders, branches, `coteam` commands
+MODEL = re.compile(r"[\w.:/\[\]-]{1,80}")  # an alias (sonnet, fable) or a full id (claude-opus-5-5[1m])
+TEAM_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")  # team and template ids may start with a digit
+LABEL = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,47}")  # display names, e.g. "Web team"
+TEAM_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,47}")  # teams and templates may start with a digit: "1plus1 web-app"
+
+
+class Err(Exception):
+    pass
+
+
+def path(*parts):
+    return HOME.joinpath(*parts)
+
+
+# A sandboxed member can write most of its team folder, so it can plant a symlink (to team.json, ~/.zshrc, ...) where coteam,
+# which runs unsandboxed, writes next. Every write under ROOT goes through these: no symlink below ROOT, plain files only.
+def dir_fd(d, make=False):
+    """An fd for folder d under ROOT, opened one part at a time without following symlinks (make: create missing parts)."""
+    if make:
+        ROOT.mkdir(parents=True, exist_ok=True)
+    fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in Path(d).relative_to(ROOT).parts:
+            if make:
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except OSError as e:
+        os.close(fd)
+        if isinstance(e, FileNotFoundError):
+            raise
+        raise Err(f"{d} is not a plain folder (a symlink?); coteam won't write there") from None
+    return fd
+
+
+def open_safe(p, mode="w"):
+    """open(p, mode) for writing under ROOT ("w", "a", "wb", "ab"): refuses a symlink anywhere below ROOT, a hard link, a fifo."""
+    p, d = Path(p), dir_fd(Path(p).parent)
+    try:
+        for i in range(5):
+            try:
+                fd = os.open(p.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_APPEND if "a" in mode else 0), 0o644, dir_fd=d)
+                break
+            except FileNotFoundError:  # macOS: two processes creating the same file at once can get ENOENT
+                if i == 4:
+                    raise
+    except OSError:
+        raise Err(f"{p} is not a plain file (a symlink?); coteam won't write to it") from None
+    finally:
+        os.close(d)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link to team.json is as bad as a symlink
+        os.close(fd)
+        raise Err(f"{p} is not a plain file (a hard link?); coteam won't write to it")
+    if "w" in mode:
+        os.ftruncate(fd, 0)
+    return os.fdopen(fd, mode)
+
+
+def write_safe(p, text):
+    with open_safe(p) as f:
+        f.write(text)
+
+
+def unlink_safe(p):
+    """p.unlink(missing_ok=True) that never goes through a symlinked folder."""
+    try:
+        d = dir_fd(Path(p).parent)
+    except FileNotFoundError:
+        return
+    try:
+        os.unlink(Path(p).name, dir_fd=d)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(d)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def who():
+    return os.environ.get("COTEAM_MEMBER", "you")
+
+
+def read(*parts):
+    try:
+        return path(*parts).read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def first_line(text):
+    return text.split("\n", 1)[0]
+
+
+def check_name(name, team=False):
+    if not isinstance(name, str) or not (TEAM_ID if team else NAME).fullmatch(name):
+        raise Err(f"bad name {name!r}: use a-z, 0-9 and '-'" + ("" if team else ", starting with a letter"))
+    return name
+
+
+def to_id(label, team=False):
+    """A display name or an id -> the id: 'Web team' -> 'web-team', 'rita' -> 'rita'."""
+    label = label.strip() if isinstance(label, str) else ""
+    if not (TEAM_LABEL if team else LABEL).fullmatch(label):
+        raise Err(f"bad name {label!r}: use letters, digits, spaces, '-' and '_'" + ("" if team else ", starting with a letter"))
+    return check_name(re.sub(r"[ _-]+", "-", label.lower())[:31].rstrip("-"), team)
+
+
+def home_of(tid):
+    return ROOT if tid == "main" else ROOT / "teams" / tid  # main keeps the original single-team layout
+
+def write_json(p, data, indent=None):
+    """Write a JSON file whole or not at all: a crash mid-write leaves the old file."""
+    # the .tmp of team.json and roster.json is locked in the sandbox, or a member could swap it before the rename
+    write_safe(p.with_name(p.name + ".tmp"), json.dumps(data, indent=indent) + "\n")
+    d = dir_fd(p.parent)
+    try:
+        os.replace(p.name + ".tmp", p.name, src_dir_fd=d, dst_dir_fd=d)
+    finally:
+        os.close(d)
+
+
+
+
+def team_info(home):
+    try:
+        return json.loads((home / "team.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def archived(home):
+    """When the team was archived, or None. Teams archived before the rename carry 'disbanded' instead."""
+    info = team_info(home)
+    return info.get("archived") or info.get("disbanded")
+
+
+def teams(with_archived=False):
+    d = ROOT / "teams"
+    ids = ["main"] + (sorted(t.name for t in d.iterdir()) if d.is_dir() else [])
+    out = []
+    for t in ids:
+        home = home_of(t)
+        if (home / "roster.json").exists() and (with_archived or not archived(home)):
+            out.append({"id": t, "name": team_info(home).get("name", t), **({"archived": archived(home)} if archived(home) else {})})
+    return out
+
+# Only core.X reads the mutable names: a star-imported copy would go stale after use_team(), so a bare TEAM elsewhere is a NameError.
+__all__ = [n for n in globals() if not n.startswith("_") and n not in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF")]

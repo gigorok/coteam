@@ -1,0 +1,38 @@
+{
+  "settings": {
+    "context": "",
+    "lead_instructions": "The output is a concept doc: the options, their trade-offs and one recommendation. Nothing gets merged.\nThe advisor leads the design; the reviewer challenges the recommendation before you report it.\nHave the prototyper build a throwaway proof on a branch only when it helps decide.",
+    "cap_usd": null,
+    "cap_tokens": null,
+    "autocompact": null
+  },
+  "members": [
+    {
+      "name": "advisor",
+      "role": "You lead the design. Read the code and the problem, list the realistic options with their trade-offs, and recommend one. Write it up as a short concept doc and give the lead its path.",
+      "cli": "claude",
+      "model": "opus",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "reviewer",
+      "role": "You challenge the recommendation. Look for the case where it fails, a cheaper option nobody considered, and claims with no evidence. You don't edit anything. Report your objections ranked by how much they would change the decision.",
+      "cli": "codex",
+      "model": "gpt-6.1-sol",
+      "effort": "medium",
+      "groups": [],
+      "permanent": false
+    },
+    {
+      "name": "prototyper",
+      "role": "You build a throwaway proof of an idea on a branch, as small as can still answer the question. It will not be merged. Report what you tried, what it showed and what it could not show.",
+      "cli": "claude",
+      "model": "sonnet",
+      "effort": null,
+      "groups": [],
+      "permanent": false
+    }
+  ]
+}
