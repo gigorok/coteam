@@ -3,6 +3,43 @@
 A team of coding agents (Claude Code or Codex sessions) with a lead agent. You talk to the lead (or to
 anyone directly); the lead hires, assigns, collects results and keeps a log.
 
+## Getting started
+
+You need git, Python 3.9+ (standard library only) and the `claude` CLI, logged in. The `codex` CLI is
+optional, only for Codex members: Claude-only teams work without it (hiring a Codex member without it fails with a
+clear message). Agents spend your own Claude or Codex plan (or API usage). Tested on macOS (Linux is likely
+fine, untested); it needs Unix APIs (`fcntl.flock`, `os.killpg`), so no Windows. The Mac app is macOS only.
+
+```sh
+git clone REPO_URL coteam && cd coteam   # REPO_URL: where you got this repo
+./coteam ui            # then open http://127.0.0.1:7777 (or build the Mac app, see below)
+```
+
+- Nothing to install: every member's turn has the repo folder on its `PATH`, so `coteam say` works inside it. To
+  run `coteam` from anywhere, symlink it onto your `PATH`. Claude members also get the bundled hire and fire
+  skills (`--add-dir`); there is nothing to copy. Codex members don't get the skills.
+- Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder); no team exists until you create one.
+- First run: on the page choose "Create a team". Only the name is required. The default repo, if you give one,
+  must be an existing local git checkout; the base branch (e.g. `origin/main`, needs a repo) and the spend cap
+  are optional, and so is everything else. Then talk to the lead in its chat: say what you want done and it hires
+  members as needed. A member with no repo works in the team folder; `hire` can name its own `--repo`.
+
+Before you let agents loose:
+
+- Claude members run `claude -p --permission-mode auto`: no permission prompts, they run commands on their own.
+  The team's Sandbox setting is off by default; Codex members then run with
+  `--dangerously-bypass-approvals-and-sandbox`. When on, the two CLIs have different write exceptions and MCP
+  tools run outside it: see "Sandbox" below.
+- Each member works in its own git worktree of the team's repo on a branch `coteam-<team>/<name>`
+  (`coteam/<name>` in `main`). coteam does not merge or push for you; you review and merge. The lead is the
+  exception: it works in the team folder, not in your repo.
+- Set a spend cap in the team's settings (recommended): once reached, new turns wait. Stop (in a chat) ends one
+  member's turn and drops its queue; `./coteam shutdown` (or closing the Mac app) stops every turn in every team.
+  Messages still queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
+- More on all of this in "How it works" below.
+
+## Commands
+
 ```sh
 ./coteam shutdown           # stop every running turn in all teams; queued messages stay
 ./coteam resume             # start every member with queued messages, in all teams
