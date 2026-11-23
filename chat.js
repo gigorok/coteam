@@ -282,7 +282,11 @@ function drawQueue(items) {
     const key = `${e.ts}|${e.text}`, all = qAll.has(key), long = e.text.length > 200 || e.text.split("\n").length > 3;
     return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`),
       el("div", `qt${all ? " all" : ""}`, e.text),
-      long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"));
+      long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
+      h("button", { class: "small", type: "button", onclick: guard(async () => {
+        await api("/api/queue-drop", { name: current, ts: e.ts || "", from: e.from, text: e.text });
+        await loadMembers(); await loadQueue();
+      }) }, "Remove"));
   }))] : []));
   if (had) box.querySelector("button")?.focus();
 }

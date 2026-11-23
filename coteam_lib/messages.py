@@ -103,6 +103,26 @@ def pop(name):
         return json.loads(lines[0])
 
 
+def drop(name, ts, frm, text):
+    """Remove the first queued message with exactly this ts, sender and text (no ids: that triple is the id); leaves a notice in the log."""
+    member(name)
+    with locked(f"{name}.queue"):
+        q = path("queue", f"{name}.jsonl")
+        lines = q.read_text().splitlines() if q.exists() else []
+        for i, line in enumerate(lines):
+            try:
+                e = json.loads(line)
+                hit = str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if hit:
+                write_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+                break
+        else:
+            raise Err("already started or gone")
+    log(name, "coteam", f"removed from queue ({frm}): {text[:200]}", "event")
+
+
 def tell_sender(name, msg, text):
     """Answer the member who sent msg (never the human or coteam; replies to replies would ping-pong)."""
     if msg["kind"] == "msg" and msg["from"] not in ("you", "coteam"):
