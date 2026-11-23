@@ -7,8 +7,11 @@ anyone directly); the lead hires, assigns, collects results and keeps a log.
 
 You need git, Python 3.9+ (standard library only) and the `claude` CLI, logged in. The `codex` CLI is
 optional, only for Codex members: Claude-only teams work without it (hiring a Codex member without it fails with a
-clear message). Agents spend your own Claude or Codex plan (or API usage). Tested on macOS (Linux is likely
-fine, untested); it needs Unix APIs (`fcntl.flock`, `os.killpg`), so no Windows. The Mac app is macOS only.
+clear message). Agents spend your own Claude or Codex plan (or API usage). Runs on macOS and Linux (Linux checked in Docker, Python 3.9 and 3.12). Windows: through WSL2 (untested on a real
+machine; [set up Claude Code on Windows](https://code.claude.com/docs/en/setup#set-up-on-windows)): run `./coteam ui`
+inside WSL2 and open http://127.0.0.1:7777 in the Windows browser (localhost forwarding must stay on, the
+WSL2 default: coteam listens only on 127.0.0.1). Not WSL1: Claude's sandbox doesn't support it.
+Native Windows doesn't work (coteam needs `fcntl.flock` and `os.killpg`). The Mac app is macOS only.
 
 ```sh
 git clone REPO_URL coteam && cd coteam   # REPO_URL: where you got this repo
@@ -30,6 +33,10 @@ Before you let agents loose:
   The team's Sandbox setting is off by default; Codex members then run with
   `--dangerously-bypass-approvals-and-sandbox`. When on, the two CLIs have different write exceptions and MCP
   tools run outside it: see "Sandbox" below.
+  On Linux and WSL2 Claude's sandbox needs `bubblewrap` and `socat` (e.g. `apt install bubblewrap socat`); without
+  them a sandboxed turn fails. Ubuntu's AppArmor restrictions can also stop it with both installed; setup and
+  diagnostics: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2). Not run
+  on a real Linux machine.
 - Each member works in its own git worktree of the team's repo on a branch `coteam-<team>/<name>`
   (`coteam/<name>` in `main`). coteam does not merge or push for you; you review and merge. The lead is the
   exception: it works in the team folder, not in your repo.
