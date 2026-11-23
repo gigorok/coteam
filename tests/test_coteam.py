@@ -718,6 +718,11 @@ const out = {};
         with self.assertRaises(mod.Err):
             mod.drop("rita", first, "", "you", "same")
         self.assertEqual([i["id"] for i in mod.queue_list("rita")], [second])
+        mod.drop("rita", second, "", "bob", "wrong text")  # the id decides; the notice names what was really removed
+        self.assertEqual(json.loads((self.home / "logs" / "rita.jsonl").read_text().splitlines()[-1])["text"], "removed from queue (you): same")
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.send("rita", "same", frm="you")
+        second = mod.queue_list("rita")[0]["id"]
         self.coteam("fire", "rita")
         with self.assertRaises(mod.Err):  # a drop after fire must not recreate the queue
             mod.drop("rita", second, "", "you", "same")

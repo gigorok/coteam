@@ -105,10 +105,8 @@ def pop(name):
 
 def drop(name, id, ts, frm, text):
     """Remove the queued message with this id; leaves a notice in the log."""
-    member(name)
     with locked(f"{name}.queue"):
-        if member(name)["state"] == "fired":  # fire cleared the queue under this lock: don't bring the file back
-            raise Err("already started or gone")
+        member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
         q = path("queue", f"{name}.jsonl")
         lines = q.read_text().splitlines() if q.exists() else []
         for i, line in enumerate(lines):
@@ -123,7 +121,7 @@ def drop(name, id, ts, frm, text):
                 break
         else:
             raise Err("already started or gone")
-    log(name, "coteam", f"removed from queue ({frm}): {text[:200]}", "event")
+    log(name, "coteam", f"removed from queue ({e['from']}): {str(e['text'])[:200]}", "event")
 
 
 def tell_sender(name, msg, text):
