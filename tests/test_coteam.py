@@ -963,6 +963,7 @@ const out = {};
         self.assertIn("We use Postgres.", system)
         self.assertNotIn("Needs you:", system)
         self.assertNotIn("coteam effort", system)
+        self.assertNotIn("Don't wait inside your turn", system)
         self.assertIn("write @name (e.g. @qa)", system)
         self.wait_for(lambda: any(e["text"] == "echo: -v again" for e in self.log("rita")), "rita's answer in the log")
         self.assertIn({"from": "rita", "kind": "tool", "text": "Bash: ls"},
@@ -1170,6 +1171,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("member of team web", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertIn("`Needs you:`", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertIn("coteam effort <name> <level>", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
+        self.assertIn("Don't wait inside your turn", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertEqual(Path(reply_call["cwd"]).resolve(), (web / "worktrees" / "rita").resolve())
         self.assertFalse((self.home / "logs" / "lead.jsonl").read_text().count("ping"))
 
