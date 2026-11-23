@@ -213,8 +213,10 @@
   #changes pre .a { background: color-mix(in srgb, var(--done) 18%, transparent); } #changes pre .r { background: color-mix(in srgb, var(--block) 18%, transparent); }
   #changes pre .hk { color: var(--focus); } #changes pre .hd { color: var(--muted); }
   #changes .note { color: var(--muted); font-size: 12px; }
-  #bg { padding: 4px 18px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #bg .small { padding: 0 6px; margin-left: 6px; font-size: 11px; }
+  #bg { display: flex; align-items: center; gap: 14px; padding: 4px 18px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  #bg .task { display: flex; align-items: center; min-width: 0; }  /* each description truncates on its own: its Stop stays visible */
+  #bg .d { overflow: hidden; text-overflow: ellipsis; min-width: 0; } #bg .n, #bg .t { flex: none; }
+  #bg .small { flex: none; padding: 0 6px; margin-left: 6px; font-size: 11px; }
   #where > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #where > .tail { flex: none; }  /* the front truncates, ctx stays */
   /* the fills are for backgrounds; mixed with the text colour they stay readable as 12px text in both themes */
   .ctx-done { color: color-mix(in srgb, var(--done) 75%, var(--text)); } .ctx-queue { color: color-mix(in srgb, var(--queue) 75%, var(--text)); }

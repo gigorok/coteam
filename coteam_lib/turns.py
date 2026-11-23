@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -152,11 +153,11 @@ def run_turn(name, msg):
     pidfile = run_file(f"{name}.pid")
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
-    since, tasks, fg, bash = {}, [], {}, set()  # fg: running foreground subagents by tool_use id; bash: background Bash task ids
+    since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
 
     def write_bg():
         shown = [{"description": str(t.get("description") or t.get("task_type") or "task")[:300], "since": since[t["task_id"]],
-                  "agent": t.get("task_type") == "local_agent", **({"id": t["task_id"]} if t["task_id"] in bash else {})} for t in tasks]
+                  "agent": t.get("task_type") == "local_agent", **({"id": t["task_id"], "out": bash[t["task_id"]]} if t["task_id"] in bash else {})} for t in tasks]
         shown += [{"description": d[:300], "since": s, "agent": True} for d, s in fg.values()]
         write_safe(bgfile, json.dumps(shown))
     # a worktree swapped for a symlink would move the sandbox's writable folder: open it once, without following
@@ -228,7 +229,7 @@ def run_turn(name, msg):
                 since = {t["task_id"]: since.get(t["task_id"]) or now() for t in value}
                 write_bg()
             elif kind == "bash_bg":
-                bash.add(value)
+                bash[value[0]] = value[1]
                 write_bg()
             elif kind == "agent":
                 fg[value[0]] = (value[1], now())
@@ -291,62 +292,84 @@ def stop(name):
     log(name, "coteam", f"stopped by {who()}", "event")
 
 
-def stop_task(name, task_id):
-    """Stop one background Bash command of a busy Claude member: the processes of its turn holding the command's output
-    file (tasks/<id>.output), by their process group, never the CLI itself. The CLI sees the command fail and goes on."""
-    member(name)
-    pid = read_pid(run_file(f"{name}.pid"))
-    if not busy(name) or pid is None:
-        raise Err(f"{name} isn't working")
-    try:
-        desc = next(t["description"] for t in json.loads(path("logs", f"{name}.background.json").read_text()) if t.get("id") == task_id)
-    except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
-        raise Err("that background task isn't running any more, or can't be stopped") from None
+def task_procs(pid, out):
+    """What to signal to stop a background command: the CLI's descendants with its output file open for writing, by their
+    own group when one of them leads it, else alone; never the CLI. Raises Err when ps or lsof fails."""
+    def run(cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+        except FileNotFoundError:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it only Stop works
+            raise Err(f"can't stop a single task without {cmd[0]}; Stop ends the whole turn") from None
+        except subprocess.TimeoutExpired:
+            raise Err(f"{cmd[0]} timed out; try again") from None
+        if r.returncode and not r.stdout:
+            raise Err(f"{cmd[0]} failed: {r.stderr.strip()[:200] or f'exit {r.returncode}'}")
+        return r.stdout
     kids = {}
-    for line in subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=2).stdout.splitlines():
-        p, pp = map(int, line.split())
-        kids.setdefault(pp, set()).add(p)
-    turn, todo = set(), [pid]  # the CLI's descendants: a background shell has its own session, but its parent is the CLI
+    for line in run(["ps", "-axo", "pid=,ppid="]).splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), set()).add(int(f[0]))
+    turn, todo = set(), [pid]  # a background shell has its own session, but its parent is the CLI
     while todo:
         new = kids.get(todo.pop(), set()) - turn
         turn |= new
         todo += new
-    try:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it a task can't be stopped
-        out = subprocess.run(["lsof", "-a", "-p", ",".join(map(str, turn)), "-Fpn"], capture_output=True, text=True, timeout=2).stdout if turn else ""
-    except FileNotFoundError:
-        raise Err("can't stop a single task without lsof; Stop ends the whole turn") from None
-    targets, p = set(), None
-    for line in out.splitlines():
-        if line.startswith("p"):
-            p = int(line[1:])
-        elif line.startswith("n") and line.endswith(f"/tasks/{task_id}.output") and p in turn:
+    targets, p, mode = set(), None, ""
+    for line in run(["lsof", "-a", "-p", ",".join(map(str, sorted(turn))), "-Fan"]).splitlines() if turn else []:
+        k, v = line[:1], line[1:]
+        if k == "p":
+            p = int(v) if v.isdigit() else None
+        elif k == "f":
+            mode = ""
+        elif k == "a":
+            mode = v
+        elif k == "n" and v == out and mode in ("w", "u") and p in turn:  # the writer, not a reader of the file
             try:
                 g = os.getpgid(p)
             except OSError:
                 continue
-            targets.add((os.killpg, g) if g in turn else (os.kill, p))  # its own group, led by the turn's process; else just itself
-    if not targets:
+            targets.add((os.killpg, g) if g in turn else (os.kill, p))
+    return targets
+
+
+def signal_all(targets, sig):
+    sent = False
+    for kill, x in targets:
+        try:
+            kill(x, sig)
+            sent = True
+        except OSError:
+            pass
+    return sent
+
+
+def stop_task(name, task_id):
+    """Stop one background Bash command of a busy Claude member, never the CLI: it sees the command fail and goes on."""
+    member(name)
+    pidfile = run_file(f"{name}.pid")
+    pid = read_pid(pidfile)
+    if not busy(name) or pid is None:
+        raise Err(f"{name} isn't working")
+    try:
+        desc, out = next((t["description"], t["out"]) for t in json.loads(path("logs", f"{name}.background.json").read_text()) if t.get("id") == task_id)
+    except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
+        raise Err("that background task isn't running any more, or can't be stopped") from None
+    out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
+    if not signal_all(task_procs(pid, out), signal.SIGTERM):
         raise Err("that task's process is gone; it may have just ended")
-    # first in the queue, before the kill: the turn may end at once, and the next turn must start with this
+    # first in the queue: the turn may end soon after, and the next one must start with this
     send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.", frm="coteam", first=True)
     log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
-    def hit(sig):
-        alive = False
-        for kill, x in targets:
-            try:
-                kill(x, sig)
-                alive = True
-            except OSError:
-                pass
-        return alive
-    hit(signal.SIGTERM)
-    for _ in range(20):  # shortcut: up to 1 s of grace inside the request, then SIGKILL; a zombie counts as alive until reaped
-        time.sleep(0.05)
-        if not hit(0):
-            break
-    else:
-        hit(signal.SIGKILL)
+    def kill_rest():  # off the request: after a grace second, SIGKILL only what still matches, while the same turn runs
+        time.sleep(1)
+        try:
+            if read_pid(pidfile) == pid:
+                signal_all(task_procs(pid, out), signal.SIGKILL)
+        except Err:
+            pass
+    threading.Thread(target=kill_rest, daemon=True).start()
 
 
 def run_file(name):

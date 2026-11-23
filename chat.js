@@ -107,16 +107,20 @@ function render() {
   $("where").replaceChildren(...[front && el("span", "", front), c && h("span", { class: "tail" }, front ? ", " : "", h("span", { class: band && `ctx-${band}`,
     title: cut ? (m.cli === "codex" ? `Context window ${tok(cut)}` : `Compacts automatically at ${tok(cut)}`) : null },
     `ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : ""}`))].filter(Boolean));
-  // Background commands and subagents of the running turn: they go on after the member has replied.
-  // A background Bash command (one with an id) gets its own Stop: the member is told the human stopped it.
-  const bg = m?.background || [], line = bg.length ? `${bg.length} running: ${bg.map(t => `${t.description} (${span(t.since)})`).join(", ")}` : "";
-  const name = current, t0 = team, had = document.activeElement?.dataset.task;
-  $("bg").hidden = !line; $("bg").title = line;
-  $("bg").replaceChildren(...(bg.length ? [`${bg.length} running: `, ...bg.flatMap((t, i) => [i ? ", " : "", `${t.description} (${span(t.since)})`,
-    t.id && h("button", { class: "small", type: "button", "data-task": t.id, title: "Stop this background command; the member is told you stopped it", onclick: guard(async () => {
-      if (name !== current || t0 !== team) return;  // drawn for another member or team
-      await api("/api/bgstop", { name, id: t.id }, t0); loadMembers(); }) }, "Stop")])].filter(Boolean) : []));
-  if (had) $("bg").querySelector(`[data-task="${CSS.escape(had)}"]`)?.focus();  // polls redraw the line
+  // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash
+  // command (one with an id) gets its own Stop. Rebuilt only when the tasks change (a rebuilt button loses a click); times update in place.
+  const bg = m?.background || [], box = $("bg"), k = JSON.stringify([current, team, bg.map(t => [t.id, t.description])]);
+  box.hidden = !bg.length;
+  box.title = bg.map(t => `${t.description} (${span(t.since)})`).join(", ");
+  if (box.dataset.k !== k) {
+    const name = current, t0 = team;
+    box.dataset.k = k;
+    box.replaceChildren(el("span", "n", `${bg.length} running:`), ...bg.map(t => h("span", { class: "task" }, el("span", "d", t.description), el("span", "t"),
+      t.id && h("button", { class: "small", type: "button", title: "Stop this background command; the member is told you stopped it", onclick: guard(async () => {
+        if (name !== current || t0 !== team) return;  // drawn for another member or team
+        await api("/api/bgstop", { name, id: t.id }, t0); loadMembers(); }) }, "Stop"))));
+  }
+  box.querySelectorAll(".t").forEach((e, i) => { e.textContent = ` (${span(bg[i].since)})`; });
   // The lead's status is the top panel on every tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead", "lead");

@@ -42,6 +42,7 @@ def result(text, is_error):
             "modelUsage": {model: {"contextWindow": 10000}}}
 
 
+OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", sid, "tasks", "bg1.output")  # where the real CLI's shell writes
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
@@ -75,7 +76,7 @@ for event in (
        {"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "r1", "description": TASK["description"],
         "is_backgrounded": True, "task_type": "local_bash"}] if bg or prompt == "[from lead]\nBGDIE" else []),
     # like the real CLI, a background Bash command is a shell in its own session writing to tasks/<id>.output; its result says so
-    *([{"type": "spawn"}, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "Command running in background with ID: bg1."}]},
+    *([{"type": "spawn"}, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": f"Command running in background with ID: bg1. Output is being written to: {OUT}. You will be notified when it completes."}]},
         "tool_use_result": {"stdout": "", "backgroundTaskId": "bg1"}}] if bg and TASK["task_type"] == "local_bash" else []),
     *([{"type": "die"}] if prompt == "[from lead]\nBGDIE" else []),  # crashes while a background command runs
     # a foreground subagent runs until the gate opens (the CLI lists only background tasks in background_tasks_changed)
@@ -95,20 +96,33 @@ for event in (
     if event["type"] == "die":
         os._exit(3)
     if event["type"] == "spawn":
-        out = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", sid, "tasks", "bg1.output")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        child = subprocess.Popen(["/bin/sh", "-c", "sleep 60; sleep 60"], stdout=open(out, "w"), stderr=subprocess.STDOUT, start_new_session=True)
-        open(os.environ["FAKE_CALLS"] + ".bg", "w").write(str(child.pid))
+        other = os.path.join(os.path.dirname(os.path.dirname(OUT)), "other", "tasks", "bg1.output")
+        for d in (OUT, other):
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+        stubborn = "trap '' TERM; " if os.environ.get("FAKE_BG_STUBBORN") else ""  # SIGTERM ignored: needs the SIGKILL
+        child = subprocess.Popen(["/bin/sh", "-c", stubborn + "sleep 60; sleep 60"], stdout=open(OUT, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+        # decoys in the same turn, which must survive: a reader of the task's file, a writer of another tasks dir's file of the same name
+        decoys = [subprocess.Popen(["sleep", "60"], stdin=open(OUT), start_new_session=True),
+                  subprocess.Popen(["sleep", "60"], stdout=open(other, "w"), start_new_session=True)]
+        open(os.environ["FAKE_CALLS"] + ".bg", "w").write(json.dumps({"task": child.pid, "decoys": [d.pid for d in decoys]}))
         continue
     if event["type"] == "gate":  # the background command runs until the test creates FAKE_GATE (or it's killed); a Stop can catch a last result in the pipe
-        child = globals().get("child")
-        signal.signal(signal.SIGTERM, lambda *_: (child and os.killpg(child.pid, signal.SIGKILL), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+        child, decoys = globals().get("child"), globals().get("decoys", [])
+
+        def reap(*procs):
+            for c in procs:
+                if c.poll() is None:
+                    os.killpg(c.pid, signal.SIGKILL)
+        signal.signal(signal.SIGTERM, lambda *_: (child and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
         for _ in range(1200):
             if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
                 break
             time.sleep(0.05)
+        if child:
+            open(os.environ["FAKE_CALLS"] + ".decoys", "w").write(json.dumps([d.poll() for d in decoys]))  # None: still alive
+            reap(*decoys)
         if child and child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
+            reap(child)
         elif child:  # killed from outside: the CLI reports it failed, as it words it
             open(os.environ["FAKE_CALLS"] + ".bgexit", "w").write(str(child.returncode))
         continue

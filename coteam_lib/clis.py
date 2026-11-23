@@ -97,7 +97,10 @@ def blocked_hosts(text):
 def claude_events(e):
     r = e.get("tool_use_result") if e.get("type") == "user" else None
     if isinstance(r, dict) and r.get("backgroundTaskId"):  # a Bash command sent to the background (a Monitor's says taskId): stoppable
-        yield "bash_bg", str(r["backgroundTaskId"])
+        tid = str(r["backgroundTaskId"])  # its output file, as the CLI words it (real runs, Nov 2026); other wording: no Stop for it
+        out = re.search(r"Output is being written to: (/\S+/tasks/" + re.escape(tid) + r"\.output)", json.dumps(e.get("message"), ensure_ascii=False))
+        if out:
+            yield "bash_bg", (tid, out.group(1))
     if e.get("parent_tool_use_id") and e.get("type") in ("assistant", "user"):
         # a subagent's own messages and tool calls are not the member's (only the Agent call and its result count), but its files are the member's work
         for c in e["message"].get("content", []) if e["type"] == "assistant" and isinstance(e.get("message"), dict) else []:
