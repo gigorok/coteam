@@ -268,7 +268,7 @@ async function showThumbs() {
 let queueOpen = false, qAll = new Set(), qBusy = false;
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 function drawQueue(items) {
-  const box = $("queue"), k = JSON.stringify([items, queueOpen, [...qAll]]);
+  const box = $("queue"), name = current, t = team, k = JSON.stringify([items, queueOpen, [...qAll]]);
   box.hidden = !items.length;
   if (box.dataset.k === k) return;  // polls redraw only on change: scroll and selection survive
   box.dataset.k = k;
@@ -282,7 +282,12 @@ function drawQueue(items) {
     const key = `${e.ts}|${e.text}`, all = qAll.has(key), long = e.text.length > 200 || e.text.split("\n").length > 3;
     return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`),
       el("div", `qt${all ? " all" : ""}`, e.text),
-      long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"));
+      long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
+      h("button", { class: "small", type: "button", onclick: guard(async () => {
+        if (name !== current || t !== team) return;  // drawn for another member or team
+        await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text }, t);
+        await loadMembers(); await loadQueue();
+      }) }, "Remove"));
   }))] : []));
   if (had) box.querySelector("button")?.focus();
 }

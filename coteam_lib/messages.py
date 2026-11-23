@@ -55,7 +55,7 @@ def send(name, text, frm=None, kind="msg"):
         raise Err("empty message")
     with locked(f"{name}.queue"):
         with open_safe(path("queue", f"{name}.jsonl"), "a") as f:
-            f.write(json.dumps({"ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n")
+            f.write(json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n")
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):
@@ -87,7 +87,7 @@ def queue_list(name):
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
+            out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
         except (ValueError, KeyError, TypeError):
             continue  # a damaged line is skipped here; pop() would still raise on it
     return out
@@ -101,6 +101,27 @@ def pop(name):
             return None
         write_safe(q, "".join(line + "\n" for line in lines[1:]))
         return json.loads(lines[0])
+
+
+def drop(name, id, ts, frm, text):
+    """Remove the queued message with this id; leaves a notice in the log."""
+    with locked(f"{name}.queue"):
+        member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
+        q = path("queue", f"{name}.jsonl")
+        lines = q.read_text().splitlines() if q.exists() else []
+        for i, line in enumerate(lines):
+            try:
+                e = json.loads(line)
+                # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
+                hit = e.get("id") == id if e.get("id") or id else str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if hit:
+                write_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+                break
+        else:
+            raise Err("already started or gone")
+    log(name, "coteam", f"removed from queue ({e['from']}): {str(e['text'])[:200]}", "event")
 
 
 def tell_sender(name, msg, text):

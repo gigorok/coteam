@@ -222,7 +222,8 @@ def fire(name, lead_ok=False, force=False):
         if busy(name):
             raise Err(f"{name} is working; stop them first")
         m.update(state="fired", fired_at=now())
-    unlink_safe(path("queue", f"{name}.jsonl"))
+    with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
+        unlink_safe(path("queue", f"{name}.jsonl"))
     note = ""
     if m["repo"] and sandbox_on():
         # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
