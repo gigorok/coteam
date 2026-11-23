@@ -18,6 +18,7 @@ core.SELF = Path(__file__).resolve()  # a renamed copy of this script still runs
 def main():
     ap = argparse.ArgumentParser(prog="coteam", description="A team of coding agents run by a lead agent.")
     ap.add_argument("--team", default=os.environ.get("COTEAM_TEAM", "main"), help="team to work on (default: main)")
+    ap.add_argument("--version", action="version", version=core.version())
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls", help="list the team")
     sub.add_parser("teams", help="list the teams")

@@ -97,6 +97,21 @@ class CoteamTest(unittest.TestCase):
         except OSError:
             return False
 
+    def test_version_is_served_from_git_or_unknown(self):
+        from coteam_lib import core
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init"); git("commit", "--allow-empty", "-m", "x"); git("tag", "v9.9.9")
+        with unittest.mock.patch.object(core, "APP", repo):
+            self.assertEqual(core.version(), "v9.9.9")
+        with unittest.mock.patch.object(core, "APP", Path(tempfile.gettempdir()) / "no-such-dir"):
+            self.assertEqual(core.version(), "unknown")
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_modv", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        self.assertTrue(mod.overview()["version"])
+
     def test_overview_lists_a_team_with_corrupt_files_as_unreadable(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod3", str(COTEAM)).load_module()

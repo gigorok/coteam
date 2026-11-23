@@ -13,6 +13,16 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 
 
+def version():
+    """`git describe` of the checkout this code runs from; "unknown" outside git. Fresh per call: callers cache it."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", str(APP), "describe", "--tags", "--always", "--dirty"], capture_output=True, text=True, timeout=2)
+        return r.stdout.strip() or "unknown" if r.returncode == 0 else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
 def turn_path():
     """The PATH a member's turn runs with (the coteam checkout first); hire looks codex up on it too."""
     return f"{APP}{os.pathsep}{os.environ.get('PATH', '')}"

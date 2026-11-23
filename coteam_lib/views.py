@@ -356,6 +356,9 @@ def diff(q):
     return {**head, "files": files[:100], "truncated": len(files) > 100, "fired": m["state"] == "fired"}
 
 
+VERSION = core.version()  # once, at start: a later checkout change shows after a restart
+
+
 def overview():
     now = datetime.now(timezone.utc)
     today = now.astimezone().date()
@@ -405,7 +408,7 @@ def overview():
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits,
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": VERSION,
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 
