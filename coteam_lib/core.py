@@ -11,6 +11,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+
+
+def turn_path():
+    """The PATH a member's turn runs with (the coteam checkout first); hire looks codex up on it too."""
+    return f"{APP}{os.pathsep}{os.environ.get('PATH', '')}"
 SELF = APP / "coteam"  # the CLI script: _drain runs it again; the script sets core.SELF to its real path (a copy may be renamed)
 ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().resolve()
 # The team in use: team "main" lives in ROOT itself (the original single-team layout), others in ROOT/teams/<name>.

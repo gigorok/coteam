@@ -148,7 +148,7 @@ def run_turn(name, msg):
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     env = {**team_env(), "COTEAM_MEMBER": name,
-           "PATH": f"{APP}{os.pathsep}{os.environ.get('PATH', '')}"}
+           "PATH": turn_path()}
     pidfile = run_file(f"{name}.pid")
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
