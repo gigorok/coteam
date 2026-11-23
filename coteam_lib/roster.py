@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import uuid
 from contextlib import contextmanager
@@ -118,6 +119,9 @@ def check_hire(role, groups, cli, model, effort, icon=None):
         raise Err("a role is required")
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
+    # shortcut: a relative COTEAM_CODEX is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
+    if cli == "codex" and not shutil.which(CODEX, path=turn_path()):  # same PATH as the turn
+        raise Err("codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude")
     return effort
 
 

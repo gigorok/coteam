@@ -985,6 +985,23 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (mod.core.HOME / "team.json").write_text('{"autocompact": 120000}')
         self.assertEqual(mod.context_use(m)["limit"], 120000)
 
+    def test_hire_codex_needs_the_binary(self):
+        res = self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex", ok=False, COTEAM_CODEX="/nonexistent/codex")
+        self.assertIn("codex CLI not found", res.stderr)
+        self.assertNotIn("cx", self.coteam("ls").stdout)
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+
+    def test_hire_codex_found_in_checkout(self):
+        # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed
+        codex = ROOT / "codex"
+        self.assertFalse(codex.exists())
+        codex.symlink_to(ROOT / "tests" / "fake_codex.py")
+        try:
+            self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex", COTEAM_CODEX="codex",
+                         PATH=os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "codex").exists()))
+        finally:
+            codex.unlink()
+
     def test_plan_limits(self):
         # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview
         self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
