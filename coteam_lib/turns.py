@@ -292,21 +292,47 @@ def stop(name):
     log(name, "coteam", f"stopped by {who()}", "event")
 
 
+def tool_out(cmd):
+    """stdout of ps or lsof, or Err. shortcut: runs in the request (normally milliseconds, 1 s cap each); move it to a thread if it ever proves slow."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+    except FileNotFoundError:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it only Stop works
+        raise Err(f"can't stop a single task without {cmd[0]}; Stop ends the whole turn") from None
+    except subprocess.TimeoutExpired:
+        raise Err(f"{cmd[0]} timed out; try again") from None
+    if r.returncode and not r.stdout:
+        raise Err(f"{cmd[0]} failed: {r.stderr.strip()[:200] or f'exit {r.returncode}'}")
+    return r.stdout
+
+
+def writers(out, *where):
+    """Pids lsof lists for `where` that hold the file out open for writing (not a reader of it)."""
+    pids, p, mode = set(), None, ""
+    for line in tool_out(["lsof", "-Fpan", *where]).splitlines():
+        k, v = line[:1], line[1:]
+        if k == "p":
+            p = int(v) if v.isdigit() else None
+        elif k == "f":
+            mode = ""
+        elif k == "a":
+            mode = v
+        elif k == "n" and v == out and mode in ("w", "u") and p:
+            pids.add(p)
+    return pids
+
+
+def pgid(p):
+    try:
+        return os.getpgid(p)
+    except OSError:
+        return None
+
+
 def task_procs(pid, out):
     """What to signal to stop a background command: the CLI's descendants with its output file open for writing, by their
     own group when one of them leads it, else alone; never the CLI. Raises Err when ps or lsof fails."""
-    def run(cmd):
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
-        except FileNotFoundError:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it only Stop works
-            raise Err(f"can't stop a single task without {cmd[0]}; Stop ends the whole turn") from None
-        except subprocess.TimeoutExpired:
-            raise Err(f"{cmd[0]} timed out; try again") from None
-        if r.returncode and not r.stdout:
-            raise Err(f"{cmd[0]} failed: {r.stderr.strip()[:200] or f'exit {r.returncode}'}")
-        return r.stdout
     kids = {}
-    for line in run(["ps", "-axo", "pid=,ppid="]).splitlines():
+    for line in tool_out(["ps", "-axo", "pid=,ppid="]).splitlines():
         f = line.split()
         if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
             kids.setdefault(int(f[1]), set()).add(int(f[0]))
@@ -315,30 +341,16 @@ def task_procs(pid, out):
         new = kids.get(todo.pop(), set()) - turn
         turn |= new
         todo += new
-    targets, p, mode = set(), None, ""
-    for line in run(["lsof", "-a", "-p", ",".join(map(str, sorted(turn))), "-Fan"]).splitlines() if turn else []:
-        k, v = line[:1], line[1:]
-        if k == "p":
-            p = int(v) if v.isdigit() else None
-        elif k == "f":
-            mode = ""
-        elif k == "a":
-            mode = v
-        elif k == "n" and v == out and mode in ("w", "u") and p in turn:  # the writer, not a reader of the file
-            try:
-                g = os.getpgid(p)
-            except OSError:
-                continue
-            targets.add((os.killpg, g) if g in turn else (os.kill, p))
-    return targets
+    return {(os.killpg, pgid(p)) if pgid(p) in turn else (os.kill, p) for p in (writers(out, "-a", "-p", ",".join(map(str, sorted(turn)))) & turn if turn else ())}
 
 
 def signal_all(targets, sig):
-    sent = False
+    """The targets the signal reached."""
+    sent = set()
     for kill, x in targets:
         try:
             kill(x, sig)
-            sent = True
+            sent.add((kill, x))
         except OSError:
             pass
     return sent
@@ -347,8 +359,7 @@ def signal_all(targets, sig):
 def stop_task(name, task_id):
     """Stop one background Bash command of a busy Claude member, never the CLI: it sees the command fail and goes on."""
     member(name)
-    pidfile = run_file(f"{name}.pid")
-    pid = read_pid(pidfile)
+    pid = read_pid(run_file(f"{name}.pid"))
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
@@ -356,19 +367,22 @@ def stop_task(name, task_id):
     except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
     out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
-    if not signal_all(task_procs(pid, out), signal.SIGTERM):
-        raise Err("that task's process is gone; it may have just ended")
-    # first in the queue: the turn may end soon after, and the next one must start with this
-    send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.", frm="coteam", first=True)
+    targets = task_procs(pid, out)
+    with locked(f"{name}.queue"):  # TERM and notice together: a turn the TERM ends can't pop an older message first
+        sent = signal_all(targets, signal.SIGTERM)
+        if not sent:
+            raise Err("that task's process is gone; it may have just ended")
+        send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
+             frm="coteam", first=True, held=True)
     log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
-    def kill_rest():  # off the request: after a grace second, SIGKILL only what still matches, while the same turn runs
-        time.sleep(1)
+    def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),
+        time.sleep(1)  # a descendant of the CLI or not: a child that ignored TERM outlives its shell and is reparented
         try:
-            if read_pid(pidfile) == pid:
-                signal_all(task_procs(pid, out), signal.SIGKILL)
-        except Err:
-            pass
+            left = writers(out, "--", out)
+        except Err:  # lsof exits 1 when nobody holds the file
+            return
+        signal_all({t for p in left for t in ((os.killpg, pgid(p)), (os.kill, p))} & sent, signal.SIGKILL)
     threading.Thread(target=kill_rest, daemon=True).start()
 
 

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -48,12 +49,12 @@ def attach(name, text, files):
     return text.strip() + "\n\nAttached files:\n" + "\n".join(f"- {p}" for p in paths) if paths else text
 
 
-def send(name, text, frm=None, kind="msg", first=False):
-    """Queue a message for a member and make sure a drainer is running. Returns at once."""
+def send(name, text, frm=None, kind="msg", first=False, held=False):
+    """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
-    with locked(f"{name}.queue"):
+    with nullcontext() if held else locked(f"{name}.queue"):
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
             write_safe(q, line + (q.read_text() if q.exists() else ""))

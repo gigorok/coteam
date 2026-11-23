@@ -1681,9 +1681,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_stop_background_task_ignoring_sigterm(self):
         self.env["FAKE_BG_STUBBORN"] = "1"
         pids = self.stop_bg_task()  # returns at once; the SIGKILL comes a second later, off the request
-        self.assertTrue(self.alive(pids["task"]))
-        self.wait_for(lambda: Path(str(self.calls) + ".bgexit").exists(), "the SIGKILL")
-        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-9")
+        child = int(Path(str(self.calls) + ".stubborn").read_text())  # ignores SIGTERM, outlives its shell, no longer the CLI's descendant
+        self.wait_for(lambda: Path(str(self.calls) + ".bgexit").exists(), "the shell to die")
+        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")
+        self.assertTrue(self.alive(child))
+        self.wait_for(lambda: not self.alive(child), "the SIGKILL")
         self.assertEqual(json.loads(Path(str(self.calls) + ".decoys").read_text()), [None, None])
         self.wait_for(lambda: len(self.rita_replies()) == 3, "the turn's end and the queued message")
 

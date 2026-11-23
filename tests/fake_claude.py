@@ -42,7 +42,7 @@ def result(text, is_error):
             "modelUsage": {model: {"contextWindow": 10000}}}
 
 
-OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", sid, "tasks", "bg1.output")  # where the real CLI's shell writes
+OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", "a dir", sid, "tasks", "bg1.output")  # where the real CLI's shell writes (a space: paths may have one)
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
@@ -99,7 +99,8 @@ for event in (
         other = os.path.join(os.path.dirname(os.path.dirname(OUT)), "other", "tasks", "bg1.output")
         for d in (OUT, other):
             os.makedirs(os.path.dirname(d), exist_ok=True)
-        stubborn = "trap '' TERM; " if os.environ.get("FAKE_BG_STUBBORN") else ""  # SIGTERM ignored: needs the SIGKILL
+        # stubborn: the shell dies on SIGTERM, its child ignores it and keeps the file open, reparented: needs the SIGKILL
+        stubborn = """sh -c 'trap "" TERM; echo $$ > "$FAKE_CALLS.stubborn"; exec sleep 60'; """ if os.environ.get("FAKE_BG_STUBBORN") else ""
         child = subprocess.Popen(["/bin/sh", "-c", stubborn + "sleep 60; sleep 60"], stdout=open(OUT, "w"), stderr=subprocess.STDOUT, start_new_session=True)
         # decoys in the same turn, which must survive: a reader of the task's file, a writer of another tasks dir's file of the same name
         decoys = [subprocess.Popen(["sleep", "60"], stdin=open(OUT), start_new_session=True),
