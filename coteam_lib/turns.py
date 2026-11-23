@@ -341,7 +341,12 @@ def task_procs(pid, out):
         new = kids.get(todo.pop(), set()) - turn
         turn |= new
         todo += new
-    return {(os.killpg, pgid(p)) if pgid(p) in turn else (os.kill, p) for p in (writers(out, "-a", "-p", ",".join(map(str, sorted(turn)))) & turn if turn else ())}
+    targets = set()
+    for p in writers(out, "-a", "-p", ",".join(map(str, sorted(turn)))) & turn if turn else ():
+        g = pgid(p)  # once: what was checked is what gets signalled
+        if g is not None:  # gone meanwhile
+            targets.add((os.killpg, g) if g in turn else (os.kill, p))
+    return targets
 
 
 def signal_all(targets, sig):

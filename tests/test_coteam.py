@@ -1689,6 +1689,26 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(json.loads(Path(str(self.calls) + ".decoys").read_text()), [None, None])
         self.wait_for(lambda: len(self.rita_replies()) == 3, "the turn's end and the queued message")
 
+    def test_task_procs_signals_what_it_checked(self):
+        from importlib.machinery import SourceFileLoader
+        SourceFileLoader("coteam_mod_tp", str(ROOT / "coteam")).load_module()
+        turns = sys.modules["coteam_lib.turns"]
+        f = "/x/tasks/a.output"
+        res = {"ps": "  1 0\n 10 1\n 11 10\n\n junk\n 12 10\n 13 10\n 14 10\n",  # 10 is the CLI; a blank and an odd row
+               "lsof": "".join(f"p{p}\nf1\na{a}\nn{f}\n" for p, a in ((10, "w"), (11, "w"), (12, "w"), (13, "w"), (14, "r")))}
+        groups = {11: iter([11, 10]), 13: iter([10, 13])}  # a second call would get another group (10: the CLI's)
+
+        def getpgid(p):
+            if p not in groups:
+                raise ProcessLookupError(p)  # 12 exited while we looked
+            return next(groups[p])
+        with unittest.mock.patch.object(turns, "tool_out", lambda cmd: res[cmd[0]]), unittest.mock.patch.object(turns.os, "getpgid", getpgid):
+            # 11 leads its own group: the group; 13 is in the CLI's group: itself alone; 12 gone, 14 only reads, 10 is the CLI
+            self.assertEqual(turns.task_procs(10, f), {(os.killpg, 11), (os.kill, 13)})
+        res = 'Command running in background with ID: x. Output is being written to: /a "b" \\c/tasks/x.output. You will be notified'
+        e = {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": res}]}]}, "tool_use_result": {"backgroundTaskId": "x"}}
+        self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output'))])  # text blocks, raw path
+
     def test_stop_after_first_reply(self):
         self.bg_turn()
         pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())

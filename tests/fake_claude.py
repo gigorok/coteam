@@ -42,7 +42,7 @@ def result(text, is_error):
             "modelUsage": {model: {"contextWindow": 10000}}}
 
 
-OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", "a dir", sid, "tasks", "bg1.output")  # where the real CLI's shell writes (a space: paths may have one)
+OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", "a \"dir\"", sid, "tasks", "bg1.output")  # where the real CLI's shell writes (a space and quotes: paths may have them)
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
