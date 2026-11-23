@@ -18,8 +18,11 @@ APP = Path(__file__).resolve().parent.parent
 def version():
     """`git describe` of the checkout this code runs from; "unknown" outside git."""
     import subprocess
+    if not (APP / ".git").exists():  # a copy inside another repo would report that repo's tag
+        return "unknown"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # GIT_DIR would redirect the lookup
     try:
-        r = subprocess.run(["git", "-C", str(APP), "describe", "--tags", "--always", "--dirty"], capture_output=True, text=True, timeout=2)
+        r = subprocess.run(["git", "-C", str(APP), "describe", "--tags", "--always", "--dirty"], capture_output=True, encoding="utf-8", errors="replace", timeout=2, env=env)
         return r.stdout.strip() or "unknown" if r.returncode == 0 else "unknown"
     except (OSError, subprocess.SubprocessError):
         return "unknown"

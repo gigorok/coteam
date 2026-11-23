@@ -105,6 +105,14 @@ class CoteamTest(unittest.TestCase):
         git("init"); git("commit", "--allow-empty", "-m", "x"); git("tag", "v9.9.9")
         core.version.cache_clear()
         self.addCleanup(core.version.cache_clear)
+        (repo / "sub").mkdir()  # an export inside another repo has no .git of its own
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other, True)
+        for app, env, want in [(repo / "sub", {}, "unknown"), (repo, {"GIT_DIR": str(other)}, "v9.9.9")]:  # a foreign GIT_DIR is ignored
+            core.version.cache_clear()
+            with unittest.mock.patch.object(core, "APP", app), unittest.mock.patch.dict(os.environ, env):
+                self.assertEqual(core.version(), want)
+        core.version.cache_clear()
         with unittest.mock.patch.object(core, "APP", repo):
             self.assertEqual(core.version(), "v9.9.9")
             repo.rename(repo.with_name(repo.name + "x"))  # cached: no second git run
