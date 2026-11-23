@@ -48,14 +48,18 @@ def attach(name, text, files):
     return text.strip() + "\n\nAttached files:\n" + "\n".join(f"- {p}" for p in paths) if paths else text
 
 
-def send(name, text, frm=None, kind="msg"):
+def send(name, text, frm=None, kind="msg", first=False):
     """Queue a message for a member and make sure a drainer is running. Returns at once."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
     with locked(f"{name}.queue"):
-        with open_safe(path("queue", f"{name}.jsonl"), "a") as f:
-            f.write(json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n")
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
+        if first:  # next up, ahead of what already waits
+            write_safe(q, line + (q.read_text() if q.exists() else ""))
+        else:
+            with open_safe(q, "a") as f:
+                f.write(line)
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):

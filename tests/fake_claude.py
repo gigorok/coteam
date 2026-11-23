@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -73,6 +74,9 @@ for event in (
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
        {"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "r1", "description": TASK["description"],
         "is_backgrounded": True, "task_type": "local_bash"}] if bg or prompt == "[from lead]\nBGDIE" else []),
+    # like the real CLI, a background Bash command is a shell in its own session writing to tasks/<id>.output; its result says so
+    *([{"type": "spawn"}, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "Command running in background with ID: bg1."}]},
+        "tool_use_result": {"stdout": "", "backgroundTaskId": "bg1"}}] if bg and TASK["task_type"] == "local_bash" else []),
     *([{"type": "die"}] if prompt == "[from lead]\nBGDIE" else []),  # crashes while a background command runs
     # a foreground subagent runs until the gate opens (the CLI lists only background tasks in background_tasks_changed)
     *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "fg1", "name": "Agent", "input": {"description": "look around"}}]}}]
@@ -90,11 +94,22 @@ for event in (
 ):
     if event["type"] == "die":
         os._exit(3)
-    if event["type"] == "gate":  # the background command runs until the test creates FAKE_GATE; a Stop can catch a last result in the pipe
-        signal.signal(signal.SIGTERM, lambda *_: (print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+    if event["type"] == "spawn":
+        out = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", sid, "tasks", "bg1.output")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        child = subprocess.Popen(["/bin/sh", "-c", "sleep 60; sleep 60"], stdout=open(out, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+        open(os.environ["FAKE_CALLS"] + ".bg", "w").write(str(child.pid))
+        continue
+    if event["type"] == "gate":  # the background command runs until the test creates FAKE_GATE (or it's killed); a Stop can catch a last result in the pipe
+        child = globals().get("child")
+        signal.signal(signal.SIGTERM, lambda *_: (child and os.killpg(child.pid, signal.SIGKILL), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
         for _ in range(1200):
-            if os.path.exists(os.environ["FAKE_GATE"]):
+            if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
                 break
             time.sleep(0.05)
+        if child and child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+        elif child:  # killed from outside: the CLI reports it failed, as it words it
+            open(os.environ["FAKE_CALLS"] + ".bgexit", "w").write(str(child.returncode))
         continue
     print(json.dumps(event), flush=True)

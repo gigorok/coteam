@@ -1589,6 +1589,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
+        self.api_port = port
 
         def member():
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/members?team=main") as r:
@@ -1603,6 +1604,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (task,) = background()
         self.assertEqual(task["description"], "rspec spec/models")
         self.assertTrue(task["since"])
+        self.wait_for(lambda: background()[0].get("id") == "bg1", "the id that makes it stoppable")
         gate.write_text("")  # the command ends: the CLI's list empties, then the process exits
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(background(), [])
@@ -1614,6 +1616,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         background = self.background_api()
         self.wait_for(lambda: len(background()) == 2, "both subagents")
         self.assertEqual([t["agent"] for t in background()], [True, True])
+        self.assertFalse(any("id" in t for t in background()))  # subagents run inside the CLI: no Stop of their own
         self.assertEqual(self.api_member()["subagents"], 2)
         gate.write_text("")
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
@@ -1630,6 +1633,45 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "rita", "ping", COTEAM_MEMBER="lead")
         self.wait_for(lambda: len(self.rita_replies()) == 3, "the next reply")
         self.assertFalse(stale.exists())
+
+    def test_stop_one_background_task(self):
+        gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
+
+        def post(body):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/bgstop", json.dumps({"team": "main", "name": "rita", **body}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        shell = int(Path(str(self.calls) + ".bg").read_text())
+        cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        decoy_out = self.tmp / "other" / "tasks" / "bg1.output"  # same file name, but not the turn's: must survive
+        decoy_out.parent.mkdir(parents=True)
+        with open(decoy_out, "w") as out:
+            decoy = subprocess.Popen(["sleep", "30"], stdout=out, start_new_session=True)
+        self.addCleanup(decoy.kill)
+        self.coteam("say", "rita", "later", COTEAM_MEMBER="lead")  # already waiting: the notice goes ahead of it
+        self.assertEqual(post({"id": "nope"})[0], 400)
+        code, body = post({"id": "bg1"})
+        self.assertEqual(code, 200, body)
+        self.wait_for(lambda: not self.alive(shell), "the task's shell to die")
+        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")  # SIGTERM was enough
+        self.assertTrue(self.alive(decoy.pid))
+        self.wait_for(lambda: self.rita_replies()[1:2] == ["second report"], "the turn going on after the stop")
+        self.wait_for(lambda: not self.alive(cli), "the CLI to end")
+        self.wait_for(lambda: len(self.rita_replies()) == 3, "the queued message's turn")
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertTrue(prompts[1].startswith("[from coteam]\nThe human stopped your background task 'rspec spec/models'"), prompts)
+        self.assertEqual(prompts[2], "[from lead]\nlater")
+        self.assertEqual(self.rita_replies()[2], "echo: [from lead]\nlater")  # the notice's answer goes to nobody
+        self.assertIn("background task stopped by you: rspec spec/models", [e["text"] for e in self.log("rita") if e["kind"] == "event"])
+        self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
+        self.assertFalse(gate.exists())
+        self.assertEqual(post({"id": "bg1"}), (400, {"error": "rita isn't working"}))
 
     def test_stop_after_first_reply(self):
         self.bg_turn()
