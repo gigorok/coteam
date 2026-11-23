@@ -18,7 +18,10 @@ core.SELF = Path(__file__).resolve()  # a renamed copy of this script still runs
 def main():
     ap = argparse.ArgumentParser(prog="coteam", description="A team of coding agents run by a lead agent.")
     ap.add_argument("--team", default=os.environ.get("COTEAM_TEAM", "main"), help="team to work on (default: main)")
-    ap.add_argument("--version", action="version", version=core.version())
+    class Version(argparse.Action):  # git runs only when --version is given
+        def __call__(self, *a):
+            print(core.version()); sys.exit()
+    ap.add_argument("--version", action=Version, nargs=0, help="show the coteam version")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ls", help="list the team")
     sub.add_parser("teams", help="list the teams")

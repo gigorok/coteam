@@ -3,6 +3,7 @@
 The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X from other modules: use_team() and the
 tests change them, and a star-imported copy would go stale.
 """
+import functools
 import json
 import os
 import re
@@ -13,8 +14,9 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 
 
+@functools.lru_cache(maxsize=None)  # git runs on first use only, once per process
 def version():
-    """`git describe` of the checkout this code runs from; "unknown" outside git. Fresh per call: callers cache it."""
+    """`git describe` of the checkout this code runs from; "unknown" outside git."""
     import subprocess
     try:
         r = subprocess.run(["git", "-C", str(APP), "describe", "--tags", "--always", "--dirty"], capture_output=True, text=True, timeout=2)
