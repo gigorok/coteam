@@ -1589,6 +1589,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
+        self.api_port = port
 
         def member():
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/members?team=main") as r:
@@ -1603,6 +1604,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (task,) = background()
         self.assertEqual(task["description"], "rspec spec/models")
         self.assertTrue(task["since"])
+        self.wait_for(lambda: background()[0].get("id") == "bg1", "the id that makes it stoppable")
         gate.write_text("")  # the command ends: the CLI's list empties, then the process exits
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(background(), [])
@@ -1614,6 +1616,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         background = self.background_api()
         self.wait_for(lambda: len(background()) == 2, "both subagents")
         self.assertEqual([t["agent"] for t in background()], [True, True])
+        self.assertFalse(any("id" in t for t in background()))  # subagents run inside the CLI: no Stop of their own
         self.assertEqual(self.api_member()["subagents"], 2)
         gate.write_text("")
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
@@ -1630,6 +1633,81 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "rita", "ping", COTEAM_MEMBER="lead")
         self.wait_for(lambda: len(self.rita_replies()) == 3, "the next reply")
         self.assertFalse(stale.exists())
+
+    def stop_bg_task(self):
+        """Starts a background task, stops it from the page's API; returns the task's and the decoys' pids."""
+        self.gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
+        pids = json.loads(Path(str(self.calls) + ".bg").read_text())
+        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        self.coteam("say", "rita", "later", COTEAM_MEMBER="lead")  # already waiting: the notice goes ahead of it
+        self.assertEqual(self.bgstop("nope"), (400, {"error": "that background task isn't running any more, or can't be stopped"}))
+        self.assertFalse(any("stopped" in e["text"] for e in self.log("rita")))  # nothing logged or queued for a failed stop
+        self.assertNotIn("coteam", (self.home / "queue" / "rita.jsonl").read_text())
+        code, body = self.bgstop("bg1")
+        self.assertEqual(code, 200, body)
+        return pids
+
+    def bgstop(self, id):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/bgstop", json.dumps({"team": "main", "name": "rita", "id": id}).encode(),
+                                     {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_stop_one_background_task(self):
+        pids = self.stop_bg_task()
+        self.wait_for(lambda: not self.alive(pids["task"]), "the task's shell to die")
+        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")  # SIGTERM was enough
+        self.wait_for(lambda: self.rita_replies()[1:2] == ["second report"], "the turn going on after the stop")
+        # in the same turn, a reader of the task's file and a writer of another tasks dir's bg1.output were left alone
+        self.assertEqual(json.loads(Path(str(self.calls) + ".decoys").read_text()), [None, None])
+        self.wait_for(lambda: not self.alive(self.cli), "the CLI to end")
+        self.wait_for(lambda: len(self.rita_replies()) == 3, "the queued message's turn")
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertTrue(prompts[1].startswith("[from coteam]\nThe human stopped your background task 'rspec spec/models'"), prompts)
+        self.assertEqual(prompts[2], "[from lead]\nlater")
+        self.assertEqual(self.rita_replies()[2], "echo: [from lead]\nlater")  # the notice's answer goes to nobody
+        self.assertIn("background task stopped by you: rspec spec/models", [e["text"] for e in self.log("rita") if e["kind"] == "event"])
+        self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
+        self.assertFalse(self.gate.exists())
+        self.assertEqual(self.bgstop("bg1"), (400, {"error": "rita isn't working"}))
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_stop_background_task_ignoring_sigterm(self):
+        self.env["FAKE_BG_STUBBORN"] = "1"
+        pids = self.stop_bg_task()  # returns at once; the SIGKILL comes a second later, off the request
+        child = int(Path(str(self.calls) + ".stubborn").read_text())  # ignores SIGTERM, outlives its shell, no longer the CLI's descendant
+        self.wait_for(lambda: Path(str(self.calls) + ".bgexit").exists(), "the shell to die")
+        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")
+        self.assertTrue(self.alive(child))
+        self.wait_for(lambda: not self.alive(child), "the SIGKILL")
+        self.assertEqual(json.loads(Path(str(self.calls) + ".decoys").read_text()), [None, None])
+        self.wait_for(lambda: len(self.rita_replies()) == 3, "the turn's end and the queued message")
+
+    def test_task_procs_signals_what_it_checked(self):
+        from importlib.machinery import SourceFileLoader
+        SourceFileLoader("coteam_mod_tp", str(ROOT / "coteam")).load_module()
+        turns = sys.modules["coteam_lib.turns"]
+        f = "/x/tasks/a.output"
+        res = {"ps": "  1 0\n 10 1\n 11 10\n\n junk\n 12 10\n 13 10\n 14 10\n",  # 10 is the CLI; a blank and an odd row
+               "lsof": "".join(f"p{p}\nf1\na{a}\nn{f}\n" for p, a in ((10, "w"), (11, "w"), (12, "w"), (13, "w"), (14, "r")))}
+        groups = {11: iter([11, 10]), 13: iter([10, 13])}  # a second call would get another group (10: the CLI's)
+
+        def getpgid(p):
+            if p not in groups:
+                raise ProcessLookupError(p)  # 12 exited while we looked
+            return next(groups[p])
+        with unittest.mock.patch.object(turns, "tool_out", lambda cmd: res[cmd[0]]), unittest.mock.patch.object(turns.os, "getpgid", getpgid):
+            # 11 leads its own group: the group; 13 is in the CLI's group: itself alone; 12 gone, 14 only reads, 10 is the CLI
+            self.assertEqual(turns.task_procs(10, f), {(os.killpg, 11), (os.kill, 13)})
+        res = 'Command running in background with ID: x. Output is being written to: /a "b" \\c/tasks/x.output. You will be notified'
+        e = {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": res}]}]}, "tool_use_result": {"backgroundTaskId": "x"}}
+        self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output'))])  # text blocks, raw path
 
     def test_stop_after_first_reply(self):
         self.bg_turn()

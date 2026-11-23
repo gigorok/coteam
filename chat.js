@@ -107,9 +107,23 @@ function render() {
   $("where").replaceChildren(...[front && el("span", "", front), c && h("span", { class: "tail" }, front ? ", " : "", h("span", { class: band && `ctx-${band}`,
     title: cut ? (m.cli === "codex" ? `Context window ${tok(cut)}` : `Compacts automatically at ${tok(cut)}`) : null },
     `ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : ""}`))].filter(Boolean));
-  // Background commands and subagents of the running turn: they go on after the member has replied.
-  const bg = m?.background || [], line = bg.length ? `${bg.length} running: ${bg.map(t => `${t.description} (${span(t.since)})`).join(", ")}` : "";
-  $("bg").hidden = !line; $("bg").textContent = line; $("bg").title = line;
+  // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash
+  // command (one with an id) gets its own Stop. A task's node stays put while it runs (a replaced button loses its click); times update in place.
+  // shortcut: a task listed before the pressed Stop that ends mid-click still shifts it, so that click is lost; pin positions if it bites.
+  const bg = m?.background || [], box = $("bg"), name = current, t0 = team, who = JSON.stringify([t0, name]);
+  const key = (t, i) => JSON.stringify([t.id || i, t.description, t.since]), keys = new Set(bg.map(key));  // no id (no Stop): by position, so rows stay distinct
+  box.hidden = !bg.length;
+  box.title = bg.map(t => `${t.description} (${span(t.since)})`).join(", ");
+  if (box.dataset.k !== who) { box.dataset.k = who; box.replaceChildren(el("span", "n")); }  // another member: start over
+  box.querySelectorAll(".task").forEach(e => keys.has(e.dataset.k) || e.remove());
+  bg.forEach((t, i) => {
+    const e = box.querySelector(`.task[data-k="${CSS.escape(key(t, i))}"]`) || box.appendChild(h("span", { class: "task", "data-k": key(t, i) }, el("span", "d", t.description), el("span", "t"),
+      t.id && h("button", { class: "small", type: "button", title: "Stop this background command; the member is told you stopped it", onclick: guard(async () => {
+        if (name !== current || t0 !== team) return;  // drawn for another member or team
+        await api("/api/bgstop", { name, id: t.id }, t0); loadMembers(); }) }, "Stop")));
+    e.querySelector(".t").textContent = ` (${span(t.since)})`;
+  });
+  box.firstChild.textContent = `${bg.length} running:`;
   // The lead's status is the top panel on every tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead", "lead");
