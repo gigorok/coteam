@@ -5,8 +5,9 @@ anyone directly); the lead hires, assigns, collects results and keeps a log.
 
 ## Getting started
 
-You need git, Python 3.9+ (standard library only) and the `claude` CLI, logged in; add `codex` for Codex
-members. Agents spend your own Claude or Codex plan (or API usage). The code has nothing OS-specific, but it
+You need git, Python 3.9+ (standard library only) and the `claude` CLI, logged in. The `codex` CLI is
+optional, only for Codex members: Claude-only teams work without it (hiring a Codex member without it fails with a
+clear message). Agents spend your own Claude or Codex plan (or API usage). The code has nothing OS-specific, but it
 is only used on macOS; the Mac app is macOS only.
 
 ```sh
