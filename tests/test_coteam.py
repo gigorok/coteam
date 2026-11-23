@@ -686,32 +686,53 @@ const out = {};
         rows = [{"ts": f"t{i}", "from": f, "kind": "msg", "text": x} for i, (f, x) in enumerate([("you", "same"), ("bob", "other"), ("you", "same"), ("you", "last")])]
         q.write_text("".join(json.dumps(r) + "\n" for r in rows))
         left = lambda: [json.loads(l)["ts"] for l in q.read_text().splitlines()]  # noqa: E731
-        mod.drop("lead", "t2", "you", "same")  # same text, other ts: only that one goes
+        mod.drop("lead", "", "t2", "you", "same")  # same text, other ts: only that one goes
         self.assertEqual(left(), ["t0", "t1", "t3"])
         with self.assertRaises(mod.Err):
-            mod.drop("lead", "t2", "you", "same")
+            mod.drop("lead", "", "t2", "you", "same")
         with self.assertRaises(mod.Err):
-            mod.drop("lead", "t1", "you", "other")  # wrong sender
+            mod.drop("lead", "", "t1", "you", "other")  # wrong sender
         self.assertEqual(mod.pop("lead")["ts"], "t0")  # interleaved with pop: nothing lost or doubled
-        mod.drop("lead", "t3", "you", "last")
+        mod.drop("lead", "", "t3", "you", "last")
         self.assertEqual(left(), ["t1"])
         self.assertEqual(mod.pop("lead")["ts"], "t1")
         last = json.loads((self.home / "logs" / "lead.jsonl").read_text().splitlines()[-1])
         self.assertEqual((last["from"], last["text"]), ("coteam", "removed from queue (you): last"))
         q.write_text(json.dumps({"from": "you", "kind": "msg", "text": "no ts"}) + "\n")  # old lines have no ts
-        mod.drop("lead", "", "you", "no ts")
+        mod.drop("lead", "", "", "you", "no ts")
         self.assertEqual(q.read_text(), "")
+
+    def test_queue_drop_by_id_and_fired(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_drop2", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        self.coteam("hire", "rita", "--role", "x")
+        q = self.home / "queue" / "rita.jsonl"
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.send("rita", "same", frm="you")
+            mod.send("rita", "same", frm="you")
+        first, second = [i["id"] for i in mod.queue_list("rita")]
+        self.assertNotEqual(first, second)
+        mod.pop("rita")  # the first starts; its Remove button is stale
+        with self.assertRaises(mod.Err):
+            mod.drop("rita", first, "", "you", "same")
+        self.assertEqual([i["id"] for i in mod.queue_list("rita")], [second])
+        self.coteam("fire", "rita")
+        with self.assertRaises(mod.Err):  # a drop after fire must not recreate the queue
+            mod.drop("rita", second, "", "you", "same")
+        self.assertFalse(q.exists())
 
     def test_queue_drop_endpoint(self):
         q = self.home / "queue"
-        q.mkdir(exist_ok=True)
-        (q / "lead.jsonl").write_text(json.dumps({"ts": "t1", "from": "you", "kind": "msg", "text": "a"}) + "\n")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
+        q.mkdir(exist_ok=True)  # seeded after startup: its resume would drain the queue
+        (q / "lead.jsonl").write_text(json.dumps({"id": "i1", "ts": "t1", "from": "you", "kind": "msg", "text": "a"}) + "\n")
 
         def post(body):
             req = urllib.request.Request(f"http://127.0.0.1:{port}/api/queue-drop", json.dumps({"team": "main", "name": "lead", **body}).encode(),
@@ -722,10 +743,10 @@ const out = {};
             except urllib.error.HTTPError as e:
                 return e.code
 
-        self.assertEqual(post({"ts": "t1", "from": "you", "text": "b"}), 400)
-        self.assertEqual(post({"ts": "t1", "from": "you", "text": "a"}), 200)
+        self.assertEqual(post({"id": "i2", "ts": "t1", "from": "you", "text": "a"}), 400)
+        self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 200)
         self.assertEqual((q / "lead.jsonl").read_text(), "")
-        self.assertEqual(post({"ts": "t1", "from": "you", "text": "a"}), 400)  # already gone
+        self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 400)  # already gone
 
     def test_member_files(self):
         shot = self.tmp / "shot.png"
