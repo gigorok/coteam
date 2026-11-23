@@ -40,6 +40,7 @@ def system_prompt(name, m):
         parts.append("When you need the human (a decision, an approval, a blocker), keep a line starting `Needs you:` in your status "
                      "file; the page shows it on the folded summary. Write `Needs you: none` when you don't.")
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
+        parts.append("Never wait inside your turn: no sleep or polling loops, and no background commands, Monitor or subagents that wait for something (CI, deploys, other processes, a member's work). While they run you can't take new messages and the human's messages just queue. Hand any waiting or monitoring to a member (hire one if needed, e.g. on a cheap model) who reports back with `coteam say`, then end your turn. Member results come back to you as messages.")
     if name == "lead" and info.get("lead_instructions"):
         parts.append(f"Extra instructions from the human for leading this team:\n{info['lead_instructions']}")
     if sandbox_on():
