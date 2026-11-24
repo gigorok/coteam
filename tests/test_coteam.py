@@ -244,7 +244,7 @@ class CoteamTest(unittest.TestCase):
         for text in ("garbage", str(victim.pid), f"{victim.pid}\nMon Jan  1 00:00:00 2024"):
             pidfile.write_text(text)
             res = self.coteam("stop", "lead", ok=False)
-            self.assertIn("isn't working", res.stderr)
+            self.assertRegex(res.stderr, "isn't working|can't be stopped here")  # a bare pid is what a turn without ps records
             self.assertNotIn("Traceback", res.stderr)
             self.assertIsNone(victim.poll(), text)
             self.assertIn("queued", (self.home / "queue" / "lead.jsonl").read_text())
@@ -1807,6 +1807,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
         mod.core.ROOT = mod.core.HOME = self.home
         mod.use_team("main")
+        for m, k, v in ((sys.modules["coteam_lib.clis"], "CLAUDE", self.env["COTEAM_CLAUDE"]), (mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
+            p = unittest.mock.patch.object(m, k, v)  # read at the first import: a turn run here must use the fake
+            p.start()
+            self.addCleanup(p.stop)
         return mod, sys.modules["coteam_lib.turns"]
 
     def cli_stand_in(self):
@@ -1824,14 +1828,55 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertIsNotNone(turns.stop_turn(cli.pid, start))
         self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
 
-    def test_a_turn_without_a_start_time_isnt_started(self):
+    def fake_ps(self, turns, answer):
+        """Stands in for the `ps -o lstart=` that reads a CLI's start time; any other command runs."""
+        real = subprocess.run
+        return unittest.mock.patch.object(turns.subprocess, "run", lambda cmd, *a, **kw: answer(cmd, kw) if cmd[:3] == ["ps", "-o", "lstart="] else real(cmd, *a, **kw))
+
+    def test_a_turn_runs_where_ps_gives_no_start_time(self):
         mod, turns = self.in_process()
-        msg = {"from": "you", "kind": "msg", "text": "unstoppable"}
-        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(turns, "started", lambda pid: ""):
-            with self.assertRaisesRegex(mod.Err, "ps failed"):
-                mod.run_turn("lead", msg)
-        self.assertFalse(any(c["prompt"] == "unstoppable" for c in self.calls_list()))  # killed before it read the prompt
+
+        def missing(cmd, kw):  # python:3.12-slim has no procps
+            raise FileNotFoundError(cmd[0])
+
+        def busybox(cmd, kw):  # Alpine's ps has no -p or lstart
+            return subprocess.CompletedProcess(cmd, 1, "", "ps: unrecognized option: p\n")
+        for ps in (missing, busybox):
+            with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, ps):
+                mod.run_turn("lead", {"from": "you", "kind": "msg", "text": f"hi {ps.__name__}"})
+            self.assertTrue(any(c["prompt"] == f"hi {ps.__name__}" for c in self.calls_list()))
+            self.assertEqual(self.log("lead")[-1]["text"], f"echo: hi {ps.__name__}")
+        cli, drain = self.cli_stand_in(), self.cli_stand_in()
+        mod.run_file("lead.pid").write_text(f"{cli.pid}\n")  # what such a turn records
+        with mod.locked("lead.run"):  # busy
+            with self.assertRaisesRegex(mod.Err, "lead's turn can't be stopped here: it needs ps with -p and -o lstart"):
+                mod.stop("lead")
+        self.assertTrue(self.alive(cli.pid))
+        mod.run_file("lead.drain").write_text(str(drain.pid))
+        mod.halt("lead")  # shutdown still ends it
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+    def test_a_ps_timeout_puts_the_message_back(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")  # queued, no drainer
+        self.coteam("say", "lead", "second", CODEX_SANDBOX="1")
+        q = self.home / "queue" / "lead.jsonl"
+        before, waits = q.read_text(), []
+
+        def slow(cmd, kw):  # a busy machine
+            waits.append(kw["timeout"])
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), self.assertRaises(SystemExit):
+            mod.drain("lead")  # ends instead of popping the message again
+        self.assertEqual(len(waits), 1)
+        self.assertGreaterEqual(waits[0], 3)  # not the 1 s of a Stop's lookups
+        self.assertEqual(q.read_text(), before)  # the same message, still first
+        self.assertFalse(any(c["prompt"].endswith("first") for c in self.calls_list()))  # killed before it read the prompt
         self.assertFalse(mod.run_file("lead.pid").exists())
+        self.assertIn("the message is back in the queue", self.log("lead")[-1]["text"])
+        bob = self.home / "queue" / "bob.jsonl"
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")  # the sender isn't told it failed
 
     def test_shutdown_terms_the_cli_when_ps_fails(self):
         mod, turns = self.in_process()
