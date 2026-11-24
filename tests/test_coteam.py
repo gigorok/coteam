@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -1767,7 +1768,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "echo: [from lead]\nafter"])  # no "after stop"
         self.assertFalse(any(e["text"] == "after stop" for e in self.log("rita")))
 
-    def stop_leaves_nothing(self, *cmd, break_log=False):
+    def stop_leaves_nothing(self, *cmd, break_log=False, break_queue=False):
         """A turn whose background commands outlive a TERMed CLI, one ignoring TERM: `cmd` must end them all."""
         self.env["FAKE_KEEP_BG"] = self.env["FAKE_BG_STUBBORN"] = "1"
         self.bg_turn()
@@ -1779,7 +1780,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             log = self.home / "logs" / "rita.jsonl"
             log.unlink()
             log.mkdir()
-        self.coteam(*cmd)
+        if break_queue:  # dropping the queue fails after the TERM: the KILL must still come
+            q = self.home / "queue" / "rita.jsonl"
+            q.unlink(missing_ok=True)
+            q.mkdir()
+        self.coteam(*cmd, ok=not break_queue)
         self.wait_for(lambda: not any(self.alive(p) for p in pids), "the turn's processes to die")
 
     def test_stop_ends_the_turns_background_commands(self):
@@ -1793,6 +1798,67 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_shutdown_kills_even_when_the_log_fails(self):
         self.stop_leaves_nothing("shutdown", break_log=True)
+
+    def test_stop_kills_even_when_the_queue_cant_be_dropped(self):
+        self.stop_leaves_nothing("stop", "rita", break_queue=True)
+
+    def in_process(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        return mod, sys.modules["coteam_lib.turns"]
+
+    def cli_stand_in(self):
+        cli = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for a turn's CLI
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.kill)
+        return cli
+
+    def test_a_turns_start_time_reads_the_same_in_any_zone(self):
+        mod, turns = self.in_process()
+        cli = self.cli_stand_in()
+        with unittest.mock.patch.dict(os.environ, {"TZ": "America/New_York", "LC_ALL": "fr_FR.UTF-8"}):
+            start = turns.started(cli.pid)
+        with unittest.mock.patch.dict(os.environ, {"TZ": "Asia/Tokyo", "LC_ALL": "C"}):  # Stop from another shell
+            self.assertIsNotNone(turns.stop_turn(cli.pid, start))
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+    def test_a_turn_without_a_start_time_isnt_started(self):
+        mod, turns = self.in_process()
+        msg = {"from": "you", "kind": "msg", "text": "unstoppable"}
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(turns, "started", lambda pid: ""):
+            with self.assertRaisesRegex(mod.Err, "ps failed"):
+                mod.run_turn("lead", msg)
+        self.assertFalse(any(c["prompt"] == "unstoppable" for c in self.calls_list()))  # killed before it read the prompt
+        self.assertFalse(mod.run_file("lead.pid").exists())
+
+    def test_shutdown_terms_the_cli_when_ps_fails(self):
+        mod, turns = self.in_process()
+        cli, drain = self.cli_stand_in(), self.cli_stand_in()
+        mod.run_file("lead.drain").write_text(str(drain.pid))
+        mod.run_file("lead.pid").write_text(f"{cli.pid}\n{turns.started(cli.pid)}")
+
+        def timeout():
+            raise mod.Err("ps timed out; try again")
+        with unittest.mock.patch.object(turns, "ps_table", timeout):
+            mod.halt("lead")
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)  # not left running with its pid file gone
+
+    def test_a_stop_that_misses_keeps_the_reply(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "NAP", COTEAM_MEMBER="bob")  # a reply goes back to bob
+        pidfile = mod.run_file("lead.pid")
+        self.wait_for(lambda: pidfile.exists() and len(pidfile.read_text().split("\n")) == 2, "lead's turn")
+
+        def late(pid, start):  # the CLI finishes its answer between Stop's check and its TERM
+            time.sleep(2)
+            return None
+        with unittest.mock.patch.object(turns, "stop_turn", late), self.assertRaisesRegex(mod.Err, "lead isn't working"):
+            mod.stop("lead")
+        self.wait_for(lambda: any(e["text"] == "echo: [from bob]\nNAP" for e in self.log("bob")), "the reply to bob")
+        self.wait_for(lambda: not pidfile.exists(), "lead's pid file to go")
 
     def test_stop_drops_nothing_when_the_term_misses(self):
         from importlib.machinery import SourceFileLoader

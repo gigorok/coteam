@@ -27,6 +27,8 @@ if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" a
     if "stubborn" in prompt:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(120)
+if prompt.endswith("NAP"):  # a short turn, for a Stop that comes just as it ends
+    time.sleep(1)
 if prompt.endswith("BADLINE"):  # a JSON line that isn't an object breaks the reader while this process lives on
     open(os.environ["FAKE_CALLS"] + ".pid", "w").write(str(os.getpid()))
     print(42, flush=True)

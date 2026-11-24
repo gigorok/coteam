@@ -611,10 +611,10 @@ window.addEventListener("drop", ev => ev.preventDefault());
 // Skills and commands autocomplete: "/" at the start of a message lists what the member's session can run.
 let cmdList = [], cmdPick = 0;
 async function loadCommands() {
-  const name = current;
+  const name = current, t0 = team;
   cmdList = [];
   const list = name ? await api(`/api/commands?name=${encodeURIComponent(name)}`) : [];
-  if (name === current) cmdList = list;
+  if (name === current && t0 === team) cmdList = list;  // a late answer for another team's member of that name
 }
 function cmdMatches() {
   const m = $("msg"), v = m.value, at = /(^|\s)@(\S*)$/.exec(v.slice(0, m.selectionStart));  // "@" at the start or after whitespace, so me@example.com opens nothing

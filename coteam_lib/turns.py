@@ -150,7 +150,12 @@ def run_turn(name, msg):
     events = codex_events if cli == "codex" else claude_events
     env = {**team_env(), "COTEAM_MEMBER": name,
            "PATH": turn_path()}
-    pidfile = run_file(f"{name}.pid")
+    pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
+    unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
+
+    def stopped():  # Stop sets the mark under the queue lock right after its TERM: a result read after the TERM waits and sees it
+        with locked(f"{name}.queue"):
+            return stopmark.exists()
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
@@ -171,7 +176,12 @@ def run_turn(name, msg):
     finally:
         if wd is not None:
             os.close(wd)
-    write_safe(pidfile, f"{proc.pid}\n{started(proc.pid)}")  # the start time tells this CLI from a later process on its pid
+    start = started(proc.pid) or started(proc.pid)  # one retry: ps can fail for a moment
+    if not start:  # Stop could never tell this CLI from a later process on its pid: end it before it reads the prompt
+        signal_group(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        raise Err("ps failed, so the turn couldn't be stopped; it wasn't started")
+    write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
 
@@ -205,7 +215,7 @@ def run_turn(name, msg):
                 # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
                 done = True
                 text = value or answer
-                if text not in results and pidfile.exists():  # stop() removed it: a result still in the pipe stays undelivered
+                if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         log(name, name, value)
@@ -252,9 +262,9 @@ def run_turn(name, msg):
     record_files(name, m["workdir"], written, answer)
     rc = proc.wait()
     unlink_safe(bgfile)
-    if not pidfile.exists():  # stop() removed it
-        return
     unlink_safe(pidfile)
+    if stopped():
+        return
     if error or not done:
         detail = error or f"see {path('logs', name + '.stderr')}"
         log(name, "coteam", f"turn failed (exit {rc}): {detail}", "error")
@@ -290,26 +300,21 @@ def stop(name, turn=None):
             raise Err(f"{name} isn't working")
         if turn is not None and turn != got[0]:
             raise Err(f"that turn already ended; {name} is on the next one")
-        text = pidfile.read_text()
-        unlink_safe(pidfile)  # first: a result the TERM shakes out of the CLI isn't delivered
-        res = None
-        try:
-            res = stop_turn(*got)
-        finally:
-            if res is None:  # not that process any more, it ended before the TERM, or ps failed: nothing stopped, nothing dropped
-                write_safe(pidfile, text)
-        if res is None:
+        res = stop_turn(*got)
+        if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
+        # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
+        threading.Thread(target=lambda: (time.sleep(1), kill_turn(*res))).start()
+        write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
         unlink_safe(path("queue", f"{name}.jsonl"))
-    # not a daemon: `coteam stop` waits the grace second for it too; started before the log, which can fail
-    threading.Thread(target=lambda: (time.sleep(1), kill_turn(*res))).start()
     log_quietly(name, f"stopped by {who()}")
 
 
 def tool_out(cmd):
     """stdout of ps or lsof, or Err. shortcut: runs in the request (normally milliseconds, 1 s cap each); move it to a thread if it ever proves slow."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+        # one locale and zone: a start time saved under one must match ps run under another (Stop from a shell, the page)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
     except FileNotFoundError:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it only Stop works
         raise Err(f"can't stop a single task without {cmd[0]}; Stop ends the whole turn") from None
     except subprocess.TimeoutExpired:
@@ -518,8 +523,10 @@ def halt(name):
     unlink_safe(pidfile)
     try:
         res = stop_turn(*got)
-    except Err as e:
-        print(f"can't stop {name}'s turn: {e}", file=sys.stderr)
+    except Err as e:  # ps failed: the drain just killed owned this pid file, so it names that turn's CLI
+        # shortcut: TERM by group without the start-time check and no KILL later; retry ps if a stubborn CLI survives it
+        print(f"can't check {name}'s turn ({e}); sending TERM anyway", file=sys.stderr)
+        signal_group(got[0], signal.SIGTERM)
         return None
     if res:
         log_quietly(name, "stopped: app closed")
