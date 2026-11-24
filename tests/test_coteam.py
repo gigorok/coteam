@@ -280,6 +280,12 @@ class CoteamTest(unittest.TestCase):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
 
+    def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
+        page = page_text()
+        self.assertIn('target: "_blank", rel: "noopener noreferrer"', page)
+        self.assertIn("(https?:\\/\\/.+)", page)  # [text](url) only for http(s); javascript: stays text
+        self.assertIn("a.ext {", page)
+
     def test_page_dashboard_tapes_list_only_members_active_in_the_last_24_hours(self):
         page = page_text()
         self.assertIn('all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued")', page)

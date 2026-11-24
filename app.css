@@ -293,6 +293,7 @@
   .entry th { border-top: 1px solid var(--line); }
   .entry pre { margin: 6px 0; padding: 8px 10px; overflow-x: auto; white-space: pre; font: 12px/1.5 var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
   .mention { all: unset; cursor: pointer; padding: 0 4px; border-radius: 4px; color: var(--focus); background: color-mix(in srgb, var(--focus) 16%, transparent); }
+  a.ext { color: var(--focus); text-decoration: underline; overflow-wrap: anywhere; }
   .mention:hover { background: color-mix(in srgb, var(--focus) 28%, transparent); }
   .mention:focus-visible { outline: 2px solid var(--focus); }
   .entry code { font: 0.92em var(--mono); padding: 0 4px; background: var(--panel); border-radius: 4px; }
