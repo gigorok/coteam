@@ -2114,8 +2114,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         def slow(cmd, kw):  # a busy machine
             waits.append(kw["timeout"])
             raise subprocess.TimeoutExpired(cmd, kw["timeout"])
-        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), self.assertRaises(SystemExit):
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), \
+                unittest.mock.patch.object(turns, "rewrite", wraps=turns.rewrite) as rw, self.assertRaises(SystemExit):
             mod.drain("lead")  # ends instead of popping the message again
+        rw.assert_called_once()  # the requeue is an atomic replace, not an in-place write
         self.assertEqual(len(waits), 1)
         self.assertGreaterEqual(waits[0], 3)  # not the 1 s of a Stop's lookups
         self.assertEqual(q.read_text(), before)  # the same message, still first
