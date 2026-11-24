@@ -183,7 +183,7 @@ def run_turn(name, msg):
         proc.communicate()
         with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
             q = path("queue", f"{name}.jsonl")
-            write_safe(q, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
+            rewrite(name, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
         log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
