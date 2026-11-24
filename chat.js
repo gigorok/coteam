@@ -130,7 +130,7 @@ function render() {
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
   drawStatus($("status"), other, other && progress(state(other.name)), "", "member");
   changesBtn();
-  $("stop").disabled = !m?.busy;
+  $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
   $("stop").hidden = !m;
   $("fire").hidden = !m || m.name === "lead";
   // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
@@ -611,10 +611,10 @@ window.addEventListener("drop", ev => ev.preventDefault());
 // Skills and commands autocomplete: "/" at the start of a message lists what the member's session can run.
 let cmdList = [], cmdPick = 0;
 async function loadCommands() {
-  const name = current;
+  const name = current, t0 = team;
   cmdList = [];
   const list = name ? await api(`/api/commands?name=${encodeURIComponent(name)}`) : [];
-  if (name === current) cmdList = list;
+  if (name === current && t0 === team) cmdList = list;  // a late answer for another team's member of that name
 }
 function cmdMatches() {
   const m = $("msg"), v = m.value, at = /(^|\s)@(\S*)$/.exec(v.slice(0, m.selectionStart));  // "@" at the start or after whitespace, so me@example.com opens nothing
@@ -663,7 +663,11 @@ function fit() {
   if (pinned) toBottom();  // the log shrank under the bottom
 }
 window.addEventListener("resize", fit);
-$("msg").oninput = () => { cmdPick = 0; showCmds(); fit(); };
+$("msg").oninput = () => {
+  cmdPick = 0; showCmds(); fit();
+  const at = `${team}/${current}`;  // a new member's list comes with its first turn; a late answer shows only where it was asked
+  if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(() => { if (document.activeElement === $("msg") && at === `${team}/${current}`) showCmds(); });
+};
 $("msg").onblur = () => { $("cmds").hidden = true; };
 $("msg").onkeydown = ev => {
   const list = $("cmds").hidden ? [] : cmdMatches();
@@ -688,7 +692,11 @@ function arm(id, question) {
 }
 function disarm(id) { if (!armed[id]) return; clearTimeout(armed[id].timer); $(id).textContent = armed[id].label; delete armed[id]; }
 
-$("stop").onclick = guard(async () => { await api("/api/stop", { name: current }); loadMembers(); });
+$("stop").onclick = guard(async () => {  // the turn the page shows: a Stop arriving after it ended leaves the next one alone
+  const turn = members.find(m => m.name === current)?.turn;
+  if (turn) await api("/api/stop", { name: current, turn });
+  loadMembers();
+});
 $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
   const r = await api("/api/fire", { name: current });

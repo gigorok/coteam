@@ -27,6 +27,8 @@ if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" a
     if "stubborn" in prompt:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(120)
+if prompt.endswith("NAP"):  # a short turn, for a Stop that comes just as it ends
+    time.sleep(1)
 if prompt.endswith("BADLINE"):  # a JSON line that isn't an object breaks the reader while this process lives on
     open(os.environ["FAKE_CALLS"] + ".pid", "w").write(str(os.getpid()))
     print(42, flush=True)
@@ -114,7 +116,8 @@ for event in (
             for c in procs:
                 if c.poll() is None:
                     os.killpg(c.pid, signal.SIGKILL)
-        signal.signal(signal.SIGTERM, lambda *_: (child and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+        # FAKE_KEEP_BG: a TERMed CLI leaves its background commands running (they have sessions of their own): coteam must stop them
+        signal.signal(signal.SIGTERM, lambda *_: (child and not os.environ.get("FAKE_KEEP_BG") and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
         for _ in range(1200):
             if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
                 break

@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shutil
+import errno
+import signal
 import socket
 import subprocess
 import sys
@@ -88,7 +90,7 @@ class CoteamTest(unittest.TestCase):
         run = self.home / "teams" / f".run-{team}"  # pid files live outside the (member-writable) team folder
         pidfile, drainfile = run / f"{member}.pid", run / f"{member}.drain"
         self.wait_for(lambda: pidfile.exists() and pidfile.read_text() and drainfile.exists(), f"{member}'s turn")
-        return int(drainfile.read_text()), int(pidfile.read_text())
+        return int(drainfile.read_text()), int(pidfile.read_text().split()[0])
 
     def alive(self, pid):
         try:
@@ -236,11 +238,18 @@ class CoteamTest(unittest.TestCase):
         for f in ("lead.pid", "lead.drain"):  # the team folder (locks/) is a member's to write
             (self.home / "locks" / f).write_text(str(victim.pid))
         pidfile = self.home / "teams" / ".run-main" / "lead.pid"
-        pidfile.write_text("garbage")
-        res = self.coteam("stop", "lead", ok=False)
-        self.assertIn("isn't working", res.stderr)
-        self.assertNotIn("Traceback", res.stderr)
-        pidfile.write_text(str(cli))
+        real = pidfile.read_text()
+        # garbage, or a pid without the start time that proves it is still the turn's CLI (a stale file while the run lock
+        # is held, say a new drainer's that hasn't cleared it yet): nothing is signalled, nothing dropped
+        self.coteam("say", "lead", "queued")
+        for text in ("garbage", str(victim.pid), f"{victim.pid}\nMon Jan  1 00:00:00 2024"):
+            pidfile.write_text(text)
+            res = self.coteam("stop", "lead", ok=False)
+            self.assertRegex(res.stderr, "isn't working|can't be stopped here")  # a bare pid is what a turn without ps records
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertIsNone(victim.poll(), text)
+            self.assertIn("queued", (self.home / "queue" / "lead.jsonl").read_text())
+        pidfile.write_text(real)
         self.coteam("stop", "lead")
         self.wait_for(lambda: not self.alive(cli), "the turn to stop")
         self.coteam("shutdown")
@@ -1817,7 +1826,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
-        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text())))
+        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
         self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
         usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
@@ -1895,7 +1904,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         background = self.background_api()
         self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
         pids = json.loads(Path(str(self.calls) + ".bg").read_text())
-        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("say", "rita", "later", COTEAM_MEMBER="lead")  # already waiting: the notice goes ahead of it
         self.assertEqual(self.bgstop("nope"), (400, {"error": "that background task isn't running any more, or can't be stopped"}))
         self.assertFalse(any("stopped" in e["text"] for e in self.log("rita")))  # nothing logged or queued for a failed stop
@@ -1905,8 +1914,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         return pids
 
     def bgstop(self, id):
-        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/bgstop", json.dumps({"team": "main", "name": "rita", "id": id}).encode(),
-                                     {"Content-Type": "application/json"})
+        return self.post("/api/bgstop", {"team": "main", "name": "rita", "id": id})
+
+    def post(self, url, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}{url}", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, json.loads(r.read())
@@ -1949,7 +1960,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         SourceFileLoader("coteam_mod_tp", str(ROOT / "coteam")).load_module()
         turns = sys.modules["coteam_lib.turns"]
         f = "/x/tasks/a.output"
-        res = {"ps": "  1 0\n 10 1\n 11 10\n\n junk\n 12 10\n 13 10\n 14 10\n",  # 10 is the CLI; a blank and an odd row
+        res = {"ps": "".join(f" {p} {pp} Tue Nov 24 10:00:0{p % 10} 2026   \n" for p, pp in ((1, 0), (10, 1), (11, 10), (12, 10), (13, 10), (14, 10))) + "\n junk\n",  # 10 is the CLI; a blank and an odd row
                "lsof": "".join(f"p{p}\nf1\na{a}\nn{f}\n" for p, a in ((10, "w"), (11, "w"), (12, "w"), (13, "w"), (14, "r")))}
         groups = {11: iter([11, 10]), 13: iter([10, 13])}  # a second call would get another group (10: the CLI's)
 
@@ -1966,13 +1977,233 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_stop_after_first_reply(self):
         self.bg_turn()
-        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("stop", "rita")
         self.wait_for(lambda: not self.alive(pid), "the CLI to die")
         self.coteam("say", "rita", "after", COTEAM_MEMBER="lead")  # runs only once the stopped turn is finished
         self.wait_for(lambda: len(self.rita_replies()) == 2, "the next turn's reply")
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "echo: [from lead]\nafter"])  # no "after stop"
         self.assertFalse(any(e["text"] == "after stop" for e in self.log("rita")))
+
+    def stop_leaves_nothing(self, *cmd, break_log=False, break_queue=False):
+        """A turn whose background commands outlive a TERMed CLI, one ignoring TERM: `cmd` must end them all."""
+        self.env["FAKE_KEEP_BG"] = self.env["FAKE_BG_STUBBORN"] = "1"
+        self.bg_turn()
+        stubborn, bg = Path(str(self.calls) + ".stubborn"), Path(str(self.calls) + ".bg")
+        self.wait_for(lambda: stubborn.exists() and stubborn.read_text().strip() and bg.exists(), "the background command")
+        bg = json.loads(bg.read_text())
+        pids = [int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0]), bg["task"], *bg["decoys"], int(stubborn.read_text())]
+        if break_log:  # a member can break its own log: the stop's event line fails, the KILL must still come
+            log = self.home / "logs" / "rita.jsonl"
+            log.unlink()
+            log.mkdir()
+        if break_queue:  # dropping the queue fails after the TERM: the KILL must still come
+            q = self.home / "queue" / "rita.jsonl"
+            q.unlink(missing_ok=True)
+            q.mkdir()
+        self.coteam(*cmd, ok=not break_queue)
+        self.wait_for(lambda: not any(self.alive(p) for p in pids), "the turn's processes to die")
+
+    def test_stop_ends_the_turns_background_commands(self):
+        self.stop_leaves_nothing("stop", "rita")
+
+    def test_shutdown_ends_the_turns_background_commands(self):
+        self.stop_leaves_nothing("shutdown")
+
+    def test_stop_kills_even_when_the_log_fails(self):
+        self.stop_leaves_nothing("stop", "rita", break_log=True)
+
+    def test_shutdown_kills_even_when_the_log_fails(self):
+        self.stop_leaves_nothing("shutdown", break_log=True)
+
+    def test_stop_kills_even_when_the_queue_cant_be_dropped(self):
+        self.stop_leaves_nothing("stop", "rita", break_queue=True)
+
+    def in_process(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        for m, k, v in ((sys.modules["coteam_lib.clis"], "CLAUDE", self.env["COTEAM_CLAUDE"]), (mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
+            p = unittest.mock.patch.object(m, k, v)  # read at the first import: a turn run here must use the fake
+            p.start()
+            self.addCleanup(p.stop)
+        return mod, sys.modules["coteam_lib.turns"]
+
+    def cli_stand_in(self):
+        cli = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for a turn's CLI
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.kill)
+        return cli
+
+    def test_a_turns_start_time_reads_the_same_in_any_zone(self):
+        mod, turns = self.in_process()
+        cli = self.cli_stand_in()
+        with unittest.mock.patch.dict(os.environ, {"TZ": "America/New_York", "LC_ALL": "fr_FR.UTF-8"}):
+            start = turns.started(cli.pid)
+        with unittest.mock.patch.dict(os.environ, {"TZ": "Asia/Tokyo", "LC_ALL": "C"}):  # Stop from another shell
+            self.assertIsNotNone(turns.stop_turn(cli.pid, start))
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+    def fake_ps(self, turns, answer):
+        """Stands in for the `ps -o lstart=` that reads a CLI's start time; any other command runs."""
+        real = subprocess.run
+        return unittest.mock.patch.object(turns.subprocess, "run", lambda cmd, *a, **kw: answer(cmd, kw) if cmd[:3] == ["ps", "-o", "lstart="] else real(cmd, *a, **kw))
+
+    def test_a_turn_runs_where_ps_gives_no_start_time(self):
+        mod, turns = self.in_process()
+
+        def missing(cmd, kw):  # python:3.12-slim has no procps
+            raise FileNotFoundError(cmd[0])
+
+        def busybox(cmd, kw):  # Alpine's ps has no -p or lstart
+            return subprocess.CompletedProcess(cmd, 1, "", "ps: unrecognized option: p\n")
+        for ps in (missing, busybox):
+            with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, ps):
+                mod.run_turn("lead", {"from": "you", "kind": "msg", "text": f"hi {ps.__name__}"})
+            self.assertTrue(any(c["prompt"] == f"hi {ps.__name__}" for c in self.calls_list()))
+            self.assertEqual(self.log("lead")[-1]["text"], f"echo: hi {ps.__name__}")
+        cli, drain = self.cli_stand_in(), self.cli_stand_in()
+        mod.run_file("lead.pid").write_text(f"{cli.pid}\n")  # what such a turn records
+        with mod.locked("lead.run"):  # busy
+            with self.assertRaisesRegex(mod.Err, "lead's turn can't be stopped here: it needs ps with -p and -o lstart"):
+                mod.stop("lead")
+        self.assertTrue(self.alive(cli.pid))
+        mod.run_file("lead.drain").write_text(str(drain.pid))
+        mod.halt("lead")  # shutdown still ends it
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+    def test_a_ps_timeout_puts_the_message_back(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")  # queued, no drainer
+        self.coteam("say", "lead", "second", CODEX_SANDBOX="1")
+        q = self.home / "queue" / "lead.jsonl"
+        before, waits = q.read_text(), []
+
+        def slow(cmd, kw):  # a busy machine
+            waits.append(kw["timeout"])
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), self.assertRaises(SystemExit):
+            mod.drain("lead")  # ends instead of popping the message again
+        self.assertEqual(len(waits), 1)
+        self.assertGreaterEqual(waits[0], 3)  # not the 1 s of a Stop's lookups
+        self.assertEqual(q.read_text(), before)  # the same message, still first
+        self.assertFalse(any(c["prompt"].endswith("first") for c in self.calls_list()))  # killed before it read the prompt
+        self.assertFalse(mod.run_file("lead.pid").exists())
+        self.assertIn("the message is back in the queue", self.log("lead")[-1]["text"])
+        bob = self.home / "queue" / "bob.jsonl"
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")  # the sender isn't told it failed
+
+    def test_ps_that_cant_start_puts_the_message_back(self):  # e.g. EAGAIN at the process limit
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")
+        q, bob = self.home / "queue" / "lead.jsonl", self.home / "queue" / "bob.jsonl"
+        before = q.read_text()
+
+        def no_fork(cmd, kw):
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, no_fork), self.assertRaises(SystemExit):
+            mod.drain("lead")
+        self.assertEqual(q.read_text(), before)
+        self.assertFalse(any(c["prompt"].endswith("first") for c in self.calls_list()))
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
+
+    def test_a_ps_timeout_with_a_broken_log_still_puts_the_message_back(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")
+        q, bob = self.home / "queue" / "lead.jsonl", self.home / "queue" / "bob.jsonl"
+        before, log, waits = q.read_text(), turns.log, []
+
+        def broken(name, who, text, *a, **kw):  # a log the member broke
+            if "back in the queue" in text:
+                raise OSError(errno.EISDIR, "Is a directory")
+            return log(name, who, text, *a, **kw)
+
+        def slow(cmd, kw):
+            waits.append(cmd)
+            if len(waits) > 1:  # the drainer went on and retried: end it rather than loop forever
+                raise SystemExit
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), \
+                unittest.mock.patch.object(turns, "log", broken), self.assertRaises(SystemExit):
+            mod.drain("lead")
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(q.read_text(), before)
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
+
+    def test_shutdown_terms_the_cli_when_ps_fails(self):
+        mod, turns = self.in_process()
+        cli, drain = self.cli_stand_in(), self.cli_stand_in()
+        mod.run_file("lead.drain").write_text(str(drain.pid))
+        mod.run_file("lead.pid").write_text(f"{cli.pid}\n{turns.started(cli.pid)}")
+
+        def timeout():
+            raise mod.Err("ps timed out; try again")
+        with unittest.mock.patch.object(turns, "ps_table", timeout):
+            mod.halt("lead")
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)  # not left running with its pid file gone
+
+    def test_a_stop_that_misses_keeps_the_reply(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "NAP", COTEAM_MEMBER="bob")  # a reply goes back to bob
+        pidfile = mod.run_file("lead.pid")
+        self.wait_for(lambda: pidfile.exists() and len(pidfile.read_text().split("\n")) == 2, "lead's turn")
+
+        def late(pid, start):  # the CLI finishes its answer between Stop's check and its TERM
+            time.sleep(2)
+            return None
+        with unittest.mock.patch.object(turns, "stop_turn", late), self.assertRaisesRegex(mod.Err, "lead isn't working"):
+            mod.stop("lead")
+        self.wait_for(lambda: any(e["text"] == "echo: [from bob]\nNAP" for e in self.log("bob")), "the reply to bob")
+        self.wait_for(lambda: not pidfile.exists(), "lead's pid file to go")
+
+    def test_stop_drops_nothing_when_the_term_misses(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        turns = sys.modules["coteam_lib.turns"]
+        cli = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for the turn's CLI
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.kill)
+        pidfile, q = mod.run_file("lead.pid"), self.home / "queue" / "lead.jsonl"
+        pidfile.write_text(f"{cli.pid}\n" + subprocess.run(["ps", "-o", "lstart=", "-p", str(cli.pid)], capture_output=True, text=True).stdout.strip())
+        q.parent.mkdir(exist_ok=True)
+        q.write_text(json.dumps({"from": "you", "kind": "msg", "text": "next"}) + "\n")
+
+        def gone(*_):
+            raise ProcessLookupError  # the CLI exited between the check and the TERM
+        with mod.locked("lead.run"), unittest.mock.patch.object(turns.os, "killpg", gone):  # busy
+            with self.assertRaisesRegex(mod.Err, "lead isn't working"):
+                mod.stop("lead")
+        self.assertIn("next", q.read_text())
+        self.assertTrue(pidfile.exists())
+
+    def test_stop_checks_the_turn_before_dropping_the_queue(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")  # queued, no drainer: bob is idle
+        self.assertIn("bob isn't working", self.coteam("stop", "bob", ok=False).stderr)
+        self.assertIn("waiting", (self.home / "queue" / "bob.jsonl").read_text())  # a failed Stop drops nothing
+        _, cli = self.slow_turn(self.home)
+        self.coteam("say", "lead", "next up")
+        self.background_api()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/members?team=main") as r:
+            self.assertEqual(next(m for m in json.loads(r.read()) if m["name"] == "lead")["turn"], cli)
+        # the page saw an earlier turn: this Stop came late and must leave the running turn and its queue alone
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli + 1}), (400, {"error": "that turn already ended; lead is on the next one"}))
+        self.assertTrue(self.alive(cli))
+        self.assertIn("next up", (self.home / "queue" / "lead.jsonl").read_text())
+        # the page's Stop must name a turn (between turns it has none); `coteam stop` needn't
+        self.assertEqual(self.post("/api/stop", {"name": "lead"}), (400, {"error": "no turn to stop yet; try again in a moment"}))
+        self.assertTrue(self.alive(cli))
+        self.assertIn("next up", (self.home / "queue" / "lead.jsonl").read_text())
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.assertFalse((self.home / "queue" / "lead.jsonl").exists())
 
     def test_process_dying_after_first_reply(self):
         self.bg_turn("BGDIE")
@@ -2650,7 +2881,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(status, 200)
         got = {m["name"]: (m["state"], bool(m["fired_at"])) for m in json.loads(body)}
         self.assertEqual(got, {"lead": ("active", False), "lou": ("fired", True), "pam": ("fired", True)})
-        for url, b in (("/api/say", {"name": "lou", "text": "x"}), ("/api/stop", {"name": "lou"}), ("/api/fire", {"name": "lou"})):
+        for url, b in (("/api/say", {"name": "lou", "text": "x"}), ("/api/stop", {"name": "lou", "turn": 5}), ("/api/fire", {"name": "lou"})):
             status, err = call(url, b, **hdr)
             self.assertEqual(status, 400, url)
             self.assertIn("no active member named lou", err.decode(), url)
@@ -2710,10 +2941,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                   for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]), "web lead's answer")
         self.assertNotIn("web hi", json.dumps(json.loads(call("/api/log/lead?after=0")[1])))
 
-        # autocomplete: a member's own commands after a turn, another Claude member's before; none for Codex
+        # autocomplete: a member's own commands after a turn; none before it (no claude started outside the turn's sandbox) or for Codex
         cmds = ["work-report", "ponytail:ponytail-help", "compact"]
         self.assertEqual(json.loads(call("/api/commands?team=web&name=lead")[1]), cmds)
-        self.assertEqual(json.loads(call("/api/commands?team=web&name=bob")[1]), cmds)  # bob hasn't run yet
+        n = len(self.calls_list())
+        self.assertEqual(json.loads(call("/api/commands?team=web&name=bob")[1]), [])  # bob hasn't run yet
+        self.assertEqual(len(self.calls_list()), n)
         self.assertEqual(call("/api/hire", {"team": "web", "name": "cx", "role": "r", "cli": "codex"}, **js)[0], 200)
         self.assertEqual(json.loads(call("/api/commands?team=web&name=cx")[1]), [])
         # the CLI's suggested next prompt, kept from the member's last turn; none before a turn or for Codex

@@ -22,6 +22,13 @@ from .views import *
 STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")}}
 
 
+def page_turn(v):
+    """The page's Stop must name the turn it saw (`turn` from /api/members), or a late one could hit the next; `coteam stop` needn't."""
+    if type(v) is not int:
+        raise Err("no turn to stop yet; try again in a moment")
+    return v
+
+
 def serve(port):
     allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
     core.version()  # fill the cache now: the page shows the version the server started with
@@ -160,7 +167,7 @@ def serve(port):
                     "/api/fire": lambda: fire(to_id(s("name"))),
                     "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
                     "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text")),
-                    "/api/stop": lambda: stop(to_id(s("name"))),
+                    "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
                 }
                 if self.path not in actions:

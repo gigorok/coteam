@@ -150,7 +150,12 @@ def run_turn(name, msg):
     events = codex_events if cli == "codex" else claude_events
     env = {**team_env(), "COTEAM_MEMBER": name,
            "PATH": turn_path()}
-    pidfile = run_file(f"{name}.pid")
+    pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
+    unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
+
+    def stopped():  # Stop sets the mark under the queue lock right after its TERM: a result read after the TERM waits and sees it
+        with locked(f"{name}.queue"):
+            return stopmark.exists()
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
@@ -171,7 +176,18 @@ def run_turn(name, msg):
     finally:
         if wd is not None:
             os.close(wd)
-    write_safe(pidfile, str(proc.pid))
+    try:
+        start = started(proc.pid)
+    except Err as e:  # a busy machine: Stop couldn't tell this CLI from a later process on its pid, so end it before it reads the prompt
+        signal_group(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
+            q = path("queue", f"{name}.jsonl")
+            write_safe(q, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
+        # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
+        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
+        raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
+    write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
 
@@ -205,7 +221,7 @@ def run_turn(name, msg):
                 # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
                 done = True
                 text = value or answer
-                if text not in results and pidfile.exists():  # stop() removed it: a result still in the pipe stays undelivered
+                if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         log(name, name, value)
@@ -252,9 +268,9 @@ def run_turn(name, msg):
     record_files(name, m["workdir"], written, answer)
     rc = proc.wait()
     unlink_safe(bgfile)
-    if not pidfile.exists():  # stop() removed it
-        return
     unlink_safe(pidfile)
+    if stopped():
+        return
     if error or not done:
         detail = error or f"see {path('logs', name + '.stderr')}"
         log(name, "coteam", f"turn failed (exit {rc}): {detail}", "error")
@@ -278,24 +294,39 @@ def run_turn(name, msg):
             r[name]["context_hash"] = digest
 
 
-def stop(name):
+def stop(name, turn=None):
+    """Stop a member's turn, its background commands too, and drop its queue. turn: the CLI pid the caller saw (the
+    page's members poll), so a Stop arriving after that turn ended neither stops the next one nor drops its messages."""
     member(name)
-    with locked(f"{name}.queue"):
-        unlink_safe(path("queue", f"{name}.jsonl"))
     pidfile = run_file(f"{name}.pid")
-    # busy() guards against a stale pid file left by a reboot pointing at an unrelated process
-    pid = read_pid(pidfile)
-    if not busy(name) or pid is None:
-        raise Err(f"{name} isn't working")
-    unlink_safe(pidfile)
-    os.killpg(pid, signal.SIGTERM)
-    log(name, "coteam", f"stopped by {who()}", "event")
+    with locked(f"{name}.queue"):  # the drainer pops under it: no next turn starts between the check and the clearing
+        # busy() isn't proof alone: a new drainer holds the run lock before it clears a stale pid file (stop_turn checks the start time)
+        pid, got = read_pid(pidfile), read_turn(pidfile)
+        if not busy(name) or pid is None:
+            raise Err(f"{name} isn't working")
+        if got is None:  # run_turn found no ps that gives start times
+            raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
+        if turn is not None and turn != pid:
+            raise Err(f"that turn already ended; {name} is on the next one")
+        res = stop_turn(*got)
+        if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
+            raise Err(f"{name} isn't working")
+        # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
+        threading.Thread(target=lambda: (time.sleep(1), kill_turn(*res))).start()
+        write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
+        unlink_safe(path("queue", f"{name}.jsonl"))
+    log_quietly(name, f"stopped by {who()}")
+
+
+def ps_env():
+    return {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
 
 
 def tool_out(cmd):
     """stdout of ps or lsof, or Err. shortcut: runs in the request (normally milliseconds, 1 s cap each); move it to a thread if it ever proves slow."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1)
+        # one locale and zone: a start time saved under one must match ps run under another (Stop from a shell, the page)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1, env=ps_env())
     except FileNotFoundError:  # shortcut: lsof (macOS, most Linux) finds the shell by its output file; without it only Stop works
         raise Err(f"can't stop a single task without {cmd[0]}; Stop ends the whole turn") from None
     except subprocess.TimeoutExpired:
@@ -328,25 +359,84 @@ def pgid(p):
         return None
 
 
-def task_procs(pid, out):
-    """What to signal to stop a background command: the CLI's descendants with its output file open for writing, by their
-    own group when one of them leads it, else alone; never the CLI. Raises Err when ps or lsof fails."""
-    kids = {}
-    for line in tool_out(["ps", "-axo", "pid=,ppid="]).splitlines():
-        f = line.split()
-        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
-            kids.setdefault(int(f[1]), set()).add(int(f[0]))
+def ps_table():
+    """{pid: (ppid, start time)} of every process; the start time tells a reused pid apart. Raises Err when ps fails."""
+    table = {}
+    for line in tool_out(["ps", "-axo", "pid=,ppid=,lstart="]).splitlines():
+        f = line.split(None, 2)
+        if len(f) == 3 and f[0].isdigit() and f[1].isdigit():
+            table[int(f[0])] = (int(f[1]), f[2].strip())
+    return table
+
+
+def descendants(pid, table):
     turn, todo = set(), [pid]  # a background shell has its own session, but its parent is the CLI
     while todo:
-        new = kids.get(todo.pop(), set()) - turn
+        p = todo.pop()
+        new = {c for c, (pp, _) in table.items() if pp == p} - turn
         turn |= new
         todo += new
+    return turn
+
+
+def by_group(pids, turn):
+    """Signal targets: each process's group when a process of `turn` leads it, else the process alone."""
     targets = set()
-    for p in writers(out, "-a", "-p", ",".join(map(str, sorted(turn)))) & turn if turn else ():
+    for p in pids:
         g = pgid(p)  # once: what was checked is what gets signalled
         if g is not None:  # gone meanwhile
             targets.add((os.killpg, g) if g in turn else (os.kill, p))
     return targets
+
+
+def task_procs(pid, out):
+    """What to signal to stop a background command: the CLI's descendants with its output file open for writing, by their
+    own group when one of them leads it, else alone; never the CLI. Raises Err when ps or lsof fails."""
+    turn = descendants(pid, ps_table())
+    return by_group(writers(out, "-a", "-p", ",".join(map(str, sorted(turn)))) & turn if turn else (), turn)
+
+
+def started(pid):
+    """A process's start time as ps shows it (lstart): with the pid, what identifies a turn's CLI. "" where ps can't give
+    it (missing, or without -p/lstart like BusyBox's): such turns run but can't be stopped. Raises Err when ps timed out."""
+    try:  # a few seconds: right after a reboot `coteam resume` starts every member at once
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=5, env=ps_env())
+    except FileNotFoundError:
+        return ""
+    except subprocess.TimeoutExpired:
+        raise Err("ps timed out reading the CLI's start time") from None
+    except OSError as e:  # e.g. EAGAIN at the process limit: as busy as a timeout
+        raise Err(f"can't run ps to read the CLI's start time: {e}") from None
+    return "" if r.returncode else r.stdout.strip()
+
+
+def stop_turn(pid, start):
+    """TERM a turn: the CLI's group first, only if ps still shows pid with that start time, then its descendants in groups
+    or sessions of their own (background commands). None if the CLI is gone or another process has its pid; else what
+    kill_turn needs: the targets the TERM reached and each process's start time. Raises Err when ps fails."""
+    table = ps_table()
+    if not start or table.get(pid, (0, None))[1] != start or not signal_all({(os.killpg, pid)}, signal.SIGTERM):
+        return None
+    # shortcut: the descendants are a snapshot from just before the TERM; a process that cleanup detaches into a group
+    # or session of its own after it survives both TERM and KILL; take a second snapshot after the TERM if that bites
+    turn = descendants(pid, table) | {pid}
+    return {(os.killpg, pid)} | signal_all(by_group(turn - {pid}, turn), signal.SIGTERM), {p: table[p][1] for p in turn}
+
+
+def lingering(seen):
+    """The processes of `seen` still running: same pid and start time, so a reused pid doesn't count."""
+    try:
+        table = ps_table()
+    except Err:
+        return []
+    return [p for p, start in seen.items() if p in table and table[p][1] == start]
+
+
+def kill_turn(sent, seen):
+    """SIGKILL what stop_turn TERMed and still runs, by pid, and by its group if that group was TERMed: a live member
+    keeps the group id from being reused. Reparented processes count: they were found before the CLI died."""
+    left = lingering(seen)
+    signal_all({(os.kill, p) for p in left} | ({(os.killpg, pgid(p)) for p in left} & sent), signal.SIGKILL)
 
 
 def signal_all(targets, sig):
@@ -400,10 +490,28 @@ def run_file(name):
 
 def read_pid(p):
     try:
-        pid = int(p.read_text())
+        pid = int(p.read_text().split("\n")[0])
     except (OSError, ValueError):
         return None
     return pid if pid > 1 else None  # killpg(0) or (-1) would hit us or everything
+
+
+def read_turn(p):
+    """A turn's pid file: (pid, start time), or None (a file without a start time proves nothing)."""
+    pid = read_pid(p)
+    try:
+        start = p.read_text().split("\n")[1].strip()
+    except (OSError, IndexError):
+        return None
+    return (pid, start) if pid and start else None
+
+
+def log_quietly(name, text, kind="event"):
+    """A stop's or requeue's line; a log that can't be written (a member can break its own) mustn't undo either."""
+    try:
+        log(name, "coteam", text, kind)
+    except (OSError, Err):
+        pass
 
 
 def signal_group(pid, sig):
@@ -415,7 +523,7 @@ def signal_group(pid, sig):
 
 
 def halt(name):
-    """Kill a member's drain, then its CLI's group; the queue stays. Returns the group, if a turn was running."""
+    """Kill a member's drain, then its turn (stop_turn); the queue stays. Returns stop_turn's result, if a turn was running."""
     # Only for a busy member, so stale pid files are ignored.
     # shortcut: a drain that holds the lock but hasn't yet replaced a stale .drain file would get us to signal that stale pid; the gap is one line of drain().
     drain_pid = read_pid(run_file(f"{name}.drain"))
@@ -427,13 +535,22 @@ def halt(name):
         except OSError:
             pass
     pidfile = run_file(f"{name}.pid")
-    pid = read_pid(pidfile)  # a CLI started just before the drain died and not recorded exits by itself: its stdin closed
+    pid, got = read_pid(pidfile), read_turn(pidfile)  # a CLI started just before the drain died and not recorded exits by itself: its stdin closed
     if pid is None:
         return None
     unlink_safe(pidfile)
-    signal_group(pid, signal.SIGTERM)
-    log(name, "coteam", "stopped: app closed", "event")
-    return pid
+    try:
+        if got is None:  # a turn run where ps gives no start times
+            raise Err("ps gives no start time")
+        res = stop_turn(*got)
+    except Err as e:  # ps failed: the drain just killed owned this pid file, so it names that turn's CLI
+        # shortcut: TERM by group without the start-time check and no KILL later; retry ps if a stubborn CLI survives it
+        print(f"can't check {name}'s turn ({e}); sending TERM anyway", file=sys.stderr)
+        signal_group(pid, signal.SIGTERM)
+        return None
+    if res:
+        log_quietly(name, "stopped: app closed")
+    return res
 
 
 def team_members(t):
@@ -449,7 +566,7 @@ def team_members(t):
 
 def shutdown():
     """Stop every running turn in every team. Queues stay, for `coteam resume` or the next `say`."""
-    groups, stopped, deadline = set(), 0, time.time() + 5
+    sent, seen, stopped, deadline = set(), {}, 0, time.time() + 5
     write_safe(core.ROOT / "shutdown", str(time.time()))  # one marker for every team: drain() compares it to its kick time
     while True:  # until nothing runs: a turn on its way out can still have kicked another member
         running = False
@@ -457,16 +574,15 @@ def shutdown():
             for name in team_members(t):
                 if busy(name):
                     running = True
-                    group = halt(name)
-                    if group:
-                        groups.add(group)
+                    got = halt(name)
+                    if got:
+                        sent |= got[0]
+                        seen.update(got[1])
                         stopped += 1
-        groups = {g for g in groups if signal_group(g, 0)}
-        if not running and not groups:
+        if not running and not lingering(seen):
             break
         if time.time() > deadline:
-            for g in groups:
-                signal_group(g, signal.SIGKILL)  # ignored SIGTERM
+            kill_turn(sent, seen)  # ignored SIGTERM
             break
         time.sleep(0.2)
     print(f"stopped {stopped} turn(s)")
