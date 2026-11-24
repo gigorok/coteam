@@ -50,21 +50,59 @@ def attach(name, text, files):
 
 
 def send(name, text, frm=None, kind="msg", first=False, held=False):
-    """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock."""
+    """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
+    Raises only before the message is queued; False: queued, but no drainer could be started."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
     with nullcontext() if held else locked(f"{name}.queue"):
+        member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
-            write_safe(q, line + (q.read_text() if q.exists() else ""))
+            rewrite(name, line + (q.read_text() if q.exists() else ""))
         else:
-            with open_safe(q, "a") as f:
-                f.write(line)
+            with open_safe(q, "a") as f:  # whole line or nothing: a failed write (disk full) is cut back off, so a retry can't join or repeat it
+                fd, data = f.fileno(), line.encode()
+                size = os.fstat(fd).st_size
+                if size:  # a queue already ending in a partial line (crash, failed truncate, older code): start a new line, pop drops just that
+                    d = dir_fd(q.parent)
+                    try:  # read-only, no symlink, no waiting on a fifo; and only if it is still the file we append to
+                        r = os.open(q.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
+                    finally:
+                        os.close(d)
+                    try:
+                        if os.path.samestat(os.fstat(r), os.fstat(fd)) and os.pread(r, 1, size - 1) != b"\n":
+                            data = b"\n" + data
+                    finally:
+                        os.close(r)
+                try:
+                    if os.write(fd, data) != len(data):
+                        raise OSError("short write to the queue")
+                except OSError:
+                    os.ftruncate(fd, size)  # if this fails too, the partial line stays: the next append starts a new line
+                    raise
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):
-        kick(name)
+        try:
+            kick(name)
+        except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it
+            log_quiet(name, f"queued, but no drainer started: {e}")
+            return False
+
+
+def rewrite(name, text):
+    """Replace a member's queue whole, staged in the run folder (members can't write there). Call under the queue lock."""
+    from .turns import run_file
+    # shortcut: the run folder must be on the queue's filesystem (os.replace); EXDEV if COTEAM_HOME's teams/ is a mount, stage elsewhere then
+    replace_safe(path("queue", f"{name}.jsonl"), text, run_file(f"{name}.queue.tmp"))
+
+
+def log_quiet(name, text):
+    try:
+        log(name, "coteam", text, "error")
+    except (Err, OSError):
+        pass  # the caller has already changed the queue: a log error must not undo that
 
 
 def team_env():
@@ -93,19 +131,34 @@ def queue_list(name):
         try:
             e = json.loads(line)
             out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
-        except (ValueError, KeyError, TypeError):
-            continue  # a damaged line is skipped here; pop() would still raise on it
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
 
 def pop(name):
+    """The next message, or None. Damaged lines before it are dropped and logged, so they can't strand the good ones."""
+    msg, bad = None, []
     with locked(f"{name}.queue"):
         q = path("queue", f"{name}.jsonl")
         lines = q.read_text().splitlines() if q.exists() else []
         if not lines:
             return None
-        write_safe(q, "".join(line + "\n" for line in lines[1:]))
-        return json.loads(lines[0])
+        while lines and msg is None:
+            line = lines.pop(0)
+            try:
+                e = json.loads(line)
+                if e.get("kind") in ("msg", "reply") and isinstance(e.get("from"), str) and isinstance(e.get("text"), str):
+                    msg = e
+                    continue
+            except (ValueError, AttributeError):
+                pass
+            if line.strip():
+                bad.append(line)
+        rewrite(name, "".join(line + "\n" for line in lines))
+    for line in bad:
+        log_quiet(name, f"dropped a damaged queue line: {line[:500]}")
+    return msg
 
 
 def drop(name, id, ts, frm, text):
@@ -122,7 +175,7 @@ def drop(name, id, ts, frm, text):
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if hit:
-                write_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+                rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
                 break
         else:
             raise Err("already started or gone")
