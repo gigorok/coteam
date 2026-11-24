@@ -511,7 +511,8 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
   return [`[${r.who}]`, ...q.split("\n")].map(l => "> " + l).join("\n") + "\n\n" + text;
 }
 // md(text): the few markdown forms members write (tables, **bold**, `code`, # headings, lists, ``` fences) as DOM nodes.
-// shortcut: no links, no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
+// Links: [text](http(s) url) and bare http(s) URLs; anything else stays text.
+// shortcut: no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
 // @name of a team member (only at a word start, whole names) becomes a chip that opens their chat.
 function mentions(p) {
   return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
@@ -519,9 +520,19 @@ function mentions(p) {
     return m ? h("button", { type: "button", class: "mention", onclick: () => select(m.name) }, t) : t;
   });
 }
-function inline(s) {
-  return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*)/).map(p =>
-    p[0] === "`" && p.length > 2 ? el("code", "", p.slice(1, -1)) : p.startsWith("**") && p.length > 4 ? h("b", null, inline(p.slice(2, -2))) : mentions(p)).flat();
+function link(href, text) { return h("a", { class: "ext", href, target: "_blank", rel: "noopener noreferrer" }, text); }
+function inline(s) {  // odd parts are what the split captured; the rest is plain text
+  return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|https?:\/\/[^\s<>]+)/).map((p, i) => {
+    if (p[0] === "`" && p.length > 2) return el("code", "", p.slice(1, -1));
+    if (p.startsWith("**") && p.length > 4) return h("b", null, inline(p.slice(2, -2)));
+    const m = i % 2 && p.match(/^\[([^\]]+)\]\((https?:\/\/.+)\)$/);
+    if (m) return link(m[2], m[1]);
+    if (i % 2 && /^https?:\/\/./.test(p)) {  // trailing punctuation is not part of the URL; ")" only if the URL has no "("
+      const u = p.replace(p.includes("(") ? /[.,:;!?'"\]*_>]+$/ : /[.,:;!?'"\]*_>)]+$/, "");
+      return [link(u, u), p.slice(u.length)];
+    }
+    return mentions(p);
+  }).flat(2);
 }
 // Copy: navigator.clipboard, else a temporary textarea (the Mac app's WKWebView may not offer it).
 async function copyText(t) {
