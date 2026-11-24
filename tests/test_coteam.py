@@ -286,6 +286,30 @@ class CoteamTest(unittest.TestCase):
         self.assertIn("(https?:\\/\\/.+)", page)  # [text](url) only for http(s); javascript: stays text
         self.assertIn("a.ext {", page)
 
+    def test_page_chat_inline_links_parse_edge_cases(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        a, b = src.index("function link("), src.index("// Copy: navigator")
+        js = r"""
+const h = (tag, props, ...kids) => ({ tag, props, kids: kids.flat(Infinity) });
+const el = (tag, cls, text) => h(tag, { class: cls }, text);
+const members = [{ name: "lead" }], select = () => {};
+""" + src[src.index("function mentions("):b] + r"""
+const out = s => inline(s).map(n => typeof n === "string" ? n : n.tag === "a" ? "<" + n.props.href + "|" + n.kids.join("") + ">" : n.tag === "button" ? "@" + n.kids[0] : n.tag + ":" + n.kids.join("")).join("");
+const eq = (s, want) => { const got = out(s); if (got !== want) throw new Error(s + " -> " + got); };
+eq("https://h/api is the endpoint, ask @lead", "<https://h/api|https://h/api> is the endpoint, ask @@lead");
+eq("'https://a.com/x'.", "'<https://a.com/x|https://a.com/x>'.");
+eq("[see https://a.com/x]", "[see <https://a.com/x|https://a.com/x>]");
+eq("*https://a.com*", "*<https://a.com|https://a.com>*");
+eq("[w](https://en.wikipedia.org/wiki/Foo_(bar))", "<https://en.wikipedia.org/wiki/Foo_(bar)|w>");
+eq("[x](javascript:alert(1))", "[x](javascript:alert(1))");
+eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
+"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_page_dashboard_tapes_list_only_members_active_in_the_last_24_hours(self):
         page = page_text()
         self.assertIn('all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued")', page)

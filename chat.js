@@ -521,14 +521,14 @@ function mentions(p) {
   });
 }
 function link(href, text) { return h("a", { class: "ext", href, target: "_blank", rel: "noopener noreferrer" }, text); }
-function inline(s) {
-  return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]+)/).map(p => {
+function inline(s) {  // odd parts are what the split captured; the rest is plain text
+  return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|https?:\/\/[^\s<>]+)/).map((p, i) => {
     if (p[0] === "`" && p.length > 2) return el("code", "", p.slice(1, -1));
     if (p.startsWith("**") && p.length > 4) return h("b", null, inline(p.slice(2, -2)));
-    const m = p.match(/^\[([^\]]+)\]\((https?:\/\/.+)\)$/);
+    const m = i % 2 && p.match(/^\[([^\]]+)\]\((https?:\/\/.+)\)$/);
     if (m) return link(m[2], m[1]);
-    if (/^https?:\/\/./.test(p)) {  // trailing punctuation is not part of the URL; ")" only if the URL has no "("
-      const u = p.replace(p.includes("(") ? /[.,:;!?]+$/ : /[.,:;!?)]+$/, "");
+    if (i % 2 && /^https?:\/\/./.test(p)) {  // trailing punctuation is not part of the URL; ")" only if the URL has no "("
+      const u = p.replace(p.includes("(") ? /[.,:;!?'"\]*_>]+$/ : /[.,:;!?'"\]*_>)]+$/, "");
       return [link(u, u), p.slice(u.length)];
     }
     return mentions(p);
