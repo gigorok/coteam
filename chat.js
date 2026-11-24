@@ -663,7 +663,10 @@ function fit() {
   if (pinned) toBottom();  // the log shrank under the bottom
 }
 window.addEventListener("resize", fit);
-$("msg").oninput = () => { cmdPick = 0; showCmds(); fit(); };
+$("msg").oninput = () => {
+  cmdPick = 0; showCmds(); fit();
+  if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(showCmds);  // a new member's list comes with its first turn
+};
 $("msg").onblur = () => { $("cmds").hidden = true; };
 $("msg").onkeydown = ev => {
   const list = $("cmds").hidden ? [] : cmdMatches();
@@ -688,7 +691,9 @@ function arm(id, question) {
 }
 function disarm(id) { if (!armed[id]) return; clearTimeout(armed[id].timer); $(id).textContent = armed[id].label; delete armed[id]; }
 
-$("stop").onclick = guard(async () => { await api("/api/stop", { name: current }); loadMembers(); });
+$("stop").onclick = guard(async () => {  // the turn the page shows: a Stop arriving after it ended leaves the next one alone
+  await api("/api/stop", { name: current, turn: members.find(m => m.name === current)?.turn ?? null }); loadMembers();
+});
 $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
   const r = await api("/api/fire", { name: current });

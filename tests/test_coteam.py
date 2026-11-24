@@ -1689,8 +1689,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         return pids
 
     def bgstop(self, id):
-        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/bgstop", json.dumps({"team": "main", "name": "rita", "id": id}).encode(),
-                                     {"Content-Type": "application/json"})
+        return self.post("/api/bgstop", {"team": "main", "name": "rita", "id": id})
+
+    def post(self, url, body):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}{url}", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req) as r:
                 return r.status, json.loads(r.read())
@@ -1733,7 +1735,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         SourceFileLoader("coteam_mod_tp", str(ROOT / "coteam")).load_module()
         turns = sys.modules["coteam_lib.turns"]
         f = "/x/tasks/a.output"
-        res = {"ps": "  1 0\n 10 1\n 11 10\n\n junk\n 12 10\n 13 10\n 14 10\n",  # 10 is the CLI; a blank and an odd row
+        res = {"ps": "".join(f" {p} {pp} Tue Nov 24 10:00:0{p % 10} 2026   \n" for p, pp in ((1, 0), (10, 1), (11, 10), (12, 10), (13, 10), (14, 10))) + "\n junk\n",  # 10 is the CLI; a blank and an odd row
                "lsof": "".join(f"p{p}\nf1\na{a}\nn{f}\n" for p, a in ((10, "w"), (11, "w"), (12, "w"), (13, "w"), (14, "r")))}
         groups = {11: iter([11, 10]), 13: iter([10, 13])}  # a second call would get another group (10: the CLI's)
 
@@ -1757,6 +1759,41 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.rita_replies()) == 2, "the next turn's reply")
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "echo: [from lead]\nafter"])  # no "after stop"
         self.assertFalse(any(e["text"] == "after stop" for e in self.log("rita")))
+
+    def stop_leaves_nothing(self, *cmd):
+        """A turn whose background commands outlive a TERMed CLI, one ignoring TERM: `cmd` must end them all."""
+        self.env["FAKE_KEEP_BG"] = self.env["FAKE_BG_STUBBORN"] = "1"
+        self.bg_turn()
+        stubborn, bg = Path(str(self.calls) + ".stubborn"), Path(str(self.calls) + ".bg")
+        self.wait_for(lambda: stubborn.exists() and stubborn.read_text().strip() and bg.exists(), "the background command")
+        bg = json.loads(bg.read_text())
+        pids = [int((self.home / "teams" / ".run-main" / "rita.pid").read_text()), bg["task"], *bg["decoys"], int(stubborn.read_text())]
+        self.coteam(*cmd)
+        self.wait_for(lambda: not any(self.alive(p) for p in pids), "the turn's processes to die")
+
+    def test_stop_ends_the_turns_background_commands(self):
+        self.stop_leaves_nothing("stop", "rita")
+
+    def test_shutdown_ends_the_turns_background_commands(self):
+        self.stop_leaves_nothing("shutdown")
+
+    def test_stop_checks_the_turn_before_dropping_the_queue(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")  # queued, no drainer: bob is idle
+        self.assertIn("bob isn't working", self.coteam("stop", "bob", ok=False).stderr)
+        self.assertIn("waiting", (self.home / "queue" / "bob.jsonl").read_text())  # a failed Stop drops nothing
+        _, cli = self.slow_turn(self.home)
+        self.coteam("say", "lead", "next up")
+        self.background_api()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/members?team=main") as r:
+            self.assertEqual(next(m for m in json.loads(r.read()) if m["name"] == "lead")["turn"], cli)
+        # the page saw an earlier turn: this Stop came late and must leave the running turn and its queue alone
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli + 1}), (400, {"error": "that turn already ended; lead is on the next one"}))
+        self.assertTrue(self.alive(cli))
+        self.assertIn("next up", (self.home / "queue" / "lead.jsonl").read_text())
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.assertFalse((self.home / "queue" / "lead.jsonl").exists())
 
     def test_process_dying_after_first_reply(self):
         self.bg_turn("BGDIE")
@@ -2494,10 +2531,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                   for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]), "web lead's answer")
         self.assertNotIn("web hi", json.dumps(json.loads(call("/api/log/lead?after=0")[1])))
 
-        # autocomplete: a member's own commands after a turn, another Claude member's before; none for Codex
+        # autocomplete: a member's own commands after a turn; none before it (no claude started outside the turn's sandbox) or for Codex
         cmds = ["work-report", "ponytail:ponytail-help", "compact"]
         self.assertEqual(json.loads(call("/api/commands?team=web&name=lead")[1]), cmds)
-        self.assertEqual(json.loads(call("/api/commands?team=web&name=bob")[1]), cmds)  # bob hasn't run yet
+        n = len(self.calls_list())
+        self.assertEqual(json.loads(call("/api/commands?team=web&name=bob")[1]), [])  # bob hasn't run yet
+        self.assertEqual(len(self.calls_list()), n)
         self.assertEqual(call("/api/hire", {"team": "web", "name": "cx", "role": "r", "cli": "codex"}, **js)[0], 200)
         self.assertEqual(json.loads(call("/api/commands?team=web&name=cx")[1]), [])
         # the CLI's suggested next prompt, kept from the member's last turn; none before a turn or for Codex

@@ -2,7 +2,6 @@
 import json
 import os
 import subprocess
-import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +12,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
+from .turns import read_pid, run_file
 
 
 # shortcut: claude has no command that lists models; these are the aliases from `claude --help`, update by hand
@@ -30,47 +30,16 @@ def models():
 
 
 def commands(name):
-    """Slash commands (skills included) a Claude member's session can run; [] for Codex.
-
-    Every turn saves the list. Before a member's first turn we start claude in their workdir just long
-    enough to read the list it reports at startup, and stop it before it gets to the model."""
+    """Slash commands (skills included) a Claude member's session can run, as its last turn's init event listed them;
+    [] before a first turn, and for Codex. Nothing is started to find out: a CLI run outside a turn would skip the team's sandbox."""
     if archived(core.HOME) or roster().get(check_name(name), {}).get("state") == "fired":  # no composer; archived also covers a half-done restore
         return []
-    m = member(name)
-    if m.get("cli", "claude") != "claude":
+    if member(name).get("cli", "claude") != "claude":
         return []
-    saved = path("logs", f"{name}.commands.json")
     try:
-        return json.loads(saved.read_text())
+        return json.loads(path("logs", f"{name}.commands.json").read_text())
     except (OSError, ValueError):
-        pass
-    found = []
-    try:
-        proc = subprocess.Popen([CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-                                 "--add-dir", str(core.HOME)], cwd=m["workdir"], env=team_env(), text=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
         return []
-    timer = threading.Timer(15, proc.kill)  # the UI server is single-threaded: never wait on a stuck claude
-    timer.start()
-    try:
-        proc.stdin.write("ok")  # claude -p won't start without a prompt; it's never answered
-        proc.stdin.close()
-        for line in proc.stdout:  # init is the first event; it comes in about half a second
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            found = next((v for k, v in claude_events(e) if k == "commands"), None)
-            if found is not None or e.get("type") != "system":
-                break
-    finally:
-        timer.cancel()
-        proc.kill()
-        proc.wait()
-    if found:
-        write_safe(saved, json.dumps(found))
-    return found or []
 
 
 def background(name):
@@ -92,7 +61,7 @@ def members():
     r = roster()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "background": background(n) if on else [], "subagents": subagents(n) if on else 0, "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": background(n) if on else [], "subagents": subagents(n) if on else 0, "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at")}
             for n, m in r.items() for on in [m["state"] == "active"]]  # a fired member is only read: skip the costly per-member reads

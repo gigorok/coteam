@@ -114,7 +114,8 @@ for event in (
             for c in procs:
                 if c.poll() is None:
                     os.killpg(c.pid, signal.SIGKILL)
-        signal.signal(signal.SIGTERM, lambda *_: (child and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+        # FAKE_KEEP_BG: a TERMed CLI leaves its background commands running (they have sessions of their own): coteam must stop them
+        signal.signal(signal.SIGTERM, lambda *_: (child and not os.environ.get("FAKE_KEEP_BG") and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
         for _ in range(1200):
             if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
                 break
