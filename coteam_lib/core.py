@@ -173,14 +173,16 @@ def write_json(p, data, indent=None):
     replace_safe(p, json.dumps(data, indent=indent) + "\n")
 
 
-def replace_safe(p, text):
-    """Write a file whole or not at all: a crash mid-write leaves the old file."""
-    write_safe(p.with_name(p.name + ".tmp"), text)
-    d = dir_fd(p.parent)
+def replace_safe(p, text, tmp=None):
+    """Write a file whole or not at all: a crash mid-write leaves the old file. tmp: where to stage it (default p.tmp), on p's
+    filesystem; in a folder members can't write, or one could swap in a symlink between the write and the rename."""
+    tmp = Path(tmp or p.with_name(p.name + ".tmp"))
+    write_safe(tmp, text)
+    s, d = dir_fd(tmp.parent), dir_fd(p.parent)
     try:
-        os.replace(p.name + ".tmp", p.name, src_dir_fd=d, dst_dir_fd=d)
+        os.replace(tmp.name, p.name, src_dir_fd=s, dst_dir_fd=d)
     finally:
-        os.close(d)
+        os.close(s), os.close(d)
 
 
 

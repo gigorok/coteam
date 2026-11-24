@@ -58,14 +58,30 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
-            replace_safe(q, line + (q.read_text() if q.exists() else ""))
+            rewrite(name, line + (q.read_text() if q.exists() else ""))
         else:
             with open_safe(q, "a") as f:
                 f.write(line)
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):
-        kick(name)
+        try:
+            kick(name)
+        except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it
+            log_quiet(name, f"queued, but no drainer started: {e}")
+
+
+def rewrite(name, text):
+    """Replace a member's queue whole, staged in the run folder (members can't write there). Call under the queue lock."""
+    from .turns import run_file
+    replace_safe(path("queue", f"{name}.jsonl"), text, run_file(f"{name}.queue.tmp"))
+
+
+def log_quiet(name, text):
+    try:
+        log(name, "coteam", text, "error")
+    except (Err, OSError):
+        pass  # the caller has already changed the queue: a log error must not undo that
 
 
 def team_env():
@@ -94,7 +110,7 @@ def queue_list(name):
         try:
             e = json.loads(line)
             out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
@@ -118,9 +134,9 @@ def pop(name):
                 pass
             if line.strip():
                 bad.append(line)
-        replace_safe(q, "".join(line + "\n" for line in lines))
+        rewrite(name, "".join(line + "\n" for line in lines))
     for line in bad:
-        log(name, "coteam", f"dropped a damaged queue line: {line[:500]}", "error")
+        log_quiet(name, f"dropped a damaged queue line: {line[:500]}")
     return msg
 
 
@@ -138,7 +154,7 @@ def drop(name, id, ts, frm, text):
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if hit:
-                replace_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+                rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
                 break
         else:
             raise Err("already started or gone")

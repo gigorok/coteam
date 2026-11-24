@@ -97,17 +97,20 @@ def run_schedules(at_time=None):
                     cur = next((x for x in lst if x.get("id") == sc["id"]), None)
                     if cur is None or not schedule_due(cur, at_time):
                         return
-                    try:  # sent under the lock, so a second server can't send it too
-                        send(cur["to"], "[schedule] " + cur["text"], "you")
-                    except Err:  # member fired or a broken entry: a retry every minute won't help
-                        pass
-                    # marked only after the send: a failed queue write (OSError) leaves team.json as it was and retries next minute
+                    try:
+                        member(cur["to"])
+                    except Err:  # fired: skip it today, a retry every minute won't help
+                        cur["last"] = at_time.date().isoformat()
+                        return
+                    # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
+                    # marked if and only if it was queued: a failed queue write leaves team.json as it was and retries next minute
                     # shortcut: if team.json can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
+                    send(cur["to"], "[schedule] " + cur["text"], "you")
                     cur["last"] = at_time.date().isoformat()
                 edit_schedules(claim)
-            except (Err, KeyError, TypeError, AttributeError):  # a broken entry must not stop the others
+            except (KeyError, TypeError, AttributeError):  # a broken entry must not stop the others
                 pass
-            except OSError as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
+            except (Err, OSError) as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
                 try:
                     log(check_name(sc["to"]), "coteam", f"schedule {sc.get('id')} not queued, retrying next minute: {e}", "error")
                 except (Err, OSError, KeyError, TypeError):
