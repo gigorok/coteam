@@ -218,28 +218,31 @@ GIT_TIMEOUT = 30  # seconds for fire's git worktree remove
 def fire(name, lead_ok=False, force=False):
     if name == "lead" and not lead_ok:
         raise Err("the lead can't be fired")
-    with edit_roster() as r:
+    with locked("roster"):  # not edit_roster: one save, before the cleanup, so a failing later save can't fail a done fire
+        r = roster()
         m = member(name, r)
         if m.get("permanent") and not force:
             raise Err(f"{name} is permanent; use `coteam permanent {name} off` or fire --force")
-        if busy(name):
-            raise Err(f"{name} is working; stop them first")
-        m.update(state="fired", fired_at=now())
-        write_json(path("roster.json"), r, indent=2)  # saved before the queue is cleared: a send after that sees fired
-        # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed
-        with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
-            unlink_safe(path("queue", f"{name}.jsonl"))
-        note = ""
-        if m["repo"] and sandbox_on():
-            # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
-            note = f"worktree kept at {m['workdir']}: the team is sandboxed, so coteam runs no git in it; remove it by hand"
-        elif m["repo"]:
-            # without --force git refuses to drop uncommitted work, so nothing is lost
-            try:  # a stuck git (a hook, a lock) must not hold the roster lock for long
-                res = subprocess.run(["git", "-C", m["repo"], "worktree", "remove", m["workdir"]], capture_output=True, text=True, timeout=GIT_TIMEOUT)
-                note = (f"worktree removed, branch {m.get('branch') or 'coteam/' + name} kept" if res.returncode == 0
-                        else f"worktree kept at {m['workdir']}: {res.stderr.strip()}")
-            except subprocess.TimeoutExpired:
-                note = f"worktree kept at {m['workdir']}: git worktree remove took over {GIT_TIMEOUT} s; remove it by hand"
+        with locked(f"{name}.run", block=False) as free:  # held through the save and cleanup: no drainer can start a turn meanwhile
+            if not free:
+                raise Err(f"{name} is working; stop them first")
+            m.update(state="fired", fired_at=now())
+            write_json(path("roster.json"), r, indent=2)  # saved before the queue is cleared: a send after that sees fired
+            # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed
+            with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
+                unlink_safe(path("queue", f"{name}.jsonl"))
+            note = ""
+            if m["repo"] and sandbox_on():
+                # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
+                note = f"worktree kept at {m['workdir']}: the team is sandboxed, so coteam runs no git in it; remove it by hand"
+            elif m["repo"]:
+                # without --force git refuses to drop uncommitted work, so nothing is lost
+                # shortcut: runs inside the server's request (up to GIT_TIMEOUT per worktree; archive fires every member), so the page waits; move it to a drainer-like process if that bites
+                try:  # a stuck git (a hook, a lock) must not hold the roster lock for long
+                    res = subprocess.run(["git", "-C", m["repo"], "worktree", "remove", m["workdir"]], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+                    note = (f"worktree removed, branch {m.get('branch') or 'coteam/' + name} kept" if res.returncode == 0
+                            else f"worktree kept at {m['workdir']}: {res.stderr.strip()}")
+                except subprocess.TimeoutExpired:
+                    note = f"worktree kept at {m['workdir']}: git worktree remove took over {GIT_TIMEOUT} s; remove it by hand"
     log(name, "coteam", f"fired by {who()}" + (f"; {note}" if note else ""), "event")
     return note

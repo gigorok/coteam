@@ -870,26 +870,71 @@ const out = {};
         mod = SourceFileLoader("coteam_sched3", str(COTEAM)).load_module()
         mod.core.ROOT = mod.core.HOME = self.home
         mod.use_team("main")
+        patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainer it starts needs the fake CLIs
+        patch.start()
+        self.addCleanup(patch.stop)
+        for var in ("CODEX_SANDBOX", "COTEAM_MEMBER"):  # they suppress drainers
+            os.environ.pop(var, None)
         mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
         q = self.home / "queue" / "lead.jsonl"
         q.symlink_to(self.tmp / "elsewhere")  # the queue can't be opened: nothing queued, so not marked
         mod.run_schedules(datetime(2026, 11, 9, 9, 1))
         self.assertIsNone(mod.schedules()[0]["last"])
-        self.assertIn("not queued, retrying next minute", self.log("lead")[-1]["text"])
+        self.assertIn("retrying next minute", self.log("lead")[-1]["text"])
         q.unlink()
-        # queued but the drainer can't start: marked, and the next minute doesn't queue it again
+        q.write_text('{"id": "x", "ts')  # what a write that failed halfway (disk full) leaves: the next line must not join it
+        # queued but the drainer can't start: marked, and the next minute retries just the kick
         with unittest.mock.patch.object(mod.messages.subprocess, "Popen", unittest.mock.Mock(side_effect=OSError("fork failed"))):
             mod.run_schedules(datetime(2026, 11, 9, 9, 2))
-            mod.run_schedules(datetime(2026, 11, 9, 9, 3))
         self.assertEqual([i["text"] for i in mod.queue_list("lead")], ["[schedule] go"])
         self.assertEqual(mod.schedules()[0]["last"], "2026-11-09")
         self.assertIn("queued, but no drainer started: fork failed", self.log("lead")[-1]["text"])
+        mod.run_schedules(datetime(2026, 11, 9, 9, 3))
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "the scheduled turn")
+        self.assertNotIn("kick", mod.schedules()[0])
+        mod.run_schedules(datetime(2026, 11, 9, 9, 4))
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls_list()), 1)  # no second copy
+        self.assertIn('dropped a damaged queue line: {"id": "x", "ts', [e["text"] for e in self.log("lead")])
         # a gone member is not retried every minute
         self.coteam("hire", "rita", "--role", "x")
         mod.schedule_add("rita", "09:00", "daily", "hi", datetime(2026, 11, 9, 8, 0))
         self.coteam("fire", "rita")
         mod.run_schedules(datetime(2026, 11, 9, 9, 5))
         self.assertEqual(mod.schedules()[1]["last"], "2026-11-09")
+
+    def test_fire_holds_the_run_lock_and_saves_once(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_firerun", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        self.coteam("hire", "rita", "--role", "x")
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.send("rita", "task", frm="you")
+        rmod, real, procs = sys.modules["coteam_lib.roster"], sys.modules["coteam_lib.roster"].write_json, []
+        def racing(*a, **k):  # just before fire saves "fired", a drainer starts: it must not get to run a turn
+            if not procs:
+                procs.append(subprocess.Popen([sys.executable, str(COTEAM), "_drain", "rita", str(time.time())], env=self.env))
+                try:
+                    procs[0].wait(2)
+                except subprocess.TimeoutExpired:
+                    pass
+                return real(*a, **k)
+            raise OSError("disk full")  # any later roster save fails: fire is done by then and must say so, not raise
+        with unittest.mock.patch.object(rmod, "write_json", racing):
+            mod.fire("rita")
+        procs[0].wait(10)
+        self.assertEqual(self.calls_list(), [])
+        self.assertEqual(mod.roster()["rita"]["state"], "fired")
+
+    def test_replace_safe_closes_its_folders(self):
+        from coteam_lib import core
+        with unittest.mock.patch.object(core, "ROOT", self.home):
+            fds = len(os.listdir("/dev/fd"))
+            for _ in range(3):
+                with self.assertRaises(FileNotFoundError):  # the target's folder is gone after the temp was written
+                    core.replace_safe(self.home / "gone" / "q.jsonl", "x", self.home / "logs" / "q.tmp")
+            self.assertEqual(len(os.listdir("/dev/fd")), fds)
 
     def test_queue_drop_endpoint(self):
         q = self.home / "queue"

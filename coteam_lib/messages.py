@@ -50,7 +50,8 @@ def attach(name, text, files):
 
 
 def send(name, text, frm=None, kind="msg", first=False, held=False):
-    """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock."""
+    """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
+    Raises only before the message is queued; False: queued, but no drainer could be started."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
@@ -61,6 +62,10 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
             rewrite(name, line + (q.read_text() if q.exists() else ""))
         else:
             with open_safe(q, "a") as f:
+                if f.tell():  # a write that failed halfway (disk full) left a partial line: start a new one, pop drops just that part
+                    with open(q, "rb") as old:
+                        old.seek(-1, os.SEEK_END)
+                        line = ("" if old.read(1) == b"\n" else "\n") + line
                 f.write(line)
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
@@ -69,11 +74,13 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
             kick(name)
         except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it
             log_quiet(name, f"queued, but no drainer started: {e}")
+            return False
 
 
 def rewrite(name, text):
     """Replace a member's queue whole, staged in the run folder (members can't write there). Call under the queue lock."""
     from .turns import run_file
+    # shortcut: the run folder must be on the queue's filesystem (os.replace); EXDEV if COTEAM_HOME's teams/ is a mount, stage elsewhere then
     replace_safe(path("queue", f"{name}.jsonl"), text, run_file(f"{name}.queue.tmp"))
 
 

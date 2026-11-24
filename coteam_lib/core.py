@@ -178,11 +178,15 @@ def replace_safe(p, text, tmp=None):
     filesystem; in a folder members can't write, or one could swap in a symlink between the write and the rename."""
     tmp = Path(tmp or p.with_name(p.name + ".tmp"))
     write_safe(tmp, text)
-    s, d = dir_fd(tmp.parent), dir_fd(p.parent)
+    s = dir_fd(tmp.parent)
     try:
-        os.replace(tmp.name, p.name, src_dir_fd=s, dst_dir_fd=d)
+        d = dir_fd(p.parent)
+        try:
+            os.replace(tmp.name, p.name, src_dir_fd=s, dst_dir_fd=d)
+        finally:
+            os.close(d)
     finally:
-        os.close(s), os.close(d)
+        os.close(s)
 
 
 
