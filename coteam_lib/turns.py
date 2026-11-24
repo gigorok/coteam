@@ -185,7 +185,7 @@ def run_turn(name, msg):
             q = path("queue", f"{name}.jsonl")
             write_safe(q, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
-        log(name, "coteam", f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
+        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
     write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
@@ -405,6 +405,8 @@ def started(pid):
         return ""
     except subprocess.TimeoutExpired:
         raise Err("ps timed out reading the CLI's start time") from None
+    except OSError as e:  # e.g. EAGAIN at the process limit: as busy as a timeout
+        raise Err(f"can't run ps to read the CLI's start time: {e}") from None
     return "" if r.returncode else r.stdout.strip()
 
 
@@ -504,10 +506,10 @@ def read_turn(p):
     return (pid, start) if pid and start else None
 
 
-def log_quietly(name, text):
-    """A stop's event line; a log that can't be written (a member can break its own) mustn't undo the stop."""
+def log_quietly(name, text, kind="event"):
+    """A stop's or requeue's line; a log that can't be written (a member can break its own) mustn't undo either."""
     try:
-        log(name, "coteam", text, "event")
+        log(name, "coteam", text, kind)
     except (OSError, Err):
         pass
 

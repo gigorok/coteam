@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import errno
 import signal
 import socket
 import subprocess
@@ -1877,6 +1878,45 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("the message is back in the queue", self.log("lead")[-1]["text"])
         bob = self.home / "queue" / "bob.jsonl"
         self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")  # the sender isn't told it failed
+
+    def test_ps_that_cant_start_puts_the_message_back(self):  # e.g. EAGAIN at the process limit
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")
+        q, bob = self.home / "queue" / "lead.jsonl", self.home / "queue" / "bob.jsonl"
+        before = q.read_text()
+
+        def no_fork(cmd, kw):
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, no_fork), self.assertRaises(SystemExit):
+            mod.drain("lead")
+        self.assertEqual(q.read_text(), before)
+        self.assertFalse(any(c["prompt"].endswith("first") for c in self.calls_list()))
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
+
+    def test_a_ps_timeout_with_a_broken_log_still_puts_the_message_back(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")
+        q, bob = self.home / "queue" / "lead.jsonl", self.home / "queue" / "bob.jsonl"
+        before, log, waits = q.read_text(), turns.log, []
+
+        def broken(name, who, text, *a, **kw):  # a log the member broke
+            if "back in the queue" in text:
+                raise OSError(errno.EISDIR, "Is a directory")
+            return log(name, who, text, *a, **kw)
+
+        def slow(cmd, kw):
+            waits.append(cmd)
+            if len(waits) > 1:  # the drainer went on and retried: end it rather than loop forever
+                raise SystemExit
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), \
+                unittest.mock.patch.object(turns, "log", broken), self.assertRaises(SystemExit):
+            mod.drain("lead")
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(q.read_text(), before)
+        self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
 
     def test_shutdown_terms_the_cli_when_ps_fails(self):
         mod, turns = self.in_process()
