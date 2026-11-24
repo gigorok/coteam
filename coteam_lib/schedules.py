@@ -96,9 +96,11 @@ def run_schedules(at_time=None):
                 def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
                     cur = next((x for x in lst if x.get("id") == sc["id"]), None)
                     if cur and cur.get("kick"):  # queued on an earlier tick, but no drainer started: retry just the kick
-                        if roster().get(cur["to"], {}).get("state") == "active" and not busy(cur["to"]):
+                        if roster().get(cur["to"], {}).get("state") != "active" or not queued(cur["to"]):
+                            del cur["kick"]  # fired, or drained since
+                        elif not busy(cur["to"]):  # busy (a drainer, or fire holding the lock): keep it for the next tick
                             kick(cur["to"])
-                        del cur["kick"]
+                            del cur["kick"]
                     if cur is None or not schedule_due(cur, at_time):
                         return
                     try:

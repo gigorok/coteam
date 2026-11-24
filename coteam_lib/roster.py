@@ -226,6 +226,9 @@ def fire(name, lead_ok=False, force=False):
         with locked(f"{name}.run", block=False) as free:  # held through the save and cleanup: no drainer can start a turn meanwhile
             if not free:
                 raise Err(f"{name} is working; stop them first")
+            from .turns import run_file
+            for f in ("drain", "pid"):  # no drainer or turn is alive while we hold the lock: stale, and shutdown or stop would signal them
+                unlink_safe(run_file(f"{name}.{f}"))
             m.update(state="fired", fired_at=now())
             write_json(path("roster.json"), r, indent=2)  # saved before the queue is cleared: a send after that sees fired
             # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed

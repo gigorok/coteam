@@ -61,12 +61,15 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
         if first:  # next up, ahead of what already waits
             rewrite(name, line + (q.read_text() if q.exists() else ""))
         else:
-            with open_safe(q, "a") as f:
-                if f.tell():  # a write that failed halfway (disk full) left a partial line: start a new one, pop drops just that part
-                    with open(q, "rb") as old:
-                        old.seek(-1, os.SEEK_END)
-                        line = ("" if old.read(1) == b"\n" else "\n") + line
-                f.write(line)
+            with open_safe(q, "a") as f:  # whole line or nothing: a failed write (disk full) is cut back off, so a retry can't join or repeat it
+                fd, data = f.fileno(), line.encode()
+                size = os.fstat(fd).st_size
+                try:
+                    if os.write(fd, data) != len(data):
+                        raise OSError("short write to the queue")
+                except OSError:
+                    os.ftruncate(fd, size)  # shortcut: if this fails too, the partial line stays (pop drops it); fix the disk
+                    raise
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):

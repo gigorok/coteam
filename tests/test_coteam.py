@@ -882,25 +882,36 @@ const out = {};
         self.assertIsNone(mod.schedules()[0]["last"])
         self.assertIn("retrying next minute", self.log("lead")[-1]["text"])
         q.unlink()
-        q.write_text('{"id": "x", "ts')  # what a write that failed halfway (disk full) leaves: the next line must not join it
-        # queued but the drainer can't start: marked, and the next minute retries just the kick
-        with unittest.mock.patch.object(mod.messages.subprocess, "Popen", unittest.mock.Mock(side_effect=OSError("fork failed"))):
+        real_write = os.write
+        def disk_full(fd, data):  # the whole record lands, only its newline doesn't: the retry must not make it two
+            if b"[schedule] go" not in data:
+                return real_write(fd, data)
+            real_write(fd, data[:-1])
+            raise OSError(28, "No space left on device")
+        with unittest.mock.patch.object(mod.messages.os, "write", disk_full):
             mod.run_schedules(datetime(2026, 11, 9, 9, 2))
+        self.assertIsNone(mod.schedules()[0]["last"])
+        self.assertEqual(q.read_text(), "")  # cut back to what it was
+        # queued but the drainer can't start: marked, and a later minute retries just the kick
+        with unittest.mock.patch.object(mod.messages.subprocess, "Popen", unittest.mock.Mock(side_effect=OSError("fork failed"))):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 3))
         self.assertEqual([i["text"] for i in mod.queue_list("lead")], ["[schedule] go"])
         self.assertEqual(mod.schedules()[0]["last"], "2026-11-09")
         self.assertIn("queued, but no drainer started: fork failed", self.log("lead")[-1]["text"])
-        mod.run_schedules(datetime(2026, 11, 9, 9, 3))
+        with mod.locked("lead.run"):  # looks busy (e.g. a fire holding the lock) but no drainer runs: keep the flag
+            mod.run_schedules(datetime(2026, 11, 9, 9, 4))
+        self.assertTrue(mod.schedules()[0].get("kick"))
+        mod.run_schedules(datetime(2026, 11, 9, 9, 5))
         self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "the scheduled turn")
         self.assertNotIn("kick", mod.schedules()[0])
-        mod.run_schedules(datetime(2026, 11, 9, 9, 4))
+        mod.run_schedules(datetime(2026, 11, 9, 9, 6))
         time.sleep(0.5)
         self.assertEqual(len(self.calls_list()), 1)  # no second copy
-        self.assertIn('dropped a damaged queue line: {"id": "x", "ts', [e["text"] for e in self.log("lead")])
         # a gone member is not retried every minute
         self.coteam("hire", "rita", "--role", "x")
         mod.schedule_add("rita", "09:00", "daily", "hi", datetime(2026, 11, 9, 8, 0))
         self.coteam("fire", "rita")
-        mod.run_schedules(datetime(2026, 11, 9, 9, 5))
+        mod.run_schedules(datetime(2026, 11, 9, 9, 7))
         self.assertEqual(mod.schedules()[1]["last"], "2026-11-09")
 
     def test_fire_holds_the_run_lock_and_saves_once(self):
@@ -911,6 +922,10 @@ const out = {};
         self.coteam("hire", "rita", "--role", "x")
         with unittest.mock.patch.object(mod.messages, "kick"):
             mod.send("rita", "task", frm="you")
+        bystander = subprocess.Popen(["sleep", "30"])  # holds the pid an old drainer had: shutdown must not signal it
+        self.addCleanup(lambda: (bystander.kill(), bystander.wait()))
+        tmod = sys.modules["coteam_lib.turns"]
+        mod.write_safe(tmod.run_file("rita.drain"), str(bystander.pid))
         rmod, real, procs = sys.modules["coteam_lib.roster"], sys.modules["coteam_lib.roster"].write_json, []
         def racing(*a, **k):  # just before fire saves "fired", a drainer starts: it must not get to run a turn
             if not procs:
@@ -919,13 +934,39 @@ const out = {};
                     procs[0].wait(2)
                 except subprocess.TimeoutExpired:
                     pass
+                tmod.halt("rita")  # what shutdown does to a member that looks busy (fire holds its run lock)
                 return real(*a, **k)
             raise OSError("disk full")  # any later roster save fails: fire is done by then and must say so, not raise
         with unittest.mock.patch.object(rmod, "write_json", racing):
             mod.fire("rita")
         procs[0].wait(10)
+        self.assertIsNone(bystander.poll())
         self.assertEqual(self.calls_list(), [])
         self.assertEqual(mod.roster()["rita"]["state"], "fired")
+
+    def test_send_never_reopens_the_queue(self):
+        import threading
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_fifo", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        q = self.home / "queue" / "lead.jsonl"
+        q.write_text(json.dumps({"id": "a", "from": "you", "kind": "msg", "text": "old"}) + "\n")
+        real = mod.messages.open_safe
+        def swap(p, mode="w"):  # a member swaps a fifo in right after coteam's checked open
+            f = real(p, mode)
+            if Path(p) == q:
+                os.unlink(q)
+                os.mkfifo(q)
+            return f
+        t = threading.Thread(target=lambda: mod.send("lead", "new", frm="you"), daemon=True)
+        with unittest.mock.patch.object(mod.messages, "open_safe", swap), unittest.mock.patch.object(mod.messages, "kick"):
+            t.start()
+            t.join(3)
+        hung = t.is_alive()
+        if hung:  # let the blocked read go
+            os.close(os.open(q, os.O_WRONLY | os.O_NONBLOCK))
+        self.assertFalse(hung)
 
     def test_replace_safe_closes_its_folders(self):
         from coteam_lib import core
