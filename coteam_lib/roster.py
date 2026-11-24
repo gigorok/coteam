@@ -222,16 +222,17 @@ def fire(name, lead_ok=False, force=False):
         if busy(name):
             raise Err(f"{name} is working; stop them first")
         m.update(state="fired", fired_at=now())
-    with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
-        unlink_safe(path("queue", f"{name}.jsonl"))
-    note = ""
-    if m["repo"] and sandbox_on():
-        # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
-        note = f"worktree kept at {m['workdir']}: the team is sandboxed, so coteam runs no git in it; remove it by hand"
-    elif m["repo"]:
-        # without --force git refuses to drop uncommitted work, so nothing is lost
-        res = subprocess.run(["git", "-C", m["repo"], "worktree", "remove", m["workdir"]], capture_output=True, text=True)
-        note = (f"worktree removed, branch {m.get('branch') or 'coteam/' + name} kept" if res.returncode == 0
-                else f"worktree kept at {m['workdir']}: {res.stderr.strip()}")
+        # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed
+        with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
+            unlink_safe(path("queue", f"{name}.jsonl"))
+        note = ""
+        if m["repo"] and sandbox_on():
+            # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote
+            note = f"worktree kept at {m['workdir']}: the team is sandboxed, so coteam runs no git in it; remove it by hand"
+        elif m["repo"]:
+            # without --force git refuses to drop uncommitted work, so nothing is lost
+            res = subprocess.run(["git", "-C", m["repo"], "worktree", "remove", m["workdir"]], capture_output=True, text=True)
+            note = (f"worktree removed, branch {m.get('branch') or 'coteam/' + name} kept" if res.returncode == 0
+                    else f"worktree kept at {m['workdir']}: {res.stderr.strip()}")
     log(name, "coteam", f"fired by {who()}" + (f"; {note}" if note else ""), "event")
     return note

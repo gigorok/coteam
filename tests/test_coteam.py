@@ -767,6 +767,89 @@ const out = {};
             mod.drop("rita", second, "", "you", "same")
         self.assertFalse(q.exists())
 
+    def test_fire_cleanup_spares_a_quick_rehire(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_refire", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        self.coteam("hire", "rita", "--role", "x")
+        rmod = sys.modules["coteam_lib.roster"]
+        real, procs = rmod.locked, []
+        def racing(name, block=True):  # between fire's roster write and its queue cleanup, another process rehires and sends
+            if name == "rita.queue" and not procs:
+                cmd = f"{sys.executable} {COTEAM} hire rita --role y && CODEX_SANDBOX=1 {sys.executable} {COTEAM} say rita first-task"
+                procs.append(subprocess.Popen(cmd, shell=True, env=self.env, stdout=subprocess.DEVNULL))
+                try:
+                    procs[0].wait(2)
+                except subprocess.TimeoutExpired:
+                    pass  # waits for the roster lock: fire's cleanup goes first
+            return real(name, block)
+        with unittest.mock.patch.object(rmod, "locked", racing):
+            mod.fire("rita")
+        self.assertEqual(procs[0].wait(10), 0)
+        self.assertEqual(mod.roster()["rita"]["state"], "active")
+        self.assertEqual([i["text"] for i in mod.queue_list("rita")], ["first-task"])
+        # a send whose first check passed before a fire: it re-checks under the queue lock, so no queue comes back for a later rehire
+        mod.fire("rita")
+        calls = iter([{"state": "active"}])
+        with unittest.mock.patch.object(mod.messages, "member", lambda n: next(calls, None) or mod.member(n)), \
+                unittest.mock.patch.object(mod.messages, "kick"):
+            with self.assertRaises(mod.Err):
+                mod.send("rita", "late", frm="you")
+        self.assertFalse((self.home / "queue" / "rita.jsonl").exists())
+
+    def test_damaged_queue_lines_are_dropped_and_logged(self):
+        q = self.home / "queue" / "lead.jsonl"
+        good = json.dumps({"id": "a1", "ts": "x", "from": "you", "kind": "msg", "text": "good one"})
+        q.write_text('{"broken\n\n[1, 2]\n{"from": "you", "text": "no kind"}\n' + good + "\n")
+        self.coteam("_drain", "lead", str(time.time()))
+        self.assertEqual([c["prompt"] for c in self.calls_list()], ["good one"])
+        self.assertEqual(q.read_text(), "")
+        errors = [e["text"] for e in self.log("lead") if e["kind"] == "error"]
+        self.assertEqual(errors, ['dropped a damaged queue line: {"broken', "dropped a damaged queue line: [1, 2]",
+                                  'dropped a damaged queue line: {"from": "you", "text": "no kind"}'])
+        # a crash while rewriting the queue keeps the old one whole
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_qcrash", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        q.write_text(good + "\n" + good + "\n")
+        def half(p, text):
+            with open(p, "w") as f:
+                f.write(text[:10])
+            raise OSError("disk full")
+        with unittest.mock.patch.object(mod.core, "write_safe", half), unittest.mock.patch.object(mod.messages, "write_safe", half):
+            for fn in (lambda: mod.pop("lead"), lambda: mod.send("lead", "x", first=True), lambda: mod.drop("lead", "a1", "", "", "")):
+                with self.assertRaises(OSError):
+                    fn()
+                self.assertEqual(q.read_text(), good + "\n" + good + "\n")
+
+    def test_schedule_queue_error_retries(self):
+        from datetime import datetime
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_sched3", str(COTEAM)).load_module()
+        mod.core.ROOT = self.home
+        mod.use_team("main")
+        mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
+        sched, sent = sys.modules["coteam_lib.schedules"], []
+        def broken(*a, **k):
+            raise OSError("queue write failed")
+        with unittest.mock.patch.object(sched, "send", broken):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 1))
+        self.assertIsNone(mod.schedules()[0]["last"])  # not marked: the next minute tries again
+        self.assertIn("not queued, retrying next minute: queue write failed", self.log("lead")[-1]["text"])
+        with unittest.mock.patch.object(sched, "send", lambda *a, **k: sent.append(a)):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 2))
+            mod.run_schedules(datetime(2026, 11, 9, 9, 3))
+        self.assertEqual(sent, [("lead", "[schedule] go", "you")])
+        self.assertEqual(mod.schedules()[0]["last"], "2026-11-09")
+        # a gone member is not retried every minute
+        self.coteam("hire", "rita", "--role", "x")
+        mod.schedule_add("rita", "09:00", "daily", "hi", datetime(2026, 11, 9, 8, 0))
+        self.coteam("fire", "rita")
+        mod.run_schedules(datetime(2026, 11, 9, 9, 5))
+        self.assertEqual(mod.schedules()[1]["last"], "2026-11-09")
+
     def test_queue_drop_endpoint(self):
         q = self.home / "queue"
         with socket.socket() as s:

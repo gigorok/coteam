@@ -96,11 +96,19 @@ def run_schedules(at_time=None):
                 def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
                     cur = next((x for x in lst if x.get("id") == sc["id"]), None)
                     if cur is None or not schedule_due(cur, at_time):
-                        return None
-                    cur["last"] = at_time.date().isoformat()  # claimed before the send: a failed send (member fired) must not retry every minute
-                    return cur
-                cur = edit_schedules(claim)
-                if cur:
-                    send(cur["to"], "[schedule] " + cur["text"], "you")
-            except (Err, KeyError, TypeError, AttributeError):  # a broken entry or a gone member must not stop the others
+                        return
+                    try:  # sent under the lock, so a second server can't send it too
+                        send(cur["to"], "[schedule] " + cur["text"], "you")
+                    except Err:  # member fired or a broken entry: a retry every minute won't help
+                        pass
+                    # marked only after the send: a failed queue write (OSError) leaves team.json as it was and retries next minute
+                    # shortcut: if team.json can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
+                    cur["last"] = at_time.date().isoformat()
+                edit_schedules(claim)
+            except (Err, KeyError, TypeError, AttributeError):  # a broken entry must not stop the others
                 pass
+            except OSError as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
+                try:
+                    log(check_name(sc["to"]), "coteam", f"schedule {sc.get('id')} not queued, retrying next minute: {e}", "error")
+                except (Err, OSError, KeyError, TypeError):
+                    pass

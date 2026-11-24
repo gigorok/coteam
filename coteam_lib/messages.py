@@ -55,9 +55,10 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
     with nullcontext() if held else locked(f"{name}.queue"):
+        member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
-            write_safe(q, line + (q.read_text() if q.exists() else ""))
+            replace_safe(q, line + (q.read_text() if q.exists() else ""))
         else:
             with open_safe(q, "a") as f:
                 f.write(line)
@@ -94,18 +95,33 @@ def queue_list(name):
             e = json.loads(line)
             out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
         except (ValueError, KeyError, TypeError):
-            continue  # a damaged line is skipped here; pop() would still raise on it
+            continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
 
 def pop(name):
+    """The next message, or None. Damaged lines before it are dropped and logged, so they can't strand the good ones."""
+    msg, bad = None, []
     with locked(f"{name}.queue"):
         q = path("queue", f"{name}.jsonl")
         lines = q.read_text().splitlines() if q.exists() else []
         if not lines:
             return None
-        write_safe(q, "".join(line + "\n" for line in lines[1:]))
-        return json.loads(lines[0])
+        while lines and msg is None:
+            line = lines.pop(0)
+            try:
+                e = json.loads(line)
+                if e.get("kind") in ("msg", "reply") and isinstance(e.get("from"), str) and isinstance(e.get("text"), str):
+                    msg = e
+                    continue
+            except (ValueError, AttributeError):
+                pass
+            if line.strip():
+                bad.append(line)
+        replace_safe(q, "".join(line + "\n" for line in lines))
+    for line in bad:
+        log(name, "coteam", f"dropped a damaged queue line: {line[:500]}", "error")
+    return msg
 
 
 def drop(name, id, ts, frm, text):
@@ -122,7 +138,7 @@ def drop(name, id, ts, frm, text):
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
             if hit:
-                write_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+                replace_safe(q, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
                 break
         else:
             raise Err("already started or gone")

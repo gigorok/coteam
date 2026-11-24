@@ -169,9 +169,13 @@ def home_of(tid):
     return ROOT if tid == "main" else ROOT / "teams" / tid  # main keeps the original single-team layout
 
 def write_json(p, data, indent=None):
-    """Write a JSON file whole or not at all: a crash mid-write leaves the old file."""
     # the .tmp of team.json and roster.json is locked in the sandbox, or a member could swap it before the rename
-    write_safe(p.with_name(p.name + ".tmp"), json.dumps(data, indent=indent) + "\n")
+    replace_safe(p, json.dumps(data, indent=indent) + "\n")
+
+
+def replace_safe(p, text):
+    """Write a file whole or not at all: a crash mid-write leaves the old file."""
+    write_safe(p.with_name(p.name + ".tmp"), text)
     d = dir_fd(p.parent)
     try:
         os.replace(p.name + ".tmp", p.name, src_dir_fd=d, dst_dir_fd=d)
