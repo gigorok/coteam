@@ -64,11 +64,22 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
             with open_safe(q, "a") as f:  # whole line or nothing: a failed write (disk full) is cut back off, so a retry can't join or repeat it
                 fd, data = f.fileno(), line.encode()
                 size = os.fstat(fd).st_size
+                if size:  # a queue already ending in a partial line (crash, failed truncate, older code): start a new line, pop drops just that
+                    d = dir_fd(q.parent)
+                    try:  # read-only, no symlink, no waiting on a fifo; and only if it is still the file we append to
+                        r = os.open(q.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
+                    finally:
+                        os.close(d)
+                    try:
+                        if os.path.samestat(os.fstat(r), os.fstat(fd)) and os.pread(r, 1, size - 1) != b"\n":
+                            data = b"\n" + data
+                    finally:
+                        os.close(r)
                 try:
                     if os.write(fd, data) != len(data):
                         raise OSError("short write to the queue")
                 except OSError:
-                    os.ftruncate(fd, size)  # shortcut: if this fails too, the partial line stays (pop drops it); fix the disk
+                    os.ftruncate(fd, size)  # if this fails too, the partial line stays: the next append starts a new line
                     raise
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.

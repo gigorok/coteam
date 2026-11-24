@@ -227,6 +227,8 @@ def fire(name, lead_ok=False, force=False):
             if not free:
                 raise Err(f"{name} is working; stop them first")
             from .turns import run_file
+            # shortcut: halt() TERMs the drainer, then reads .pid; if we take the lock in between and unlink it, that turn's CLI outlives
+            # shutdown (it exits once its stdin closes, or on its own); close the gap in halt if it shows up
             for f in ("drain", "pid"):  # no drainer or turn is alive while we hold the lock: stale, and shutdown or stop would signal them
                 unlink_safe(run_file(f"{name}.{f}"))
             m.update(state="fired", fired_at=now())

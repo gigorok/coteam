@@ -967,6 +967,12 @@ const out = {};
         if hung:  # let the blocked read go
             os.close(os.open(q, os.O_WRONLY | os.O_NONBLOCK))
         self.assertFalse(hung)
+        # a queue already ending in a partial line (a crash mid-write): the next message starts a new line and survives
+        q.unlink()
+        q.write_text('{"id": "x", "ts')
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.send("lead", "after", frm="you")
+        self.assertEqual(mod.pop("lead")["text"], "after")
 
     def test_replace_safe_closes_its_folders(self):
         from coteam_lib import core
