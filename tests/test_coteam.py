@@ -88,7 +88,7 @@ class CoteamTest(unittest.TestCase):
         run = self.home / "teams" / f".run-{team}"  # pid files live outside the (member-writable) team folder
         pidfile, drainfile = run / f"{member}.pid", run / f"{member}.drain"
         self.wait_for(lambda: pidfile.exists() and pidfile.read_text() and drainfile.exists(), f"{member}'s turn")
-        return int(drainfile.read_text()), int(pidfile.read_text())
+        return int(drainfile.read_text()), int(pidfile.read_text().split()[0])
 
     def alive(self, pid):
         try:
@@ -236,11 +236,18 @@ class CoteamTest(unittest.TestCase):
         for f in ("lead.pid", "lead.drain"):  # the team folder (locks/) is a member's to write
             (self.home / "locks" / f).write_text(str(victim.pid))
         pidfile = self.home / "teams" / ".run-main" / "lead.pid"
-        pidfile.write_text("garbage")
-        res = self.coteam("stop", "lead", ok=False)
-        self.assertIn("isn't working", res.stderr)
-        self.assertNotIn("Traceback", res.stderr)
-        pidfile.write_text(str(cli))
+        real = pidfile.read_text()
+        # garbage, or a pid without the start time that proves it is still the turn's CLI (a stale file while the run lock
+        # is held, say a new drainer's that hasn't cleared it yet): nothing is signalled, nothing dropped
+        self.coteam("say", "lead", "queued")
+        for text in ("garbage", str(victim.pid), f"{victim.pid}\nMon Jan  1 00:00:00 2024"):
+            pidfile.write_text(text)
+            res = self.coteam("stop", "lead", ok=False)
+            self.assertIn("isn't working", res.stderr)
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertIsNone(victim.poll(), text)
+            self.assertIn("queued", (self.home / "queue" / "lead.jsonl").read_text())
+        pidfile.write_text(real)
         self.coteam("stop", "lead")
         self.wait_for(lambda: not self.alive(cli), "the turn to stop")
         self.coteam("shutdown")
@@ -1601,7 +1608,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
-        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text())))
+        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
         self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
         usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
@@ -1679,7 +1686,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         background = self.background_api()
         self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
         pids = json.loads(Path(str(self.calls) + ".bg").read_text())
-        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("say", "rita", "later", COTEAM_MEMBER="lead")  # already waiting: the notice goes ahead of it
         self.assertEqual(self.bgstop("nope"), (400, {"error": "that background task isn't running any more, or can't be stopped"}))
         self.assertFalse(any("stopped" in e["text"] for e in self.log("rita")))  # nothing logged or queued for a failed stop
@@ -1752,7 +1759,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_stop_after_first_reply(self):
         self.bg_turn()
-        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text())
+        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("stop", "rita")
         self.wait_for(lambda: not self.alive(pid), "the CLI to die")
         self.coteam("say", "rita", "after", COTEAM_MEMBER="lead")  # runs only once the stopped turn is finished
@@ -1760,14 +1767,18 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN", "echo: [from lead]\nafter"])  # no "after stop"
         self.assertFalse(any(e["text"] == "after stop" for e in self.log("rita")))
 
-    def stop_leaves_nothing(self, *cmd):
+    def stop_leaves_nothing(self, *cmd, break_log=False):
         """A turn whose background commands outlive a TERMed CLI, one ignoring TERM: `cmd` must end them all."""
         self.env["FAKE_KEEP_BG"] = self.env["FAKE_BG_STUBBORN"] = "1"
         self.bg_turn()
         stubborn, bg = Path(str(self.calls) + ".stubborn"), Path(str(self.calls) + ".bg")
         self.wait_for(lambda: stubborn.exists() and stubborn.read_text().strip() and bg.exists(), "the background command")
         bg = json.loads(bg.read_text())
-        pids = [int((self.home / "teams" / ".run-main" / "rita.pid").read_text()), bg["task"], *bg["decoys"], int(stubborn.read_text())]
+        pids = [int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0]), bg["task"], *bg["decoys"], int(stubborn.read_text())]
+        if break_log:  # a member can break its own log: the stop's event line fails, the KILL must still come
+            log = self.home / "logs" / "rita.jsonl"
+            log.unlink()
+            log.mkdir()
         self.coteam(*cmd)
         self.wait_for(lambda: not any(self.alive(p) for p in pids), "the turn's processes to die")
 
@@ -1776,6 +1787,34 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_shutdown_ends_the_turns_background_commands(self):
         self.stop_leaves_nothing("shutdown")
+
+    def test_stop_kills_even_when_the_log_fails(self):
+        self.stop_leaves_nothing("stop", "rita", break_log=True)
+
+    def test_shutdown_kills_even_when_the_log_fails(self):
+        self.stop_leaves_nothing("shutdown", break_log=True)
+
+    def test_stop_drops_nothing_when_the_term_misses(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod.core.ROOT = mod.core.HOME = self.home
+        mod.use_team("main")
+        turns = sys.modules["coteam_lib.turns"]
+        cli = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for the turn's CLI
+        self.addCleanup(cli.wait)
+        self.addCleanup(cli.kill)
+        pidfile, q = mod.run_file("lead.pid"), self.home / "queue" / "lead.jsonl"
+        pidfile.write_text(f"{cli.pid}\n" + subprocess.run(["ps", "-o", "lstart=", "-p", str(cli.pid)], capture_output=True, text=True).stdout.strip())
+        q.parent.mkdir(exist_ok=True)
+        q.write_text(json.dumps({"from": "you", "kind": "msg", "text": "next"}) + "\n")
+
+        def gone(*_):
+            raise ProcessLookupError  # the CLI exited between the check and the TERM
+        with mod.locked("lead.run"), unittest.mock.patch.object(turns.os, "killpg", gone):  # busy
+            with self.assertRaisesRegex(mod.Err, "lead isn't working"):
+                mod.stop("lead")
+        self.assertIn("next", q.read_text())
+        self.assertTrue(pidfile.exists())
 
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")
@@ -1789,6 +1828,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual(next(m for m in json.loads(r.read()) if m["name"] == "lead")["turn"], cli)
         # the page saw an earlier turn: this Stop came late and must leave the running turn and its queue alone
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli + 1}), (400, {"error": "that turn already ended; lead is on the next one"}))
+        self.assertTrue(self.alive(cli))
+        self.assertIn("next up", (self.home / "queue" / "lead.jsonl").read_text())
+        # the page's Stop must name a turn (between turns it has none); `coteam stop` needn't
+        self.assertEqual(self.post("/api/stop", {"name": "lead"}), (400, {"error": "no turn to stop yet; try again in a moment"}))
         self.assertTrue(self.alive(cli))
         self.assertIn("next up", (self.home / "queue" / "lead.jsonl").read_text())
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
@@ -2471,7 +2514,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(status, 200)
         got = {m["name"]: (m["state"], bool(m["fired_at"])) for m in json.loads(body)}
         self.assertEqual(got, {"lead": ("active", False), "lou": ("fired", True), "pam": ("fired", True)})
-        for url, b in (("/api/say", {"name": "lou", "text": "x"}), ("/api/stop", {"name": "lou"}), ("/api/fire", {"name": "lou"})):
+        for url, b in (("/api/say", {"name": "lou", "text": "x"}), ("/api/stop", {"name": "lou", "turn": 5}), ("/api/fire", {"name": "lou"})):
             status, err = call(url, b, **hdr)
             self.assertEqual(status, 400, url)
             self.assertIn("no active member named lou", err.decode(), url)
