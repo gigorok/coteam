@@ -33,8 +33,8 @@ function drawStatus(box, m, live, label, which) {
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
     const line = h("button", { class: "sfold sline", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
-      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), el("span", "sh", head || label || "status"), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
-    box.replaceChildren(...(folded ? [line] : [label && el("div", "live", label), el("div", "live ticker"), line,
+      el("span", "chev", folded ? "▸" : "▾"), !folded && label && el("span", "who", `${label} ·`), sc && st(sc), el("span", "sh", head || (folded && label) || "status"), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+    box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
       notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
