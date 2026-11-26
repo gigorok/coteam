@@ -49,6 +49,9 @@ class MacAppTest(unittest.TestCase):
         src = (ROOT / "app" / "main.swift").read_text()
         self.assertIn("web.observe(\\.title)", src)
         self.assertIn("dockTile.badgeLabel", src)
+        self.assertIn('evaluateJavaScript("loadOverview()")', src)  # the page stops polling while hidden
+        self.assertIn("withTimeInterval: 10", src)
+        self.assertRegex((ROOT / "app.js").read_text(), r"function markSeen\([^)]*\) \{\n  if \(document\.hidden")
 
 
 class CoteamTest(unittest.TestCase):
