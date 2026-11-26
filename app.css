@@ -218,7 +218,6 @@
   .status.working { border-left-color: var(--work); } .status.done { border-left-color: var(--done); }
   .status.blocked, .status.failed { border-left-color: var(--block); } .status.idle { border-left-color: var(--idle); }
   .status .live { font-size: 12px; color: var(--muted); }
-  .status .sline { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .status .notes { max-width: none; margin-top: 4px; } /* .entry styles md() output; no chat-bubble width */
   .status .notes > * { margin: 4px 0; } .status .notes ul, .status .notes ol { padding-left: 20px; }
   #queue { flex: none; max-height: 25vh; overflow: auto; padding: 8px 18px; background: var(--raise); border-top: 1px solid var(--line); border-left: 3px solid var(--queue); overflow-wrap: anywhere; }
@@ -229,6 +228,12 @@
   .sfold { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; font-weight: 600; cursor: pointer; }
   .sfold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sfold .chev { flex: none; width: 10px; font-size: 10px; color: var(--muted); }
+  /* the status headline is the panel's fold header: a hover fill (the panel is already --raise) and a clear chevron; the negative margin keeps the text in place */
+  .status .sfold { width: calc(100% + 12px); margin: -2px -6px; padding: 2px 6px; border-radius: 6px; }
+  .status:not(.sfolded) .sfold { margin-bottom: 0; }  /* the live line starts below the hover fill and focus ring */
+  .status .sfold:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  .status .sfold:focus-visible { outline-offset: -2px; }  /* inset: the negative margin would put an outer ring over the live line */
+  .status .sfold .chev { width: 13px; font-size: 19px; line-height: 16px; color: var(--text); }
   .sfolded .sfold .sh { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }

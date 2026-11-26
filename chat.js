@@ -24,17 +24,17 @@ function toggleStatus(w) {
 }
 // Fill a status panel from a member; redraws only when the text changed, so polling keeps scroll and selection.
 // which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
-function drawStatus(box, m, live, label, which) {
+function drawStatus(box, m, live, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), sc = stateOf(head), notes = rest.join("\n").trim();
   const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
-  const k = JSON.stringify([label, head, notes, folded]);  // need comes from head and notes
+  const k = JSON.stringify([head, notes, folded]);  // need comes from head and notes
   box.hidden = !head && !live;
   if (box.dataset.k !== k) {  // the live line ticks every poll, so it's updated in place below, outside the key
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
-    const line = h("button", { class: "sfold sline", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
-      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), el("span", "sh", head || label || "status"), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
-    box.replaceChildren(...(folded ? [line] : [label && el("div", "live", label), el("div", "live ticker"), line,
+    const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
+      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), el("span", "sh", head || (which === "lead" ? "team status" : "status")), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+    box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
       notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
@@ -118,9 +118,9 @@ function render() {
   box.firstChild.textContent = `${bg.length} running:`;
   // The lead's status is the top panel on every tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
-  drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead", "lead");
+  drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead");
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
-  drawStatus($("status"), other, other && progress(state(other.name)), "", "member");
+  drawStatus($("status"), other, other && progress(state(other.name)), "member");
   $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
   $("stop").hidden = !m;
   $("fire").hidden = !m || m.name === "lead";
