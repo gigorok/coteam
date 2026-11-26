@@ -78,6 +78,7 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
     var web: WKWebView!
     var server: Process?
     var stopping = false
+    var titleWatch: NSKeyValueObservation?
     let findField = NSSearchField(), findBar = NSStackView()
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -85,6 +86,12 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
         web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         web.uiDelegate = self
         web.navigationDelegate = self
+        // The page puts the unread count in its title as "(N) ..."; show it as the Dock badge.
+        // shortcut: WebKit may throttle the page's polling while the window is hidden or minimized, so the badge can lag then.
+        titleWatch = web.observe(\.title) { web, _ in
+            let n = web.title?.range(of: "^\\(\\d+\\) ", options: .regularExpression).map { String(web.title![$0].dropFirst().dropLast(2)) }
+            NSApp.dockTile.badgeLabel = n
+        }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false  // we still use it while quitting

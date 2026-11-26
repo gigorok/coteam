@@ -45,6 +45,11 @@ class MacAppTest(unittest.TestCase):
         self.assertIn("Stopping agents…", src)
         self.assertLess(src.index("showStopping()\n"), src.index('coteam("shutdown")'))
 
+    def test_dock_badge_follows_the_title_count(self):
+        src = (ROOT / "app" / "main.swift").read_text()
+        self.assertIn("web.observe(\\.title)", src)
+        self.assertIn("dockTile.badgeLabel", src)
+
 
 class CoteamTest(unittest.TestCase):
     def setUp(self):
