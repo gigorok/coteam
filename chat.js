@@ -175,11 +175,23 @@ function restoreScroll() {
   const l = $("log");
   if (l.offsetParent) {
     pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop);
-    if (lineWait?.isConnected) showFrom(lineWait);
+    if (logKey) catchUp(l);  // null while select() or a team switch is still setting the chat up
+    if (lineWait?.isConnected) { toBottom(); showFrom(lineWait); }
     lineWait = null;
   }
   askbar();
 }
+// The log shows: what arrived unseen gets the divider, unless an earlier one is still there, and what is drawn is now read.
+function catchUp(l) {
+  const answers = [...l.children].filter(n => n._answer);
+  if (seen && since === null && !l.querySelector(":scope > .unread-line")) {
+    const was = seen[logKey] || "", box = answers.find(b => b._answer > was);
+    if (box) box.before(lineWait = unreadLine());
+    else since = was;  // not fetched yet: the next load places it
+  }
+  if (answers.length) markSeen(team, current, answers.at(-1)._answer);
+}
+const unreadLine = () => h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New");
 let lineWait = null;  // a divider drawn while the log was hidden: scrolled to once it shows
 // From the bottom: brings box's top near the top of the log, below the ask bar; stays put if it is already in clear view.
 function showFrom(box) {
@@ -312,7 +324,7 @@ function foldPeer(box, log) {
   body.after(b);
 }
 
-// The opened member's seen ts, until the chat's first load is drawn; null = no "New" divider to place.
+// The member's seen ts when the chat was opened or shown again, until the next load is drawn; null = no "New" divider to place.
 let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier open's answer is told apart
 // Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
@@ -345,13 +357,16 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     }
     box._key = pinKey(e);
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
-      log.append(h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New"));
+      log.append(unreadLine());
       unseenAfter = null;
     }
     if (e.kind === "tool") foldTool(log, box, e.text);
     else log.append(box);
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
-    if (e.kind === "msg" && e.from === name) markSeen(t, name, e.ts);
+    if (e.kind === "msg" && e.from === name) {
+      box._answer = e.ts;
+      if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
+    }
   }
 }
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
@@ -394,7 +409,7 @@ async function loadLog() {
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
     draw(d.entries, log, name, t, fresh, since);
     const line = since !== null && log.querySelector(":scope > .unread-line");
-    since = null;  // answers arriving while the chat is open get no divider
+    since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
     if (line && first && d.start > 0 && d.entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
     next = d.next;

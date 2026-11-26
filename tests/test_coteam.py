@@ -620,6 +620,7 @@ class N {
   get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
   get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
   take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
+  before(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
   append(...ns) { this.kids.push(...this.take(ns)); } prepend(...ns) { this.kids.unshift(...this.take(ns)); }
   after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
   replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
@@ -643,8 +644,8 @@ let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next =
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => tab === "chat" ? log : null });
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
-const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = () => {}, paintBlock = () => {};
-let LOG = [];
+const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+let LOG = [], seen = {}, logKey = "t/lead";
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -656,7 +657,7 @@ const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i %
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
 const msgs = () => shown().filter(x => /^[qr]\d+$/.test(x)).map(x => +x.slice(1));
-const reset = n => { log.kids = []; next = 0; oldest = 0; asks = []; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
+const reset = n => { log.kids = []; seen = {}; since = null; next = 0; oldest = 0; asks = []; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
 const out = {};
 (async () => {
   out.small = [];
@@ -709,10 +710,31 @@ const out = {};
   reset(450); since = "t400"; const stale = loadLog(); openSeq++; since = "t440"; await stale;
   const dropped = [msgs().length, since]; await loadLog();
   out.stale = [...dropped, lines()[0][0]];
+  // another tab: a request still in flight draws into the hidden log; that reads nothing, the divider and the mark come with the return
+  const away2 = async () => { reset(5); restoreScroll(); since = null; await loadLog(); LOG.push(entry(5)); const r = loadLog(); tab = "members"; await r; };
+  await away2(); out.hiddenDraw = [seen["t/lead"], lines().length];
+  tab = "chat"; restoreScroll(); out.shown = [seen["t/lead"], lines().map(l => l[0])];
+  // nothing drawn while away: the first load after the return places it, before the first of them; the next return keeps it there
+  reset(450); await loadLog(); restoreScroll(); since = null; tab = "members"; LOG.push(...[450, 451, 452, 453].map(entry)); await loadLog();
+  tab = "chat"; pinned = false; lastTop = 100; log.scrollTop = 0; restoreScroll(); out.kept = [log.scrollTop, lines().length];
+  await loadLog(); out.fetched = [lines().map(l => l[0]), seen["t/lead"]];
+  tab = "members"; LOG.push(entry(455)); await loadLog(); tab = "chat"; restoreScroll(); await loadLog(); out.earlier = lines().map(l => l[0]);
+  // drawn while hidden and the reader had scrolled up: back on Chat it scrolls to the new divider
+  reset(450); await loadLog(); LOG.push(...Array.from({ length: 30 }, (_, i) => entry(450 + i))); const r = loadLog(); tab = "members"; pinned = false; lastTop = 100; await r;
+  tab = "chat"; restoreScroll(); out.scrolled = lines()[0];
+  // nothing new: the saved place stays
+  reset(450); await loadLog(); pinned = false; lastTop = 100; restoreScroll(); await loadLog(); out.same = [log.scrollTop, lines().length];
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["hiddenDraw"], ["t2", 0])  # t5 is drawn, not read
+        self.assertEqual(out["shown"], ["t5", ["r5"]])
+        self.assertEqual(out["kept"], [100, 0])  # the saved place, until there is something to show
+        self.assertEqual(out["fetched"], [["r452"], "t452"])
+        self.assertEqual(out["earlier"], ["r452"])
+        self.assertEqual(out["scrolled"], ["r452", 10, False])
+        self.assertEqual(out["same"], [100, 0])
         self.assertEqual(out["deferred"], [True, "r401", 10, False])
         self.assertEqual(out["once"], 0)  # a later return keeps the reader's place
         fit, bar, top, pinned = out["covered"]
@@ -1377,6 +1399,19 @@ const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, 
   console.log(JSON.stringify([over.v, toasts]));
 })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["new", 1])
+
+    def test_page_overview_marks_the_chat_read_only_while_it_shows(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "rail.js").read_text()
+        i = src.index("let overSeq")
+        js = """let over = null, seen = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
+const api = async () => ({teams: []}), $ = () => ({replaceChildren() {}}), h = () => 0, teamOf = () => ({members: [{name: "lead", answer: {ts: "1"}}]});
+const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {};
+""" + src[i:src.index("\n}\n", i) + 3] + """
+(async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
     def test_page_polls_pause_while_hidden(self):
         import shutil
