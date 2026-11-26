@@ -471,7 +471,7 @@ console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "faile
         src = page_text()
         line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
         draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, mdNotes = () => [], st = () => 0, needsOf = () => "";
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
 const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
 const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { this.kids = k; } };
@@ -487,6 +487,21 @@ out.push(teamState("lead", "idle", [{ state: "working" }]), teamState("lead", "i
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [None, None, " · as of 3 min ago", None, "working", "idle", "idle"])
+
+    def test_page_status_notes_label_lines_become_rows(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
+        js = """const md = t => ["md:" + t], inline = s => s;
+const h = (tag, a, ...kids) => [a.class, ...kids], el = (tag, cls, text) => text;
+""" + cut("const needsOf", "\n};\n") + cut("function mdNotes", "\n}\n") + """
+console.log(JSON.stringify(mdNotes(["**Now:** nothing", "plain", "- **Item:** x", "**Needs you:** none.", "**Needs you:** merge `x`",
+  "```", "**In:** code", "```", "**one two three four:** long", "**Open:**"].join("\\n"))));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["kv", "Now", ["v", "nothing"]], "md:plain\n- **Item:** x", ["kv", "Needs you", ["v", "none."]],
+                               ["kv kvyou", "Needs you", ["v", "merge `x`"]], "md:```\n**In:** code\n```\n**one two three four:** long\n**Open:**"])
 
     def test_members_serves_status_ts_for_fired_members_too(self):
         self.coteam("hire", "rita", "--role", "x")
@@ -505,7 +520,7 @@ console.log(JSON.stringify(out));"""
         src = page_text()
         line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
         draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, mdNotes = () => [], st = () => 0, needsOf = () => "";
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
 const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
 let builds = 0; const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { builds++; this.kids = k; } };

@@ -36,7 +36,7 @@ function drawStatus(box, m, o, which) {
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
       el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
     box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
-      notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
+      notes && h("div", { class: "notes entry" }, ...mdNotes(notes))]).filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
   const a = age != null && box.querySelector(".age");
@@ -594,6 +594,21 @@ function md(text) {
   }
   flush();
   return out.flat();
+}
+// Status notes: a "**Label:** text" line (up to 3 words) is a two-column row; the lines between go through md() as usual.
+function mdNotes(text) {
+  const out = []; let run = [], fence = false;
+  const flush = () => { if (run.length) out.push(...md(run.join("\n"))); run = []; };
+  for (const l of text.split("\n")) {
+    const m = !fence && /^\*\*([^\s*:]+(?: [^\s*:]+){0,2}):\*\* +(\S.*)$/.exec(l);
+    if (l.startsWith("```")) fence = !fence;
+    if (!m) { run.push(l); continue; }
+    flush();
+    const need = m[1].toLowerCase() === "needs you" && needsOf(l);
+    out.push(h("div", { class: need ? "kv kvyou" : "kv" }, el("b", "k", m[1]), h("div", { class: "v" }, inline(m[2]))));
+  }
+  flush();
+  return out;
 }
 function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines
   const lines = text.split("\n"); let n = 0;
