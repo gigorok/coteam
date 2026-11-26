@@ -26,7 +26,7 @@ function toggleStatus(w) {
 // o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
 function drawStatus(box, m, o, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
-  const sc = m ? liveState(m, o) : "", age = asOf(head, sc, m?.status_ts), live = m && progress(o);
+  const sc = m ? liveState(m, o) : "", age = asOf(head, teamState(m?.name, sc, teamOf(team)?.members || members), m?.status_ts), live = m && progress(o);
   const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
   const k = JSON.stringify([head, notes, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
@@ -91,7 +91,7 @@ function memberRow(m, ot, o) {
     h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
       nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
-    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), m.status_ts)))));
+    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
 }
 function render() {
   const focused = document.activeElement?.dataset?.name;
@@ -555,6 +555,8 @@ const ctxBand = c => { const d = c?.limit || c?.window, r = d ? c.tokens / d : -
 const stateOf = s => (/^\s*(working|done|blocked|failed|idle)\b/i.exec(s) || [])[1]?.toLowerCase() || "";
 // A "working" headline outlives a stopped or crashed turn: null while it can be true, else the age to show after it ("" if unknown).
 const asOf = (head, state, ts) => stateOf(head) !== "working" || state === "working" || state === "queued" ? null : ts ? ` · as of ${ago(ts)}` : "";
+// The lead's status describes the team, so its "working" holds while anyone is at work. list: the overview's members (state, queued), the same snapshot as the icons; /api/members (busy, queued) only before it.
+const teamState = (name, state, list) => name === "lead" && list.some(x => x.busy || x.queued || x.state === "working" || x.state === "queued") ? "working" : state;
 // A status headline; a stale one is muted, its age kept apart so a cut-off line still shows it.
 const headline = (text, age) => age == null ? el("span", "sh", text) : h("span", { class: "stale muted" }, el("span", "sh", text), el("span", "age", age));
 function md(text) {
