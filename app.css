@@ -42,7 +42,8 @@
   /* a team that needs you: bold bright name and a count pill after it, coloured by the worst item */
   nav a.un > span:first-child, nav button.folder.un span:nth-child(2) { color: var(--text); font-weight: 700; }
   nav .attn { flex: none; display: inline-block; min-width: 18px; margin-left: 7px; padding: 0 5px; border-radius: 9px; font: 700 11px/18px var(--sans); text-align: center; color: var(--on-focus); }
-  nav .attn.red { background: var(--block); } nav .attn.amber { background: var(--work); } nav .attn.blue { background: var(--focus); }
+  nav .attn.red { background: var(--block); } nav .attn.amber { background: var(--work); color: #0d1420; }  /* white on the light amber is only 3.7:1 */
+  nav .attn.blue { background: var(--focus); }
   nav .n { font: 12px var(--mono); white-space: nowrap; }
   nav .new { margin-top: 6px; justify-content: center; border: 1px dashed var(--line); }
 

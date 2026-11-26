@@ -236,6 +236,12 @@ def member_view(name, m, now):
     entries = tail(path("logs", f"{name}.jsonl"))
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
+    status_ts = None  # the lead only: when that text was written, the time of their "Needs you" item
+    if name == "lead":
+        try:
+            status_ts = datetime.fromtimestamp(path("status", f"{name}.md").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")  # like a log ts: the page sorts them as text
+        except OSError:
+            pass
     working, waiting = busy(name), queued(name)
     last_kind = next((e["kind"] for e in reversed(entries) if e.get("kind") != "tool"), None)
     state = ("working" if working else "queued" if waiting else "failed" if last_kind == "error"
@@ -263,7 +269,7 @@ def member_view(name, m, now):
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
-            "status_text": status_text[:2000] if name == "lead" else "",
+            "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_ts,
             "queued": waiting, "subagents": subagents(name),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,

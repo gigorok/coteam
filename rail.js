@@ -79,7 +79,7 @@ function needsYou(teams = over.teams) {
     if (t.archived) continue;
     for (const m of t.members) {
       const need = m.name === "lead" && needsOf(m.status_text);
-      if (need) items.push({ st: "needs", t, m, what: `${m.display} needs you`, when: m.last, quote: need });
+      if (need) items.push({ st: "needs", t, m, what: `${m.display} needs you`, when: m.status_ts, quote: need });
       if (unread(t, m) && (m.name === "lead" || m.answer.to === "you")) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
       if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });

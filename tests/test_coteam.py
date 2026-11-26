@@ -386,16 +386,16 @@ let over, document = {};
 """ + cut(app, "const needsOf", "\n};\n") + cut(src, "const leadUnread", "\n") + cut(src, "let baseTitle", "\n") + cut(src, "function setTitle", "\n") + cut(src, "const ATTN", "\n") + cut(src, "function attn", "\n}\n") + cut(src, "function needsYou", "\n}\n") + """
 const m = o => ({name: "lead", display: "lead", queued: 0, state: "idle", ...o});
 const team = (name, o, more = {}) => ({name, members: [m(o)], ...more});
-const need = team("a", {status_text: "idle\\n**Needs you:** pick one"}), blue = team("b", {answer: {ts: "1", text: "t"}}), red = team("c", {state: "blocked", status: "blocked"});
+const need = team("a", {last: "0", status_ts: "2", status_text: "idle\\n**Needs you:** pick one"}), blue = team("b", {answer: {ts: "1", text: "t"}}), red = team("c", {state: "blocked", status: "blocked"});
 const quiet = team("d", {status_text: "idle\\nNeeds you: none"}), other = team("e", {name: "rita", status_text: "idle\\nNeeds you: x"}), old = team("f", {state: "failed", error: {text: "x"}}, {archived: true});
 over = {teams: [need, blue, red, quiet, other, old]};
 setTitle("coteam");
-console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote]), attn([need]), attn([blue]), attn([need, blue]), attn([need, blue, red]), attn([quiet, other, old]), document.title]));"""
+console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.when]), attn([need]), attn([blue]), attn([need, blue]), attn([need, blue, red]), attn([quiet, other, old]), document.title]));"""
         items, a, b, ab, abc, none, title = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(items, [["needs", "lead needs you", "pick one"]])
+        self.assertEqual(items, [["needs", "lead needs you", "pick one", "2"]])  # when the status was written, not the last log line
         self.assertEqual(a, ["attn amber", "1", "1 needs you: lead needs you"])
         self.assertEqual(b[:2], ["attn blue", "1"])
-        self.assertEqual(ab, ["attn amber", "2", "2 need you: lead answered in b, lead needs you in a"])  # newest first
+        self.assertEqual(ab, ["attn amber", "2", "2 need you: lead needs you in a, lead answered in b"])  # newest first
         self.assertEqual(abc[:2], ["attn red", "3"])
         self.assertIsNone(none)  # "none", a member's own line and archived teams don't count
         self.assertEqual(title, "(1) coteam")  # the Dock badge: only teams with an unread lead answer
@@ -406,10 +406,12 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote]), 
         text = "idle\nNeeds you: pick one\n" + "x" * 3000
         for who in ("lead", "rita"):
             (self.home / "status" / f"{who}.md").write_text(text)
+            os.utime(self.home / "status" / f"{who}.md", (1750000000.5, 1750000000.5))
         code = "import json; from coteam_lib import views; print(json.dumps(views.overview()))"
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
         got = {m["name"]: (m["status"], m["status_text"]) for m in o["teams"][0]["members"]}
         self.assertEqual(got, {"lead": ("idle", text[:2000]), "rita": ("idle", "")})
+        self.assertEqual({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}, {"lead": "2025-06-15T15:06:40+00:00", "rita": None})
 
     def test_page_merges_files_and_links_into_one_tab(self):
         page = page_text()
