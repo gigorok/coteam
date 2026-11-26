@@ -124,7 +124,7 @@ function render() {
     e.querySelector(".t").textContent = ` (${span(t.since)})`;
   });
   box.firstChild.textContent = `${bg.length} running:`;
-  // The lead's status is the top panel on every tab, so the member header skips it.
+  // The lead's status is the panel on top of the Chat tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, state("lead"), "lead");
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel

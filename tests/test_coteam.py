@@ -355,6 +355,11 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("archive").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
+    def test_page_team_status_panel_is_on_the_chat_tab_only(self):
+        page = page_text()
+        chat = page[page.index('<div id="tab-chat"'):page.index('<div id="tab-members"')]
+        self.assertIn('id="lead-status"', chat)
+
     def test_page_folder_field_suggests_existing_folders(self):
         page = page_text()
         self.assertIn('<datalist id="folders">', page)
