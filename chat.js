@@ -81,18 +81,22 @@ function paintBlock(box) {
 }
 const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
-const subs = m => m.subagents ? ` · ${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
+const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
+// A member's row in the chat list, two lines: icon, name and what's live (tags, blocked badge or unread dot), then the status. The model is in the chat header.
+function memberRow(m, ot, o) {
+  const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
+  const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
+  return h("li", null, h("button", { "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
+    st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
+    h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
+      nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
+        : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
+    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), m.status_ts)))));
+}
 function render() {
   const focused = document.activeElement?.dataset?.name;
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
-  $("members").replaceChildren(...members.filter(listed).map(m => {
-    const o = state(m.name);
-    return h("li", null, h("button", { "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
-      st(liveState(m, o)), h("b", null, avatar(m), m.display, permTag(m)),
-      ot && o && nBlocked(ot, o) ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nBlocked(ot, o)} blocked by the sandbox` }, `⛔ ${nBlocked(ot, o)}`)
-        : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : el("span", ""),
-      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), m.status_ts)))));
-  }));
+  $("members").replaceChildren(...members.filter(listed).map(m => memberRow(m, ot, state(m.name))));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));

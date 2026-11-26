@@ -60,7 +60,8 @@
   .st { display: inline-flex; flex: none; width: 10px; height: 10px; }
   .st.working { border-radius: 50%; border: 1.5px solid var(--work); background: conic-gradient(var(--work) 0 50%, transparent 0); }
   .st.done { border-radius: 50%; background: var(--done); }
-  .st.blocked, .st.failed { width: 0; height: 0; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--block); }
+  .st.blocked { border: solid var(--block); border-width: 0 3.5px; }  /* a pause: waiting, not broken. Borders, so it shows in forced colors too */
+  .st.failed { width: 0; height: 0; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--block); }
   .st.idle { border-radius: 50%; border: 1.5px solid var(--idle); }
   .st.queued, .st.unread { border-radius: 2px; background: var(--queue); }
   .st.needs { border-radius: 2px; background: var(--work); transform: rotate(45deg) scale(.85); }
@@ -192,14 +193,21 @@
   #tab-chat { flex: 1; min-height: 0; display: flex; }
   .chat { display: grid; grid-template-columns: 260px minmax(0, 1fr); flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
   #members { margin: 0; padding: 0; list-style: none; overflow: auto; border-right: 1px solid var(--line); }
-  #members button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #members button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto); gap: 2px 8px; width: 100%; padding: 8px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
   #members button:hover { background: var(--raise); }
   #members button[aria-current="true"] { background: var(--raise); box-shadow: inset 2px 0 var(--focus); }
   #members button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   #members .st { margin-top: 5px; }
-  #members .s { grid-column: 2 / 4; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+  /* a crowded first line cuts the live tags first (7.5rem is kept for the name's side), and there the permanent tag before the name */
+  #members b { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+  #members .mav { flex: none; } #members .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #members .perm { flex: 0 1000 auto; min-width: 3.5ch; overflow: hidden; text-overflow: ellipsis; }
+  #members .r { display: flex; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }
+  #members .r > * { flex: none; }
+  #members .r > .tg { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 11px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+  #members .s { grid-column: 2 / 4; min-height: 18px; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
   .mav { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 50%; font-size: 12px; line-height: 1; vertical-align: middle; font-weight: normal; }
-  .dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--focus); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
   .conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   #conv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
   #conv-head .grow { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
