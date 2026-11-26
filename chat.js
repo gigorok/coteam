@@ -149,6 +149,7 @@ function select(name) {
   logKey = name && `${team}/${name}`;
   $("log").querySelector(":scope > .unread-line")?.remove();  // the last visit's
   since = name && seen ? seen[logKey] || "" : null;  // read before the first draw marks it all seen
+  openSeq++; lineWait = null;
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
   render();
   poll(loadCommands)();
@@ -170,7 +171,28 @@ function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) o
   logKey = null;
 }
 // Only once the log is shown and laid out; a no-op while it is hidden, drawTabs tries again when chat shows.
-function restoreScroll() { const l = $("log"); if (l.offsetParent) { pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop); } askbar(); }
+function restoreScroll() {
+  const l = $("log");
+  if (l.offsetParent) {
+    pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop);
+    if (lineWait?.isConnected) showFrom(lineWait);
+    lineWait = null;
+  }
+  askbar();
+}
+let lineWait = null;  // a divider drawn while the log was hidden: scrolled to once it shows
+// From the bottom: brings box's top near the top of the log, below the ask bar; stays put if it is already in clear view.
+function showFrom(box) {
+  const l = $("log"), gap = () => box.getBoundingClientRect().top - l.getBoundingClientRect().top;
+  const bar = () => $("askbar").hidden ? 0 : $("askbar").offsetHeight + 4;
+  askbar();
+  if (gap() >= Math.max(10, bar())) return;
+  l.scrollTop += gap() - 10;
+  askbar();  // its asker is just above: stop below the bar, not under it
+  if (bar()) { l.scrollTop -= bar(); askbar(); }
+  lastTop = l.scrollTop;
+  unseen = true; pin(false);
+}
 // Bar over the top of the log: the latest message that started this stretch (the human's in the lead's chat, anyone's but the
 // member's own elsewhere) once it has scrolled off above. Pure view: never touches scrollTop or pinned.
 let asks = [], askFrame = 0;  // asks: this chat's boxes with an _ask, in document order
@@ -291,7 +313,7 @@ function foldPeer(box, log) {
 }
 
 // The opened member's seen ts, until the chat's first load is drawn; null = no "New" divider to place.
-let since = null;
+let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier open's answer is told apart
 // Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
@@ -364,10 +386,10 @@ async function loadLog() {
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next;
+  const name = current, t = team, after = next, opened = openSeq;
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}`);  // the first load: only the last WINDOW lines
-    if (name !== current || t !== team || after !== next) return;  // after: left and came back meanwhile
+    if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
     draw(d.entries, log, name, t, fresh, since);
@@ -378,22 +400,16 @@ async function loadLog() {
     next = d.next;
     if (d.entries.length && (was || line)) {
       toBottom();
-      // the divider (unless all below it fits), or else a message taller than the log, stops with its top in view
-      const stop = line && line.getBoundingClientRect().top - log.getBoundingClientRect().top < 10 ? line
-        : !first && fresh.find(b => b.offsetHeight > log.clientHeight);
-      if (stop) {
-        log.scrollTop += stop.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
-        askbar();  // its asker is just above: stop below the bar, not under it
-        if (!$("askbar").hidden) { log.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
-        lastTop = log.scrollTop;
-        unseen = true; pin(false);
-      }
+      // the divider (unless all below it is in view), or else a message taller than the log, stops with its top in view
+      const stop = line || (!first && fresh.find(b => b.offsetHeight > log.clientHeight));
+      if (line && !log.offsetParent) lineWait = line;  // another tab is shown: nothing to measure yet
+      else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     showThumbs();
     askbar();
   } finally {
     loadingLog = false;
-    if (current !== name || team !== t) poll(loadLog)();  // switched member mid-request: load the new one now, not on the next poll
+    if (current !== name || team !== t || opened !== openSeq) poll(loadLog)();  // switched member mid-request: load the new one now, not on the next poll
   }
 }
 

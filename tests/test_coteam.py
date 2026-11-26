@@ -521,7 +521,7 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam"', page)
         self.assertIn("asks = [...old.nodes].filter(n => n._ask)", page)  # rebuilt on restore, not saved
         self.assertNotIn("#askbar { font-weight", page)  # one rule
-        self.assertIn('log.scrollTop -= $("askbar").offsetHeight + 4', page)  # tall message stops below the bar
+        self.assertIn('if (bar()) { l.scrollTop -= bar(); askbar(); }', page)  # tall message and divider stop below the bar
         self.assertEqual(page.count('$("askbar").hidden = true'), 2)  # select and switchTeam clear it
 
     def test_page_theme_button_cycles_and_is_applied_before_first_paint(self):
@@ -641,8 +641,8 @@ const el = (tag, cls, text) => h(tag, { class: cls }, text);
 const $ = () => log, guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
-log.getBoundingClientRect = () => ({ top: 0 });
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {};
+log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => tab === "chat" ? log : null });
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = () => {}, paintBlock = () => {};
 let LOG = [];
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
@@ -651,7 +651,7 @@ const api = async url => {  // the server's slicing: after, or `limit` lines bef
   const end = q.has("before") ? Math.min(+q.get("before"), LOG.length) : LOG.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG.slice(start, end), next: LOG.length, start };
 };
-""" + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function restoreScroll"):src.index("// Bar over the top of the log")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -695,10 +695,31 @@ const out = {};
   out.noMemory = await open(450, null);
   out.beyond = (await open(450, "t100")).map(l => l[0]);
   await older(); out.beyondOlder = [lines().length, boxes()[boxes().findIndex(b => b.cls === "unread-line") + 1].kids[1]._key];
+  // answered while another tab is shown: nothing is measured then, the scroll happens once the log shows
+  reset(450); log.scrollTop = 0; since = "t400"; const away = loadLog(); tab = "members"; await away;
+  restoreScroll(); const still = lineWait !== null; tab = "chat"; restoreScroll();
+  out.deferred = [still, ...lines()[0]];
+  log.scrollTop = 0; pinned = false; lastTop = 0; restoreScroll(); out.once = log.scrollTop;
+  // the ask bar over a divider that would otherwise fit: it ends up below the bar
+  const fitTop = (await open(450, "t446"))[0][1];
+  log.hidden = false; log.offsetHeight = fitTop + 10; const under = (await open(450, "t446"))[0];
+  out.covered = [fitTop, log.offsetHeight + 4, under[1], under[2]];
+  log.hidden = true; log.offsetHeight = 0;
+  // left and came back while the first request was in flight (same member, same offset): the old answer is dropped
+  reset(450); since = "t400"; const stale = loadLog(); openSeq++; since = "t440"; await stale;
+  const dropped = [msgs().length, since]; await loadLog();
+  out.stale = [...dropped, lines()[0][0]];
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["deferred"], [True, "r401", 10, False])
+        self.assertEqual(out["once"], 0)  # a later return keeps the reader's place
+        fit, bar, top, pinned = out["covered"]
+        self.assertTrue(10 <= fit < bar <= top, out["covered"])  # clear without the bar, under it with it: moved below
+        self.assertFalse(pinned)
+        self.assertEqual(out["stale"], [0, "t440", "r443"])
+        self.assertIn("openSeq++; lineWait = null;", src)
         self.assertEqual(out["unread"], [["r401", 10, False]])  # before the first unread answer (not the human's message), near the top
         self.assertEqual(out["stays"], ["r401"])  # a later answer neither moves it nor adds one
         self.assertEqual([[l[0], l[2]] for l in out["fits"]], [["r449", True]])  # all below it fits: stays at the bottom
