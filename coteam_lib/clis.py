@@ -37,9 +37,9 @@ def system_prompt(name, m):
         parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
                      + ". Members hired without --repo get their own worktree from it.")
     if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
-        parts.append("Only when the team can't go on without the human (an approval or decision that blocks work, an action only they can do), "
-                     "keep a line starting `Needs you:` in your status file, which the page flags; offers, optional questions and \"when you're ready\" "
-                     "items go elsewhere in the status. Write `Needs you: none` when you don't.")
+        parts.append("In your status file, write a line starting `Needs you:` followed by what you need only when the team can't go on without the human "
+                     "(an approval or decision that blocks work, an action only they can do); the page flags it. Otherwise write `Needs you: none`; "
+                     "offers, optional questions and \"when you're ready\" items go elsewhere in the status.")
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
         parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine. Give waiting or monitoring to a member with `coteam say` (hire one if needed, e.g. on a cheap model) and end your turn; its answer comes back to you as a message.")
     if name == "lead" and info.get("lead_instructions"):
