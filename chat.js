@@ -129,7 +129,6 @@ function render() {
   drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead", "lead");
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
   drawStatus($("status"), other, other && progress(state(other.name)), "", "member");
-  changesBtn();
   $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
   $("stop").hidden = !m;
   $("fire").hidden = !m || m.name === "lead";
@@ -138,56 +137,8 @@ function render() {
   if ($("msg").placeholder !== hint()) fit();  // not on every poll: refitting would jump a scrolled box
 }
 
-// Changes panel: the member's git changes, loaded on open, mode switch and Refresh (no polling).
-// One span per patch line; the class comes only from the line's first characters.
-const patchLines = t => { let body = false;  // file headers only before the first @@
-  return t.split("\n").map(l => { if (l.startsWith("@@")) body = true;
-    return el("span", !body ? "hd" : l[0] === "+" ? "a" : l[0] === "-" ? "r" : l.startsWith("@@") ? "hk" : "", l || " "); }); };
-let diffMode = "uncommitted", diffOpen = false, diffSeq = 0;  // diffSeq: only the latest request draws
-async function loadChanges() {
-  const m = members.find(m => m.name === current), box = $("changes");
-  if (!diffOpen || !m) return;
-  const url = `/api/diff?name=${encodeURIComponent(m.name)}&kind=${diffMode}`;
-  const mode = (k, label) => h("button", { class: "small", type: "button", "aria-pressed": String(diffMode === k), onclick: () => { diffMode = k; loadChanges(); } }, label);
-  const bar = (...x) => h("div", { class: "bar" }, mode("uncommitted", "Uncommitted"), mode("committed", "Committed"),
-    h("button", { class: "small", type: "button", onclick: () => loadChanges() }, "Refresh"), ...x);
-  box.replaceChildren(bar(" loading…"));
-  const seq = ++diffSeq;
-  let d;
-  try { d = await api(url); } catch (e) { if (seq === diffSeq && m.name === current && diffOpen) box.replaceChildren(bar(), el("div", "note", e.message)); return; }
-  if (seq !== diffSeq || m.name !== current || !diffOpen) return;
-  if (d.nogit) return box.replaceChildren(bar(), el("div", "note", "No Git worktree for this member."));
-  const rows = d.files.map((f, i) => {
-    const tag = f.untracked ? el("span", "tag", " untracked") : f.binary ? el("span", "tag", " binary") : [h("span", { class: "add" }, ` +${f.add}`), h("span", { class: "del" }, ` −${f.del}`)];
-    if (f.untracked) return h("div", { class: "mono" }, f.path, tag);
-    const pre = el("pre", "", ""), note = el("div", "note", "");
-    const det = h("details", null, h("summary", null, f.path, tag), pre, note);
-    det.ontoggle = async () => {
-      if (!det.open || pre.dataset.done) return;
-      pre.dataset.done = "1"; pre.textContent = "loading…";
-      try { const p = await api(`${url}&file=${i}`); pre.replaceChildren(...patchLines(p.patch)); note.textContent = p.truncated ? "Patch truncated (128 KB / 2,000 lines)." : ""; }
-      catch (e) { delete pre.dataset.done; pre.textContent = e.message; }
-    };
-    return det;
-  });
-  box.replaceChildren(bar(el("span", "", `${d.base} ${d.sha}`)), d.files.length ? h("div", null, ...rows) : el("div", "note", "No changes."),
-    d.truncated ? el("div", "note", "Showing the first 100 files (truncated).") : "");
-}
-function changesBtn() {
-  const m = members.find(m => m.name === current), ok = m && m.name !== "lead" && m.repo;
-  $("changes-btn").hidden = !ok;
-  if (!ok && diffOpen) toggleChanges(false);
-}
-function toggleChanges(on) {
-  diffOpen = on; $("changes").hidden = !on; $("changes-btn").setAttribute("aria-expanded", String(on));
-  document.querySelector(".conv").classList.toggle("diffing", on);
-  if (on) loadChanges(); else $("changes").replaceChildren();
-}
-$("changes-btn").onclick = guard(() => toggleChanges(!diffOpen));
-
 function select(name) {
   if (name === current) return;
-  if (diffOpen) toggleChanges(false);
   stash(); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); asks = []; lastIn = null; $("askbar").hidden = true;
   const old = name && saved.get(`${team}/${name}`);

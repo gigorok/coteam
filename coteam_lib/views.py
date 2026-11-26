@@ -1,8 +1,6 @@
-"""What the CLI and the page show: models, commands, members, logs, pins, usage, diff and the overview."""
+"""What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
 import json
 import os
-import subprocess
-import time
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -262,67 +260,6 @@ def member_view(name, m, now):
             "blocks": [{"ts": e["ts"], "domain": e["text"].split("\n")[0]} for e in entries if e["kind"] == "block"][-20:],
             "last": entries[-1]["ts"] if entries else None, "tape": tape,
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": entries}
-
-
-def diff(q):
-    """Read-only changes of one member (roster repo/branch only, never client paths): the file list, or one file's patch with file=INDEX."""
-    if set(q) - {"team", "name", "kind", "file"} or q.get("kind") not in ("committed", "uncommitted"):
-        raise Err("expected team, name, kind=committed|uncommitted and optionally file")
-    name = check_name(q.get("name", ""))
-    m = roster().get(name)
-    if not m:
-        raise Err(f"no member named {name}")
-    if not m.get("repo"):
-        return {"nogit": True}
-    repo, info, end = m["repo"], team_info(core.HOME), time.monotonic() + 2  # one 2 s budget per request: the server is single-threaded
-    env = {**os.environ, "GIT_PAGER": "cat", "GIT_OPTIONAL_LOCKS": "0"}
-
-    def git(at, *args):
-        try:
-            # no fsmonitor or submodule status: those run programs named in config a sandboxed member may have written
-            res = subprocess.run(["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", *at, *args], capture_output=True, env=env, timeout=max(0.1, end - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            raise Err("git timed out") from None
-        if res.returncode:
-            raise Err(res.stderr.decode(errors="replace").strip() or "git failed")
-        return res.stdout  # shortcut: output is sliced after reading, not while; stream it if huge diffs hurt
-
-    def oid(ref):
-        return git(["-C", repo], "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
-
-    opts = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=dirty"]
-    if q["kind"] == "committed":
-        branch = m.get("branch")
-        if not branch:
-            raise Err("this member has no branch")
-        # shortcut: a member's own repo has no recorded hire-time base, so it is compared with the repo's current HEAD
-        want = info["base"] if info.get("base") and repo == info.get("repo") else None
-        base, tip = oid(want or "HEAD"), oid("refs/heads/" + branch)
-        mb = git(["-C", repo], "merge-base", base, tip).decode().strip()
-        cwd, span, untracked = ["-C", repo], [mb, tip], []
-        head = {"base": want or "Repo HEAD (fallback)", "sha": base[:9]}
-    else:
-        gd = (git_dirs(m) or [None])[0]  # from the repo: the worktree's .git file (or the folder) may be a member's
-        if not os.path.isdir(m["workdir"]) or not gd:
-            raise Err("Worktree removed")
-        cwd, span = ["-C", m["workdir"], "--git-dir", str(gd), "--work-tree", m["workdir"]], ["HEAD"]
-        untracked = [p for p in git(cwd, "ls-files", "--others", "--exclude-standard", "-z").decode(errors="replace").split("\0") if p]
-        head = {"base": "HEAD", "sha": git(cwd, "rev-parse", "--short=9", "HEAD").decode().strip()}
-    files = []
-    for rec in git(cwd, *opts, "--numstat", "-z", *span, "--").decode(errors="replace").split("\0"):
-        if rec:
-            add, dele, p = rec.split("\t", 2)
-            files.append({"path": p, "binary": add == "-", "add": None if add == "-" else int(add), "del": None if dele == "-" else int(dele)})
-    files += [{"path": p, "untracked": True} for p in untracked]
-    if "file" in q:
-        i = int(q["file"])
-        if not 0 <= i < min(len(files), 100) or files[i].get("untracked"):
-            raise Err("no such file in the list")
-        out = git(cwd, *opts, "--unified=3", *span, "--", files[i]["path"])
-        text = out[:128 * 1024].decode(errors="replace")
-        lines = text.split("\n")
-        return {"patch": "\n".join(lines[:2000]), "truncated": len(out) > 128 * 1024 or len(lines) > 2000}
-    return {**head, "files": files[:100], "truncated": len(files) > 100, "fired": m["state"] == "fired"}
 
 
 def overview():
