@@ -144,14 +144,16 @@ function select(name) {
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
     $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); asks = [...old.nodes].filter(n => n._ask); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
-    unseen = old.newmsg; drawJump(); restoreScroll();
+    unseen = old.newmsg; drawJump(); restoreScroll();  // the saved place only: logKey is still null
   }
   logKey = name && `${team}/${name}`;
-  $("log").querySelector(":scope > .unread-line")?.remove();  // the last visit's
-  since = name && seen ? seen[logKey] || "" : null;  // read before the first draw marks it all seen
-  openSeq++; lineWait = null;
+  const stale = $("log").querySelector(":scope > .unread-line");  // the last visit's
+  // removed after the restore, so the browser's scroll anchoring keeps the reader's message in place: take its new position
+  if (stale) { stale.remove(); if ($("log").offsetParent) lastTop = $("log").scrollTop; }
+  since = null; openSeq++; lineWait = null;
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
   render();
+  restoreScroll();  // after render, which can resize the log; if the log is hidden, drawTabs gets here once it shows
   poll(loadCommands)();
   loadLog();
 }
@@ -175,19 +177,20 @@ function restoreScroll() {
   const l = $("log");
   if (l.offsetParent) {
     pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop);
-    if (logKey) catchUp(l);  // null while select() or a team switch is still setting the chat up
+    if (logKey && tab === "chat") catchUp(l);  // no logKey during a team switch; route() sets tab before the DOM follows
     if (lineWait?.isConnected) { toBottom(); showFrom(lineWait); }
     lineWait = null;
   }
   askbar();
 }
-// The log shows: what arrived unseen gets the divider, unless an earlier one is still there, and what is drawn is now read.
+// The one place for "this member's chat is on screen" (opened, fresh or cached, or back on the Chat tab): unless a divider is
+// there already, one goes before the first drawn answer not yet read; then what is drawn is read.
 function catchUp(l) {
   const answers = [...l.children].filter(n => n._answer);
   if (seen && since === null && !l.querySelector(":scope > .unread-line")) {
-    const was = seen[logKey] || "", box = answers.find(b => b._answer > was);
+    since = seen[logKey] || "";  // read before markSeen; the next load places the divider if no drawn answer is newer
+    const box = answers.find(b => b._answer > since);
     if (box) box.before(lineWait = unreadLine());
-    else since = was;  // not fetched yet: the next load places it
   }
   if (answers.length) markSeen(team, current, answers.at(-1)._answer);
 }
@@ -324,7 +327,7 @@ function foldPeer(box, log) {
   body.after(b);
 }
 
-// The member's seen ts when the chat was opened or shown again, until the next load is drawn; null = no "New" divider to place.
+// The member's seen ts when the chat was opened or shown again (catchUp), until the next load is drawn; null = nothing armed.
 let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier open's answer is told apart
 // Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
@@ -407,13 +410,14 @@ async function loadLog() {
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
-    draw(d.entries, log, name, t, fresh, since);
+    const had = log.querySelector(":scope > .unread-line");  // catchUp's, over what was drawn before
+    draw(d.entries, log, name, t, fresh, had ? null : since);
     const line = since !== null && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
     if (line && first && d.start > 0 && d.entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
     next = d.next;
-    if (d.entries.length && (was || line)) {
+    if (d.entries.length && (was || (line && !had))) {  // a reader who scrolled up from an earlier placement stays put
       toBottom();
       // the divider (unless all below it is in view), or else a message taller than the log, stops with its top in view
       const stop = line || (!first && fresh.find(b => b.offsetHeight > log.clientHeight));

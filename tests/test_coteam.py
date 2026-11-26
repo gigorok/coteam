@@ -625,6 +625,7 @@ class N {
   after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
   replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
   remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
+  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parent = null; this.kids = []; this.append(...ns); }
   querySelector(sel) {
     const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
     if (sel.startsWith(":scope")) return this.children.find(has) || null;
@@ -639,20 +640,23 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-const $ = () => log, guard = f => f;
+const els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
-log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => tab === "chat" ? log : null });
+log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
-let LOG = [], seen = {}, logKey = "t/lead";
+let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
+let pins = [];
+const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
+const noop = () => {}, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
-  const q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
-  const end = q.has("before") ? Math.min(+q.get("before"), LOG.length) : LOG.length, start = limit > 0 ? Math.max(0, end - limit) : after;
-  return { entries: LOG.slice(start, end), next: LOG.length, start };
+  const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
+  const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
+  return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function restoreScroll"):src.index("// Bar over the top of the log")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// Bar over the top of the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("const TABS = "):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -724,10 +728,38 @@ const out = {};
   tab = "chat"; restoreScroll(); out.scrolled = lines()[0];
   // nothing new: the saved place stays
   reset(450); await loadLog(); pinned = false; lastTop = 100; restoreScroll(); await loadLog(); out.same = [log.scrollTop, lines().length];
+  // opening chats, through route()/select()/switchTeam(): what each shows and what it marks read
+  const say = (who, ...tss) => (LOGS[who] ||= []).push(...tss.map(ts => ({ ts, from: who, kind: "msg", text: who + ts })));
+  const wait = () => new Promise(r => setTimeout(r)), go = async hash => { location.hash = hash; route(); await wait(); };
+  const view_ = () => [lines().map(l => l[0]), seen["t/lead"], seen["t/qa"]];
+  const hiddenReply = async ts => { const p = loadLog(); tab = "members"; $("tab-chat").hidden = true; say("lead", ts); await p; };  // in flight when Members opens
+  const fresh = async () => {
+    LOGS = {}; say("lead", "t1"); say("qa", "t2", "t3"); seen = { "t/lead": "t1", "t/qa": "t2" };
+    saved.clear(); current = logKey = null; since = null; log.replaceChildren(); members = [{ name: "lead" }, { name: "qa" }]; pinned = true; team = "t";
+    await go("#/teams/t/chat/lead"); await hiddenReply("t4"); await go("#/teams/t/members");
+  };
+  await fresh(); const unshown = seen["t/lead"];
+  await go("#/teams/t/chat/qa"); out.otherLink = [unshown, ...view_()];  // QA's Chat link from Members: Lead was never shown
+  await go("#/teams/t/chat/lead"); out.cached = view_();
+  await go("#/teams/t/chat/qa"); await go("#/teams/t/chat/lead"); out.reread = view_();  // nothing unread: the last visit's divider is gone
+  await fresh(); await go("#/teams/u/chat/x"); const away_ = seen["t/lead"];
+  await go("#/teams/t/chat/lead"); members = [{ name: "lead" }]; select("lead"); await wait(); out.teamBack = [away_, ...view_()];  // as loadMembers does
+  await fresh(); await go("#/teams/t/chat/qa"); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i)));
+  await go("#/teams/t/chat/lead"); out.cachedMore = [lines()[0], lines().length];  // one unread drawn, more to fetch: the divider stays in view
+  await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/members/lead"); out.notShown = seen["t/lead"];  // picked, but Members shows
+  await fresh(); await go("#/teams/t/chat"); pinned = false; log.scrollTop = lastTop = 0; say("lead", ...Array.from({ length: 30 }, (_, i) => "t5" + (10 + i))); await loadLog();
+  out.scrolledUp = [log.scrollTop, lines().map(l => l[0])];  // scrolled up after the return: the next poll leaves the reader there
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
+        self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
+        self.assertEqual(out["reread"], [[], "t4", "t3"])
+        self.assertEqual(out["teamBack"], ["t1", ["leadt4"], "t4", "t2"])
+        self.assertEqual(out["cachedMore"], [["leadt4", 10, False], 1])
+        self.assertEqual(out["notShown"], "t1")
+        self.assertEqual(out["scrolledUp"], [0, ["leadt4"]])
         self.assertEqual(out["hiddenDraw"], ["t2", 0])  # t5 is drawn, not read
         self.assertEqual(out["shown"], ["t5", ["r5"]])
         self.assertEqual(out["kept"], [100, 0])  # the saved place, until there is something to show
@@ -748,8 +780,6 @@ const out = {};
         self.assertEqual([out["read"], out["readThenNew"], out["noMemory"]], [[], [], []])
         self.assertEqual(out["beyond"], ["tools"])  # the whole window unseen: on top of it
         self.assertEqual(out["beyondOlder"], [1, "t250"])
-        self.assertIn('$("log").querySelector(":scope > .unread-line")?.remove();', src)  # dropped when the chat is reopened
-        self.assertIn('since = name && seen ? seen[logKey] || "" : null;', src)
         self.assertEqual(out["small"], [[0, False, 0, 0], [5, False, 0, 5], [200, False, 0, 200]])  # empty, short, exactly a window: no button
         self.assertEqual(out["first"], ["BTN", 251, 449, 250, 450])  # button first; lines 250-449 drawn; oldest 250, next 450
         # [first box, oldest, the old top message did not move, unpinned, first and last message, ascending, asks in order, asks]

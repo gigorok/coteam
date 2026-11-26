@@ -202,8 +202,8 @@ function route() {
     const kind = { files: "files", links: "links", "files-links": "" }[tb];  // old #/files and #/links preselect the kind
     if (kind !== undefined) $("f-kind").value = kind;
     tab = kind !== undefined ? "files" : TABS.includes(tb) ? tb : "chat";
-    drawTabs();
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
+    drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view === "new") drawNewTeam();
   if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
