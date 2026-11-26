@@ -11,7 +11,7 @@ async function loadOverview() {
     for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
-  if (view === "team" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
+  if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
   if (!document.hidden) toastLeads();  // hidden (the app's 10 s refresh): a toast would expire unseen, so the poll on return toasts
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
   drawRail();
@@ -202,8 +202,8 @@ function route() {
     const kind = { files: "files", links: "links", "files-links": "" }[tb];  // old #/files and #/links preselect the kind
     if (kind !== undefined) $("f-kind").value = kind;
     tab = kind !== undefined ? "files" : TABS.includes(tb) ? tb : "chat";
-    drawTabs();
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
+    drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view === "new") drawNewTeam();
   if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
