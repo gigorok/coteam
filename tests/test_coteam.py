@@ -441,6 +441,11 @@ console.log(JSON.stringify(out));"""
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):
             self.assertRegex(css, rf"\n  \.st\.{state} \{{")
+        self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
+        # crowded rows: the name's side keeps its room, the live tags give way
+        self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
+        self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
+        self.assertIn("subs(m) && ` · ${subs(m)}`", src)  # subs is a bare label: the Members tab adds its own separator
 
     def test_page_stale_working_headline(self):
         import shutil
