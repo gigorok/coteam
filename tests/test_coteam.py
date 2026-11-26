@@ -416,6 +416,32 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
         self.assertIsNone({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}["rita"])
 
+    def test_page_chat_member_row_is_two_lines_without_the_model(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
+        row = src[src.index("function memberRow"):src.index("\n}\n", src.index("function memberRow")) + 3]
+        js = """let current = "lead", blocked = 0, isUnread = true;
+const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolean) }), el = (tag, cls, text) => ({ cls, kids: [text] });
+const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
+const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
+""" + line("const liveState") + line("const subs") + row + """
+const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
+const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, {}).kids[0]);
+const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
+blocked = 1; out.push(go({}));
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        head = "button(st idle|b(av|nm(Rita))|"
+        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|s(done: x))",
+                               head + "r(dot())|s(done: x))", head + "r(mbadge(⛔ 1))|s(done: x))"])
+        css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
+        self.assertNotIn(".st.blocked, .st.failed", css)
+        for state in ("blocked", "failed"):
+            self.assertRegex(css, rf"\n  \.st\.{state} \{{")
+
     def test_page_stale_working_headline(self):
         import shutil
         if not shutil.which("node"):
@@ -549,10 +575,6 @@ console.log(JSON.stringify(out));"""
         self.assertIn('new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"))', page)
         self.assertIn(":root:not([data-theme=light]) #newmsg.round", page)  # dark-only contrast
         self.assertRegex(page, r"#newmsg\.round \{[^}]*justify-content: center;")  # the base button rule only centers vertically
-
-    def test_page_member_row_keeps_the_dot_third_with_a_permanent_tag(self):
-        page = page_text()
-        self.assertIn('h("b", null, avatar(m), m.display, permTag(m)),', page)  # a grid child of its own would push the dot to row 2
 
     def test_page_sidebar_fold_is_a_button_remembered_before_first_paint(self):
         page = page_text()
