@@ -1448,6 +1448,32 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
 (async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
+    def test_overview_says_who_each_last_answer_was_for(self):
+        for who in ("rita", "lou", "pam"):
+            self.coteam("hire", who, "--role", "x")
+        self.coteam("say", "rita", "from the human")
+        self.coteam("say", "lou", "from the lead", COTEAM_MEMBER="lead")
+        done = lambda who, text: any(e["from"] == who and e["kind"] == "msg" and e["text"] == text for e in self.log(who))  # noqa: E731
+        self.wait_for(lambda: done("rita", "echo: from the human") and done("lou", "echo: [from lead]\nfrom the lead"), "answers")
+        (self.home / "logs" / "pam.jsonl").write_text(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "pam", "kind": "msg", "text": "hi"}) + "\n")
+        code = "import json; from coteam_lib import views; print(json.dumps(views.overview()))"
+        o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        to = {m["name"]: m["answer"]["to"] for m in o["teams"][0]["members"] if m["answer"]}
+        self.assertEqual((to["rita"], to["lou"], to["pam"]), ("you", "lead", None))
+
+    def test_page_needs_you_skips_a_members_answer_to_someone_else(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "rail.js").read_text()
+        i = src.index("function needsYou")
+        js = """const unread = (t, m) => !!m.answer, first = s => s;
+const m = (name, to) => ({name, display: name, queued: 0, state: "done", answer: {ts: "1", text: "t", to}});
+const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null)]}]};
+""" + src[i:src.index("\n}\n", i) + 3] + """
+console.log(JSON.stringify(needsYou().map(n => n.m.name)));"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["lead", "rita"])
+
     def test_page_polls_pause_while_hidden(self):
         import shutil
         if not shutil.which("node"):

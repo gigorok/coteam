@@ -251,11 +251,17 @@ def member_view(name, m, now):
         if e["kind"] != "event" and rank[mark] > rank[tape[cell]]:
             tape[cell] = mark
     pick = lambda cond: next(({"ts": e["ts"], "text": e["text"][:400]} for e in reversed(entries) if cond(e)), None)  # noqa: E731
+    answer = pick(lambda e: e["kind"] == "msg" and e["from"] == name)
+    if answer:
+        # who it answered: the last incoming entry before it.
+        # shortcut: null when that entry is older than the log tail, so a very long turn's answer to the human is missed; save the asker with the turn if that happens
+        at = next(i for i in range(len(entries) - 1, -1, -1) if entries[i]["kind"] == "msg" and entries[i]["from"] == name)
+        answer["to"] = next((e["from"] for e in reversed(entries[:at]) if e["kind"] in ("msg", "reply") and e["from"] != name), None)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state, "queued": waiting, "subagents": subagents(name),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
-            "answer": pick(lambda e: e["kind"] == "msg" and e["from"] == name),
+            "answer": answer,
             "error": pick(lambda e: e["kind"] == "error"),
             "blocks": [{"ts": e["ts"], "domain": e["text"].split("\n")[0]} for e in entries if e["kind"] == "block"][-20:],
             "last": entries[-1]["ts"] if entries else None, "tape": tape,
