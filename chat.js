@@ -411,8 +411,10 @@ async function loadLog() {
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
     const had = log.querySelector(":scope > .unread-line");  // catchUp's, over what was drawn before
+    // left above the view (New messages ↓, or a scroll to the bottom): this load doesn't go back to it
+    const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
     draw(d.entries, log, name, t, fresh, had ? null : since);
-    const line = since !== null && log.querySelector(":scope > .unread-line");
+    const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
     if (line && first && d.start > 0 && d.entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);

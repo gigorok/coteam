@@ -749,6 +749,10 @@ const out = {};
   await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/members/lead"); out.notShown = seen["t/lead"];  // picked, but Members shows
   await fresh(); await go("#/teams/t/chat"); pinned = false; log.scrollTop = lastTop = 0; say("lead", ...Array.from({ length: 30 }, (_, i) => "t5" + (10 + i))); await loadLog();
   out.scrolledUp = [log.scrollTop, lines().map(l => l[0])];  // scrolled up after the return: the next poll leaves the reader there
+  // reopened on a divider with a screenful below it, then New messages ↓ while the load is pending: the reader stays at the bottom
+  await fresh(); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i))); tab = "chat"; els["tab-chat"].hidden = true; await loadLog(); await go("#/teams/t/chat/qa");
+  say("lead", "t5"); location.hash = "#/teams/t/chat/lead"; route(); const atLine = [lines()[0][1], pinned]; toBottom(); await wait();
+  out.jumped = [...atLine, pinned, log.scrollTop === log.scrollHeight - 500, lines().length];
   console.log(JSON.stringify(out));
 })();
 """
@@ -759,6 +763,7 @@ const out = {};
         self.assertEqual(out["teamBack"], ["t1", ["leadt4"], "t4", "t2"])
         self.assertEqual(out["cachedMore"], [["leadt4", 10, False], 1])
         self.assertEqual(out["notShown"], "t1")
+        self.assertEqual(out["jumped"], [10, False, True, True, 1])
         self.assertEqual(out["scrolledUp"], [0, ["leadt4"]])
         self.assertEqual(out["hiddenDraw"], ["t2", 0])  # t5 is drawn, not read
         self.assertEqual(out["shown"], ["t5", ["r5"]])
