@@ -54,13 +54,21 @@ def subagents(name):
     return sum(bool(t.get("agent")) for t in background(name) if isinstance(t, dict))
 
 
+def status_mtime(name):
+    """When the status file was written (None: no file): the age of a stale "working" line, and the time of the lead's "Needs you" item."""
+    try:
+        return datetime.fromtimestamp(path("status", f"{name}.md").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")  # like a log ts: the page sorts them as text
+    except OSError:
+        return None
+
+
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r = roster()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
              "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": background(n) if on else [], "subagents": subagents(n) if on else 0, "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
-             "status": read("status", f"{n}.md"), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
+             "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at")}
             for n, m in r.items() for on in [m["state"] == "active"]]  # a fired member is only read: skip the costly per-member reads
 
@@ -236,10 +244,6 @@ def member_view(name, m, now):
     entries = tail(path("logs", f"{name}.jsonl"))
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
-    try:  # when the status was written: the age of a stale "working" line, and the time of the lead's "Needs you" item
-        status_ts = datetime.fromtimestamp(path("status", f"{name}.md").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")  # like a log ts: the page sorts them as text
-    except OSError:
-        status_ts = None
     working, waiting = busy(name), queued(name)
     last_kind = next((e["kind"] for e in reversed(entries) if e.get("kind") != "tool"), None)
     state = ("working" if working else "queued" if waiting else "failed" if last_kind == "error"
@@ -267,7 +271,7 @@ def member_view(name, m, now):
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
-            "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_ts,
+            "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
             "queued": waiting, "subagents": subagents(name),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,

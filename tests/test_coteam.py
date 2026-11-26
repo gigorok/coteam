@@ -428,6 +428,34 @@ console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "faile
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [" · as of 2 h ago", " · as of 2 h ago", "", None, None, None, None])
 
+    def test_members_serves_status_ts_for_fired_members_too(self):
+        self.coteam("hire", "rita", "--role", "x")
+        (self.home / "status").mkdir(exist_ok=True)
+        (self.home / "status" / "rita.md").write_text("working: x")
+        os.utime(self.home / "status" / "rita.md", (1750000000.5, 1750000000.5))
+        self.coteam("fire", "rita")
+        code = "import json; from coteam_lib import views; views.use_team('main'); print(json.dumps(views.members()))"
+        got = {m["name"]: m["status_ts"] for m in json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)}
+        self.assertEqual(got["rita"], "2025-06-15T15:06:40+00:00")  # fired, still served
+
+    def test_page_status_panel_is_not_rebuilt_when_the_stale_age_ticks(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
+        draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
+        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
+const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
+let builds = 0; const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { builds++; this.kids = k; } };
+""" + line("const stateOf") + line("const asOf") + line("const headline") + line("const liveState") + draw + """
+const out = [], go = (state, ts) => { drawStatus(box, { status: "working: x", status_ts: ts }, { state }, "member"); out.push([builds, find(box, "age")?.textContent ?? null]); };
+go("idle", null); go("idle", "t"); now = "4 min ago"; go("idle", "t"); go("working", "t");
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[1, ""], [1, " · as of 2 min ago"], [1, " · as of 4 min ago"], [2, None]])
+
     def test_page_merges_files_and_links_into_one_tab(self):
         page = page_text()
         self.assertIn('const TABS = ["chat", "members", "files", "activity", "settings"]', page)

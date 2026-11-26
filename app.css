@@ -243,7 +243,7 @@
   .stale .age { flex: none; white-space: pre; font-weight: 400; }
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
-  #lead-status { max-height: 25vh; margin: 0 0 12px; padding: 8px 14px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; } /* above every tab: keep the composer on screen */
+  #lead-status { max-height: 25vh; margin: 0 0 12px; padding: 8px 14px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-radius: 8px; } /* above every tab: keep the composer on screen. No border shorthand: .status's left colour follows the state */
   #logbox { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #newmsg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 14px; font-size: 12px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #newmsg.round { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 16px; line-height: 1; border-radius: 50%; }

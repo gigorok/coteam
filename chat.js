@@ -26,11 +26,11 @@ function toggleStatus(w) {
 // o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
 function drawStatus(box, m, o, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
-  const sc = m ? liveState(m, o) : "", age = asOf(head, sc, o?.status_ts), live = m && progress(o);
+  const sc = m ? liveState(m, o) : "", age = asOf(head, sc, m?.status_ts), live = m && progress(o);
   const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
-  const k = JSON.stringify([head, notes, folded, sc, age]);  // need comes from head and notes
+  const k = JSON.stringify([head, notes, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
-  if (box.dataset.k !== k) {  // the live line ticks every poll, so it's updated in place below, outside the key
+  if (box.dataset.k !== k) {  // the live line and the stale age tick, so they're updated in place below, outside the key
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
@@ -39,6 +39,8 @@ function drawStatus(box, m, o, which) {
       notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
+  const a = age != null && box.querySelector(".age");
+  if (a) a.textContent = age;
   const l = box.querySelector(".ticker");
   if (l) { l.textContent = live || ""; l.hidden = !live; }
 }
@@ -89,7 +91,7 @@ function render() {
       st(liveState(m, o)), h("b", null, avatar(m), m.display, permTag(m)),
       ot && o && nBlocked(ot, o) ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nBlocked(ot, o)} blocked by the sandbox` }, `⛔ ${nBlocked(ot, o)}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : el("span", ""),
-      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), o?.status_ts)))));
+      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), m.status_ts)))));
   }));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
@@ -550,7 +552,7 @@ const stateOf = s => (/^\s*(working|done|blocked|failed|idle)\b/i.exec(s) || [])
 // A "working" headline outlives a stopped or crashed turn: null while it can be true, else the age to show after it ("" if unknown).
 const asOf = (head, state, ts) => stateOf(head) !== "working" || state === "working" || state === "queued" ? null : ts ? ` · as of ${ago(ts)}` : "";
 // A status headline; a stale one is muted, its age kept apart so a cut-off line still shows it.
-const headline = (text, age) => age == null ? el("span", "sh", text) : h("span", { class: "stale muted" }, el("span", "sh", text), age && el("span", "age", age));
+const headline = (text, age) => age == null ? el("span", "sh", text) : h("span", { class: "stale muted" }, el("span", "sh", text), el("span", "age", age));
 function md(text) {
   const lines = text.split("\n"), out = [];
   let buf = [], i = 0;
