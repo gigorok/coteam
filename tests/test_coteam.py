@@ -1461,6 +1461,22 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
         to = {m["name"]: m["answer"]["to"] for m in o["teams"][0]["members"] if m["answer"]}
         self.assertEqual((to["rita"], to["lou"], to["pam"]), ("you", "lead", None))
 
+    def test_overview_a_self_reply_is_not_an_answer_to_the_human(self):
+        self.coteam("hire", "rita", "--role", "x")
+        e = lambda frm, kind, text: json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": frm, "kind": kind, "text": text}) + "\n"  # noqa: E731
+        (self.home / "logs" / "rita.jsonl").write_text(e("you", "msg", "hi") + e("rita", "msg", "on it") + e("rita", "reply", "note to self") + e("rita", "msg", "working") + e("rita", "msg", "done"))
+        code = "import json; from coteam_lib import views; print(json.dumps(views.overview()))"
+        o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(next(m for m in o["teams"][0]["members"] if m["name"] == "rita")["answer"]["to"], "rita")
+
+    def test_no_member_can_be_named_you(self):
+        for name in ("you", "You", " YOU "):
+            self.assertIn("can't be named 'you'", self.coteam("hire", name, "--role", "x", ok=False).stderr)
+        code = "from coteam_lib.teams import new_team; new_team('web', members=[{'name': 'You', 'role': 'x'}])"
+        res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
+        self.assertIn("not 'lead' or 'you'", res.stderr)
+        self.assertFalse((self.home / "teams" / "web").exists())  # refused before anything is made
+
     def test_page_needs_you_skips_a_members_answer_to_someone_else(self):
         import shutil
         if not shutil.which("node"):

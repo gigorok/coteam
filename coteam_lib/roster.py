@@ -128,6 +128,8 @@ def check_hire(role, groups, cli, model, effort, icon=None):
 def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
     display, name = name.strip(), to_id(name)
     effort = check_hire(role, groups, cli, model, effort, icon)
+    if name == "you":  # its messages would read as the human's
+        raise Err("a member can't be named 'you': that is you, the human")
     with edit_roster() as r:
         if r.get(name, {}).get("state") == "active":
             raise Err(f"{display} is already on the team")

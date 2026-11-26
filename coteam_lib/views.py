@@ -251,12 +251,13 @@ def member_view(name, m, now):
         if e["kind"] != "event" and rank[mark] > rank[tape[cell]]:
             tape[cell] = mark
     pick = lambda cond: next(({"ts": e["ts"], "text": e["text"][:400]} for e in reversed(entries) if cond(e)), None)  # noqa: E731
-    answer = pick(lambda e: e["kind"] == "msg" and e["from"] == name)
+    older = reversed(entries)
+    answer = next(({"ts": e["ts"], "text": e["text"][:400]} for e in older if e["kind"] == "msg" and e["from"] == name), None)
     if answer:
-        # who it answered: the last incoming entry before it.
+        # who it answered: going on back, the first incoming entry. A turn's own earlier texts are "msg" from name; a self-reply is a "reply".
         # shortcut: null when that entry is older than the log tail, so a very long turn's answer to the human is missed; save the asker with the turn if that happens
-        at = next(i for i in range(len(entries) - 1, -1, -1) if entries[i]["kind"] == "msg" and entries[i]["from"] == name)
-        answer["to"] = next((e["from"] for e in reversed(entries[:at]) if e["kind"] in ("msg", "reply") and e["from"] != name), None)
+        # shortcut: a `coteam say` to itself is logged like its own text and skipped (only until its self-reply is answered); mark incoming entries in the log if that matters
+        answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state, "queued": waiting, "subagents": subagents(name),
