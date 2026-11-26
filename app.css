@@ -39,9 +39,10 @@
   nav .fgroup > a { margin-left: 17px; padding-left: 14px; border-radius: 0 6px 6px 0; box-shadow: inset 1px 0 var(--line); }
   nav .fgroup > a[aria-current="page"] { box-shadow: inset 2px 0 var(--focus); }
   .folder-h { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
-  /* unread lead answer: bold bright name and an accent dot after it */
+  /* a team that needs you: bold bright name and a count pill after it, coloured by the worst item */
   nav a.un > span:first-child, nav button.folder.un span:nth-child(2) { color: var(--text); font-weight: 700; }
-  nav .udot { flex: none; display: inline-block; width: 8px; height: 8px; margin-left: 7px; border-radius: 50%; background: var(--focus); vertical-align: 1px; }
+  nav .attn { flex: none; display: inline-block; min-width: 18px; margin-left: 7px; padding: 0 5px; border-radius: 9px; font: 700 11px/18px var(--sans); text-align: center; color: var(--on-focus); }
+  nav .attn.red { background: var(--block); } nav .attn.amber { background: var(--work); } nav .attn.blue { background: var(--focus); }
   nav .n { font: 12px var(--mono); white-space: nowrap; }
   nav .new { margin-top: 6px; justify-content: center; border: 1px dashed var(--line); }
 
@@ -61,6 +62,7 @@
   .st.blocked, .st.failed { width: 0; height: 0; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--block); }
   .st.idle { border-radius: 50%; border: 1.5px solid var(--idle); }
   .st.queued, .st.unread { border-radius: 2px; background: var(--queue); }
+  .st.needs { border-radius: 2px; background: var(--work); transform: rotate(45deg) scale(.85); }
   .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font: 500 11px/18px var(--sans); color: #fff; white-space: nowrap; vertical-align: 1px; }
   .perm { font: 500 10px/16px var(--sans); padding: 0 5px; border: 1px solid var(--muted); border-radius: 4px; color: var(--muted); margin-left: 4px; vertical-align: 1px; }
   .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); }

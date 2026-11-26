@@ -13,14 +13,6 @@ async function loadMembers() {
 // /api/members lists fired members too; the chat list shows only active ones, except in an archived team where everyone is fired.
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
 
-// The lead's "Needs you:" line (bold markers and a leading "- " allowed), shown on the folded summary; "" when absent or none.
-const needsOf = s => {
-  for (const l of (s || "").split("\n")) {
-    const m = /^\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i.exec(l);
-    if (m) { const t = m[1].replace(/\*\*|`/g, "").trim(); return /^(none|nothing|-|—)?\.?$/i.test(t) ? "" : t; }
-  }
-  return "";
-};
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
 // Storage that fails means folded.
 const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen" }, isOpen = {};

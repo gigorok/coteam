@@ -33,26 +33,35 @@ function byFolder(teams) {
 }
 // A team is unread when its lead has an answer not yet seen (archived teams never are); the tab title counts them.
 const leadUnread = t => !t.archived && t.members.some(m => m.name === "lead" && unread(t, m));
-const udot = () => h("i", { class: "udot", role: "img", title: "unread answer from the lead", "aria-label": "unread answer from the lead" });
 const sbx = t => t.allow_domains && !t.unreadable ? h("i", { class: "sbx", role: "img", title: "sandbox on: network only to allowed domains", "aria-label": "sandbox on: network only to allowed domains" }, "sandbox") : null;  // allow_domains is null with the sandbox off
 let baseTitle = "coteam";
 function setTitle(b) { baseTitle = b || baseTitle; const n = (over?.teams || []).filter(leadUnread).length; document.title = (n ? `(${n}) ` : "") + baseTitle; }
+// One mark per team or folded folder: how many "Needs you" items it has, coloured by the worst one.
+const ATTN = { failed: "red", blocked: "red", queued: "amber", needs: "amber", unread: "blue" };
+function attn(teams) {
+  const items = needsYou(teams);
+  if (!items.length) return null;
+  const color = ["red", "amber", "blue"].find(c => items.some(i => ATTN[i.st] === c));
+  const why = `${items.length} need${items.length > 1 ? "" : "s"} you: ${items.map(i => teams.length > 1 ? `${i.what} in ${i.t.name}` : i.what).join(", ")}`;
+  return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
+}
 function drawRail() {
   const teams = over?.teams || [];
   $("rail-group").hidden = !teams.length;
   const row = t => {
     const working = t.members.filter(m => m.state === "working").length;
-    return h("a", { href: `#/teams/${t.id}`, class: leadUnread(t) ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
-      h("span", "", t.name, sbx(t), leadUnread(t) && udot()), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""));
+    const mark = attn([t]);
+    return h("a", { href: `#/teams/${t.id}`, class: mark ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
+      h("span", "", t.name, sbx(t), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""));
   };
   const out = [];
   for (const [f, list] of byFolder(teams)) {
     if (!f) { out.push(...list.map(t => row(t))); continue; }
     const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded
-    const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0);
+    const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0), mark = shut ? attn(list) : null;
     out.push(h("div", { class: "fgroup" },
-      h("button", { class: shut && list.some(leadUnread) ? "folder un" : "folder", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
-        el("span", "chev", shut ? "▸" : "▾"), h("span", "", f.trim(), shut && list.some(leadUnread) && udot()), el("span", "n", shut && working ? `${working} working` : "")),
+      h("button", { class: mark ? "folder un" : "folder", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
+        el("span", "chev", shut ? "▸" : "▾"), h("span", "", f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
       list.filter(t => !shut || (view === "team" && team === t.id)).map(t => row(t))));
   }
   // the redraw (a toggle, or the 3 s poll) replaces every row: keep keyboard focus on the same heading or link
@@ -64,10 +73,13 @@ function drawRail() {
   for (const a of document.querySelectorAll("nav [aria-current]")) a.setAttribute("aria-current", "page");
 }
 
-function needsYou() {
+function needsYou(teams = over.teams) {
   const items = [];
-  for (const t of over.teams) {
+  for (const t of teams) {
+    if (t.archived) continue;
     for (const m of t.members) {
+      const need = m.name === "lead" && needsOf(m.status_text);
+      if (need) items.push({ st: "needs", t, m, what: `${m.display} needs you`, when: m.last, quote: need });
       if (unread(t, m) && (m.name === "lead" || m.answer.to === "you")) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
       if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
@@ -114,7 +126,7 @@ function drawDash() {
           h("div", { class: "actions" }, n.settings
             ? h("a", { class: "btn small", href: `#/teams/${n.t.id}/settings` }, "Open settings")
             : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}` }, "Open chat")))))
-        : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. Unread answers for you, blocked members, failed turns and spend caps show up here."))),
+        : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and spend caps show up here."))),
       h("aside", { class: "side" },
         h("section", { class: "panel", "aria-labelledby": "spend-h" },
           h("h2", { id: "spend-h" }, "Spend this week"),
