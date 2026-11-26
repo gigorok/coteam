@@ -23,21 +23,24 @@ function toggleStatus(w) {
   render();
 }
 // Fill a status panel from a member; redraws only when the text changed, so polling keeps scroll and selection.
-// which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
-function drawStatus(box, m, live, which) {
-  const [head, ...rest] = (m?.status || "").trim().split("\n"), sc = stateOf(head), notes = rest.join("\n").trim();
+// o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
+function drawStatus(box, m, o, which) {
+  const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
+  const sc = m ? liveState(m, o) : "", age = asOf(head, sc, m?.status_ts), live = m && progress(o);
   const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
-  const k = JSON.stringify([head, notes, folded]);  // need comes from head and notes
+  const k = JSON.stringify([head, notes, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
-  if (box.dataset.k !== k) {  // the live line ticks every poll, so it's updated in place below, outside the key
+  if (box.dataset.k !== k) {  // the live line and the stale age tick, so they're updated in place below, outside the key
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
-      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), el("span", "sh", head || (which === "lead" ? "team status" : "status")), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
     box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
       notes && h("div", { class: "notes entry" }, ...md(notes))]).filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
+  const a = age != null && box.querySelector(".age");
+  if (a) a.textContent = age;
   const l = box.querySelector(".ticker");
   if (l) { l.textContent = live || ""; l.hidden = !live; }
 }
@@ -77,6 +80,7 @@ function paintBlock(box) {
       act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
 }
 const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
+const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? ` · ${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
 function render() {
   const focused = document.activeElement?.dataset?.name;
@@ -84,10 +88,10 @@ function render() {
   $("members").replaceChildren(...members.filter(listed).map(m => {
     const o = state(m.name);
     return h("li", null, h("button", { "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
-      st(o?.state || (m.busy ? "working" : "idle")), h("b", null, avatar(m), m.display, permTag(m)),
+      st(liveState(m, o)), h("b", null, avatar(m), m.display, permTag(m)),
       ot && o && nBlocked(ot, o) ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nBlocked(ot, o)} blocked by the sandbox` }, `⛔ ${nBlocked(ot, o)}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : el("span", ""),
-      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), el("span", "s", progress(o) || first(m.status))));
+      h("span", { class: "s" }, badge(m), m.queued ? ` ${m.queued} queued` : "", m.background?.filter(t => !t.agent).length ? ` ${m.background.filter(t => !t.agent).length} bg` : "", subs(m)), h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), liveState(m, o), m.status_ts)))));
   }));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
@@ -118,9 +122,9 @@ function render() {
   box.firstChild.textContent = `${bg.length} running:`;
   // The lead's status is the top panel on every tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
-  drawStatus($("lead-status"), lead, lead && progress(state("lead")), "lead");
+  drawStatus($("lead-status"), lead, state("lead"), "lead");
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
-  drawStatus($("status"), other, other && progress(state(other.name)), "member");
+  drawStatus($("status"), other, other && state(other.name), "member");
   $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
   $("stop").hidden = !m;
   $("fire").hidden = !m || m.name === "lead";
@@ -545,6 +549,10 @@ function codeBox(code) {
 // The status file's first line is the state ("working: ...", "done: ..."); anything else gets the plain look.
 const ctxBand = c => { const d = c?.limit || c?.window, r = d ? c.tokens / d : -1; return r < 0 ? "" : r < .5 ? "done" : r < .7 ? "queue" : r < .9 ? "work" : "block"; };
 const stateOf = s => (/^\s*(working|done|blocked|failed|idle)\b/i.exec(s) || [])[1]?.toLowerCase() || "";
+// A "working" headline outlives a stopped or crashed turn: null while it can be true, else the age to show after it ("" if unknown).
+const asOf = (head, state, ts) => stateOf(head) !== "working" || state === "working" || state === "queued" ? null : ts ? ` · as of ${ago(ts)}` : "";
+// A status headline; a stale one is muted, its age kept apart so a cut-off line still shows it.
+const headline = (text, age) => age == null ? el("span", "sh", text) : h("span", { class: "stale muted" }, el("span", "sh", text), el("span", "age", age));
 function md(text) {
   const lines = text.split("\n"), out = [];
   let buf = [], i = 0;
