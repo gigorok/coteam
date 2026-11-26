@@ -488,6 +488,28 @@ console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [None, None, " · as of 3 min ago", None, "working", "idle", "idle"])
 
+    def test_page_status_notes_label_lines_become_rows(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
+        js = """const inline = s => s.includes("`") ? "inline:" + s : s, codeBox = c => "code:" + c;
+const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
+""" + cut("const needsOf", "\n};\n") + cut("function md(", "\n}\n") + """
+const notes = ["**Now:** nothing", "- **Item:** x", "**Needs you:** none.", "**Needs you:** merge x", "**`PATH`:** y",
+  "```", "**In:** code", "```", "**one two three four:** long", "**Open:**"].join("\\n");
+const table = ["a | b", "--- | ---", "**Build:** package | ok", "plain | row"].join("\\n");
+const rows = md(notes, true);
+console.log(JSON.stringify([rows.filter(r => r.cls?.startsWith("kv")).map(r => [r.cls, ...r.kids.map(k => k.kids[0])]), JSON.stringify(rows), JSON.stringify(md(table, true)) === JSON.stringify(md(table)), JSON.stringify(md(table, true)), JSON.stringify(md(notes)).includes('"kv')]));"""
+        rows, all_notes, same, table, chat = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(rows, [["kv", "Now", "nothing"], ["kv", "Needs you", "none."], ["kv kvyou", "Needs you", "merge x"],
+                                ["kv", "inline:`PATH`", "y"]])
+        self.assertIn("code:**In:** code", all_notes)
+        self.assertTrue(same)  # a pipe-less table's bold-label row stays in the table
+        self.assertIn("**Build:** package", table)
+        self.assertFalse(chat)  # chat messages get no rows
+
     def test_members_serves_status_ts_for_fired_members_too(self):
         self.coteam("hire", "rita", "--role", "x")
         (self.home / "status").mkdir(exist_ok=True)
