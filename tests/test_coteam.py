@@ -52,6 +52,7 @@ class MacAppTest(unittest.TestCase):
         self.assertIn('evaluateJavaScript("loadOverview()")', src)  # the page stops polling while hidden
         self.assertIn("withTimeInterval: 10", src)
         self.assertRegex((ROOT / "app.js").read_text(), r"function markSeen\([^)]*\) \{\n  if \(document\.hidden")
+        self.assertIn("if (!document.hidden) toastLeads();", (ROOT / "rail.js").read_text())
 
 
 class CoteamTest(unittest.TestCase):
@@ -1323,7 +1324,7 @@ const out = {};
             self.skipTest("node not installed")
         src = (ROOT / "rail.js").read_text()
         i = src.index("let overSeq")
-        js = """let over = null, seen = {}, view = "", toasts = 0, resolvers = [];
+        js = """let over = null, seen = {}, view = "", toasts = 0, resolvers = [], document = {hidden: false};
 const api = () => new Promise(r => resolvers.push(r)), $ = () => ({replaceChildren() {}}), h = () => 0;
 const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {};
 """ + src[i:src.index("\n}\n", i) + 3] + """
