@@ -68,7 +68,7 @@ function needsYou() {
   const items = [];
   for (const t of over.teams) {
     for (const m of t.members) {
-      if (unread(t, m)) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
+      if (unread(t, m) && (m.name === "lead" || m.answer.to === "you")) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
       if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
     }
@@ -114,7 +114,7 @@ function drawDash() {
           h("div", { class: "actions" }, n.settings
             ? h("a", { class: "btn small", href: `#/teams/${n.t.id}/settings` }, "Open settings")
             : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}` }, "Open chat")))))
-        : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. Unread answers, blocked members, failed turns and spend caps show up here."))),
+        : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. Unread answers for you, blocked members, failed turns and spend caps show up here."))),
       h("aside", { class: "side" },
         h("section", { class: "panel", "aria-labelledby": "spend-h" },
           h("h2", { id: "spend-h" }, "Spend this week"),

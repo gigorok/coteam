@@ -38,8 +38,8 @@ def new_team(label, changes=None, template=None, members=None):
     for m in members:
         check_hire(m["role"], m.get("groups") or [], m.get("cli") or "claude", m.get("model"), m.get("effort"), m.get("icon"))
     ids = [to_id(m["name"]) for m in members]
-    if len(set(ids)) < len(ids) or "lead" in ids:
-        raise Err("member names must be unique and not 'lead'")
+    if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
+        raise Err("member names must be unique and not 'lead' or 'you'")
     clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
     tid = to_id(label, True)
     if tid in (t["id"] for t in teams()):
