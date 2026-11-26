@@ -236,12 +236,10 @@ def member_view(name, m, now):
     entries = tail(path("logs", f"{name}.jsonl"))
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
-    status_ts = None  # the lead only: when that text was written, the time of their "Needs you" item
-    if name == "lead":
-        try:
-            status_ts = datetime.fromtimestamp(path("status", f"{name}.md").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")  # like a log ts: the page sorts them as text
-        except OSError:
-            pass
+    try:  # when the status was written: the age of a stale "working" line, and the time of the lead's "Needs you" item
+        status_ts = datetime.fromtimestamp(path("status", f"{name}.md").stat().st_mtime, timezone.utc).isoformat(timespec="seconds")  # like a log ts: the page sorts them as text
+    except OSError:
+        status_ts = None
     working, waiting = busy(name), queued(name)
     last_kind = next((e["kind"] for e in reversed(entries) if e.get("kind") != "tool"), None)
     state = ("working" if working else "queued" if waiting else "failed" if last_kind == "error"

@@ -215,6 +215,7 @@
   .ctx-done { color: color-mix(in srgb, var(--done) 75%, var(--text)); } .ctx-queue { color: color-mix(in srgb, var(--queue) 75%, var(--text)); }
   .ctx-work { color: color-mix(in srgb, var(--work) 75%, var(--text)); } .ctx-block { color: color-mix(in srgb, var(--block) 75%, var(--text)); }
   .status { flex: none; max-height: 25vh; overflow: auto; padding: 10px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+  .status.queued { border-left-color: var(--queue); }
   .status.working { border-left-color: var(--work); } .status.done { border-left-color: var(--done); }
   .status.blocked, .status.failed { border-left-color: var(--block); } .status.idle { border-left-color: var(--idle); }
   .status .live { font-size: 12px; color: var(--muted); }
@@ -235,6 +236,11 @@
   .status .sfold:focus-visible { outline-offset: -2px; }  /* inset: the negative margin would put an outer ring over the live line */
   .status .sfold .chev { width: 13px; font-size: 19px; line-height: 16px; color: var(--text); }
   .sfolded .sfold .sh { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* a stale "working" headline: where the line is cut off (member list, folded panel), the age stays visible */
+  #members .stale, .sfold .stale { display: flex; min-width: 0; }
+  .sfolded .sfold .stale { flex: 0 1 auto; }
+  #members .stale .sh { overflow: hidden; text-overflow: ellipsis; }
+  .stale .age { flex: none; white-space: pre; font-weight: 400; }
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
   #lead-status { max-height: 25vh; margin: 0 0 12px; padding: 8px 14px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; } /* above every tab: keep the composer on screen */

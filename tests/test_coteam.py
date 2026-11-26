@@ -411,7 +411,22 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
         got = {m["name"]: (m["status"], m["status_text"]) for m in o["teams"][0]["members"]}
         self.assertEqual(got, {"lead": ("idle", text[:2000]), "rita": ("idle", "")})
-        self.assertEqual({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}, {"lead": "2025-06-15T15:06:40+00:00", "rita": None})
+        self.assertEqual({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}, {"lead": "2025-06-15T15:06:40+00:00", "rita": "2025-06-15T15:06:40+00:00"})
+        (self.home / "status" / "rita.md").unlink()
+        o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertIsNone({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}["rita"])
+
+    def test_page_stale_working_headline(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
+        js = "const ago = ts => ts + ' ago';\n" + line("const stateOf") + line("const asOf") + """
+console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "failed", "2 h"], ["working: x", "idle", null],
+  ["working: x", "working", "2 h"], ["working: x", "queued", "2 h"], ["done: x", "idle", "2 h"], ["", "idle", "2 h"]].map(a => asOf(...a))));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [" · as of 2 h ago", " · as of 2 h ago", "", None, None, None, None])
 
     def test_page_merges_files_and_links_into_one_tab(self):
         page = page_text()
@@ -434,7 +449,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
 
     def test_page_member_status_panel_gets_no_live_line_on_the_lead_tab(self):
         page = page_text()  # a live line alone would unhide an empty panel
-        self.assertIn('drawStatus($("status"), other, other && progress(state(other.name))', page)
+        self.assertIn('drawStatus($("status"), other, other && state(other.name), "member")', page)
         self.assertIn('const other = m?.name === "lead" ? null : m;', page)
 
     def test_page_ctx_shows_the_compaction_limit(self):
