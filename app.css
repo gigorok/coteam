@@ -239,6 +239,8 @@
   #askbar b { color: var(--muted); font-weight: 600; }
   #log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px; }
   #log > .older { align-self: center; flex: none; }
+  .unread-line { flex: none; display: flex; align-items: center; gap: 8px; font: 600 11px/16px var(--sans); color: var(--block); }
+  .unread-line::before { content: ""; flex: 1; border-top: 1px solid; }  /* the line, with the label at its right end */
   .entry { max-width: min(1100px, 92%); white-space: pre-wrap; overflow-wrap: anywhere; }
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
   .thumbs a { display: block; margin-top: 8px; }

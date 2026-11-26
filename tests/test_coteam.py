@@ -640,7 +640,9 @@ const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...ki
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
 const $ = () => log, guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
-const pin = v => { pinned = v; }, toBottom = () => { pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {};
+log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
+log.getBoundingClientRect = () => ({ top: 0 });
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = () => {}, paintBlock = () => {};
 let LOG = [];
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
@@ -682,10 +684,29 @@ const out = {};
   out.pinLeft = [pinGone, oldest];
   reset(450); await loadLog(); const q = older(); tab = "members"; await q; tab = "chat";  // hidden chat: the page is dropped, no scroll saved
   out.hidden = [oldest, msgs()[0]];
+  // the "New" divider: [what follows each divider, its top in the log, pinned]
+  const lines = () => boxes().flatMap((b, i) => b.cls === "unread-line" ? [[label(boxes()[i + 1]), b.getBoundingClientRect().top, pinned]] : []);
+  const open = async (n, seenAt) => { reset(n); log.scrollTop = 0; since = seenAt; await loadLog(); return lines(); };
+  out.unread = await open(450, "t400");
+  LOG.push(entry(450)); await loadLog(); out.stays = lines().map(l => l[0]);
+  out.fits = await open(450, "t446");
+  out.read = await open(450, "t449");
+  LOG.push(entry(450)); await loadLog(); out.readThenNew = lines();
+  out.noMemory = await open(450, null);
+  out.beyond = (await open(450, "t100")).map(l => l[0]);
+  await older(); out.beyondOlder = [lines().length, boxes()[boxes().findIndex(b => b.cls === "unread-line") + 1].kids[1]._key];
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["unread"], [["r401", 10, False]])  # before the first unread answer (not the human's message), near the top
+        self.assertEqual(out["stays"], ["r401"])  # a later answer neither moves it nor adds one
+        self.assertEqual([[l[0], l[2]] for l in out["fits"]], [["r449", True]])  # all below it fits: stays at the bottom
+        self.assertEqual([out["read"], out["readThenNew"], out["noMemory"]], [[], [], []])
+        self.assertEqual(out["beyond"], ["tools"])  # the whole window unseen: on top of it
+        self.assertEqual(out["beyondOlder"], [1, "t250"])
+        self.assertIn('$("log").querySelector(":scope > .unread-line")?.remove();', src)  # dropped when the chat is reopened
+        self.assertIn('since = name && seen ? seen[logKey] || "" : null;', src)
         self.assertEqual(out["small"], [[0, False, 0, 0], [5, False, 0, 5], [200, False, 0, 200]])  # empty, short, exactly a window: no button
         self.assertEqual(out["first"], ["BTN", 251, 449, 250, 450])  # button first; lines 250-449 drawn; oldest 250, next 450
         # [first box, oldest, the old top message did not move, unpinned, first and last message, ascending, asks in order, asks]

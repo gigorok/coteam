@@ -147,6 +147,8 @@ function select(name) {
     unseen = old.newmsg; drawJump(); restoreScroll();
   }
   logKey = name && `${team}/${name}`;
+  $("log").querySelector(":scope > .unread-line")?.remove();  // the last visit's
+  since = name && seen ? seen[logKey] || "" : null;  // read before the first draw marks it all seen
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
   render();
   poll(loadCommands)();
@@ -288,8 +290,10 @@ function foldPeer(box, log) {
   body.after(b);
 }
 
+// The opened member's seen ts, until the chat's first load is drawn; null = no "New" divider to place.
+let since = null;
 // Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
-function draw(entries, log, name, t, fresh) {
+function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
     const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
     if (e.kind === "block") {
@@ -318,6 +322,10 @@ function draw(entries, log, name, t, fresh) {
       src._open = true;
     }
     box._key = pinKey(e);
+    if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
+      log.append(h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New"));
+      unseenAfter = null;
+    }
     if (e.kind === "tool") foldTool(log, box, e.text);
     else log.append(box);
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
@@ -360,16 +368,21 @@ async function loadLog() {
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || after !== next) return;  // after: left and came back meanwhile
-    const log = $("log"), was = pinned, first = next === 0, fresh = [];
+    const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
-    draw(d.entries, log, name, t, fresh);
+    draw(d.entries, log, name, t, fresh, since);
+    const line = since !== null && log.querySelector(":scope > .unread-line");
+    since = null;  // answers arriving while the chat is open get no divider
+    // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
+    if (line && first && d.start > 0 && d.entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
     next = d.next;
-    if (d.entries.length && was) {
+    if (d.entries.length && (was || line)) {
       toBottom();
-      // a message taller than the log stops with its top in view
-      const tall = !first && fresh.find(b => b.offsetHeight > log.clientHeight);
-      if (tall) {
-        log.scrollTop += tall.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
+      // the divider (unless all below it fits), or else a message taller than the log, stops with its top in view
+      const stop = line && line.getBoundingClientRect().top - log.getBoundingClientRect().top < 10 ? line
+        : !first && fresh.find(b => b.offsetHeight > log.clientHeight);
+      if (stop) {
+        log.scrollTop += stop.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
         askbar();  // its asker is just above: stop below the bar, not under it
         if (!$("askbar").hidden) { log.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
         lastTop = log.scrollTop;
