@@ -12,7 +12,7 @@ async function loadOverview() {
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
   if (view === "team" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
-  toastLeads();
+  if (!document.hidden) toastLeads();  // hidden (the app's 10 s refresh): a toast would expire unseen, so the poll on return toasts
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
   drawRail();
   drawLimits();

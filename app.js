@@ -172,8 +172,9 @@ drawTheme();
 const SEEN = "coteam.seen";
 let seen = JSON.parse(localStorage.getItem(SEEN) || "null");
 const unread = (t, m) => m.answer && seen && (!seen[`${t.id}/${m.name}`] || seen[`${t.id}/${m.name}`] < m.answer.ts);
+// Nothing is read while the page is hidden; the poll on becoming visible marks it.
 function markSeen(teamId, name, ts) {
-  if (!ts || !seen || (seen[`${teamId}/${name}`] || "") >= ts) return;
+  if (document.hidden || !ts || !seen || (seen[`${teamId}/${name}`] || "") >= ts) return;
   seen[`${teamId}/${name}`] = ts; try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
 }
 
