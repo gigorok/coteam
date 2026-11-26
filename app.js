@@ -201,3 +201,12 @@ function toastLeads() {
     if (ts && prev !== undefined && ts > prev && !(view === "team" && team === t.id)) toast(t, m);
   }
 }
+
+// The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.
+const needsOf = s => {
+  for (const l of (s || "").split("\n")) {
+    const m = /^\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i.exec(l);
+    if (m) { const t = m[1].replace(/\*\*|`/g, "").trim(); return /^(none|nothing|-|—)?\.?$/i.test(t) ? "" : t; }
+  }
+  return "";
+};

@@ -365,20 +365,53 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         page = page_text()
         self.assertIn('const sbx = t => t.allow_domains && !t.unreadable ?', page)  # null allow_domains = sandbox off
         self.assertIn('"aria-label": "sandbox on: network only to allowed domains"', page)
-        self.assertIn("t.name, sbx(t), leadUnread(t)", page)  # rail
+        self.assertIn("t.name, sbx(t), mark)", page)  # rail
         self.assertIn('h("h3", null, t.name, sbx(t))', page)  # Teams page
         head = page[page.index("function drawTeamHead"):]
         self.assertLess(head.index('"no sandbox"'), head.index('"No default repo"'))  # first fact: survives truncation on a phone
         self.assertRegex(page, r"nav \.bdot \{ flex: none;")  # the dots keep their size beside a long name and the pill
-        self.assertRegex(page, r"nav \.udot \{ flex: none;")
+        self.assertRegex(page, r"nav \.attn \{ flex: none;")
 
-    def test_page_marks_teams_with_an_unread_lead_answer_in_the_rail_and_tab_title(self):
+    def test_page_marks_teams_that_need_you_in_the_rail_and_the_title_counts_unread_lead_answers(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
         page = page_text()
-        self.assertIn('const leadUnread = t => !t.archived && t.members.some(m => m.name === "lead" && unread(t, m))', page)  # archived never
-        self.assertIn('class: leadUnread(t) ? "un" : false', page)  # drawn from the poll, so it clears when the answer is seen
-        self.assertIn('shut && list.some(leadUnread) ? "folder un"', page)  # a folded folder shows it too
-        self.assertIn('"aria-label": "unread answer from the lead"', page)
-        self.assertIn('document.title = (n ? `(${n}) ` : "") + baseTitle', page)
+        self.assertIn('class: mark ? "un" : false', page)
+        self.assertIn('mark = shut ? attn(list) : null', page)  # a folded folder carries the mark of its teams
+        src, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
+        cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
+        js = """const unread = (t, m) => !!m.answer, first = s => s, h = (tag, a, text) => [a.class, text, a["aria-label"]];
+let over, document = {};
+""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const leadUnread", "\n") + cut(src, "let baseTitle", "\n") + cut(src, "function setTitle", "\n") + cut(src, "const ATTN", "\n") + cut(src, "function attn", "\n}\n") + cut(src, "function needsYou", "\n}\n") + """
+const m = o => ({name: "lead", display: "lead", queued: 0, state: "idle", ...o});
+const team = (name, o, more = {}) => ({name, members: [m(o)], ...more});
+const need = team("a", {last: "0", status_ts: "2", status_text: "idle\\n**Needs you:** pick one"}), blue = team("b", {answer: {ts: "1", text: "t"}}), red = team("c", {state: "blocked", status: "blocked"});
+const quiet = team("d", {status_text: "idle\\nNeeds you: none"}), other = team("e", {name: "rita", status_text: "idle\\nNeeds you: x"}), old = team("f", {state: "failed", error: {text: "x"}}, {archived: true});
+over = {teams: [need, blue, red, quiet, other, old]};
+setTitle("coteam");
+console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.when]), attn([need]), attn([blue]), attn([need, blue]), attn([need, blue, red]), attn([quiet, other, old]), document.title]));"""
+        items, a, b, ab, abc, none, title = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(items, [["needs", "lead needs you", "pick one", "2"]])  # when the status was written, not the last log line
+        self.assertEqual(a, ["attn amber", "1", "1 needs you: lead needs you"])
+        self.assertEqual(b[:2], ["attn blue", "1"])
+        self.assertEqual(ab, ["attn amber", "2", "2 need you: lead needs you in a, lead answered in b"])  # newest first
+        self.assertEqual(abc[:2], ["attn red", "3"])
+        self.assertIsNone(none)  # "none", a member's own line and archived teams don't count
+        self.assertEqual(title, "(1) coteam")  # the Dock badge: only teams with an unread lead answer
+
+    def test_overview_serves_the_full_status_text_of_the_lead_only(self):
+        self.coteam("hire", "rita", "--role", "x")
+        (self.home / "status").mkdir(exist_ok=True)
+        text = "idle\nNeeds you: pick one\n" + "x" * 3000
+        for who in ("lead", "rita"):
+            (self.home / "status" / f"{who}.md").write_text(text)
+            os.utime(self.home / "status" / f"{who}.md", (1750000000.5, 1750000000.5))
+        code = "import json; from coteam_lib import views; print(json.dumps(views.overview()))"
+        o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        got = {m["name"]: (m["status"], m["status_text"]) for m in o["teams"][0]["members"]}
+        self.assertEqual(got, {"lead": ("idle", text[:2000]), "rita": ("idle", "")})
+        self.assertEqual({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}, {"lead": "2025-06-15T15:06:40+00:00", "rita": None})
 
     def test_page_merges_files_and_links_into_one_tab(self):
         page = page_text()
@@ -1483,7 +1516,7 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
             self.skipTest("node not installed")
         src = (ROOT / "rail.js").read_text()
         i = src.index("function needsYou")
-        js = """const unread = (t, m) => !!m.answer, first = s => s;
+        js = """const unread = (t, m) => !!m.answer, first = s => s, needsOf = () => "";
 const m = (name, to) => ({name, display: name, queued: 0, state: "done", answer: {ts: "1", text: "t", to}});
 const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null)]}]};
 """ + src[i:src.index("\n}\n", i) + 3] + """
@@ -3341,12 +3374,12 @@ console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//
         self.assertEqual(out, [["/w/a.png"], ["/w/a.png", "/w/d.JPG"], [], [], [], []])
 
     def test_page_needs_you(self):
-        # needsOf() from index.html under node: the lead's "Needs you:" line for the folded summary
+        # needsOf() from app.js under node: the lead's "Needs you:" line for the folded summary
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        src = page_text()
-        js = src[src.index("const needsOf"):src.index("// Status panels start folded")] + """
+        src = (ROOT / "app.js").read_text()
+        js = src[src.index("const needsOf"):] + """
 console.log(JSON.stringify([
   "idle\\n**Now:** x\\n**Needs you:** pick the layout.\\n**Open:** y", "working: z\\nNeeds you: plain", "idle\\n- Needs you: dash", "idle\\n- **Needs you**: both",
   "idle\\nNEEDS YOU: upper", "idle\\nneeds you: lower",
