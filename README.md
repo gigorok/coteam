@@ -127,8 +127,7 @@ Needs Python 3.9+ (stdlib only), git, the `claude` CLI and, for Codex members, `
 - The page: the dashboard shows each team's spend against its cap. A strip on top of every page shows the
   % left and time to the next reset of each Claude and Codex window (hover, or click a window: exact reset and when it was reported;
   amber under 40% left, red under 20%), as the last turns reported them (account-wide, in
-  `limits.json` under the root; a window whose reset has passed is stale). In a chat, Changes shows a member's
-  git diff, uncommitted or committed since the team's base (read-only, at most 100 files). Files & links and
+  `limits.json` under the root; a window whose reset has passed is stale). Files & links and
   Activity show the newest 50 with a Show more button; long messages from other members are folded. Each answer
   is tagged with the message it replies to.
 - Templates: `templates/<name>.json` in the root, shared by all teams: the team's settings without repo and

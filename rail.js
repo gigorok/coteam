@@ -205,7 +205,6 @@ function route() {
     drawTabs();
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
   } else team = null;
-  if (diffOpen && !(view === "team" && tab === "chat")) toggleChanges(false);  // leaving the chat closes Changes
   if (view === "new") drawNewTeam();
   if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);

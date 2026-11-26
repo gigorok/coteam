@@ -82,8 +82,6 @@ def serve(port):
                 use_team(q.get("team", "main"), archived_ok=True)  # GETs only read, so archived teams can be viewed
                 if u.path == "/api/members":
                     return self.reply(200, members())
-                if u.path == "/api/diff":
-                    return self.reply(200, diff(q))
                 if u.path == "/api/usage":
                     return self.reply(200, usage())
                 if u.path == "/api/settings":
