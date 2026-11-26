@@ -355,6 +355,11 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("archive").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
+    def test_page_team_status_panel_is_on_the_chat_tab_only(self):
+        page = page_text()
+        chat = page[page.index('<div id="tab-chat"'):page.index('<div id="tab-members"')]
+        self.assertIn('id="lead-status"', chat)
+
     def test_page_folder_field_suggests_existing_folders(self):
         page = page_text()
         self.assertIn('<datalist id="folders">', page)
@@ -427,7 +432,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
 const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolean) }), el = (tag, cls, text) => ({ cls, kids: [text] });
 const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
 const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
-""" + line("const liveState") + line("const subs") + row + """
+""" + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
 const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
 const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, {}).kids[0]);
 const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
@@ -459,6 +464,30 @@ console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "faile
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [" · as of 2 h ago", " · as of 2 h ago", "", None, None, None, None])
 
+    def test_page_lead_working_headline_is_fresh_while_anyone_works(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
+        draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
+        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
+const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
+const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { this.kids = k; } };
+let members, over; const team = 't', teamOf = () => over;
+""" + "".join(line("const " + n) for n in ("stateOf", "asOf", "headline", "liveState", "teamState")) + draw + """
+const out = [], lead = { name: "lead", status: "working: x", status_ts: "t" };
+for (const other of [{ busy: true }, { queued: 1 }, { busy: false, queued: 0 }]) {
+  members = [lead, other]; drawStatus(box, lead, { state: "idle" }, "lead"); out.push(find(box, "age")?.textContent ?? null);
+}
+members = [lead, { busy: false }]; over = { members: [{ name: "rita", state: "working" }] };  // the overview saw the start first
+drawStatus(box, lead, { state: "idle" }, "lead"); out.push(find(box, "age")?.textContent ?? null);
+out.push(teamState("lead", "idle", [{ state: "working" }]), teamState("lead", "idle", [{ state: "done" }]), teamState("qa", "idle", [{ busy: true }]));
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [None, None, " · as of 3 min ago", None, "working", "idle", "idle"])
+
     def test_members_serves_status_ts_for_fired_members_too(self):
         self.coteam("hire", "rita", "--role", "x")
         (self.home / "status").mkdir(exist_ok=True)
@@ -480,7 +509,7 @@ console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "faile
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
 const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
 let builds = 0; const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { builds++; this.kids = k; } };
-""" + line("const stateOf") + line("const asOf") + line("const headline") + line("const liveState") + draw + """
+""" + line("const stateOf") + line("const asOf") + line("const headline") + line("const liveState") + line("const teamState") + "const members = [], team = 't', teamOf = () => null;\n" + draw + """
 const out = [], go = (state, ts) => { drawStatus(box, { status: "working: x", status_ts: ts }, { state }, "member"); out.push([builds, find(box, "age")?.textContent ?? null]); };
 go("idle", null); go("idle", "t"); now = "4 min ago"; go("idle", "t"); go("working", "t");
 console.log(JSON.stringify(out));"""

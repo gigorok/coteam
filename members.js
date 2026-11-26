@@ -14,7 +14,7 @@ function drawMembersTab(t) {
       h("td", null, h("b", null, avatar(m), m.display), permTag(m), el("div", "role", m.role)),
       h("td", null, badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
-        : h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, m.state, m.status_ts)), subs(m) && ` · ${subs(m)}`)),
+        : h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts)), subs(m) && ` · ${subs(m)}`)),
       el("td", "num", String(u?.turns ?? 0)),
       h("td", { class: "num", title: u?.estimate ? ESTIMATE : null }, !u ? "" : m.cli !== "codex" ? usd(u.cost_usd, u.estimate) : u.cost_usd ? `${usd(u.cost_usd, u.estimate)} · ${tok(u.tokens_in + u.tokens_out)} tokens` : `${tok(u.tokens_in + u.tokens_out)} tokens`),
       el("td", "mono", m.branch || (m.fired && !m.repo ? "team folder" : "own worktree")),
