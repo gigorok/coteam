@@ -233,7 +233,6 @@
   .status .sfold { width: calc(100% + 12px); margin: -2px -6px; padding: 2px 6px; border-radius: 6px; }
   .status .sfold:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
   .status .sfold .chev { width: 13px; font-size: 19px; line-height: 16px; color: var(--text); }
-  .sfold .who { flex: none; font-weight: 400; color: var(--muted); }
   .sfolded .sfold .sh { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
