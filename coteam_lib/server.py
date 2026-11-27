@@ -3,6 +3,7 @@ import json
 import mimetypes
 import os
 import re
+import stat
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -29,14 +30,25 @@ def page_turn(v):
     return v
 
 
-def upload(p):
-    """The real path of p if it is a file inside this team's own uploads folder, else None."""
+def open_upload(p):
+    """(real path, open file) if p is a plain file with one link inside this team's own uploads folder, else None.
+    Check type, size and content on that file, not on the path: it can be swapped under us."""
     if not os.path.isabs(p) or "\0" in p:
         return None
     real = os.path.realpath(p)
     # uploads itself isn't resolved: a member that swaps it for a symlink must not widen what is served
     inside = real.startswith(os.path.join(os.path.realpath(core.HOME), "uploads") + os.sep)
-    return real if inside and os.path.isfile(real) else None
+    if not inside:
+        return None
+    try:  # shortcut: a parent folder swapped for a symlink between realpath and open gets through; walk it with openat if members ever reach this server
+        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # nonblock: a fifo must not hang the server
+    except OSError:
+        return None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link would show a file from elsewhere
+        os.close(fd)
+        return None
+    return real, os.fdopen(fd, "rb")
 
 
 def serve(port):
@@ -105,18 +117,21 @@ def serve(port):
                 if u.path == "/api/links":
                     return self.reply(200, team_links())
                 if u.path == "/api/file":
-                    p = q.get("path", "")
-                    if not any(f["path"] == p and f["exists"] for f in team_files()):
-                        p = upload(p)  # the person's attachments
-                    if not p:
-                        return self.reply(404, {"error": "not one of the team's files"})
-                    if os.path.getsize(p) > MAX_SERVE:
-                        return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
+                    p, f = q.get("path", ""), None
+                    if not any(x["path"] == p and x["exists"] for x in team_files()):
+                        got = open_upload(p)  # the person's attachments
+                        if not got:
+                            return self.reply(404, {"error": "not one of the team's files"})
+                        p, f = got
+                    with f or open(p, "rb") as f:
+                        if os.fstat(f.fileno()).st_size > MAX_SERVE:
+                            return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
+                        data = f.read(MAX_SERVE)
                     kind = mimetypes.guess_type(p)[0] or ""
                     safe = kind.startswith("image/") and "svg" not in kind
                     if kind.startswith("text/") and kind != "text/html":  # code, markdown, csv: show as plain text
                         kind, safe = "text/plain; charset=utf-8", True
-                    return self.reply(200, Path(p).read_bytes(), kind if safe else "application/octet-stream", [
+                    return self.reply(200, data, kind if safe else "application/octet-stream", [
                         ("X-Content-Type-Options", "nosniff"), ("Content-Security-Policy", "sandbox"),
                         ("Content-Disposition", ("inline" if safe else "attachment") + '; filename="' + re.sub(r"[^\w.-]", "_", os.path.basename(p)) + '"')])
                 if u.path == "/api/journal":
