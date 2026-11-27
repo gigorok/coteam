@@ -193,22 +193,22 @@
   #tab-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .chat { display: grid; grid-template-columns: 260px minmax(0, 1fr); flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
   #members { margin: 0; padding: 0; list-style: none; overflow: auto; border-right: 1px solid var(--line); }
-  #members button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px fit-content(100%) minmax(2.5rem, 1fr); gap: 2px 8px; width: 100%; padding: 8px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #members button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto); gap: 2px 8px; width: 100%; padding: 8px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
   #members button.lead { background: var(--lead); }  /* before :hover and the selected row, which win */
   #members .cap { padding: 7px 14px 1px; font-size: 11px; color: var(--muted); }
   #members button:hover { background: var(--raise); }
   #members button[aria-current="true"] { background: var(--raise); box-shadow: inset 2px 0 var(--focus); }
   #members button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   #members .st { margin-top: 5px; }
-  /* the name takes its width first: a crowded first line cuts the model, then the live tags (2.5rem is kept for the right side), and on the name's side the permanent tag before the name */
+  /* a crowded first line cuts the live tags first (7.5rem is kept for the name's side), and there the permanent tag before the name */
   #members b { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
   #members .mav { flex: none; } #members .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #members .perm { flex: 0 1000 auto; min-width: 3.5ch; overflow: hidden; text-overflow: ellipsis; }
   #members .r { display: flex; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }
   #members .r > * { flex: none; }
   #members .r > .tg { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 11px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
-  #members .r > .mdl { flex: 0 1000 auto; min-width: 0; overflow: hidden; font-size: 11px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
   #members .s { grid-column: 2 / 4; min-height: 18px; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+  #members .mdl { grid-column: 2 / 4; overflow: hidden; font-size: 11px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
   .mav { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 50%; font-size: 12px; line-height: 1; vertical-align: middle; font-weight: normal; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
   .conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
