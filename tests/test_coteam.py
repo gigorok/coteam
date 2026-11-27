@@ -32,6 +32,13 @@ for var in [v for v in os.environ if v in GIT_VARS or v.startswith(("GIT_CONFIG_
 PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
 
 
+def as_main(url, body=None):
+    """The page always names the team; tests that don't are about team main."""
+    if body is None:
+        return url if "team=" in url else url + ("&" if "?" in url else "?") + "team=main", None
+    return url, {"team": "main", **body} if isinstance(body, dict) else body
+
+
 def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
@@ -108,9 +115,10 @@ class ParTest(unittest.TestCase):
 class CoteamTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.home = self.tmp / "team"
+        self.root = self.tmp / "team"  # COTEAM_HOME
+        self.home = self.root / "teams" / "main"  # the team most tests use
         self.calls = self.tmp / "calls.jsonl"
-        self.env = {**os.environ, "COTEAM_HOME": str(self.home), "FAKE_CALLS": str(self.calls),
+        self.env = {**os.environ, "COTEAM_HOME": str(self.root), "FAKE_CALLS": str(self.calls),
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
@@ -163,7 +171,7 @@ class CoteamTest(unittest.TestCase):
     def slow_turn(self, home, member="lead", text="SLOW", team="main"):
         """Starts a long fake turn; returns its (drain pid, CLI pid)."""
         self.coteam("--team", team, "say", member, text)
-        run = self.home / "teams" / f".run-{team}"  # pid files live outside the (member-writable) team folder
+        run = self.root / "teams" / f".run-{team}"  # pid files live outside the (member-writable) team folder
         pidfile, drainfile = run / f"{member}.pid", run / f"{member}.drain"
         self.wait_for(lambda: pidfile.exists() and pidfile.read_text() and drainfile.exists(), f"{member}'s turn")
         return int(drainfile.read_text()), int(pidfile.read_text().split()[0])
@@ -204,37 +212,37 @@ class CoteamTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, trap, True)
         (trap / "git").write_text(f"#!/bin/sh\ntouch {trap}/ran\necho vtrap\n")
         (trap / "git").chmod(0o755)
-        env = {**os.environ, "PATH": f"{trap}{os.pathsep}{os.environ['PATH']}", "COTEAM_HOME": str(self.home)}
+        env = {**os.environ, "PATH": f"{trap}{os.pathsep}{os.environ['PATH']}", "COTEAM_HOME": str(self.root)}
         subprocess.run([sys.executable, str(COTEAM), "ls"], env=env, capture_output=True)
         self.assertFalse((trap / "ran").exists())
         out = subprocess.run([sys.executable, str(COTEAM), "--version"], env=env, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(), "vtrap")
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_modv", str(COTEAM)).load_module()
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         self.assertTrue(mod.overview()["version"])
 
     def test_overview_lists_a_team_with_corrupt_files_as_unreadable(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod3", str(COTEAM)).load_module()
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         self.coteam("new-team", "bad")
-        bad = self.home / "teams" / "bad"
+        bad = self.root / "teams" / "bad"
         (bad / "team.json").write_text("{nope")  # tolerated: the team keeps its id as name
         (bad / "logs" / "lead.jsonl").write_text('garbage\n[1]\n"x"\n{"ts": 1}\n')
         (bad / "status" / "lead.md").unlink(missing_ok=True)
         o = mod.overview()
-        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("main", False), ("bad", False)])
+        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("bad", False), ("main", False)])
         (bad / "roster.json").write_text("{nope")
         o = mod.overview()
-        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("main", False), ("bad", True)])
-        self.assertEqual(o["teams"][0]["members"][0]["name"], "lead")
+        self.assertEqual([(t["id"], t.get("unreadable", False)) for t in o["teams"]], [("bad", True), ("main", False)])
+        self.assertEqual(o["teams"][1]["members"][0]["name"], "lead")
         (bad / "roster.json").write_text("[]")  # valid JSON of the wrong shape is the same corruption
-        self.assertTrue(mod.overview()["teams"][1]["unreadable"])
+        self.assertTrue(mod.overview()["teams"][0]["unreadable"])
 
     def test_resume_and_shutdown_skip_a_team_with_a_corrupt_roster(self):
         self.coteam("new-team", "bad")
-        (self.home / "teams" / "bad" / "roster.json").write_text("{nope")
+        (self.root / "teams" / "bad" / "roster.json").write_text("{nope")
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "kick"}) + "\n")
         res = self.coteam("resume")
         self.assertIn("skipping team bad", res.stderr)
@@ -243,7 +251,7 @@ class CoteamTest(unittest.TestCase):
 
     def test_shutdown_and_resume(self):
         self.coteam("new-team", "other")
-        other = self.home / "teams" / "other"
+        other = self.root / "teams" / "other"
         pids = self.slow_turn(self.home) + self.slow_turn(other, team="other")
         for team, text in (("main", "next up"), ("other", "other next")):
             self.coteam("--team", team, "say", "lead", text)
@@ -291,8 +299,8 @@ class CoteamTest(unittest.TestCase):
         self.addCleanup(victim.wait)
         self.addCleanup(victim.kill)
         for f in ("lead.pid", "lead.drain"):
-            (self.home / "teams" / ".run-main").mkdir(parents=True, exist_ok=True)
-            (self.home / "teams" / ".run-main" / f).write_text(str(victim.pid))
+            (self.root / "teams" / ".run-main").mkdir(parents=True, exist_ok=True)
+            (self.root / "teams" / ".run-main" / f).write_text(str(victim.pid))
         self.assertIn("stopped 0 turn(s)", self.coteam("shutdown").stdout)
         time.sleep(0.2)
         self.assertIsNone(victim.poll())
@@ -313,7 +321,7 @@ class CoteamTest(unittest.TestCase):
         _, cli = self.slow_turn(self.home)
         for f in ("lead.pid", "lead.drain"):  # the team folder (locks/) is a member's to write
             (self.home / "locks" / f).write_text(str(victim.pid))
-        pidfile = self.home / "teams" / ".run-main" / "lead.pid"
+        pidfile = self.root / "teams" / ".run-main" / "lead.pid"
         real = pidfile.read_text()
         # garbage, or a pid without the start time that proves it is still the turn's CLI (a stale file while the run lock
         # is held, say a new drainer's that hasn't cleared it yet): nothing is signalled, nothing dropped
@@ -335,7 +343,7 @@ class CoteamTest(unittest.TestCase):
     def test_resume_respects_the_spend_cap(self):
         self.coteam("say", "lead", "first")
         self.wait_for(lambda: self.calls_list(), "the first turn")
-        self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.home / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
+        self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
         self.coteam("settings", "--cap-usd", "0.1")
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over cap"}) + "\n")
         self.coteam("resume")
@@ -1110,7 +1118,7 @@ const out = {};
 
         def get(url):
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}") as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{as_main(url)[0]}") as r:
                     return r.status, json.loads(r.read())
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())
@@ -1128,7 +1136,7 @@ const out = {};
     def test_queue_drop(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_drop", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q = self.home / "queue" / "lead.jsonl"
         q.parent.mkdir(exist_ok=True)
@@ -1154,7 +1162,7 @@ const out = {};
     def test_queue_drop_by_id_and_fired(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_drop2", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
         q = self.home / "queue" / "rita.jsonl"
@@ -1181,7 +1189,7 @@ const out = {};
         from contextlib import contextmanager
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_refire", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
         rmod = sys.modules["coteam_lib.roster"]
@@ -1218,7 +1226,7 @@ const out = {};
     def test_fire_git_timeout_keeps_the_worktree(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_gitto", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
         bin_ = self.tmp / "bin"
@@ -1245,7 +1253,7 @@ const out = {};
                                   'dropped a damaged queue line: {"from": "you", "text": "no kind"}'])
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_qcrash", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q.write_text("[1, 2]\n" + good + "\n")
         self.assertEqual([i["text"] for i in mod.queue_list("lead")], ["good one"])  # a JSON array line is skipped, not an error
@@ -1278,7 +1286,7 @@ const out = {};
         from datetime import datetime
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_sched3", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainer it starts needs the fake CLIs
         patch.start()
@@ -1327,7 +1335,7 @@ const out = {};
     def test_fire_holds_the_run_lock_and_saves_once(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_firerun", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
         with unittest.mock.patch.object(mod.messages, "kick"):
@@ -1358,7 +1366,7 @@ const out = {};
         import threading
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_fifo", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q = self.home / "queue" / "lead.jsonl"
         q.write_text(json.dumps({"id": "a", "from": "you", "kind": "msg", "text": "old"}) + "\n")
@@ -1386,7 +1394,7 @@ const out = {};
 
     def test_replace_safe_closes_its_folders(self):
         from coteam_lib import core
-        with unittest.mock.patch.object(core, "ROOT", self.home):
+        with unittest.mock.patch.object(core, "ROOT", self.root):
             fds = len(os.listdir("/dev/fd"))
             for _ in range(3):
                 with self.assertRaises(FileNotFoundError):  # the target's folder is gone after the temp was written
@@ -1434,7 +1442,7 @@ const out = {};
         self.coteam("ls")
         self.coteam("say", "lead", f"made {shot} and {page}, ignore {self.tmp}/nope.png and {ancient}.")
         # the turn's last record_files runs before its pid file goes; writing files.json earlier loses to it
-        self.wait_for(lambda: (self.home / "logs" / "files.json").exists() and not (self.home / "teams" / ".run-main" / "lead.pid").exists(), "files record")
+        self.wait_for(lambda: (self.home / "logs" / "files.json").exists() and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "files record")
         old = self.tmp / "old.png"  # named in a past answer of a fired member
         old.write_bytes(b"x")
         (self.home / "logs" / "gone.jsonl").write_text(json.dumps(
@@ -1454,7 +1462,7 @@ const out = {};
 
         def get(url):
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}") as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{as_main(url)[0]}") as r:
                     return r.status, r.headers, r.read()
             except urllib.error.HTTPError as e:
                 return e.code, e.headers, e.read()
@@ -1495,7 +1503,7 @@ const out = {};
 
         # the person's attachments: this team's uploads folder is served too, and nothing that only looks like it
         up = self.home.resolve() / "uploads" / "lead"
-        other = self.home.resolve() / "teams" / "web" / "uploads" / "lead"
+        other = self.root.resolve() / "teams" / "web" / "uploads" / "lead"
         for d in (up, other):
             d.mkdir(parents=True)
             (d / "a b é.png").write_bytes(b"\x89PNG up")
@@ -1568,7 +1576,7 @@ const out = {};
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/links") as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/links?team=main") as r:
             links = json.loads(r.read())
         self.assertEqual([(x["url"], x["by"], x["label"]) for x in links],
                          [("https://a.example/x", "you", "a.example"), ("https://old.example/", "gone", "old.example")])
@@ -1590,12 +1598,12 @@ const out = {};
         for n in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF"):
             self.assertFalse(hasattr(coteam_lib, n), n)
             self.assertFalse(hasattr(mod, n), n)
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         self.coteam("new-team", "other")
         old = mod.core.TEAM, mod.core.HOME
         try:
             mod.use_team("other")
-            self.assertEqual((mod.core.TEAM, mod.core.HOME), ("other", self.home / "teams" / "other"))
+            self.assertEqual((mod.core.TEAM, mod.core.HOME), ("other", self.root / "teams" / "other"))
         finally:
             mod.core.TEAM, mod.core.HOME = old
 
@@ -1690,12 +1698,12 @@ const out = {};
         self.assertFalse(wt.exists())
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))  # branch kept by fire: continue on it
         self.assertEqual(git("rev-parse", "HEAD"), sha)
-        self.assertEqual(git("branch", "--show-current"), "coteam/rita")
+        self.assertEqual(git("branch", "--show-current"), "coteam-main/rita")
 
     def test_members_view_skips_the_costly_reads_for_fired_members(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_fired", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         self.coteam("hire", "rita", "--role", "x")
         self.coteam("fire", "rita")
         with unittest.mock.patch.object(mod.views, "context_use", return_value={"used": 1}) as cu, \
@@ -1766,7 +1774,7 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
         code = "from coteam_lib.teams import new_team; new_team('web', members=[{'name': 'You', 'role': 'x'}])"
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
         self.assertIn("not 'lead' or 'you'", res.stderr)
-        self.assertFalse((self.home / "teams" / "web").exists())  # refused before anything is made
+        self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything is made
 
     def test_page_needs_you_skips_a_members_answer_to_someone_else(self):
         import shutil
@@ -1795,6 +1803,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_context_use_after_compact(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod.core.HOME = self.home
         mod.core.CLAUDE_DIR = self.tmp / "claude2"
         d = mod.core.CLAUDE_DIR / "projects" / "p"
         d.mkdir(parents=True)
@@ -1833,7 +1842,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
         self.coteam("say", "lead", "hi")
         self.coteam("say", "bob", "hi")
-        lim = self.home / "limits.json"
+        lim = self.root / "limits.json"
         self.wait_idle("lead")
         self.wait_idle("bob")
         got = json.loads(lim.read_text())
@@ -1842,7 +1851,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual([(w["label"], w["used"], w["resets"]) for w in got["codex"].values()], [("5h", 6.0, 1793906980), ("week", 2.0, 1794400000)])
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod3", str(ROOT / "coteam")).load_module()
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         old = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 5, "rateLimitType": "five_hour"}}
         (kind, (tool, wins, merge)), = mod.claude_events(old)  # no unifiedWindows: status and reset only
         self.assertEqual((kind, tool, merge, wins), ("limits", "claude", True, {"five_hour": {"label": "5h", "used": None, "resets": 5}}))
@@ -1867,6 +1876,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_idle("bob")  # the usage row comes after the answer
         from importlib.machinery import SourceFileLoader  # codex context use: size and window both come from the rollout file
         mod = SourceFileLoader("coteam_mod", str(ROOT / "coteam")).load_module()
+        mod.core.HOME = self.home
         mod.core.CODEX_DIR = self.tmp / "codex"
         self.assertEqual(mod.context_use({"cli": "codex", "session_id": "thread-1"}), {"tokens": 2500, "window": 10000, "limit": 10000})
         c1, c2 = self.calls_list()
@@ -1904,15 +1914,16 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("new-team", "web")
         self.coteam("new-team", "web", ok=False)
         self.assertEqual(self.coteam("teams").stdout.split(), ["main", "web"])
-        self.coteam("hire", "rita", "--role", "main rita", "--repo", str(self.repo))
+        self.assertIn("pick one with --team (teams: main, web)", self.coteam("ls", ok=False).stderr)  # two teams: name one
+        self.coteam("--team", "main", "hire", "rita", "--role", "main rita", "--repo", str(self.repo))
         self.coteam("--team", "web", "hire", "rita", "--role", "web rita", "--repo", str(self.repo))
         branches = subprocess.run(["git", "-C", str(self.repo), "branch", "--format=%(refname:short)"],
                                   capture_output=True, text=True).stdout.split()
-        self.assertEqual(sorted(branches)[:2], ["coteam-web/rita", "coteam/rita"])
-        web = self.home / "teams" / "web"
+        self.assertEqual(sorted(branches)[:2], ["coteam-main/rita", "coteam-web/rita"])
+        web = self.root / "teams" / "web"
         self.assertTrue((web / "worktrees" / "rita" / ".git").exists())
         self.assertIn("web rita", self.coteam("--team", "web", "ls").stdout)
-        self.assertIn("main rita", self.coteam("ls").stdout)
+        self.assertIn("main rita", self.coteam("ls", COTEAM_TEAM="main").stdout)
 
         # a web member messaging lead reaches web's lead, and the reply comes back inside team web
         self.coteam("say", "lead", "ping", COTEAM_MEMBER="rita", COTEAM_TEAM="web")
@@ -1928,7 +1939,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
         self.wait_idle("rita", web)
         self.assertIn("coteam-web/rita kept", self.coteam("--team", "web", "fire", "rita").stdout)
-        self.assertIn("rita", self.coteam("ls").stdout)
+        self.assertIn("rita", self.coteam("--team", "main", "ls").stdout)
 
         # archive: everyone is fired, the team leaves the list, its files and branches stay
         self.coteam("--team", "web", "hire", "sam", "--role", "x", "--repo", str(self.repo))
@@ -2028,7 +2039,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         from datetime import datetime
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_sched", str(COTEAM)).load_module()
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         mod.use_team("main")
         patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainers it starts need the fake CLIs
         patch.start()
@@ -2072,7 +2083,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(json.loads((self.home / "team.json").read_text())["schedules"][0]["last"], "2026-11-09")
         # archived teams don't run
         self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "later")
-        self.wait_idle("lead", self.home / "teams" / "other")
+        self.wait_idle("lead", self.root / "teams" / "other")
         self.coteam("archive", "other")
         n = len(self.calls_list())
         mod.run_schedules(datetime(2026, 11, 10, 12, 0))
@@ -2087,7 +2098,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         from datetime import datetime
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_sched2", str(COTEAM)).load_module()
-        mod.core.ROOT = self.home
+        mod.core.ROOT = self.root
         mod.use_team("main")
         mon = datetime(2026, 11, 9, 10, 0)
         sid = mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
@@ -2134,7 +2145,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_rn", str(COTEAM)).load_module()
         self.assertEqual(mod.clean_settings({"name": " N "}), {"name": "N"})
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.apply_settings({"name": None})  # never wipes it
         self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
 
@@ -2215,7 +2226,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertNotIn("lst", json.loads((self.home / "roster.json").read_text()))
         # a template keeps an explicit icon only
         self.coteam("template-save", "withicons")
-        saved = {m["name"]: m.get("icon") for m in json.loads((self.home / "templates" / "withicons.json").read_text())["members"]}
+        saved = {m["name"]: m.get("icon") for m in json.loads((self.root / "templates" / "withicons.json").read_text())["members"]}
         self.assertEqual((saved["tess"], saved["dee"]), ("🧪", None))
 
     def test_models(self):
@@ -2281,7 +2292,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_subagent_text_is_not_the_members(self):
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
         self.coteam("say", "rita", "NESTED", COTEAM_MEMBER="lead", FAKE_WRITE="sub.txt")  # written by the "subagent"
-        self.wait_for(lambda: self.rita_replies() and not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
+        self.wait_for(lambda: self.rita_replies() and not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
         self.assertIn("sub.txt", (self.home / "logs" / "files.json").read_text())  # its file is the member's work
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nNESTED"])
         self.assertFalse(any("subagent says hi" in e["text"] for e in self.log("rita")))
@@ -2319,7 +2330,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
-        self.assertTrue(self.alive(int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
+        self.assertTrue(self.alive(int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
         self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
         usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
@@ -2363,7 +2374,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertTrue(task["since"])
         self.wait_for(lambda: background()[0].get("id") == "bg1", "the id that makes it stoppable")
         gate.write_text("")  # the command ends: the CLI's list empties, then the process exits
-        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(background(), [])
         self.assertFalse((self.home / "logs" / "rita.background.json").exists())  # cleared at exit
 
@@ -2378,7 +2389,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         # each row shows its subagent's latest tool call: the background one's through task_started's tool_use_id
         self.wait_for(lambda: [t.get("step") for t in background()] == ["Bash: npm test", "Read: app.js"], "the subagents' steps")
         gate.write_text("")
-        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(background(), [])
 
     def bgtail(self, id):
@@ -2440,7 +2451,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         tmp.unlink()
         (self.tmp / "orig tmp").rename(tmp)
         gate.write_text("")
-        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
 
     def test_subagent_step_events(self):
@@ -2473,7 +2484,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         background = self.background_api()
         self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
         pids = json.loads(Path(str(self.calls) + ".bg").read_text())
-        self.cli = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
+        self.cli = int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("say", "rita", "later", COTEAM_MEMBER="lead")  # already waiting: the notice goes ahead of it
         self.assertEqual(self.bgstop("nope"), (400, {"error": "that background task isn't running any more, or can't be stopped"}))
         self.assertFalse(any("stopped" in e["text"] for e in self.log("rita")))  # nothing logged or queued for a failed stop
@@ -2486,6 +2497,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         return self.post("/api/bgstop", {"team": "main", "name": "rita", "id": id})
 
     def post(self, url, body):
+        url, body = as_main(url, body)
         req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}{url}", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req) as r:
@@ -2549,7 +2561,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_stop_after_first_reply(self):
         self.bg_turn()
-        pid = int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
+        pid = int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])
         self.coteam("stop", "rita")
         self.wait_for(lambda: not self.alive(pid), "the CLI to die")
         self.coteam("say", "rita", "after", COTEAM_MEMBER="lead")  # runs only once the stopped turn is finished
@@ -2565,7 +2577,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         stubborn, bg = Path(str(self.calls) + ".stubborn"), Path(str(self.calls) + ".bg")
         self.wait_for(lambda: stubborn.exists() and stubborn.read_text().strip() and bg.exists(), "the background command")
         bg = json.loads(bg.read_text())
-        pids = [int((self.home / "teams" / ".run-main" / "rita.pid").read_text().split()[0]), bg["task"], *bg["decoys"], int(stubborn.read_text())]
+        pids = [int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0]), bg["task"], *bg["decoys"], int(stubborn.read_text())]
         if break_log:  # a member can break its own log: the stop's event line fails, the KILL must still come
             log = self.home / "logs" / "rita.jsonl"
             log.unlink()
@@ -2672,7 +2684,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def in_process(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         for m, k, v in ((sys.modules["coteam_lib.clis"], "CLAUDE", self.env["COTEAM_CLAUDE"]), (mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
             p = unittest.mock.patch.object(m, k, v)  # read at the first import: a turn run here must use the fake
@@ -2816,7 +2828,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_stop_drops_nothing_when_the_term_misses(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
-        mod.core.ROOT = mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         turns = sys.modules["coteam_lib.turns"]
         cli = subprocess.Popen(["sleep", "60"], start_new_session=True)  # stands in for the turn's CLI
@@ -2845,6 +2857,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.background_api()
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/members?team=main") as r:
             self.assertEqual(next(m for m in json.loads(r.read()) if m["name"] == "lead")["turn"], cli)
+        # every team-scoped call names its team (the page always does): no default team
+        self.assertEqual(self.post("/api/stop", {"team": "", "name": "lead"}), (400, {"error": "no team given"}))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/members")
+        self.assertEqual((e.exception.code, json.loads(e.exception.read())), (400, {"error": "no team given"}))
         # the page saw an earlier turn: this Stop came late and must leave the running turn and its queue alone
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli + 1}), (400, {"error": "that turn already ended; lead is on the next one"}))
         self.assertTrue(self.alive(cli))
@@ -2988,12 +3005,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.user_templates().split(), ["kit", "2", "members"])
         self.coteam("template-save", "kit")  # re-save overwrites: now both
         self.assertEqual(self.user_templates().split(), ["kit", "2", "members"])
-        saved = json.loads((self.home / "templates" / "kit.json").read_text())
+        saved = json.loads((self.root / "templates" / "kit.json").read_text())
         self.assertNotIn("repo", saved["settings"])
         self.coteam("settings", "--folder", "  Work ")
         self.assertIn("folder: Work", self.coteam("settings").stdout)  # trimmed
         self.coteam("template-save", "kit2")
-        self.assertNotIn("folder", json.loads((self.home / "templates" / "kit2.json").read_text())["settings"])
+        self.assertNotIn("folder", json.loads((self.root / "templates" / "kit2.json").read_text())["settings"])
         for bad in ("x" * 41, "a\nb"):
             self.coteam("settings", "--folder", bad, ok=False)
         self.coteam("settings", "--folder", "")
@@ -3013,7 +3030,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         ls = self.coteam("--team", "t1", "ls").stdout
         for n in ("ann", "Bob Lee", "lead"):
             self.assertIn(n, ls)
-        roster = json.loads((self.home / "teams" / "t1" / "roster.json").read_text())
+        roster = json.loads((self.root / "teams" / "t1" / "roster.json").read_text())
         self.assertEqual((roster["ann"]["model"], roster["ann"]["groups"], roster["bob-lee"]["cli"], roster["bob-lee"]["permanent"]),
                          ("sonnet", ["dev"], "codex", True))
         self.coteam("template-rm", "kit")
@@ -3051,6 +3068,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 return [t for t in got if not t.get("starter")] if url == "/api/templates" and isinstance(got, list) else got
 
             def call_raw(url, body=None):
+                url, body = as_main(url, body)
                 req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", json.dumps(body).encode() if body is not None else None,
                                              {"Content-Type": "application/json"})
                 try:
@@ -3074,18 +3092,18 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual(call("/api/template?name=..%2Fx"), 400)
             self.assertEqual(call("/api/template?name=nope"), 400)
             call("/api/teams", {"name": "t2", "template": "kit", "members": []})  # members override: none
-            self.assertEqual(sorted(json.loads((self.home / "teams" / "t2" / "roster.json").read_text())), ["lead"])
+            self.assertEqual(sorted(json.loads((self.root / "teams" / "t2" / "roster.json").read_text())), ["lead"])
             ann = {"name": "ann", "role": "x"}
             ok = {"name": "q", "role": "r"}
             for bad in ([{**ok, "cli": "bad"}], [{**ok, "effort": "zzz"}], [{**ok, "model": 5}], [{**ok, "groups": "g"}],
                         [{**ok, "groups": ["A/b"]}], [ok, {"name": "w", "role": "r", "cli": "bad"}]):
                 self.assertEqual(call("/api/teams", {"name": "u1", "members": bad}), 400)
-            self.assertFalse((self.home / "teams" / "u1").exists())
+            self.assertFalse((self.root / "teams" / "u1").exists())
             for bad in ("x", [1], [{"name": "a"}], [{"name": "", "role": "x"}], [ann, {**ann, "name": "Ann"}], [{**ann, "name": "lead"}]):
                 self.assertEqual(call("/api/teams", {"name": "t4", "members": bad}), 400)
-            self.assertFalse((self.home / "teams" / "t4").exists())  # nothing was created
+            self.assertFalse((self.root / "teams" / "t4").exists())  # nothing was created
             call("/api/teams", {"name": "t3", "template": "kit"})
-            self.assertIn("ann", json.loads((self.home / "teams" / "t3" / "roster.json").read_text()))
+            self.assertIn("ann", json.loads((self.root / "teams" / "t3" / "roster.json").read_text()))
             call("/api/template-delete", {"name": "kit"})
             self.assertEqual(call("/api/templates"), [])
         finally:
@@ -3104,9 +3122,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual(set(d), {"settings", "members"}, f.name)
             self.assertFalse({"repo", "base"} & set(d["settings"]), f.name)
             self.coteam("new-team", "chk " + f.stem, "--template", f.stem)
-            self.assertEqual(len(json.loads((self.home / "teams" / ("chk-" + f.stem) / "roster.json").read_text())), len(d["members"]) + 1)
+            self.assertEqual(len(json.loads((self.root / "teams" / ("chk-" + f.stem) / "roster.json").read_text())), len(d["members"]) + 1)
         self.coteam("new-team", "ft", "--template", "feature-team")
-        roster = json.loads((self.home / "teams" / "ft" / "roster.json").read_text())
+        roster = json.loads((self.root / "teams" / "ft" / "roster.json").read_text())
         self.assertEqual(sorted(roster), ["advisor", "docs", "lead", "qa", "reviewer"])
         self.assertEqual((roster["reviewer"]["cli"], roster["advisor"]["model"], roster["qa"]["permanent"]), ("codex", "opus", True))
         self.assertEqual((roster["reviewer"]["model"], roster["reviewer"]["effort"]), ("gpt-6.1-sol", "medium"))
@@ -3130,7 +3148,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
         self.coteam("new-team", "ops", "--context", "Prices are in cents.", "--lead-instructions", "Keep 2 members max.",
                     "--repo", str(self.repo), "--base", "dev", "--cap-usd", "0.4")
-        ops = self.home / "teams" / "ops"
+        ops = self.root / "teams" / "ops"
         self.assertEqual((ops / "shared.md").read_text(), "Prices are in cents.\n")
         out = self.coteam("--team", "ops", "settings").stdout
         self.assertIn("lead_instructions: Keep 2 members max.", out)
@@ -3211,7 +3229,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
             n = len(self.calls_list())
-            self.coteam("say", name, text)
+            self.coteam("--team", "main", "say", name, text)
             self.wait_for(lambda: len(self.calls_list()) == n + 1, f"{name}'s turn")
             return self.calls_list()[-1]
         self.coteam("hire", "ann", "--role", "x", "--repo", str(self.repo))
@@ -3242,7 +3260,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         home, gitdir = self.home.resolve(), Path(self.repo, ".git").resolve()
         locked = [str(home / "team.json"), str(home / "roster.json"), str(home / "roster.json.tmp"), str(home / "worktrees" / "*" / ".git"),
                   str(home / "worktrees" / "*" / ".claude"), str(gitdir / "hooks"), str(gitdir / "config"),
-                  str(gitdir / "worktrees" / "*" / "commondir"), str(home / "teams"), str(home / "shutdown")]
+                  str(gitdir / "worktrees" / "*" / "commondir")]
+        # main is a team like any other: its folder is teams/main, so the root (teams/, templates, the shutdown marker) is outside it
+        self.assertEqual(a["argv"][a["argv"].index("--add-dir") + 1], str(home))
         for p in locked:  # in the sandbox and for the file tools, which the sandbox doesn't cover
             self.assertIn(p, box["filesystem"]["denyWrite"])
             self.assertIn(f"Edit(/{p})", cfg_a["permissions"]["deny"])
@@ -3292,8 +3312,36 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("sandbox: true", out)
         self.assertIn("unsandboxed: docker *", out)
         # turning it off again returns to the plain argv
-        self.coteam("settings", "--sandbox", "")
+        self.coteam("--team", "main", "settings", "--sandbox", "")
         self.assertNotIn("--settings", last("ann", "five")["argv"])
+
+    def test_sandbox_locks_the_root(self):
+        # Codex's :workspace makes /tmp and $TMPDIR writable, so with the root there the shared files and other teams need locks
+        self.assertTrue(str(self.root.resolve()).startswith(str(Path(tempfile.gettempdir()).resolve())))
+        self.coteam("new-team", "Web")
+        self.coteam("--team", "main", "settings", "--sandbox", "on")
+        self.coteam("--team", "main", "template-save", "boxed")
+        (self.root / "teams" / ".run-web").mkdir(exist_ok=True)  # another team's pid files
+        self.coteam("--team", "main", "hire", "ann", "--role", "x")
+        self.coteam("--team", "main", "hire", "bob", "--role", "x", "--cli", "codex")
+        for name in ("ann", "bob"):
+            self.coteam("--team", "main", "say", name, "hi")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
+        a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
+        r, home = self.root.resolve(), self.home.resolve()
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json"]
+        cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
+        deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
+        fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))
+        for p in locked:
+            self.assertIn(str(p), deny)
+            self.assertIn(f"Edit(/{p}/**)", edit)
+            self.assertIn(f'{json.dumps(str(p))}="read"', fs)
+        for p in (home, r / "teams", r):  # the own folder stays writable, and so do the folders above it
+            self.assertNotIn(str(p), deny)
+            self.assertNotIn(f"Edit(/{p}/**)", edit)
+            self.assertNotIn(f'{json.dumps(str(p))}="read"', fs)
+        self.assertIn(f'{json.dumps(str(home))}="write"', fs)
 
     def test_local_host(self):
         from importlib.machinery import SourceFileLoader
@@ -3341,7 +3389,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertNotIn("eve", json.loads((self.home / "roster.json").read_text()))
             p = self.home / "worktrees" / "eve"
             p.unlink() if p.is_symlink() else shutil.rmtree(p)
-            stage = next((self.home / "teams").glob(".stage-*"))
+            stage = next((self.root / "teams").glob(".stage-*"))
             subprocess.run(["git", "-C", str(self.repo), "worktree", "remove", str(stage / "eve")], check=True)
             stage.rmdir()
         hook.unlink()
@@ -3350,7 +3398,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "ann", "--role", "x", "--repo", str(self.repo))
         wt = self.home / "worktrees" / "ann"
         self.assertTrue((wt / ".git").is_file())  # checked out in teams/.stage-*, then moved in
-        self.assertEqual(list((self.home / "teams").glob(".stage-*")), [])
+        self.assertEqual(list((self.root / "teams").glob(".stage-*")), [])
         wt.rename(self.tmp / "ann-real")
         wt.symlink_to(evil)
         self.coteam("say", "ann", "hi")
@@ -3375,6 +3423,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         server.stdout.readline()
 
         def call(url, body=None):
+            url, body = as_main(url, body)
             req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", headers={"Content-Type": "application/json"},
                                          data=None if body is None else json.dumps(body).encode())
             try:
@@ -3440,7 +3489,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: any("AttributeError" in r for r in replies()), "the crash reply")
         old = int(Path(str(self.calls) + ".pid").read_text())
         self.wait_for(lambda: not self.alive(old), "the old CLI to be gone")
-        self.assertFalse((self.home / "teams" / ".run-main" / "rita.pid").exists())
+        self.assertFalse((self.root / "teams" / ".run-main" / "rita.pid").exists())
         self.assertTrue(any("AttributeError" in e["text"] for e in self.log("rita") if e["kind"] == "error"))
         self.coteam("say", "rita", "ping", COTEAM_MEMBER="lead")
         self.wait_for(lambda: "echo: [from lead]\nping" in replies(), "the next message's turn")
@@ -3453,11 +3502,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?after=0") as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?team=main&after=0") as r:
             got = json.loads(r.read())
         self.assertEqual([e["text"] for e in got["entries"]], ["a", "b"])
         self.assertEqual(got["next"], 8)
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?limit=2&before=8") as r:  # the server hands limit and before through
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/log/lead?team=main&limit=2&before=8") as r:  # the server hands limit and before through
             got = json.loads(r.read())
         self.assertEqual((got["start"], got["next"], [e["text"] for e in got["entries"]]), (6, 8, ["b"]))
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview") as r:  # the overview reads the same log
@@ -3502,6 +3551,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         base = f"http://127.0.0.1:{port}"
 
         def call(url, body=None, **headers):
+            url, body = as_main(url, body)
             data = None if body is None else json.dumps(body).encode()
             req = urllib.request.Request(base + url, data=data, headers=headers)
             try:
@@ -3614,11 +3664,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "FAIL"}, **js)[0], 200)
         self.wait_for(lambda: any(e["kind"] == "error" for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]),
                       "failed turn")
-        self.wait_idle("lead", self.home / "teams" / "web")
+        self.wait_idle("lead", self.root / "teams" / "web")
         self.assertFalse(lead()["busy"])
         self.assertEqual(lead()["suggestion"], "")  # a failed turn clears it
         self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "again"}, **js)[0], 200)
-        self.wait_idle("lead", self.home / "teams" / "web")
+        self.wait_idle("lead", self.root / "teams" / "web")
         self.assertEqual(lead()["suggestion"], "run the tests")
         self.assertEqual(call("/api/commands?team=web&name=../x")[0], 400)
 
@@ -3646,7 +3696,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual(status, 400, url)
             self.assertIn("archived and read-only", err.decode(), url)
         # a restore that fails after its hire leaves an active lead on a still-archived team: still read-only
-        lead_log = self.home / "teams" / "web-team" / "logs" / "lead.jsonl"
+        lead_log = self.root / "teams" / "web-team" / "logs" / "lead.jsonl"
         lead_log.rename(lead_log.with_suffix(".bak"))
         lead_log.mkdir()
         self.assertNotEqual(call("/api/restore", {"team": "web-team"}, **js)[0], 200)

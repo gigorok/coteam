@@ -143,12 +143,16 @@ CONFIG_FILES = (".git", ".claude", ".mcp.json", ".codex")
 
 def sandbox_locked(git):
     """Paths a sandboxed member may not write though they sit in a writable folder: the team's settings, roster and spend
-    (or the member could switch the sandbox off or skip the cap), CLI and git config the next turn or an unsandboxed git
-    would load, and in main (the root folder) the other teams and the templates. Globs (*) only work for Claude."""
-    h = Path(core.HOME)
+    (or the member could switch the sandbox off or skip the cap), and CLI and git config the next turn or an unsandboxed git
+    would load; and the root's shared files, the other teams and the pid/stage entries in teams/, which Codex's :workspace
+    leaves writable when the root is under /tmp or $TMPDIR. Globs (*) only work for Claude."""
+    h, r = Path(core.HOME), Path(core.ROOT)
+    # shortcut: teams/ entries are listed at turn start, so one created during the turn stays writable; lock teams/ itself
+    # (with the team's own folder carved out) if that bites
+    others = sorted(p for p in (r / "teams").iterdir() if p.name != core.TEAM) if (r / "teams").is_dir() else []
     locked = [h / "team.json", h / "roster.json", h / "team.json.tmp", h / "roster.json.tmp", h / "usage.jsonl", core.SELF.parent / "skills",
-              *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES)]
-    locked += [h / "teams", h / "templates", h / "shutdown"] if core.TEAM == "main" else []  # the marker would stop every drain
+              *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES),
+              r / "templates", r / "shutdown", r / "limits.json", *others]
     if git:
         locked += [git[1] / "hooks", git[1] / "config", *(git[1] / "worktrees" / "*" / f for f in ("gitdir", "commondir", "config.worktree"))]
     return locked

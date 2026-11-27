@@ -23,6 +23,10 @@ from .views import *
 STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")}}
 
 
+def no_team():
+    raise Err("no team given")
+
+
 def page_turn(v):
     """The page's Stop must name the turn it saw (`turn` from /api/members), or a late one could hit the next; `coteam stop` needn't."""
     if type(v) is not int:
@@ -100,7 +104,7 @@ def serve(port):
                     return self.reply(200, models())
                 if u.path == "/api/efforts":
                     return self.reply(200, EFFORTS)
-                use_team(q.get("team", "main"), archived_ok=True)  # GETs only read, so archived teams can be viewed
+                use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
                 if u.path == "/api/members":
                     return self.reply(200, members())
                 if u.path == "/api/usage":
@@ -171,9 +175,9 @@ def serve(port):
                 if self.path == "/api/template-delete":
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
                 if self.path == "/api/restore":
-                    use_team(s("team") or "main", archived_ok=True)
+                    use_team(s("team") or no_team(), archived_ok=True)
                     return self.reply(200, {"ok": True, "note": restore()})
-                use_team(s("team") or "main")  # refuses an archived team: every POST below writes
+                use_team(s("team") or no_team())  # refuses an archived team: every POST below writes
                 if self.path == "/api/template-save":
                     return self.reply(200, {"ok": True, "name": save_template(s("name"), b.get("members"))})
                 if self.path == "/api/settings":

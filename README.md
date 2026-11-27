@@ -37,8 +37,8 @@ Before you let agents loose:
   them a sandboxed turn fails. Ubuntu's AppArmor restrictions can also stop it with both installed; setup and
   diagnostics: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2). Not run
   on a real Linux machine.
-- Each member works in its own git worktree of the team's repo on a branch `coteam-<team>/<name>`
-  (`coteam/<name>` in `main`). coteam does not merge or push for you; you review and merge. The lead is the
+- Each member works in its own git worktree of the team's repo on a branch `coteam-<team>/<name>`.
+  coteam does not merge or push for you; you review and merge. The lead is the
   exception: it works in the team folder, not in your repo.
 - Set a spend cap in the team's settings (recommended): once reached, new turns wait. Stop (in a chat) ends one
   member's turn and drops its queue; `./coteam shutdown` (or closing the Mac app) stops every turn in every team.
@@ -53,7 +53,7 @@ Before you let agents loose:
 ./coteam ui                 # web UI on http://127.0.0.1:7777: dashboard, teams, each team's chat,
                             # members, activity and settings; create your first team there, or:
 ./coteam new-team main      # a team starts with its own lead
-./coteam ls                 # commands work on team main unless you pass --team
+./coteam ls                 # with one team, commands work on it; with more, pass --team
 ./coteam hire rita --role "Security reviewer for the public API" --repo ~/code/x --groups backend
 ./coteam say lead "what's the status?"
 ./coteam model rita sonnet  # from rita's next turn; `default` goes back to the CLI's default
@@ -92,11 +92,11 @@ Needs Python 3.9+ (stdlib only), git, the `claude` CLI and, for Codex members, `
 
 ## How it works
 
-- Teams: `main` lives in `~/coteam` (or `$COTEAM_HOME`), every other team in `~/coteam/teams/<name>`.
-  No team exists until you create one. `--team` (or `$COTEAM_TEAM`, default `main`) picks one; members run with `COTEAM_TEAM` set, so they stay in
-  their team. Worktree branches are `coteam/<name>` in `main` and `coteam-<team>/<name>` elsewhere.
-  The UI has a team picker. Members of `main` can see the other teams' folders (they're inside
-  `~/coteam`); members of other teams only see their own.
+- Teams: every team lives in `~/coteam/teams/<name>` (or `$COTEAM_HOME/teams/<name>`); the root keeps only what is
+  global (templates, plan limits, the shutdown marker). No team exists until you create one. `--team` (or
+  `$COTEAM_TEAM`; with neither, the only team there is) picks one; members run with `COTEAM_TEAM` set, so they stay in
+  their team. Worktree branches are `coteam-<team>/<name>`. The UI has a team picker. Members see only their own team's folder.
+  The old team `main` that lived in the root itself is no longer read; its files stay there untouched.
 - Names: teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id
   derived from it (`Web team` → `web-team`). Folders, branches and logs use the id; the UI
   and `ls` show the name; commands accept either.

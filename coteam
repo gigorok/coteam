@@ -17,7 +17,7 @@ core.SELF = Path(__file__).resolve()  # a renamed copy of this script still runs
 
 def main():
     ap = argparse.ArgumentParser(prog="coteam", description="A team of coding agents run by a lead agent.")
-    ap.add_argument("--team", default=os.environ.get("COTEAM_TEAM", "main"), help="team to work on (default: main)")
+    ap.add_argument("--team", default=os.environ.get("COTEAM_TEAM"), help="team to work on (default: $COTEAM_TEAM, or the only team)")
     class Version(argparse.Action):  # git runs only when --version is given
         def __call__(self, *a):
             print(core.version()); sys.exit()
@@ -130,7 +130,7 @@ def main():
             restore()
             print(f"restored {a.name} with a new lead")
             return
-        use_team(a.team)
+        use_team(a.team or only_team())
         if a.cmd == "template-save":
             names = None if a.members is None else [n for n in a.members.split(",") if n.strip()]
             print(f"saved template {save_template(a.name, names)}")
