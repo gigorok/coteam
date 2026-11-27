@@ -533,17 +533,19 @@ console.log(JSON.stringify([rows.filter(r => r.cls?.startsWith("kv")).map(r => [
         src = page_text()
         cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
         labels = ["Needs you: OK to push", "!13656 (target master): pushed", "DAPI-13739: MR", "Go-live list (before debit_enabled): a, b",
-                  "!13795 DAPI-13753: closed", "Needs you: none"]
+                  "!13795 DAPI-13753: closed", "Needs you: none",
+                  "Needs you : approve", "Needs you:\tapprove", "Needs you:approve"]
         plain = ["Tax-rules conflicts on hold; #34 pending.", "The pipeline is green except one job: lint", "Done. Next: review", "http://x.test/a: down",
                  "see http://x.test: down", "#49: shots", "> Note: x", "| Note: x", "1) Note: x", "(see note: x) later", "Run `a: b` now", "Open:", "A" * 33 + ": x",
-                 "Go (" + "x" * 48 + "): y"]
+                 "Go (" + "x" * 48 + "): y",
+                 "[Build: logs](https://example.test/jobs)"]
         js = """const inline = s => s, codeBox = c => c;
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
 """ + cut("const needsOf", "\n};\n") + cut("function labelOf(", "\n}\n") + cut("function md(", "\n}\n") + f"""
 const text = {json.dumps(chr(10).join(labels + [""] + plain))};
 console.log(JSON.stringify([md(text, true).map(r => [r.cls, r.cls === "ln" ? r.kids[0] : r.kids[0].kids[0]]), md(text)]));"""
         rows, chat = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(rows, [["kv kvyou" if x == labels[0] else "kv", x.split(": ")[0]] for x in labels] + [["ln", x] for x in plain])
+        self.assertEqual(rows, [["kv kvyou" if x.startswith("Needs") and not x.endswith("none") else "kv", "Needs you" if x.startswith("Needs") else x.split(": ")[0]] for x in labels] + [["ln", x] for x in plain])
         self.assertEqual(chat, ["\n".join(labels + [""] + plain)])  # chat messages stay one run of text
 
     def test_members_serves_status_ts_for_fired_members_too(self):

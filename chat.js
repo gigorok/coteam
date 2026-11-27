@@ -569,7 +569,8 @@ const headline = (text, age) => age == null ? el("span", "sh", text) : h("span",
 function labelOf(l) {
   const m = /^\*\*([^\s*:]+(?: [^\s*:]+){0,2}):\*\* +(\S.*)$/.exec(l);
   if (m) return m;
-  const p = /^(?![-#|>*\s]|\d+[.)] )([^*]+?): +(\S.*)$/.exec(l);  // up to the first ": "
+  const p = /^(needs you)\s*:\s*(\S.*)$/i.exec(l)  // any spacing, as needsOf takes it
+    || /^(?![-#|>*\s]|\d+[.)] )([^*[]+?): +(\S.*)$/.exec(l);  // up to the first ": "; no "[", so a link's caption isn't cut
   if (!p) return null;
   // short: 3 words and 32 characters beside a "(note)", 48 with it; sentence punctuation, a URL or a cut "(" or code span means prose
   const short = p[1].replace(/\([^()]*\)/g, " ").trim();
