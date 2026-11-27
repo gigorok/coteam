@@ -44,7 +44,9 @@ def result(text, is_error):
             "modelUsage": {model: {"contextWindow": 10000}}}
 
 
-OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", "a \"dir\"", sid, "tasks", "bg1.output")  # where the real CLI's shell writes (a space and quotes: paths may have them)
+# where the real CLI's shell writes: <tmp>/claude-<uid>/<cwd with non-alphanumerics as dashes>/<session>/tasks (the tests' tmp has a space and quotes)
+OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp"), f"claude-{os.getuid()}",
+                   "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()), sid, "tasks", "bg1.output")
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
@@ -75,14 +77,20 @@ for event in (
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
-       {"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "r1", "description": TASK["description"],
-        "is_backgrounded": True, "task_type": "local_bash"}] if bg or prompt == "[from lead]\nBGDIE" else []),
+       {"type": "system", "subtype": "task_started", "task_id": "bg1", "run_id": "r1", "tool_use_id": "t2", "description": TASK["description"],
+        "is_backgrounded": True, "task_type": TASK["task_type"]}] if bg or prompt == "[from lead]\nBGDIE" else []),
+    # the background Bash call itself, or a background subagent's own tool call (marked with its Agent call's id)
+    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "bundle exec rspec spec/models", "run_in_background": True}}]}}]
+      if bg and TASK["task_type"] == "local_bash" else []),
+    *([{"type": "assistant", "parent_tool_use_id": "t2", "message": {"content": [{"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "npm test"}}]}}]
+      if bg and TASK["task_type"] == "local_agent" else []),
     # like the real CLI, a background Bash command is a shell in its own session writing to tasks/<id>.output; its result says so
     *([{"type": "spawn"}, {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": f"Command running in background with ID: bg1. Output is being written to: {OUT}. You will be notified when it completes."}]},
         "tool_use_result": {"stdout": "", "backgroundTaskId": "bg1"}}] if bg and TASK["task_type"] == "local_bash" else []),
     *([{"type": "die"}] if prompt == "[from lead]\nBGDIE" else []),  # crashes while a background command runs
     # a foreground subagent runs until the gate opens (the CLI lists only background tasks in background_tasks_changed)
-    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "fg1", "name": "Agent", "input": {"description": "look around"}}]}}]
+    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "fg1", "name": "Agent", "input": {"description": "look around"}}]}},
+       {"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [{"type": "tool_use", "id": "s2", "name": "Read", "input": {"file_path": "app.js"}}]}}]
       if bg and os.environ.get("FAKE_BG_TYPE") else []),
     *([{"type": "gate"},
        *([{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "fg1", "content": "hi"}]}}] if os.environ.get("FAKE_BG_TYPE") else []),

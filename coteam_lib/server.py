@@ -111,6 +111,8 @@ def serve(port):
                     return self.reply(200, schedules())
                 if u.path == "/api/commands":
                     return self.reply(200, commands(q.get("name", "")))
+                if u.path == "/api/bgtail":
+                    return self.reply(200, bg_tail(to_id(q.get("name", "")), q.get("id", "")))
                 if u.path == "/api/files":
                     return self.reply(200, team_files())
                 if u.path == "/api/links":

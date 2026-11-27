@@ -221,6 +221,14 @@
   #bg .task { display: flex; align-items: center; min-width: 0; max-width: 100%; }
   #bg .d { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 40ch; } #bg .n, #bg .t { flex: none; } #bg .t { white-space: pre; }
   #bg .small { flex: none; padding: 0 6px; margin-left: 6px; font-size: 11px; }
+  #bg button.d { padding: 0; border: 0; background: none; font: inherit; color: var(--text); cursor: pointer; text-align: left; white-space: nowrap; }
+  #bg button.d::before { content: "▸ "; color: var(--muted); } #bg .open button.d::before { content: "▾ "; }
+  #bg .d { color: var(--text); } #bg .task:not(:last-child)::after { content: "·"; margin-left: 14px; }  /* the description first, rows apart */
+  #bg .s:not(:empty) { margin-left: 8px; } #bg .s { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 50ch; font-weight: normal; }
+  #bg .task.open { flex: 0 0 100%; flex-wrap: wrap; }
+  #bg .out { flex: 0 0 100%; margin: 4px 0; font: 11px/1.45 var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-weight: normal; }
+  #bg .out .cmd:not(:empty) { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.35em; overflow: auto; }
+  #bg .out pre { margin: 0; padding: 6px 8px; max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   #where > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #where > .tail { flex: none; }  /* the front truncates, ctx stays */
   /* the fills are for backgrounds; mixed with the text colour they stay readable as 12px text in both themes */
   .ctx-done { color: color-mix(in srgb, var(--done) 75%, var(--text)); } .ctx-queue { color: color-mix(in srgb, var(--queue) 75%, var(--text)); }

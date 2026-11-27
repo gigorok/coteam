@@ -159,11 +159,15 @@ def run_turn(name, msg):
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
+    tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
+    # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
 
     def write_bg():
         shown = [{"description": str(t.get("description") or t.get("task_type") or "task")[:300], "since": since[t["task_id"]],
-                  "agent": t.get("task_type") == "local_agent", **({"id": t["task_id"], "out": bash[t["task_id"]]} if t["task_id"] in bash else {})} for t in tasks]
-        shown += [{"description": d[:300], "since": s, "agent": True} for d, s in fg.values()]
+                  "agent": t.get("task_type") == "local_agent", **({"id": t["task_id"], "out": bash[t["task_id"]]} if t["task_id"] in bash else {}),
+                  **({"command": cmds[tool[t["task_id"]]]} if t["task_id"] in bash and cmds.get(tool.get(t["task_id"])) else {}),
+                  **({"step": steps[tool[t["task_id"]]]} if t.get("task_type") == "local_agent" and tool.get(t["task_id"]) in steps else {})} for t in tasks]
+        shown += [{"description": d[:300], "since": s, "agent": True, **({"step": steps[k]} if k in steps else {})} for k, (d, s) in fg.items()]
         write_safe(bgfile, json.dumps(shown))
     # a worktree swapped for a symlink would move the sandbox's writable folder: open it once, without following
     # symlinks, and start the CLI in that very folder
@@ -246,7 +250,17 @@ def run_turn(name, msg):
                 write_bg()
             elif kind == "bash_bg":
                 bash[value[0]] = value[1]
+                if value[2]:
+                    tool[value[0]] = value[2]
                 write_bg()
+            elif kind == "task_tool":
+                tool[value[0]] = value[1]
+            elif kind == "bash_cmd":
+                cmds[value[0]] = value[1]
+            elif kind == "agent_step":
+                steps[value[0]] = value[1]
+                if value[0] in fg or value[0] in tool.values():  # only a listed subagent's row changes
+                    write_bg()
             elif kind == "agent":
                 fg[value[0]] = (value[1], now())
                 write_bg()

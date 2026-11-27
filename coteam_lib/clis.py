@@ -103,9 +103,18 @@ def claude_events(e):
         for c in m.get("content") if isinstance(m, dict) and isinstance(m.get("content"), list) else []:
             texts = c.get("content") if isinstance(c, dict) and c.get("type") == "tool_result" else None  # a string, or text blocks
             for t in [texts] if isinstance(texts, str) else [x.get("text") for x in texts if isinstance(x, dict)] if isinstance(texts, list) else []:
-                out = out or isinstance(t, str) and re.search(r"Output is being written to: (/.+?/tasks/" + re.escape(tid) + r"\.output)", t)
+                hit = not out and isinstance(t, str) and re.search(r"Output is being written to: (/.+?/tasks/" + re.escape(tid) + r"\.output)", t)
+                out = out or hit and (hit.group(1), c.get("tool_use_id"))  # the id of the result that names it: a message can group several
         if out:
-            yield "bash_bg", (tid, out.group(1))
+            yield "bash_bg", (tid, *out)
+    if e.get("type") == "system" and e.get("subtype") == "task_started" and e.get("task_id") and e.get("tool_use_id"):
+        yield "task_tool", (str(e["task_id"]), e["tool_use_id"])  # a background subagent's task id -> its Agent call, whose id its own events carry
+    for c in e["message"].get("content") or [] if e.get("type") == "assistant" and isinstance(e.get("message"), dict) else []:
+        if isinstance(c, dict) and c.get("type") == "tool_use" and isinstance(c.get("input"), dict):  # the member's or a subagent's
+            if c.get("name") == "Bash":
+                yield "bash_cmd", (c.get("id"), str(c["input"].get("command") or "")[:2000])  # shown if this call goes to the background
+            if e.get("parent_tool_use_id"):
+                yield "agent_step", (e["parent_tool_use_id"], f"{c.get('name')}: {brief(c['input'])}"[:200])  # the subagent's latest tool call
     if e.get("parent_tool_use_id") and e.get("type") in ("assistant", "user"):
         # a subagent's own messages and tool calls are not the member's (only the Agent call and its result count), but its files are the member's work
         for c in e["message"].get("content", []) if e["type"] == "assistant" and isinstance(e.get("message"), dict) else []:

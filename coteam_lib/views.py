@@ -1,6 +1,8 @@
 """What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
 import json
 import os
+import re
+import stat
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -48,6 +50,63 @@ def background(name):
         return json.loads(path("logs", f"{name}.background.json").read_text())
     except (OSError, ValueError):
         return []
+
+
+TAIL_BYTES = 16384
+TMP_ROOT = []  # [path, fd] of the CLI's temp root, resolved and opened once: a later swap of that path can't move bg_tail's walk
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]")  # CSI, OSC, other escapes, control chars but \t \n
+
+
+def bg_tail(name, task_id):
+    """The last lines of a running background Bash command's output file. The member can write background.json, so the
+    file is found from coteam's own state, the way Claude Code places it (real runs and its code, Nov 2026):
+    realpath(CLAUDE_CODE_TMPDIR or /tmp)/claude-<uid>/<slug of the workdir>/<session id>/tasks/<id>.output, walked below
+    that prefix without following symlinks, a plain file; the recorded path must be that one. At most TAIL_BYTES of it."""
+    m = member(name)
+    bg = background(name)
+    out = next((t.get("out") for t in bg if isinstance(t, dict) and t.get("id") == task_id and task_id), None) if isinstance(bg, list) else None
+    if not isinstance(out, str):
+        raise Err("that background task isn't running any more")
+    # shortcut: the server's own CLAUDE_CODE_TMPDIR, while the CLI gets its drainer's (a `coteam say` passes its caller's on), and no
+    # tail for a workdir over 200 characters (Claude adds a hash) or Claude's short-temp-dirs variant; read where the CLI says if those matter
+    sid, slug = str(m.get("session_id")), re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(m["workdir"]))
+    if not TMP_ROOT:
+        try:
+            p = os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp")
+            TMP_ROOT[:] = [p, os.open(p, os.O_RDONLY | os.O_DIRECTORY)]
+        except OSError:
+            raise Err("can't read that task's output") from None
+    prefix, root = TMP_ROOT
+    parts = [f"claude-{os.getuid()}", slug, sid, "tasks", f"{task_id}.output"]
+    if not re.fullmatch(r"[\w-]+", task_id) or not re.fullmatch(r"[\w-]+", sid) or len(slug) > 200 or out != os.path.join(prefix, *parts):
+        raise Err("that task's output isn't in the CLI's tasks folder")
+    try:
+        fd = os.dup(root)
+    except OSError:
+        raise Err("can't read that task's output") from None
+    try:
+        for part in parts[:-1]:
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)  # nonblock: a fifo must not hang the server
+    except OSError:
+        raise Err("can't read that task's output") from None
+    finally:
+        os.close(fd)
+    with os.fdopen(f, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link would show a file from elsewhere
+            raise Err("can't read that task's output")
+        f.seek(max(0, st.st_size - TAIL_BYTES))
+        data = f.read(TAIL_BYTES)
+    lines = data.decode(errors="replace").replace("\r\n", "\n").split("\n")
+    if st.st_size > TAIL_BYTES:
+        lines = lines[1:]  # cut mid-line
+    lines = [ANSI.sub("", ln.split("\r")[-1]) for ln in lines]  # a progress bar redraws its line after \r: keep the last
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return {"text": "\n".join(lines[-15:])}
 
 
 def subagents(name):
