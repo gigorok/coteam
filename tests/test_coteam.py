@@ -814,7 +814,7 @@ const els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Ob
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -1399,6 +1399,25 @@ const out = {};
         self.assertEqual(set(by), {"shot.png", "page.html", "old.png", "missing.txt", "logo.svg"})
         self.assertFalse(by["missing.txt"]["exists"])  # kept, greyed out
         self.assertEqual(get(q(str(old)))[0], 200)  # a fired member's file made after they joined
+
+        # the person's attachments: this team's uploads folder is served too, and nothing that only looks like it
+        up = self.home.resolve() / "uploads" / "lead"
+        other = self.home.resolve() / "teams" / "web" / "uploads" / "lead"
+        for d in (up, other):
+            d.mkdir(parents=True)
+            (d / "a b é.png").write_bytes(b"\x89PNG up")
+        (up / "x.html").write_text("<script></script>")
+        (up / "out.png").symlink_to(secret)
+        (up / "dir").symlink_to(self.tmp)
+        status, headers, body = get(q(str(up / "a b é.png")))
+        self.assertEqual((status, headers["Content-Type"], body, headers["Content-Security-Policy"]), (200, "image/png", b"\x89PNG up", "sandbox"))
+        self.assertEqual(get(q(str(up / "x.html")))[1]["Content-Type"], "application/octet-stream")
+        for sneaky in (up / "out.png", up / "dir" / "secret.txt", f"{up}/../../logs/files.json", f"{up}/../../roster.json",
+                       other / "a b é.png", up, up / "no.png", "uploads/lead/a b é.png"):
+            self.assertEqual(get(q(str(sneaky)))[0], 404, sneaky)
+        shutil.rmtree(up.parent)
+        up.parent.symlink_to(self.tmp)  # uploads itself swapped for a symlink
+        self.assertEqual(get(q(str(up.parent / "secret.txt")))[0], 404)
 
     def test_ui_on_a_busy_port_says_so_plainly(self):
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "waiting"}) + "\n")
@@ -3509,6 +3528,19 @@ console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [["/w/a.png"], ["/w/a.png", "/w/d.JPG"], [], [], [], []])
+
+    def test_page_attached_images(self):
+        # attachedImages() from chat.js under node: image paths from the list that ends your message, nothing else
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = src[src.index("const IMG ="):src.index("function chatImages")] + src[src.index("function attachedImages"):src.index("async function showThumbs")] + """
+console.log(JSON.stringify(["look\\n\\nAttached files:\\n- /my home/uploads/lead/é a.png\\n- /u/b.txt\\n- /u/c.svg\\n- /u/d.JPG",
+  "\\n\\nAttached files:\\n- /u/a.png", "see /u/a.png", "Attached files:\\n- /u/a.png\\nand more text"].map(attachedImages)));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["/my home/uploads/lead/é a.png", "/u/d.JPG"], ["/u/a.png"], [], []])
 
     def test_page_needs_you(self):
         # needsOf() from app.js under node: the lead's "Needs you:" line for the folded summary
