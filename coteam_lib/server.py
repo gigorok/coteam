@@ -31,24 +31,23 @@ def page_turn(v):
 
 
 def open_upload(p):
-    """(real path, open file) if p is a plain file with one link inside this team's own uploads folder, else None.
+    """The open file if p is a plain file with one link inside this team's own uploads folder, else None.
     Check type, size and content on that file, not on the path: it can be swapped under us."""
-    if not os.path.isabs(p) or "\0" in p:
+    if "\0" in p or os.path.normpath(p) != p or not p.startswith(str(core.path("uploads")) + os.sep):
         return None
-    real = os.path.realpath(p)
-    # uploads itself isn't resolved: a member that swaps it for a symlink must not widen what is served
-    inside = real.startswith(os.path.join(os.path.realpath(core.HOME), "uploads") + os.sep)
-    if not inside:
-        return None
-    try:  # shortcut: a parent folder swapped for a symlink between realpath and open gets through; walk it with openat if members ever reach this server
-        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # nonblock: a fifo must not hang the server
-    except OSError:
+    try:  # no symlink at any step below ROOT, so the text check above holds for what gets opened
+        d = dir_fd(Path(p).parent)
+        try:
+            fd = os.open(os.path.basename(p), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)  # nonblock: a fifo must not hang the server
+        finally:
+            os.close(d)
+    except (Err, OSError):
         return None
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link would show a file from elsewhere
         os.close(fd)
         return None
-    return real, os.fdopen(fd, "rb")
+    return os.fdopen(fd, "rb")
 
 
 def serve(port):
@@ -119,14 +118,14 @@ def serve(port):
                 if u.path == "/api/file":
                     p, f = q.get("path", ""), None
                     if not any(x["path"] == p and x["exists"] for x in team_files()):
-                        got = open_upload(p)  # the person's attachments
-                        if not got:
+                        f = open_upload(p)  # the person's attachments
+                        if not f:
                             return self.reply(404, {"error": "not one of the team's files"})
-                        p, f = got
                     with f or open(p, "rb") as f:
-                        if os.fstat(f.fileno()).st_size > MAX_SERVE:
-                            return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
-                        data = f.read(MAX_SERVE)
+                        big = os.fstat(f.fileno()).st_size > MAX_SERVE
+                        data = b"" if big else f.read(MAX_SERVE + 1)  # one over: it can grow after the fstat
+                    if big or len(data) > MAX_SERVE:
+                        return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
                     kind = mimetypes.guess_type(p)[0] or ""
                     safe = kind.startswith("image/") and "svg" not in kind
                     if kind.startswith("text/") and kind != "text/html":  # code, markdown, csv: show as plain text

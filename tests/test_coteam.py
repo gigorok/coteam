@@ -1409,6 +1409,9 @@ const out = {};
         (up / "x.html").write_text("<script></script>")
         (up / "out.png").symlink_to(secret)
         (up / "dir").symlink_to(self.tmp)
+        (up / "real").mkdir()
+        (up / "real" / "in.png").write_bytes(b"x")
+        (up / "sub").symlink_to(up / "real")  # a linked folder is refused even when it points inside uploads
         os.link(secret, up / "hard.png")
         with open(up / "big.png", "wb") as fh:
             fh.truncate(50 * 2**20 + 1)
@@ -1416,7 +1419,7 @@ const out = {};
         status, headers, body = get(q(str(up / "a b é.png")))
         self.assertEqual((status, headers["Content-Type"], body, headers["Content-Security-Policy"]), (200, "image/png", b"\x89PNG up", "sandbox"))
         self.assertEqual(get(q(str(up / "x.html")))[1]["Content-Type"], "application/octet-stream")
-        for sneaky in (up / "hard.png", up / "out.png", up / "dir" / "secret.txt", f"{up}/../../logs/files.json", f"{up}/../../roster.json",
+        for sneaky in (up / "hard.png", up / "out.png", up / "dir" / "secret.txt", up / "sub" / "in.png", f"{up}/./a b é.png", f"{up}/../../logs/files.json", f"{up}/../../roster.json",
                        other / "a b é.png", up, up / "no.png", "uploads/lead/a b é.png"):
             self.assertEqual(get(q(str(sneaky)))[0], 404, sneaky)
         shutil.rmtree(up.parent)
