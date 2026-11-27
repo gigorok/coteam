@@ -3521,11 +3521,15 @@ console.log(JSON.stringify([
   "idle\\n**Now:** x\\n**Needs you:** pick the layout.\\n**Open:** y", "working: z\\nNeeds you: plain", "idle\\n- Needs you: dash", "idle\\n- **Needs you**: both",
   "idle\\nNEEDS YOU: upper", "idle\\nneeds you: lower",
   "idle\\n**Needs you:** none", "idle\\nNeeds you: Nothing.", "idle\\nNeeds you: -", "idle\\nNeeds you:", "idle\\n**Needs you:**",
-  "idle\\n**Now:** x", "", undefined, "idle\\nNeeds you nothing here", "idle\\nwe Needs you: mid-line", "idle\\n**Needs you:** a `b` **c**"].map(needsOf)));
+  "idle\\n**Now:** x", "", undefined, "idle\\nNeeds you nothing here", "idle\\nwe Needs you: mid-line", "idle\\n**Needs you:** a `b` **c**",
+  ...["None.", "none right now (waiting for concept)", "none (optional: ...)", "nothing", "nothing for now", "—",
+      "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"].map(v => "Needs you: " + v)].map(needsOf)));
 """ 
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["pick the layout.", "plain", "dash", "both", "upper", "lower",
-                               "", "", "", "", "", "", "", "", "", "", "a b c"])
+                               "", "", "", "", "", "", "", "", "", "", "a b c",
+                               "", "", "", "", "", "",
+                               "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"])
 
 
 if __name__ == "__main__":

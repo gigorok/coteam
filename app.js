@@ -206,7 +206,7 @@ function toastLeads() {
 const needsOf = s => {
   for (const l of (s || "").split("\n")) {
     const m = /^\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i.exec(l);
-    if (m) { const t = m[1].replace(/\*\*|`/g, "").trim(); return /^(none|nothing|-|—)?\.?$/i.test(t) ? "" : t; }
+    if (m) { const t = m[1].replace(/\*\*|`/g, "").trim(); return /^(?:(?:none|nothing)\b.*|[-—]?\.?)$/i.test(t) ? "" : t; }
   }
   return "";
 };
