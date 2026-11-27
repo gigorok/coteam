@@ -2375,9 +2375,71 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual([t["agent"] for t in background()], [True, True])
         self.assertFalse(any("id" in t for t in background()))  # subagents run inside the CLI: no Stop of their own
         self.assertEqual(self.api_member()["subagents"], 2)
+        # each row shows its subagent's latest tool call: the background one's through task_started's tool_use_id
+        self.wait_for(lambda: [t.get("step") for t in background()] == ["Bash: npm test", "Read: app.js"], "the subagents' steps")
         gate.write_text("")
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(background(), [])
+
+    def bgtail(self, id):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/bgtail?team=main&name=rita&id={id}", timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_background_output_tail(self):
+        gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background() and background()[0].get("id"), "the task")
+        (task,) = background()
+        self.assertEqual(task["command"], "bundle exec rspec spec/models")  # the Bash call's own input, matched by tool_use id
+        out = Path(task["out"])
+        self.assertEqual(self.bgtail("bg1"), (200, {"text": ""}))  # nothing written yet: the page says "no output yet"
+        with open(out, "a") as f:  # a big file: only its last 16 KB are read; colours and a progress bar's redraws go
+            f.write("x" * 100000 + "\n" + "".join(f"line {i}\n" for i in range(30)) + "10%\r50%\r\x1b[32m100%\x1b]0;title\x07 done\x1b[0m\n\n")
+        code, body = self.bgtail("bg1")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body["text"].split("\n"), [f"line {i}" for i in range(16, 30)] + ["100% done"])
+        self.assertEqual(self.bgtail("nope"), (400, {"error": "that background task isn't running any more"}))
+        # what the member could put in the file's place: a symlink, a hard link, a fifo, a symlinked tasks folder; none is read
+        secret = self.tmp / "secret"
+        secret.write_text("secret")
+        out.rename(out.with_name("saved"))
+        for make in (lambda: out.symlink_to(secret), lambda: os.link(secret, out), lambda: os.mkfifo(out)):
+            make()
+            self.assertEqual(self.bgtail("bg1"), (400, {"error": "can't read that task's output"}))
+            out.unlink()
+        moved = out.parent.with_name("moved")
+        out.parent.rename(moved)
+        (moved / out.name).write_text("not via a link")
+        out.parent.symlink_to(moved)
+        self.assertEqual(self.bgtail("bg1"), (400, {"error": "can't read that task's output"}))
+        out.parent.unlink()
+        moved.rename(out.parent)
+        # a background.json the member rewrote: a path outside the session's tasks folder, or one climbing out of it
+        bgfile = self.home / "logs" / "rita.background.json"
+        saved = bgfile.read_text()
+        for p in (str(secret), str(out.parent / ".." / ".." / out.parent.parent.name / "tasks" / "bg1.output"), "tasks/bg1.output"):
+            bgfile.write_text(json.dumps([{**task, "out": p}]))
+            self.assertEqual(self.bgtail("bg1")[0], 400, p)
+        bgfile.write_text(saved)
+        self.assertEqual(self.bgtail("bg1"), (200, {"text": "not via a link"}))
+        gate.write_text("")
+        self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
+
+    def test_subagent_step_events(self):
+        from importlib.machinery import SourceFileLoader
+        SourceFileLoader("coteam_mod_se", str(ROOT / "coteam")).load_module()
+        ev = lambda e: list(sys.modules["coteam_lib.clis"].claude_events(e))  # noqa: E731
+        self.assertEqual(ev({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "tu1", "task_type": "local_agent"}), [("task_tool", ("a1", "tu1"))])
+        e = {"type": "assistant", "parent_tool_use_id": "tu1", "message": {"content": [{"type": "text", "text": "hm"},
+             {"type": "tool_use", "id": "x", "name": "Read", "input": {"file_path": "/a/" + "b" * 300}}, {"type": "tool_use", "id": "y", "name": "Bash", "input": {"command": "npm test"}}]}}
+        got = ev(e)
+        self.assertEqual(got[0], ("agent_step", ("tu1", ("Read: /a/" + "b" * 300)[:200])))  # truncated
+        self.assertEqual(got[1:], [("bash_cmd", ("y", "npm test")), ("agent_step", ("tu1", "Bash: npm test"))])  # and nothing as the member's own tool
+        self.assertEqual(ev({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "z", "name": "Grep", "input": {"pattern": "x"}}]}})[:1], [("started", None)])  # the member's own: no step
 
     def test_background_tasks_after_a_crash_or_stale_file(self):
         self.bg_turn("BGDIE")
@@ -2466,8 +2528,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             # 11 leads its own group: the group; 13 is in the CLI's group: itself alone; 12 gone, 14 only reads, 10 is the CLI
             self.assertEqual(turns.task_procs(10, f), {(os.killpg, 11), (os.kill, 13)})
         res = 'Command running in background with ID: x. Output is being written to: /a "b" \\c/tasks/x.output. You will be notified'
-        e = {"type": "user", "message": {"content": [{"type": "tool_result", "content": [{"type": "text", "text": res}]}]}, "tool_use_result": {"backgroundTaskId": "x"}}
-        self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output'))])  # text blocks, raw path
+        e = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu", "content": [{"type": "text", "text": res}]}]}, "tool_use_result": {"backgroundTaskId": "x"}}
+        self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output', "tu"))])  # text blocks, raw path, the call's id
 
     def test_stop_after_first_reply(self):
         self.bg_turn()

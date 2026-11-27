@@ -1,6 +1,8 @@
 """What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
 import json
 import os
+import re
+import stat
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -48,6 +50,51 @@ def background(name):
         return json.loads(path("logs", f"{name}.background.json").read_text())
     except (OSError, ValueError):
         return []
+
+
+TAIL_BYTES = 16384
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]")  # CSI, OSC, other escapes, control chars but \t \n
+
+
+def bg_tail(name, task_id):
+    """The last lines of a running background Bash command's output file. The path comes from the agent's stream (and
+    the member can write background.json), so read only what this member's running turn lists for that task id, and only
+    a plain file named <session>/tasks/<id>.output, reached without following symlinks; at most TAIL_BYTES of it."""
+    m = member(name)
+    bg = background(name)
+    out = next((t.get("out") for t in bg if isinstance(t, dict) and t.get("id") == task_id and task_id), None) if isinstance(bg, list) else None
+    if not isinstance(out, str) or "\0" in out or not os.path.isabs(out):
+        raise Err("that background task isn't running any more")
+    parts = Path(out).parts
+    if os.path.normpath(out) != out or not re.fullmatch(r"[\w-]+", task_id) or parts[-3:] != (str(m.get("session_id")), "tasks", f"{task_id}.output"):
+        raise Err("that task's output isn't in the CLI's tasks folder")
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[1:-1]:
+            # only the system's own links are followed (macOS /var, /tmp): root's, in a root folder nobody else can write
+            st, up = os.stat(part, dir_fd=fd, follow_symlinks=False), os.fstat(fd)
+            system = stat.S_ISLNK(st.st_mode) and st.st_uid == 0 and up.st_uid == 0 and not up.st_mode & 0o022
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | (0 if system else os.O_NOFOLLOW), dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)  # nonblock: a fifo must not hang the server
+    except OSError:
+        raise Err("can't read that task's output") from None
+    finally:
+        os.close(fd)
+    with os.fdopen(f, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link would show a file from elsewhere
+            raise Err("can't read that task's output")
+        f.seek(max(0, st.st_size - TAIL_BYTES))
+        data = f.read(TAIL_BYTES)
+    lines = data.decode(errors="replace").replace("\r\n", "\n").split("\n")
+    if st.st_size > TAIL_BYTES:
+        lines = lines[1:]  # cut mid-line
+    lines = [ANSI.sub("", ln.split("\r")[-1]) for ln in lines]  # a progress bar redraws its line after \r: keep the last
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return {"text": "\n".join(lines[-15:])}
 
 
 def subagents(name):

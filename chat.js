@@ -9,6 +9,30 @@ async function loadMembers() {
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   render();
   if (tab === "members" && teamOf(team)) drawMembersTab(teamOf(team));
+  loadTails();
+}
+// Opened background commands (by [team, member, task id]) show their output's last lines, fetched with each members poll.
+const bgOpen = new Set(), tails = new Map();
+const tailKey = (t, n, id) => JSON.stringify([t, n, id]);
+function drawTail(e, t, k) {
+  const open = bgOpen.has(k), tail = tails.get(k);
+  e.classList.toggle("open", open);
+  e.querySelector("button.d").setAttribute("aria-expanded", open);
+  let pre = e.querySelector("pre");
+  if (!open) return pre?.remove();
+  pre = pre || e.appendChild(h("pre", { class: "out" }));
+  const text = (t.command ? `$ ${t.command}\n` : "") + (tail === undefined ? "loading…" : tail || "no output yet");
+  if (pre.textContent !== text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }  // the newest lines in view
+}
+async function loadTails() {
+  const t0 = team, name = current, m = members.find(m => m.name === name);
+  await Promise.all((m?.background || []).filter(t => t.id && bgOpen.has(tailKey(t0, name, t.id))).map(async t => {
+    const k = tailKey(t0, name, t.id);
+    try { tails.set(k, (await api(`/api/bgtail?name=${encodeURIComponent(name)}&id=${encodeURIComponent(t.id)}`, null, t0)).text); }
+    catch (e) { tails.set(k, `(${e.message})`); }  // not the error line: the task may just have ended
+    const e = $("bg").querySelector(`.task[data-id="${CSS.escape(t.id)}"]`);
+    if (e && t0 === team && name === current) drawTail(e, t, k);
+  }));
 }
 // /api/members lists fired members too; the chat list shows only active ones, except in an archived team where everyone is fired.
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
@@ -125,11 +149,19 @@ function render() {
   if (box.dataset.k !== who) { box.dataset.k = who; box.replaceChildren(el("span", "n")); }  // another member: start over
   box.querySelectorAll(".task").forEach(e => keys.has(e.dataset.k) || e.remove());
   bg.forEach((t, i) => {
-    const e = box.querySelector(`.task[data-k="${CSS.escape(key(t, i))}"]`) || box.appendChild(h("span", { class: "task", "data-k": key(t, i) }, el("span", "d", t.description), el("span", "t"),
+    const k = t.id && tailKey(t0, name, t.id);
+    const e = box.querySelector(`.task[data-k="${CSS.escape(key(t, i))}"]`) || box.appendChild(h("span", { class: "task", "data-k": key(t, i), "data-id": t.id || null },
+      t.id ? h("button", { class: "d", type: "button", title: "Show its latest output", onclick: () => {
+        bgOpen.has(k) ? bgOpen.delete(k) : bgOpen.add(k);
+        const e = $("bg").querySelector(`.task[data-id="${CSS.escape(t.id)}"]`);
+        if (e) drawTail(e, t, k);
+        if (bgOpen.has(k)) loadTails(); }}, t.description) : el("span", "d", t.description), el("span", "t"), el("span", "s"),
       t.id && h("button", { class: "small", type: "button", title: "Stop this background command; the member is told you stopped it", onclick: guard(async () => {
         if (name !== current || t0 !== team) return;  // drawn for another member or team
         await api("/api/bgstop", { name, id: t.id }, t0); loadMembers(); }) }, "Stop")));
     e.querySelector(".t").textContent = ` (${span(t.since)})`;
+    e.querySelector(".s").textContent = t.step || "";  // a subagent's latest tool call
+    if (k) drawTail(e, t, k);
   });
   box.firstChild.textContent = `${bg.length} running:`;
   // The lead's status is the panel on top of the Chat tab, so the member header skips it.
