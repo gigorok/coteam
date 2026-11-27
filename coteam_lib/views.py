@@ -53,6 +53,7 @@ def background(name):
 
 
 TAIL_BYTES = 16384
+TMP_ROOT = []  # [path, fd] of the CLI's temp root, resolved and opened once: a later swap of that path can't move bg_tail's walk
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]")  # CSI, OSC, other escapes, control chars but \t \n
 
 
@@ -69,12 +70,18 @@ def bg_tail(name, task_id):
     # shortcut: the server's own CLAUDE_CODE_TMPDIR, while the CLI gets its drainer's (a `coteam say` passes its caller's on), and no
     # tail for a workdir over 200 characters (Claude adds a hash) or Claude's short-temp-dirs variant; read where the CLI says if those matter
     sid, slug = str(m.get("session_id")), re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(m["workdir"]))
-    prefix = os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp")
+    if not TMP_ROOT:
+        try:
+            p = os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp")
+            TMP_ROOT[:] = [p, os.open(p, os.O_RDONLY | os.O_DIRECTORY)]
+        except OSError:
+            raise Err("can't read that task's output") from None
+    prefix, root = TMP_ROOT
     parts = [f"claude-{os.getuid()}", slug, sid, "tasks", f"{task_id}.output"]
     if not re.fullmatch(r"[\w-]+", task_id) or not re.fullmatch(r"[\w-]+", sid) or len(slug) > 200 or out != os.path.join(prefix, *parts):
         raise Err("that task's output isn't in the CLI's tasks folder")
     try:
-        fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.dup(root)
     except OSError:
         raise Err("can't read that task's output") from None
     try:

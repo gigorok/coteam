@@ -2430,6 +2430,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual(self.bgtail("bg1"), (400, {"error": "that task's output isn't in the CLI's tasks folder"}), p)
         bgfile.write_text(saved)
         self.assertEqual(self.bgtail("bg1"), (200, {"text": "not via a link"}))
+        # the temp root swapped for a link to another tree after the first read: the walk still starts in the original
+        tmp, other = Path(self.env["CLAUDE_CODE_TMPDIR"]), self.tmp / "other tmp"
+        (other / out.relative_to(os.path.realpath(tmp))).parent.mkdir(parents=True)
+        (other / out.relative_to(os.path.realpath(tmp))).write_text("from the other tree")
+        tmp.rename(self.tmp / "orig tmp")
+        tmp.symlink_to(other)
+        self.assertEqual(self.bgtail("bg1"), (200, {"text": "not via a link"}))
+        tmp.unlink()
+        (self.tmp / "orig tmp").rename(tmp)
         gate.write_text("")
         self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
