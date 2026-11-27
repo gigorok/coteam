@@ -52,7 +52,7 @@ Before you let agents loose:
 ./coteam resume             # start every member with queued messages, in all teams
 ./coteam ui                 # web UI on http://127.0.0.1:7777: dashboard, teams, each team's chat,
                             # members, activity and settings; create your first team there, or:
-./coteam new-team main      # a team starts with its own lead
+./coteam new-team "Web team"  # a team starts with its own lead
 ./coteam ls                 # with one team, commands work on it; with more, pass --team
 ./coteam hire rita --role "Security reviewer for the public API" --repo ~/code/x --groups backend
 ./coteam say lead "what's the status?"
@@ -62,22 +62,22 @@ Before you let agents loose:
 ./coteam schedule add rita --at 09:00 --days mon-fri "check the dashboard"   # sent to rita at that local time while `coteam ui` runs (late if it was down, at most once a day); `schedule ls`, `schedule rm ID`
 ./coteam stop rita          # stop the current turn, drop queued messages
 ./coteam permanent rita on   # tag rita "permanent" (like qa) and protect her from fire; `off` undoes it; hire takes --permanent too
-./coteam fire rita          # removes the worktree if clean, keeps branch coteam/rita; a permanent member needs --force
+./coteam fire rita          # removes the worktree if clean, keeps branch coteam-web-team/rita; a permanent member needs --force
 
-./coteam new-team "Web team" --context "We work on the shop website; prices are in cents" \
+./coteam new-team "Shop team" --context "We work on the shop website; prices are in cents" \
     --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-usd 20
-                            # another team (id web-team); all settings are optional
-./coteam --team web-team settings                 # show them
-./coteam --team web-team settings --cap-usd 50    # change one; '' clears it
+                            # another team (id shop-team); all settings are optional
+./coteam --team shop-team settings                 # show them
+./coteam --team shop-team settings --cap-usd 50    # change one; '' clears it
 ./coteam teams
-./coteam --team web-team template-save web    # save the team's settings and members as a template
-./coteam new-team "Mobile team" --template web --cap-usd 10   # flags override the template
-./coteam templates          # list them; `template-rm web` deletes one
-./coteam archive "Web team"  # fire everyone, lead included; read-only, files and branches stay (main too)
-./coteam restore "Web team"  # bring it back with a new lead
+./coteam --team shop-team template-save shop    # save the team's settings and members as a template
+./coteam new-team "Mobile team" --template shop --cap-usd 10   # flags override the template
+./coteam templates          # list them; `template-rm shop` deletes one
+./coteam archive "Shop team"  # fire everyone, lead included; read-only, files and branches stay
+./coteam restore "Shop team"  # bring it back with a new lead
 ./coteam usage              # spend per member and in total
-./coteam --team web-team hire "Jane Doe" --role "Frontend work" --model sonnet
-./coteam --team web-team say "Jane Doe" "fix the login form"
+./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet
+./coteam --team shop-team say "Jane Doe" "fix the login form"
 ```
 
 ## Mac app
@@ -96,7 +96,6 @@ Needs Python 3.9+ (stdlib only), git, the `claude` CLI and, for Codex members, `
   global (templates, plan limits, the shutdown marker). No team exists until you create one. `--team` (or
   `$COTEAM_TEAM`; with neither, the only team there is) picks one; members run with `COTEAM_TEAM` set, so they stay in
   their team. Worktree branches are `coteam-<team>/<name>`. The UI has a team picker. Members see only their own team's folder.
-  The old team `main` that lived in the root itself is no longer read; its files stay there untouched.
 - Names: teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id
   derived from it (`Web team` → `web-team`). Folders, branches and logs use the id; the UI
   and `ls` show the name; commands accept either.
