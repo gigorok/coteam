@@ -18,10 +18,11 @@ function drawTail(e, t, k) {
   const open = bgOpen.has(k), tail = tails.get(k);
   e.classList.toggle("open", open);
   e.querySelector("button.d").setAttribute("aria-expanded", open);
-  let pre = e.querySelector("pre");
-  if (!open) return pre?.remove();
-  pre = pre || e.appendChild(h("pre", { class: "out" }));
-  const text = (t.command ? `$ ${t.command}\n` : "") + (tail === undefined ? "loading…" : tail || "no output yet");
+  let box = e.querySelector(".out");
+  if (!open) return box?.remove();
+  box = box || e.appendChild(h("div", { class: "out" }, h("div", { class: "cmd" }), h("pre")));
+  const [cmd, pre] = box.children, text = tail === undefined ? "loading…" : tail || "no output yet";
+  cmd.textContent = t.command ? `$ ${t.command}` : "";  // above the scrolling lines, so it stays in view
   if (pre.textContent !== text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }  // the newest lines in view
 }
 async function loadTails() {

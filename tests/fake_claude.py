@@ -44,7 +44,9 @@ def result(text, is_error):
             "modelUsage": {model: {"contextWindow": 10000}}}
 
 
-OUT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "tmp", "a \"dir\"", sid, "tasks", "bg1.output")  # where the real CLI's shell writes (a space and quotes: paths may have them)
+# where the real CLI's shell writes: <tmp>/claude-<uid>/<cwd with non-alphanumerics as dashes>/<session>/tasks (the tests' tmp has a space and quotes)
+OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp"), f"claude-{os.getuid()}",
+                   "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()), sid, "tasks", "bg1.output")
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word

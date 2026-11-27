@@ -57,24 +57,29 @@ ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ 
 
 
 def bg_tail(name, task_id):
-    """The last lines of a running background Bash command's output file. The path comes from the agent's stream (and
-    the member can write background.json), so read only what this member's running turn lists for that task id, and only
-    a plain file named <session>/tasks/<id>.output, reached without following symlinks; at most TAIL_BYTES of it."""
+    """The last lines of a running background Bash command's output file. The member can write background.json, so the
+    file is found from coteam's own state, the way Claude Code places it (real runs and its code, Nov 2026):
+    realpath(CLAUDE_CODE_TMPDIR or /tmp)/claude-<uid>/<slug of the workdir>/<session id>/tasks/<id>.output, walked below
+    that prefix without following symlinks, a plain file; the recorded path must be that one. At most TAIL_BYTES of it."""
     m = member(name)
     bg = background(name)
     out = next((t.get("out") for t in bg if isinstance(t, dict) and t.get("id") == task_id and task_id), None) if isinstance(bg, list) else None
-    if not isinstance(out, str) or "\0" in out or not os.path.isabs(out):
+    if not isinstance(out, str):
         raise Err("that background task isn't running any more")
-    parts = Path(out).parts
-    if os.path.normpath(out) != out or not re.fullmatch(r"[\w-]+", task_id) or parts[-3:] != (str(m.get("session_id")), "tasks", f"{task_id}.output"):
+    # shortcut: the server's own CLAUDE_CODE_TMPDIR, while the CLI gets its drainer's (a `coteam say` passes its caller's on), and no
+    # tail for a workdir over 200 characters (Claude adds a hash) or Claude's short-temp-dirs variant; read where the CLI says if those matter
+    sid, slug = str(m.get("session_id")), re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(m["workdir"]))
+    prefix = os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp")
+    parts = [f"claude-{os.getuid()}", slug, sid, "tasks", f"{task_id}.output"]
+    if not re.fullmatch(r"[\w-]+", task_id) or not re.fullmatch(r"[\w-]+", sid) or len(slug) > 200 or out != os.path.join(prefix, *parts):
         raise Err("that task's output isn't in the CLI's tasks folder")
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for part in parts[1:-1]:
-            # only the system's own links are followed (macOS /var, /tmp): root's, in a root folder nobody else can write
-            st, up = os.stat(part, dir_fd=fd, follow_symlinks=False), os.fstat(fd)
-            system = stat.S_ISLNK(st.st_mode) and st.st_uid == 0 and up.st_uid == 0 and not up.st_mode & 0o022
-            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | (0 if system else os.O_NOFOLLOW), dir_fd=fd)
+        fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        raise Err("can't read that task's output") from None
+    try:
+        for part in parts[:-1]:
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = nfd
         f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)  # nonblock: a fifo must not hang the server

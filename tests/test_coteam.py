@@ -113,7 +113,7 @@ class CoteamTest(unittest.TestCase):
         self.env = {**os.environ, "COTEAM_HOME": str(self.home), "FAKE_CALLS": str(self.calls),
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
-                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex")}
+                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         self.repo = self.tmp / "repo"
@@ -2402,7 +2402,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(code, 200, body)
         self.assertEqual(body["text"].split("\n"), [f"line {i}" for i in range(16, 30)] + ["100% done"])
         self.assertEqual(self.bgtail("nope"), (400, {"error": "that background task isn't running any more"}))
-        # what the member could put in the file's place: a symlink, a hard link, a fifo, a symlinked tasks folder; none is read
+        # what the member could put in the file's place: a symlink, a hard link, a fifo; none is read
         secret = self.tmp / "secret"
         secret.write_text("secret")
         out.rename(out.with_name("saved"))
@@ -2410,19 +2410,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             make()
             self.assertEqual(self.bgtail("bg1"), (400, {"error": "can't read that task's output"}))
             out.unlink()
-        moved = out.parent.with_name("moved")
-        out.parent.rename(moved)
-        (moved / out.name).write_text("not via a link")
-        out.parent.symlink_to(moved)
-        self.assertEqual(self.bgtail("bg1"), (400, {"error": "can't read that task's output"}))
-        out.parent.unlink()
-        moved.rename(out.parent)
-        # a background.json the member rewrote: a path outside the session's tasks folder, or one climbing out of it
+        (out.parent / "saved").rename(out)
+        # a symlink at any folder below the temp root: claude-<uid>, the workdir's, the session's, tasks
+        for d in (out.parents[3], out.parents[2], out.parents[1], out.parent):
+            d.rename(d.with_name("moved"))
+            d.symlink_to(d.with_name("moved"))
+            self.assertEqual(self.bgtail("bg1"), (400, {"error": "can't read that task's output"}), d)
+            d.unlink()
+            d.with_name("moved").rename(d)
+        out.write_text("not via a link")
+        # a background.json the member rewrote: a file with the right ending outside the derived folder, a climb, a relative path
         bgfile = self.home / "logs" / "rita.background.json"
         saved = bgfile.read_text()
-        for p in (str(secret), str(out.parent / ".." / ".." / out.parent.parent.name / "tasks" / "bg1.output"), "tasks/bg1.output"):
+        elsewhere = self.tmp / "elsewhere" / out.parents[1].name / "tasks" / "bg1.output"
+        elsewhere.parent.mkdir(parents=True)
+        elsewhere.write_text("secret")
+        for p in (str(secret), str(elsewhere), str(out.parent / ".." / ".." / out.parents[1].name / "tasks" / "bg1.output"), "tasks/bg1.output"):
             bgfile.write_text(json.dumps([{**task, "out": p}]))
-            self.assertEqual(self.bgtail("bg1")[0], 400, p)
+            self.assertEqual(self.bgtail("bg1"), (400, {"error": "that task's output isn't in the CLI's tasks folder"}), p)
         bgfile.write_text(saved)
         self.assertEqual(self.bgtail("bg1"), (200, {"text": "not via a link"}))
         gate.write_text("")
@@ -2530,6 +2535,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         res = 'Command running in background with ID: x. Output is being written to: /a "b" \\c/tasks/x.output. You will be notified'
         e = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu", "content": [{"type": "text", "text": res}]}]}, "tool_use_result": {"backgroundTaskId": "x"}}
         self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output', "tu"))])  # text blocks, raw path, the call's id
+        e["message"]["content"].insert(0, {"type": "tool_result", "tool_use_id": "other", "content": "file read"})  # a grouped message: the matching result's id
+        self.assertEqual(list(sys.modules["coteam_lib.clis"].claude_events(e))[:1], [("bash_bg", ("x", '/a "b" \\c/tasks/x.output', "tu"))])
 
     def test_stop_after_first_reply(self):
         self.bg_turn()

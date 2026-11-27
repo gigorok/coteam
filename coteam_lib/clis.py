@@ -103,9 +103,10 @@ def claude_events(e):
         for c in m.get("content") if isinstance(m, dict) and isinstance(m.get("content"), list) else []:
             texts = c.get("content") if isinstance(c, dict) and c.get("type") == "tool_result" else None  # a string, or text blocks
             for t in [texts] if isinstance(texts, str) else [x.get("text") for x in texts if isinstance(x, dict)] if isinstance(texts, list) else []:
-                out = out or isinstance(t, str) and re.search(r"Output is being written to: (/.+?/tasks/" + re.escape(tid) + r"\.output)", t)
+                hit = not out and isinstance(t, str) and re.search(r"Output is being written to: (/.+?/tasks/" + re.escape(tid) + r"\.output)", t)
+                out = out or hit and (hit.group(1), c.get("tool_use_id"))  # the id of the result that names it: a message can group several
         if out:
-            yield "bash_bg", (tid, out.group(1), next((c.get("tool_use_id") for c in m["content"] if isinstance(c, dict) and c.get("tool_use_id")), None))
+            yield "bash_bg", (tid, *out)
     if e.get("type") == "system" and e.get("subtype") == "task_started" and e.get("task_id") and e.get("tool_use_id"):
         yield "task_tool", (str(e["task_id"]), e["tool_use_id"])  # a background subagent's task id -> its Agent call, whose id its own events carry
     for c in e["message"].get("content") or [] if e.get("type") == "assistant" and isinstance(e.get("message"), dict) else []:
