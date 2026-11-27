@@ -1,164 +1,231 @@
 # coteam
 
-A team of coding agents (Claude Code or Codex sessions) with a lead agent. You talk to the lead (or to
-anyone directly); the lead hires, assigns, collects results and keeps a log.
+coteam runs a team of coding agents (Claude Code or Codex sessions) on your machine, led by a lead agent. You say
+what you want done; the lead hires members, hands out the work and collects the results, each member on its own git
+branch. It is for developers who want several agents working in parallel and still review everything before it is
+merged.
 
-## Getting started
+![A team's chat page: the lead reports a finished fix, reviewed by a second member](docs/screenshot.png)
 
-You need git, Python 3.9+ (standard library only) and the `claude` CLI, logged in. The `codex` CLI is
-optional, only for Codex members: Claude-only teams work without it (hiring a Codex member without it fails with a
-clear message). Agents spend your own Claude or Codex plan (or API usage). Runs on macOS and Linux (Linux checked in Docker, Python 3.9 and 3.12). Windows: through WSL2 (untested on a real
-machine; [set up Claude Code on Windows](https://code.claude.com/docs/en/setup#set-up-on-windows)): run `./coteam ui`
-inside WSL2 and open http://127.0.0.1:7777 in the Windows browser (localhost forwarding must stay on, the
-WSL2 default: coteam listens only on 127.0.0.1). Not WSL1: Claude's sandbox doesn't support it.
-Native Windows doesn't work (coteam needs `fcntl.flock` and `os.killpg`). The Mac app is macOS only.
+## Quick start
+
+You need macOS or Linux (Windows: through [WSL2](#platforms)), git, Python 3.9+ (standard library only)
+and the `claude` CLI, logged in (`codex` only for Codex members).
 
 ```sh
 git clone REPO_URL coteam && cd coteam   # REPO_URL: where you got this repo
-./coteam ui            # then open http://127.0.0.1:7777 (or build the Mac app, see below)
+./coteam ui                              # then open http://127.0.0.1:7777
 ```
 
-- Nothing to install: every member's turn has the repo folder on its `PATH`, so `coteam say` works inside it. To
-  run `coteam` from anywhere, symlink it onto your `PATH`. Claude members also get the bundled hire and fire
-  skills (`--add-dir`); there is nothing to copy. Codex members don't get the skills.
-- Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder); no team exists until you create one.
-- First run: on the page choose "Create a team". Only the name is required. The default repo, if you give one,
-  must be an existing local git checkout; the base branch (e.g. `origin/main`, needs a repo) and the spend cap
-  are optional, and so is everything else. Then talk to the lead in its chat: say what you want done and it hires
-  members as needed. A member with no repo works in the team folder; `hire` can name its own `--repo`.
+On the page, choose "Create a team": only the name is required; add your repo so members can work on it. Then tell
+the lead in its chat what you want done.
 
-Before you let agents loose:
+## How it works
 
-- Claude members run `claude -p --permission-mode auto`: no permission prompts, they run commands on their own.
-  The team's Sandbox setting is off by default; Codex members then run with
-  `--dangerously-bypass-approvals-and-sandbox`. When on, the two CLIs have different write exceptions and MCP
-  tools run outside it: see "Sandbox" below.
-  On Linux and WSL2 Claude's sandbox needs `bubblewrap` and `socat` (e.g. `apt install bubblewrap socat`); without
-  them a sandboxed turn fails. Ubuntu's AppArmor restrictions can also stop it with both installed; setup and
-  diagnostics: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2). Not run
-  on a real Linux machine.
-- Each member works in its own git worktree of the team's repo on a branch `coteam-<team>/<name>`.
-  coteam does not merge or push for you; you review and merge. The lead is the
-  exception: it works in the team folder, not in your repo.
-- Set a spend cap in the team's settings (recommended): once reached, new turns wait. Stop (in a chat) ends one
-  member's turn and drops its queue; `./coteam shutdown` (or closing the Mac app) stops every turn in every team.
-  Messages still queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
-- More on all of this in "How it works" below.
+- You talk to the lead, or to any member directly.
+- The lead hires members as needed (a reviewer, a tester, ...), gives them tasks and reports back.
+- Each member is a Claude Code or Codex session that takes one message at a time. Members can message each other.
+- A member with a repo works in its own git worktree, on a branch `coteam-<team>/<name>`.
+- The lead is the exception: it works in the team folder, not in your repo.
+- coteam does not merge or push for you. You review the branches and merge.
+
+## Before you let agents loose
+
+- **Permissions:** Claude members run `claude -p --permission-mode auto`: no permission prompts, they run commands on
+  their own.
+- **Sandbox:** each team has a Sandbox setting, off by default. Off, Codex members run with
+  `--dangerously-bypass-approvals-and-sandbox`. On, it still doesn't cover everything: see [Sandbox](#sandbox).
+- **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a spend cap in the team's settings
+  (recommended): once reached, new turns wait.
+- **Stopping:** Stop (in a chat) ends one member's turn and drops its queue. `./coteam shutdown` (or closing the Mac
+  app) stops every turn in every team. Messages still queued start again on `./coteam resume`, and also when
+  `coteam ui` starts or the Mac app reopens.
 
 ## Commands
 
 ```sh
-./coteam shutdown           # stop every running turn in all teams; queued messages stay
-./coteam resume             # start every member with queued messages, in all teams
-./coteam ui                 # web UI on http://127.0.0.1:7777: dashboard, teams, each team's chat,
-                            # members, activity and settings; create your first team there, or:
-./coteam new-team "Web team"  # a team starts with its own lead
-./coteam ls                 # with one team, commands work on it; with more, pass --team
-./coteam hire rita --role "Security reviewer for the public API" --repo ~/code/x --groups backend
+./coteam ui                      # the page on http://127.0.0.1:7777
+./coteam new-team "Web team"     # a new team, with its own lead (or "Create a team" on the page)
+./coteam hire rita --role "Security reviewer for the public API" --repo ~/code/x
 ./coteam say lead "what's the status?"
-./coteam model rita sonnet  # from rita's next turn; `default` goes back to the CLI's default
-./coteam effort rita low     # effort level (low, medium, high, xhigh, max) from rita's next turn; hire takes --effort too
-./coteam icon rita 🔍     # the emoji beside her name (hire takes --icon; without one it is guessed from the role); `default` clears it
-./coteam schedule add rita --at 09:00 --days mon-fri "check the dashboard"   # sent to rita at that local time while `coteam ui` runs (late if it was down, at most once a day); `schedule ls`, `schedule rm ID`
-./coteam stop rita          # stop the current turn, drop queued messages
-./coteam permanent rita on   # tag rita "permanent" (like qa) and protect her from fire; `off` undoes it; hire takes --permanent too
-./coteam fire rita          # removes the worktree if clean, keeps branch coteam-web-team/rita; a permanent member needs --force
-
-./coteam new-team "Shop team" --context "We work on the shop website; prices are in cents" \
-    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-usd 20
-                            # another team (id shop-team); all settings are optional
-./coteam --team shop-team settings                 # show them
-./coteam --team shop-team settings --cap-usd 50    # change one; '' clears it
-./coteam teams
-./coteam --team shop-team template-save shop    # save the team's settings and members as a template
-./coteam new-team "Mobile team" --template shop --cap-usd 10   # flags override the template
-./coteam templates          # list them; `template-rm shop` deletes one
-./coteam archive "Shop team"  # fire everyone, lead included; read-only, files and branches stay
-./coteam restore "Shop team"  # bring it back with a new lead
-./coteam usage              # spend per member and in total
-./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet
-./coteam --team shop-team say "Jane Doe" "fix the login form"
+./coteam ls                      # with one team, commands work on it; with more, add --team web-team
+./coteam stop rita               # stop the current turn, drop queued messages
+./coteam fire rita               # removes the worktree if clean, keeps branch coteam-web-team/rita
+./coteam usage                   # spend per member and in total
+./coteam archive "Web team"      # fire everyone, lead included; read-only, files and branches stay
+./coteam shutdown                # stop every running turn in all teams; queued messages stay
+./coteam resume                  # start every member with queued messages, in all teams
 ```
 
-## Mac app
+`./coteam --help` lists the rest; see [More commands](#more-commands).
 
-`app/build.sh && cp -R app/build/Coteam.app /Applications/` builds and installs a Mac app (needs the Xcode
-command line tools). Opening it starts the server (replacing a `coteam ui` already on port 7777) and shows the
-page in its own window (Cmd+F finds text on the page, Cmd+G / Shift+Cmd+G step); closing it stops every turn and the server, after asking if anyone is working. Queued messages run when you reopen it.
-To change the icon, replace `app/icon.png` (1024x1024) and rebuild. The app remembers this repo's path, so
-rebuild if you move it.
+## Details
 
-Needs Python 3.9+ (stdlib only), git, the `claude` CLI and, for Codex members, `codex`.
+### Teams
 
-## How it works
+- No team exists until you create one. Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder).
+- Every team lives in `teams/<id>` there; the root keeps only what is global (templates, plan limits, the shutdown
+  marker).
+- `--team` (or `$COTEAM_TEAM`; with neither, the only team there is) picks a team. Members run with `COTEAM_TEAM` set,
+  so they stay in their team, and see only their own team's folder.
+- Teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id derived from it (`Web team` →
+  `web-team`). Folders, branches and logs use the id; the page and `ls` show the name; commands accept either.
+- A team folder holds `roster.json`, `roles/`, `shared.md`, `groups/<group>.md`, `status/<name>.md` (each member's
+  own), `log.md` (the lead's journal), `logs/<name>.jsonl` (chat), `queue/` and `worktrees/`.
+- `archive` makes a team read-only; `restore` brings it back with a new lead.
 
-- Teams: every team lives in `~/coteam/teams/<name>` (or `$COTEAM_HOME/teams/<name>`); the root keeps only what is
-  global (templates, plan limits, the shutdown marker). No team exists until you create one. `--team` (or
-  `$COTEAM_TEAM`; with neither, the only team there is) picks one; members run with `COTEAM_TEAM` set, so they stay in
-  their team. Worktree branches are `coteam-<team>/<name>`. The UI has a team picker. Members see only their own team's folder.
-- Names: teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id
-  derived from it (`Web team` → `web-team`). Folders, branches and logs use the id; the UI
-  and `ls` show the name; commands accept either.
-- Team settings (`new-team` flags, `settings`, or "+ Team" / "Team settings" in the UI), read on
-  every turn so they apply to existing members from their next turn:
-  - context: the team's `shared.md`, in every member's instructions;
-  - lead instructions: added to the lead's instructions;
-  - repo and base: members hired without `--repo` get a worktree from the repo, branched from base
-    (the lead stays in the team folder);
-  - spend caps (`$` at Claude API prices, and/or tokens): once the team reaches one, new turns
-    don't start; messages wait in their queues until the cap is raised or cleared;
-  - autocompact (50000 to 1000000 tokens, default 400000): where Claude members summarize their
-    session; lower is cheaper per turn but summarizes more often. Codex members aren't affected.
-  - sandbox (off by default), allowed domains, unsandboxed commands: the sandbox guards against an agent's accidents (a wrong `rm`, a stray push, an unexpected download), not a hostile agent, so its known gaps (MCP isn't sandboxed, Claude can write in other members' worktrees, DNS names that resolve to 127.0.0.1, your own `allowedDomains` also apply) are by design. With the sandbox off, Claude members run
-    as always and Codex members run without a sandbox (`--dangerously-bypass-approvals-and-sandbox`), so both can
-    commit and reach the network. On, Claude members use Claude Code's own sandbox for Bash (and permission rules for
-    its file tools; WebFetch is off) and Codex members a permission profile: writes only in the member's worktree, the
-    team folder and the git dirs a commit needs, but never the team's settings, roster, spend or git and CLI config
-    (hooks there run outside the sandbox); network only to the allowed domains (one per line or comma-separated,
-    `*.example.com` allowed) plus any your own Claude settings allow (`sandbox.network.allowedDomains` and
-    `WebFetch(domain:...)` allow rules in `~/.claude/settings.json` count too; coteam can't clear them), never
-    localhost, where the coteam server's API is. Members
-    can't change these settings, hire only into the team's repo or one a member already uses, and firing keeps a
-    sandboxed member's worktree (coteam runs no git in it). Commands listed as unsandboxed run outside it (Claude
-    only; coteam's say, hire, fire, stop, model, effort, icon and permanent always do). Not covered: MCP tools, and
-    Codex's sandbox also lets members write /tmp, so keep the team's repo outside /tmp. A member's `coteam say` starts the
-    receiver only after the sender's turn ends (it may run inside the sender's sandbox).
-- The page: the dashboard shows each team's spend against its cap. A strip on top of every page shows the
-  % left and time to the next reset of each Claude and Codex window (hover, or click a window: exact reset and when it was reported;
-  amber under 40% left, red under 20%), as the last turns reported them (account-wide, in
-  `limits.json` under the root; a window whose reset has passed is stale). Files & links and
-  Activity show the newest 50 with a Show more button; long messages from other members are folded. Each answer
-  is tagged with the message it replies to.
-- Templates: `templates/<name>.json` in the root, shared by all teams: the team's settings without repo and
-  base, plus its members (role, cli, model, effort, groups, permanent, icon). `template-save` takes `--members a,b`
-  (default all but the lead; `''` none) and overwrites a template of the same name. `new-team --template`
-  creates the team with those settings and hires those members (the lead always comes with the team); flags
-  you pass win. On the page, the
-  New team form has a template picker that fills the fields and lists the members (× drops one; Delete
-  template asks for a second click); a team's Settings tab has Save as template, with a tick per member
+### Team settings
+
+Set them with `new-team` flags, the `settings` command or the team's Settings tab. They are read on every turn, so
+changes apply to existing members from their next turn.
+
+- **Context:** the team's `shared.md`, included in every member's instructions.
+- **Lead instructions:** added to the lead's instructions.
+- **Repo and base:** members hired without `--repo` get a worktree from the team's repo, branched from base (e.g.
+  `origin/main`). The repo must be an existing local git checkout; base needs a repo. Both are optional. A member
+  with no repo works in the team folder, and `hire` can name its own `--repo`.
+- **Spend caps:** see [Spend](#spend).
+- **Autocompact** (50000 to 1000000 tokens, default 400000): where Claude members summarize their session. Lower is
+  cheaper per turn but summarizes more often. Codex members aren't affected.
+- **Sandbox**, allowed domains, unsandboxed commands: see [Sandbox](#sandbox).
+- **Folder** (`--folder`): the folder the team is listed under in the page's side list.
+
+### Sandbox
+
+The sandbox guards against an agent's accidents (a wrong `rm`, a stray push, an unexpected download), not a hostile
+agent, so its known gaps are by design: MCP tools aren't sandboxed, Claude members can write in other members'
+worktrees, DNS names that resolve to 127.0.0.1 get through, and your own `allowedDomains` also apply.
+
+**Off** (the default): Claude members run as always, and Codex members run without a sandbox
+(`--dangerously-bypass-approvals-and-sandbox`), so both can commit and reach the network.
+
+**On:** Claude members use Claude Code's own sandbox for Bash (and permission rules for its file tools; WebFetch is
+off); Codex members use a permission profile.
+
+- Writes: only in the member's worktree, the team folder and the git dirs a commit needs, but never the team's
+  settings, roster, spend or git and CLI config (hooks there run outside the sandbox).
+- Network: only the allowed domains (one per line or comma-separated, `*.example.com` allowed), plus any your own
+  Claude settings allow (`sandbox.network.allowedDomains` and `WebFetch(domain:...)` allow rules in
+  `~/.claude/settings.json` count too; coteam can't clear them). Never localhost, where the coteam server's API is.
+- Members can't change these settings, and they hire only into the team's repo or one a member already uses.
+- Firing keeps a sandboxed member's worktree (coteam runs no git in it).
+- Commands listed as unsandboxed run outside it (Claude only). coteam's say, hire, fire, stop, model, effort, icon
+  and permanent always do.
+- Codex's sandbox also lets members write `/tmp`, so keep the team's repo outside `/tmp`.
+- A member's `coteam say` starts the receiver only after the sender's turn ends (it may run inside the sender's
+  sandbox).
+
+On Linux and WSL2, see also [Platforms](#platforms).
+
+### Spend
+
+- A team can cap spend in `$` (at API list prices), in tokens, or both. Once it reaches a cap, new turns don't start;
+  messages wait in their queues until the cap is raised or cleared.
+- The dashboard shows each team's spend against its cap.
+- A strip on top of every page shows the % left and the time to the next reset of each Claude and Codex plan window
+  (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under 20%). The
+  figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window whose reset
+  has passed is stale.
+
+### Members and messages
+
+- Members are turn-based. `say` queues a message and returns at once; a background process runs
+  `claude -p --resume <session_id>` in the member's worktree, one message at a time. A member is just a session id,
+  so after a reboot there is nothing to restore. Queued messages are picked up again by the next `say`,
+  `coteam resume` or `coteam ui`; a turn running during the reboot is lost.
+- When a member messages another member (`coteam say` from inside a turn), the receiver's final answer is queued back
+  to the sender as a `[reply from X]` message.
+- Role, shared and group files are re-read on every turn, so edits apply from the next message.
+- Codex members (`hire --cli codex`) run `codex exec`; the team's sandbox setting decides whether they are sandboxed.
+  Codex has no system-prompt flag, so the role, shared and group instructions go into the message whenever they
+  change. A `coteam say` from inside Codex's sandbox is queued and started when that turn ends. Without the `codex`
+  CLI, Claude-only teams work, and hiring a Codex member fails with a clear message.
+- Nothing to install: every member's turn has the repo folder on its `PATH`, so `coteam say` works inside it. To run
+  `coteam` from anywhere, symlink it onto your `PATH`.
+- Claude members also get the bundled hire and fire skills (`--add-dir`); there is nothing to copy. Codex members
+  don't get the skills.
+
+### The page
+
+- The dashboard, the teams list, and each team's chat, members, files and links, activity and settings.
+- Attach files with the paperclip button, or paste or drop them on the message box (up to 25 MB per message). They
+  are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
+  them like any file (Claude reads images and PDFs from a path).
+- Files & links and Activity show the newest 50 with a Show more button. Long messages from other members are folded.
+  Each answer is tagged with the message it replies to.
+
+### Templates
+
+- A template is the team's settings without repo and base, plus its members (role, cli, model, effort, groups,
+  permanent, icon). It is saved as `templates/<name>.json` in the root and shared by all teams.
+- `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
+  name.
+- `new-team --template` creates the team with those settings and hires those members (the lead always comes with the
+  team). Flags you pass win.
+- On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
+  Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
   ("Overwrite template" when the name exists).
 - Starter templates ship in the repo's `templates/` and are marked `(starter)` in `coteam templates`:
   `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa, reviewer), `review-and-audit` (auditor,
-  reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper), `dependency-upkeep` (deps,
-  reviewer). A saved template of the same name wins; starters can't be deleted (`template-rm` refuses, the
-  page hides Delete), and deleting your saved copy brings the starter back.
-- Each team folder: `roster.json`, `roles/`, `shared.md`,
-  `groups/<group>.md`, `status/<name>.md` (each member's own), `log.md` (the lead's journal),
-  `logs/<name>.jsonl` (chat), `queue/`, `worktrees/`.
-- Members are turn-based. `say` queues a message and returns at once; a background drainer runs
-  `claude -p --resume <session_id>` in the member's worktree, one message at a time.
-  A member is just a session id, so after a reboot there is nothing to restore. Queued messages
-  are picked up again by the next `say`, `coteam resume` or `coteam ui`; a turn running during the reboot is lost.
-- Attachments (UI: 📎, paste or drop on the message box, up to 25 MB per message) are saved in the
-  team folder under `uploads/<member>/`, and their paths are added to the message; the member
-  reads them like any file (Claude reads images and PDFs from a path).
-- When a member messages another member (`coteam say` from inside a turn), the receiver's final
-  answer is queued back to the sender as a `[reply from X]` message.
-- Role, shared and group files are re-read on every turn, so edits apply from the next message.
-- Claude members run with `--permission-mode auto`: no permission prompts.
-- Codex members (`hire --cli codex`) run `codex exec`, sandboxed or not by the team's sandbox setting. Codex has no
-  system-prompt flag, so the role/shared/group instructions go into the message whenever they
-  change. A `coteam say` from inside Codex's sandbox is queued and started when that turn ends.
+  reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper), `dependency-upkeep` (deps, reviewer).
+- A saved template of the same name wins over a starter. Starters can't be deleted (`template-rm` refuses, the page
+  hides Delete); deleting your saved copy brings the starter back.
+
+### Schedules
+
+`schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
+while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
+
+### More commands
+
+```sh
+./coteam teams                     # list the teams
+./coteam restore "Web team"        # bring an archived team back with a new lead
+./coteam model rita sonnet         # from rita's next turn; `default` goes back to the CLI's default
+./coteam effort rita low           # low, medium, high, xhigh or max, from rita's next turn; hire takes --effort too
+./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`
+                                   # goes back to the guess from the role
+./coteam permanent rita on         # tag rita "permanent" and protect rita from fire (`fire --force` overrides);
+                                   # `off` undoes it; hire takes --permanent too
+./coteam schedule add rita --at 09:00 --days mon-fri "check the dashboard"
+./coteam schedule ls               # `schedule rm ID` removes one
+
+./coteam new-team "Shop team" --context "We work on the shop website; prices are in cents" \
+    --lead-instructions "Ask me before firing anyone" --repo ~/code/x --base origin/master --cap-usd 20
+                                   # all settings are optional
+./coteam --team shop-team settings                 # show them
+./coteam --team shop-team settings --cap-usd 50    # change one; '' clears it
+./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet --groups frontend
+./coteam --team shop-team say "Jane Doe" "fix the login form"
+./coteam --team shop-team template-save shop       # save the team's settings and members as a template
+./coteam new-team "Mobile team" --template shop --cap-usd 10   # flags override the template
+./coteam templates                 # list them; `template-rm shop` deletes one
+```
+
+### Platforms
+
+- macOS and Linux. Linux was checked in Docker (Python 3.9 and 3.12).
+- Windows: through WSL2, untested on a real machine
+  ([set up Claude Code on Windows](https://code.claude.com/docs/en/setup#set-up-on-windows)). Run `./coteam ui`
+  inside WSL2 and open http://127.0.0.1:7777 in the Windows browser. Localhost forwarding must stay on (the WSL2
+  default): coteam listens only on 127.0.0.1. Not WSL1: Claude's sandbox doesn't support it.
+- Native Windows doesn't work (coteam needs `fcntl.flock` and `os.killpg`).
+- On Linux and WSL2, Claude's sandbox needs `bubblewrap` and `socat` (e.g. `apt install bubblewrap socat`); without
+  them a sandboxed turn fails. Ubuntu's AppArmor restrictions can also stop it with both installed; setup and
+  diagnostics: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2). The
+  sandbox was not run on a real Linux machine.
+
+## Mac app
+
+macOS only. `app/build.sh && cp -R app/build/Coteam.app /Applications/` builds and installs it (needs the Xcode
+command line tools).
+
+- Opening it starts the server (replacing a `coteam ui` already on port 7777) and shows the page in its own window
+  (Cmd+F finds text on the page, Cmd+G / Shift+Cmd+G step).
+- Closing it stops every turn and the server, after asking if anyone is working. Queued messages run when you reopen
+  it.
+- To change the icon, replace `app/icon.png` (1024x1024) and rebuild. The app remembers this repo's path, so rebuild
+  if you move it.
 
 ## Test
 
