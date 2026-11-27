@@ -3237,6 +3237,34 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("--team", "main", "settings", "--sandbox", "")
         self.assertNotIn("--settings", last("ann", "five")["argv"])
 
+    def test_sandbox_locks_the_root(self):
+        # Codex's :workspace makes /tmp and $TMPDIR writable, so with the root there the shared files and other teams need locks
+        self.assertTrue(str(self.root.resolve()).startswith(str(Path(tempfile.gettempdir()).resolve())))
+        self.coteam("new-team", "Web")
+        self.coteam("--team", "main", "settings", "--sandbox", "on")
+        self.coteam("--team", "main", "template-save", "boxed")
+        (self.root / "teams" / ".run-web").mkdir(exist_ok=True)  # another team's pid files
+        self.coteam("--team", "main", "hire", "ann", "--role", "x")
+        self.coteam("--team", "main", "hire", "bob", "--role", "x", "--cli", "codex")
+        for name in ("ann", "bob"):
+            self.coteam("--team", "main", "say", name, "hi")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
+        a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
+        r, home = self.root.resolve(), self.home.resolve()
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json"]
+        cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
+        deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
+        fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))
+        for p in locked:
+            self.assertIn(str(p), deny)
+            self.assertIn(f"Edit(/{p}/**)", edit)
+            self.assertIn(f'{json.dumps(str(p))}="read"', fs)
+        for p in (home, r / "teams", r):  # the own folder stays writable, and so do the folders above it
+            self.assertNotIn(str(p), deny)
+            self.assertNotIn(f"Edit(/{p}/**)", edit)
+            self.assertNotIn(f'{json.dumps(str(p))}="read"', fs)
+        self.assertIn(f'{json.dumps(str(home))}="write"', fs)
+
     def test_local_host(self):
         from importlib.machinery import SourceFileLoader
         m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
