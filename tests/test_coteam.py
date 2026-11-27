@@ -1,5 +1,5 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
-import fcntl
+import contextlib
 import json
 import os
 import re
@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -23,6 +24,8 @@ COTEAM = ROOT / "coteam"
 # Hermetic git: the developer's own config (global hooks, git-lfs, signing) cost ~0.2 s per test commit and checkout.
 os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+for var in [v for v in os.environ if re.match(r"GIT_CONFIG_(COUNT$|PARAMETERS$|KEY_|VALUE_)", v)]:
+    del os.environ[var]  # config passed in the environment (git -c, a parent's hook) beats the files above
 PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
 
 
@@ -127,15 +130,18 @@ class CoteamTest(unittest.TestCase):
         self.fail(f"timed out waiting for {what}")
 
     def wait_idle(self, name, home=None):
-        """A reply or output shows up before the drainer ends: wait for its run lock before a step that needs the member idle."""
-        def free():
-            with open((home or self.home) / "locks" / f"{name}.run", "a") as f:
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return False
-                return True
-        self.wait_for(free, f"{name} to go idle")
+        """A reply or output shows up before the drainer ends. Waits until no drainer of the member (or its CLI) is left:
+        each has logs/<name>.stderr as its stderr from the moment it is kicked, so a late starter counts too, and so does
+        one that let go of the run lock and is about to look at the queue again. Takes no lock: a drainer that finds the
+        run lock taken gives up, which is also why a test must not poll `ls` or /api/members (busy()) while one starts."""
+        # shortcut: needs lsof (macOS and most Linux have it); another way is needed for a system without it
+        err = (home or self.home) / "logs" / f"{name}.stderr"
+        self.assertTrue(err.exists(), f"{name} was never kicked")
+
+        def gone():
+            r = subprocess.run(["lsof", "-w", "-t", "--", str(err)], capture_output=True, text=True)
+            return r.returncode == 1 and not r.stdout and not r.stderr  # "no process has it", not a failed lsof
+        self.wait_for(gone, f"{name} to go idle")
 
     def slow_turn(self, home, member="lead", text="SLOW", team="main"):
         """Starts a long fake turn; returns its (drain pid, CLI pid)."""
@@ -1759,7 +1765,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "lead", "hi")
         self.coteam("say", "bob", "hi")
         lim = self.home / "limits.json"
-        self.wait_for(lambda: lim.exists() and "codex" in lim.read_text() and not self.coteam("ls").stdout.count("busy"), "limits")
+        self.wait_idle("lead")
+        self.wait_idle("bob")
         got = json.loads(lim.read_text())
         self.assertEqual(got["claude"]["seven_day"]["used"], 6.0)
         self.assertEqual((got["claude"]["seven_day"]["label"], got["claude"]["seven_day"]["resets"]), ("week", 1793905200))
@@ -1784,7 +1791,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "eve", "--role", "x", "--cli", "gpt", ok=False)
         self.assertIn("codex", self.coteam("ls").stdout)
         self.coteam("say", "bob", "hello")
-        self.wait_for(lambda: len(self.calls_list()) == 1 and not self.coteam("ls").stdout.count("busy"), "turn 1")
+        self.wait_idle("bob")
+        self.assertEqual(len(self.calls_list()), 1)
         self.coteam("say", "bob", "again")
         self.wait_for(lambda: any(e["text"] == "codex: again" for e in self.log("bob")), "turn 2")
         self.wait_idle("bob")  # the usage row comes after the answer
@@ -2194,8 +2202,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertRegex(self.coteam("ls").stdout, r"cody +cody +codex:gpt-x +idle")
         self.coteam("say", "kim", "hi")
         self.coteam("say", "cody", "hi")
-        self.wait_for(lambda: "claude:claude-default" in self.coteam("ls").stdout
-                      and "codex:codex-default" in self.coteam("ls").stdout, "models seen in session files")
+        self.wait_idle("kim")
+        self.wait_idle("cody")
+        out = self.coteam("ls").stdout  # the models seen in session files
+        self.assertIn("claude:claude-default", out)
+        self.assertIn("codex:codex-default", out)
 
 
     def test_subagent_text_is_not_the_members(self):
@@ -2434,13 +2445,72 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_stop_kills_even_when_the_queue_cant_be_dropped(self):
         self.stop_leaves_nothing("stop", "rita", break_queue=True)
 
-    def test_kill_grace_keeps_its_defaults(self):
+    def test_kill_grace_takes_only_a_sane_value(self):
         from coteam_lib import turns
         with unittest.mock.patch.dict(os.environ):
-            os.environ.pop("COTEAM_KILL_GRACE", None)
-            self.assertEqual((turns.kill_grace(1), turns.kill_grace(5)), (1, 5))
-            os.environ["COTEAM_KILL_GRACE"] = "0.5"
-            self.assertEqual((turns.kill_grace(1), turns.kill_grace(5)), (0.5, 0.5))
+            for value, want in (("0.5", 0.5), ("0", 0), ("", 5), ("abc", 5), ("-1", 5), ("nan", 5), ("inf", 5), ("1e300", 5)):
+                os.environ["COTEAM_KILL_GRACE"] = value
+                self.assertEqual(turns.kill_grace(5), want, value)
+
+    def test_each_stop_waits_its_default_grace(self):
+        """From the call sites, on a fake clock: Stop and a background task's Stop give 1 s before the KILL, shutdown 5 s."""
+        from coteam_lib import core, turns
+        clock, slept, killed = [1000.0], [], []
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        class Now:  # a Thread that runs its target right away
+            def __init__(self, target, **kw):
+                self.start = target
+        tasks = self.tmp / "tasks.json"
+        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "out": "/x"}]))
+        nothing = lambda *a, **k: None  # noqa: E731
+        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
+        fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
+                     kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
+                     path=lambda *a: tasks, signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
+                     teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
+        for value in (None, "abc"):
+            with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(core, "ROOT", self.tmp), \
+                    unittest.mock.patch.multiple(turns, **fakes), unittest.mock.patch.object(threading, "Thread", Now), \
+                    unittest.mock.patch.object(time, "sleep", sleep), unittest.mock.patch.object(time, "time", lambda: clock[0]), \
+                    contextlib.redirect_stdout(None):
+                os.environ.pop("COTEAM_KILL_GRACE", None)
+                if value:
+                    os.environ["COTEAM_KILL_GRACE"] = value
+                for stop in (lambda: turns.stop("a"), lambda: turns.stop_task("a", "bg1")):
+                    slept.clear()
+                    stop()
+                    self.assertEqual(slept, [1])
+                killed.clear()
+                began = clock[0]
+                turns.shutdown()  # the turn never ends, so it runs to its deadline
+                self.assertEqual(len(killed), 1)
+                self.assertTrue(5 < killed[0] - began <= 5.3, killed[0] - began)
+
+    def test_wait_idle_waits_for_a_drainer_without_the_lock(self):
+        err = self.home / "logs" / "lead.stderr"
+        with open(err, "a") as f:  # like a drainer: this stderr, no run lock
+            drainer = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, stderr=f)
+        self.addCleanup(drainer.wait)
+        ended = threading.Event()
+        timer = threading.Timer(0.6, lambda: (ended.set(), drainer.stdin.close()))
+        timer.start()
+        self.addCleanup(timer.join)
+        self.wait_idle("lead")
+        self.assertTrue(ended.is_set())
+
+    def test_git_config_from_the_environment_is_dropped(self):
+        env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true",
+               "GIT_CONFIG_PARAMETERS": "'gpg.program'='false'"}
+        repo = str(self.tmp / "signed")
+        code = ("import subprocess, test_coteam\n"
+                f"for a in (['init', '-q', {repo!r}], ['-C', {repo!r}, 'commit', '-q', '--allow-empty', '-m', 'x']):\n"
+                "    subprocess.run(['git', *a], check=True)\n")
+        res = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "tests", env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def in_process(self):
         from importlib.machinery import SourceFileLoader
@@ -3387,10 +3457,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "FAIL"}, **js)[0], 200)
         self.wait_for(lambda: any(e["kind"] == "error" for e in json.loads(call("/api/log/lead?team=web&after=0")[1])["entries"]),
                       "failed turn")
-        self.wait_for(lambda: not lead()["busy"], "lead idle")
+        self.wait_idle("lead", self.home / "teams" / "web")
+        self.assertFalse(lead()["busy"])
         self.assertEqual(lead()["suggestion"], "")  # a failed turn clears it
         self.assertEqual(call("/api/say", {"team": "web", "name": "lead", "text": "again"}, **js)[0], 200)
-        self.wait_for(lambda: lead()["suggestion"] == "run the tests", "suggestion back")
+        self.wait_idle("lead", self.home / "teams" / "web")
+        self.assertEqual(lead()["suggestion"], "run the tests")
         self.assertEqual(call("/api/commands?team=web&name=../x")[0], 400)
 
         # display names with spaces: the id is derived from them, the name is kept for the UI

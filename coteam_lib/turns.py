@@ -295,8 +295,13 @@ def run_turn(name, msg):
 
 
 def kill_grace(default):
-    """Seconds between a TERM and the KILL. Only the tests set COTEAM_KILL_GRACE, so those with a TERM-ignoring process don't wait it out."""
-    return float(os.environ.get("COTEAM_KILL_GRACE") or default)
+    """Seconds between a TERM and the KILL. Only the tests set COTEAM_KILL_GRACE, so those with a TERM-ignoring process don't wait it out.
+    Never raises: a value that isn't 0 to 60 means the default, or a Stop could die between its TERM and its KILL."""
+    try:
+        grace = float(os.environ.get("COTEAM_KILL_GRACE") or default)
+    except ValueError:
+        return default
+    return grace if 0 <= grace <= 60 else default  # nan, inf and huge values would make time.sleep raise
 
 
 def stop(name, turn=None):
