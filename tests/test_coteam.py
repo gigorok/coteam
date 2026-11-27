@@ -24,8 +24,11 @@ COTEAM = ROOT / "coteam"
 # Hermetic git: the developer's own config (global hooks, git-lfs, signing) cost ~0.2 s per test commit and checkout.
 os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-for var in [v for v in os.environ if re.match(r"GIT_CONFIG_(COUNT$|PARAMETERS$|KEY_|VALUE_)", v)]:
-    del os.environ[var]  # config passed in the environment (git -c, a parent's hook) beats the files above
+# Config passed in the environment (git -c) beats the files above, and a git hook's variables point git at the real repo.
+GIT_VARS = ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+for var in [v for v in os.environ if v in GIT_VARS or v.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]:
+    del os.environ[var]
 PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
 
 
@@ -2502,15 +2505,20 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_idle("lead")
         self.assertTrue(ended.is_set())
 
-    def test_git_config_from_the_environment_is_dropped(self):
-        env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true",
-               "GIT_CONFIG_PARAMETERS": "'gpg.program'='false'"}
+    def test_git_settings_from_the_environment_are_dropped(self):
+        real = self.tmp / "real"  # stands for the repo a hook's variables point at
+        env = {**os.environ, "GIT_DIR": str(real / "git"), "GIT_WORK_TREE": str(real), "GIT_INDEX_FILE": str(real / "index"),
+               "GIT_OBJECT_DIRECTORY": str(real / "objects"), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(real / "alternates"),
+               "GIT_COMMON_DIR": str(real / "common"), "GIT_NAMESPACE": "hook", "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true", "GIT_CONFIG_PARAMETERS": "'gpg.program'='false'"}
         repo = str(self.tmp / "signed")
         code = ("import subprocess, test_coteam\n"
                 f"for a in (['init', '-q', {repo!r}], ['-C', {repo!r}, 'commit', '-q', '--allow-empty', '-m', 'x']):\n"
                 "    subprocess.run(['git', *a], check=True)\n")
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "tests", env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((Path(repo) / ".git").is_dir())
+        self.assertFalse(real.exists())
 
     def in_process(self):
         from importlib.machinery import SourceFileLoader
