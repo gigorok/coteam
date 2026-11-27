@@ -82,15 +82,17 @@ function paintBlock(box) {
 const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
-// A member's row in the chat list, two lines: icon, name and what's live (tags, blocked badge or unread dot), then the status. The model is in the chat header.
+// A member's row in the chat list, three lines: icon, name and what's live (tags, blocked badge or unread dot), then model and effort, then the status.
 function memberRow(m, ot, o) {
   const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
   const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
+  const model = [m.model || "default", m.effort].filter(Boolean).join(" · ");
   return h("li", null, h("button", { class: m.name === "lead" ? "lead" : "", "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
     st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
     h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
       nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
+    h("span", { class: "mdl", title: model }, model),
     h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
 }
 // A "Team" caption sets the lead's row apart from the others. Decoration only (aria-hidden), so the list still counts members.

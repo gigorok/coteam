@@ -488,7 +488,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
         self.assertIsNone({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}["rita"])
 
-    def test_page_chat_member_row_is_two_lines_without_the_model(self):
+    def test_page_chat_member_row_is_three_lines_with_the_status_last(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -504,11 +504,14 @@ const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).joi
 const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, {}).kids[0]);
 const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
 blocked = 1; out.push(go({}));
+out.push(go({ model: "claude-opus-5-5", effort: "medium" }), go({ model: "" }));
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|s(done: x))",
-                               head + "r(dot())|s(done: x))", head + "r(mbadge(⛔ 1))|s(done: x))"])
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(default)|s(done: x))")
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(claude-opus-5-5 · medium)|s(done: x))")
+        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(sonnet)|s(done: x))",
+                               head + "r(dot())|mdl(sonnet)|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(sonnet)|s(done: x))"])
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):
@@ -516,6 +519,7 @@ console.log(JSON.stringify(out));"""
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
         # crowded rows: the name's side keeps its room, the live tags give way
         self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
+        self.assertRegex(css, r"#members \.mdl \{ grid-column: 2 / 4;[^}]*text-overflow: ellipsis")
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
         self.assertIn("subs(m) && ` · ${subs(m)}`", src)  # subs is a bare label: the Members tab adds its own separator
 
