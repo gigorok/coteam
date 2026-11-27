@@ -33,8 +33,8 @@ def turn_path():
     return f"{APP}{os.pathsep}{os.environ.get('PATH', '')}"
 SELF = APP / "coteam"  # the CLI script: _drain runs it again; the script sets core.SELF to its real path (a copy may be renamed)
 ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().resolve()
-# The team in use: team "main" lives in ROOT itself (the original single-team layout), others in ROOT/teams/<name>.
-TEAM, HOME = "main", ROOT
+# The team in use (use_team sets it): every team lives in ROOT/teams/<id>; ROOT holds only what is global.
+TEAM, HOME = None, None
 AUTOCOMPACT = 400_000  # tokens: where Claude members compact on their own (the page colours ctx against it)
 CLAUDE = os.environ.get("COTEAM_CLAUDE", "claude")
 CODEX = os.environ.get("COTEAM_CODEX", "codex")
@@ -166,7 +166,7 @@ def to_id(label, team=False):
 
 
 def home_of(tid):
-    return ROOT if tid == "main" else ROOT / "teams" / tid  # main keeps the original single-team layout
+    return ROOT / "teams" / tid
 
 def write_json(p, data, indent=None):
     # the .tmp of team.json and roster.json is locked in the sandbox, or a member could swap it before the rename
@@ -206,7 +206,7 @@ def archived(home):
 
 def teams(with_archived=False):
     d = ROOT / "teams"
-    ids = ["main"] + (sorted(t.name for t in d.iterdir()) if d.is_dir() else [])
+    ids = sorted(t.name for t in d.iterdir()) if d.is_dir() else []
     out = []
     for t in ids:
         home = home_of(t)

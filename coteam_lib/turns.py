@@ -493,7 +493,7 @@ def stop_task(name, task_id):
 
 def run_file(name):
     """A drain's or turn's pid file. Not in locks/, which members can write: stop, halt and shutdown signal these pids."""
-    d = core.ROOT / "teams" / f".run-{core.TEAM}"  # teams/ is locked in main, the root in other teams; teams() skips it (no roster)
+    d = core.ROOT / "teams" / f".run-{core.TEAM}"  # outside every team's folder; teams() skips it (no roster)
     os.close(dir_fd(d, make=True))
     return d / name
 

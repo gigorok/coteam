@@ -25,6 +25,14 @@ def use_team(team, create=False, archived_ok=False):
             write_json(path("team.json"), {"name": team.strip()})
 
 
+def only_team():
+    """The team when none is given: the only one there is."""
+    ts = [t["id"] for t in teams()]
+    if len(ts) == 1:
+        return ts[0]
+    raise Err(f"no team given; pick one with --team (teams: {', '.join(ts)})" if ts else "no teams yet; create one with `coteam new-team NAME`")
+
+
 def new_team(label, changes=None, template=None, members=None):
     """Create a team. template: settings and members come from it; explicit changes win; members (a list of
     hire() dicts) replaces the template's list."""

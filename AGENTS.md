@@ -60,9 +60,10 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
 - A `claude -p` process stays alive after its first `result` while a background command runs, then answers again. Each new result is delivered when it arrives; the member stays busy and new messages wait until the process exits, so one session never has two processes.
 - State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
   per member, members write only their own `status/<name>.md`. No database.
-- Teams: `main` lives in `$COTEAM_HOME` itself (the original layout, kept so existing Claude
-  sessions still resume: claude finds sessions by cwd); other teams in `teams/<id>`. Never move a
-  team folder or worktree.
+- Teams: every team lives in `teams/<id>`, the same way; the root holds only what is global (templates, `limits.json`,
+  the `shutdown` marker, the pid and stage folders in `teams/`). No default team: the server answers 400 without
+  `team`, the CLI takes `--team`, `$COTEAM_TEAM` or the only team. Never move a team folder or worktree (claude finds
+  sessions by cwd).
 - Every process gets `COTEAM_HOME` (the root) and `COTEAM_TEAM`; members stay in their team.
 - Names: display names (`Web team`) map to ids (`web-team`) via `to_id`. Ids are used for
   folders, branches, logs and CLI args; the UI shows display names. Validate names with
@@ -79,7 +80,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
 - Whole-turn Stop (`stop`) and `shutdown` (`halt`) go through `stop_turn`: TERM to the CLI's group and to its descendants (ps walk; background commands sit in sessions of their own), by group when the turn leads it; later (1 s for Stop, 5 s for shutdown; `COTEAM_KILL_GRACE` overrides both, and the background-task Stop's, for tests only) KILL only what still has the same pid and `ps lstart` start time, even if reparented. The pid file holds the CLI's pid and start time (ps runs with `LC_ALL=C TZ=UTC`, so any shell reads the same; where ps can't give one at all (missing, or BusyBox without `-p`/`lstart`) turns run without a start time and Stop says it can't stop them, while halt TERMs them unchecked; if ps times out (5 s) or can't start the CLI is killed before it reads the prompt, the message goes back to the front of the queue, the error is logged (quietly) and the drainer ends (`SystemExit`, which drain's `except Exception` lets through), so the next send or `coteam resume` retries it); nothing is signalled unless ps still shows that pid with that start time (a stale pid file can't hit an unrelated process); if ps fails during shutdown, halt TERMs the CLI's group unchecked rather than orphan it. Stop checks the running turn and drops the queue under the queue lock, and only if the TERM reached the CLI, so a failed Stop drops nothing; then it sets `<name>.stopped` (run_file), which the drainer reads under the same lock before delivering a result or reporting the turn, so a CLI that finished before a missed TERM still gets its reply out; the page sends back the CLI pid it saw (`turn` in `/api/members`; `/api/stop` refuses none, `coteam stop` needn't send one), so a late Stop for a turn that already ended leaves the next one alone. The KILL thread starts right after the TERM, before the marker, the queue drop and the log line (written quietly), so none of them failing can skip the KILL.
 - Slash-command autocomplete reads only `logs/<name>.commands.json`, which each Claude turn saves from its init event; nothing is started to fetch it (a CLI run outside a turn would skip the team's sandbox), so a new member has none until its first turn.
 - Plan limits: turns save the CLIs' rate-limit figures (Claude's `rate_limit_event`, Codex's `rate_limits` in the rollout) to `limits.json` in the root, account-wide; `/api/overview` serves them.
-- Templates live in `$COTEAM_HOME/templates/<id>.json` (global, not per team; `main`'s root holds them for every team). API: `GET /api/templates`, `GET /api/template?name=X`, `POST /api/template-save` and `/api/template-delete`, and `POST /api/teams` takes `template` and `members`. Validate names with `to_id` like any path.
+- Templates live in `$COTEAM_HOME/templates/<id>.json` (global, not per team). API: `GET /api/templates`, `GET /api/template?name=X`, `POST /api/template-save` and `/api/template-delete`, and `POST /api/teams` takes `template` and `members`. Validate names with `to_id` like any path.
 - Spend: each turn appends to the team's `usage.jsonl`. Claude's `$` is the API list price
   (an estimate on a subscription); rows carry the session id, so a rehired name's new session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or model taken from the roster) and the page shows `~$`.
 - Models, spend history and the skills list come from the CLIs' own output and session files
@@ -110,7 +111,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   have written; git dirs come from the roster's repo (`git_dirs`), never from the worktree's `.git` file.
   A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
   `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
-  What members must not touch at all lives in `teams/` under the root (locked in main, outside other teams): the pid
+  What members must not touch at all lives in `teams/` under the root (outside every team's folder): the pid
   files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`) and hire's checkout before it is renamed into
   `worktrees/` (`teams/.stage-*`); `teams()` skips them (no roster).
 - The one exception to stdlib only: `app/` is a small native Mac app in Swift (a Chrome `--app` window can't have its own Dock icon); no Xcode project, no packages.

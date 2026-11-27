@@ -134,7 +134,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
         if r.get(name, {}).get("state") == "active":
             raise Err(f"{display} is already on the team")
         workdir = core.HOME
-        branch = f"coteam/{name}" if core.TEAM == "main" else f"coteam-{core.TEAM}/{name}"  # same member name in two teams
+        branch = f"coteam-{core.TEAM}/{name}"  # same member name in two teams
         info = team_info(core.HOME)
         if not repo and name != "lead":  # the lead coordinates from the team folder
             repo = info.get("repo")
@@ -152,7 +152,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
             # a fired member's branch is kept on purpose: rehiring continues on it (never reset)
             old = subprocess.run([*g, "rev-parse", "--verify", "-q", f"refs/heads/{branch}"], capture_output=True).returncode == 0
             # a member can plant worktrees/<name> (a symlink) after the check above: check out in a folder no member can
-            # write (teams/ is locked in main, the root in other teams), then move it in; a rename never follows a symlink
+            # write (the root and teams/ are outside every team's folder), then move it in; a rename never follows a symlink
             stage = core.ROOT / "teams" / f".stage-{core.TEAM}-{os.getpid()}" / name  # same basename: git names its worktrees/<name> by it
             os.close(dir_fd(stage.parent, make=True))
             res = subprocess.run([*g, "worktree", "add", *([str(stage), branch] if old else ["-b", branch, str(stage), *base])],

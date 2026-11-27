@@ -143,12 +143,11 @@ CONFIG_FILES = (".git", ".claude", ".mcp.json", ".codex")
 
 def sandbox_locked(git):
     """Paths a sandboxed member may not write though they sit in a writable folder: the team's settings, roster and spend
-    (or the member could switch the sandbox off or skip the cap), CLI and git config the next turn or an unsandboxed git
-    would load, and in main (the root folder) the other teams and the templates. Globs (*) only work for Claude."""
+    (or the member could switch the sandbox off or skip the cap), and CLI and git config the next turn or an unsandboxed git
+    would load. Globs (*) only work for Claude."""
     h = Path(core.HOME)
     locked = [h / "team.json", h / "roster.json", h / "team.json.tmp", h / "roster.json.tmp", h / "usage.jsonl", core.SELF.parent / "skills",
               *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES)]
-    locked += [h / "teams", h / "templates", h / "shutdown"] if core.TEAM == "main" else []  # the marker would stop every drain
     if git:
         locked += [git[1] / "hooks", git[1] / "config", *(git[1] / "worktrees" / "*" / f for f in ("gitdir", "commondir", "config.worktree"))]
     return locked
