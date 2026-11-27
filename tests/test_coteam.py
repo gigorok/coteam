@@ -25,8 +25,8 @@ COTEAM = ROOT / "coteam"
 os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 # Config passed in the environment (git -c) beats the files above, and a git hook's variables point git at the real repo.
-GIT_VARS = ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+GIT_VARS = ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
 for var in [v for v in os.environ if v in GIT_VARS or v.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]:
     del os.environ[var]
 PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
@@ -76,18 +76,22 @@ class ParTest(unittest.TestCase):
 
     def test_parallel_runner_reports_like_unittest(self):
         head = "class T(unittest.TestCase):\n"
-        ok = "    def test_ok(self): print('quiet noise')\n    @unittest.skip('no')\n    def test_skip(self): pass\n"
+        # print() is buffered, so it reaches the output after unittest's own footer
+        ok = ("    def test_ok(self): print('quiet noise\\nRan 99 tests in 1.0s\\n\\nFAILED (failures=9)')\n"
+              "    @unittest.skip('no')\n    def test_skip(self): pass\n")
         res = self.par(head + ok)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertRegex(res.stderr, r"Ran 2 tests in [\d.]+s \(-j 3\)\n\nOK \(skipped=1\)\n$")
         self.assertNotIn("quiet noise", res.stdout + res.stderr)
         res = self.par(head + ok + "    def test_bad(self): self.assertEqual(1, 2)\n    def test_boom(self): raise KeyError('boom')\n"
-                       "    def test_dies(self): print('last words', flush=True); os._exit(7)\n")
+                       "    def test_dies(self): print('last words', flush=True); os._exit(7)\n"
+                       "    def test_dies_late(self): import atexit; atexit.register(os._exit, 3)\n")
         self.assertEqual(res.returncode, 1, res.stderr)
         for want in ("FAIL: test_bad (", "AssertionError: 1 != 2", "ERROR: test_boom (", "KeyError: 'boom'",
-                     "ERROR: test_made_up.T.test_dies: the test process exited 7", "last words", "Ran 5 tests"):
+                     "ERROR: test_made_up.T.test_dies: the test process exited 7", "last words",
+                     "ERROR: test_made_up.T.test_dies_late: the test process exited 3", "Ran 6 tests"):
             self.assertIn(want, res.stderr)
-        self.assertRegex(res.stderr, r"\nFAILED \((?=.*failures=1)(?=.*errors=2)(?=.*skipped=1).*\)\n$")
+        self.assertRegex(res.stderr, r"\nFAILED \((?=.*failures=1)(?=.*errors=3)(?=.*skipped=1).*\)\n$")
         res = self.par("import no_such_module\n")  # nothing loads: not a pass, and the real reason is shown
         self.assertEqual(res.returncode, 1, res.stderr)
         self.assertIn("No module named 'no_such_module'", res.stderr)
@@ -138,6 +142,8 @@ class CoteamTest(unittest.TestCase):
         one that let go of the run lock and is about to look at the queue again. Takes no lock: a drainer that finds the
         run lock taken gives up, which is also why a test must not poll `ls` or /api/members (busy()) while one starts."""
         # shortcut: needs lsof (macOS and most Linux have it); another way is needed for a system without it
+        if not shutil.which("lsof"):
+            raise unittest.SkipTest("needs lsof")
         err = (home or self.home) / "logs" / f"{name}.stderr"
         self.assertTrue(err.exists(), f"{name} was never kicked")
 
@@ -2507,18 +2513,23 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_git_settings_from_the_environment_are_dropped(self):
         real = self.tmp / "real"  # stands for the repo a hook's variables point at
-        env = {**os.environ, "GIT_DIR": str(real / "git"), "GIT_WORK_TREE": str(real), "GIT_INDEX_FILE": str(real / "index"),
+        config, kept = self.tmp / "outside.gitconfig", "[core]\n\thooksPath = /keep\n"
+        config.write_text(kept)  # GIT_CONFIG: the file `git config` writes to
+        env = {**os.environ, "GIT_CONFIG": str(config), "GIT_DIR": str(real / "git"), "GIT_WORK_TREE": str(real),
+               "GIT_INDEX_FILE": str(real / "index"),
                "GIT_OBJECT_DIRECTORY": str(real / "objects"), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(real / "alternates"),
                "GIT_COMMON_DIR": str(real / "common"), "GIT_NAMESPACE": "hook", "GIT_CONFIG_COUNT": "1",
                "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true", "GIT_CONFIG_PARAMETERS": "'gpg.program'='false'"}
         repo = str(self.tmp / "signed")
         code = ("import subprocess, test_coteam\n"
-                f"for a in (['init', '-q', {repo!r}], ['-C', {repo!r}, 'commit', '-q', '--allow-empty', '-m', 'x']):\n"
+                f"for a in (['init', '-q', {repo!r}], ['-C', {repo!r}, 'commit', '-q', '--allow-empty', '-m', 'x'],\n"
+                f"          ['-C', {repo!r}, 'config', 'core.hooksPath', 'changed']):\n"
                 "    subprocess.run(['git', *a], check=True)\n")
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "tests", env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue((Path(repo) / ".git").is_dir())
         self.assertFalse(real.exists())
+        self.assertEqual(config.read_text(), kept)
 
     def in_process(self):
         from importlib.machinery import SourceFileLoader

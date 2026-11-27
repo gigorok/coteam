@@ -7,8 +7,8 @@ no files; a process each keeps os.environ patches and module globals apart too.
 # shortcut: tests pick a server port by binding port 0 and letting it go; macOS hands ports out in sequence, so
 # another worker won't get that one meanwhile. Where they're random, a rare clash is possible: let `ui` take port 0.
 import argparse
+import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -27,19 +27,31 @@ def flatten(suite):
 
 
 def run(test):
-    """One test in its own process: (its unittest output, {"failures": 1, ...}, tests it ran, passed)."""
+    """One test in its own process: (its output, {"failures": 1, ...}, tests it ran, passed)."""
     # a file, not a pipe: a process a test leaves behind would hold a pipe open and stall us
-    with tempfile.TemporaryFile("w+", errors="replace") as out:
-        code = subprocess.run([sys.executable, __file__, "--one", test], cwd=TESTS.parent, stdout=out, stderr=out).returncode
+    with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryDirectory() as tmp:
+        # the counts come in a file of their own: the output has whatever the test prints too, "Ran 9 tests" and "OK" included
+        result = Path(tmp, "result.json")
+        code = subprocess.run([sys.executable, __file__, "--one", str(result), test], cwd=TESTS.parent, stdout=out, stderr=out).returncode
         out.seek(0)
         text = out.read()
-    ran = re.findall(r"^Ran (\d+) tests? in ", text, re.M)
-    end = re.findall(r"^(?:OK|FAILED)(?: \((.*)\))?$", text, re.M)
-    counts = {k: int(v) for k, v in re.findall(r"([a-z ]+)=(\d+)(?:, )?", end[-1])} if end else {}
-    if not ran or not end or (code and not (counts.keys() - {"skipped", "expected failures"})):  # it died: show all it said
+        try:
+            ran, counts = json.loads(result.read_text())
+        except (OSError, ValueError):
+            ran, counts = None, {}
+    if ran is None or (code and not (counts.keys() - {"skipped", "expected failures"})):  # it died: show all it said
         text = f"{RULE}\nERROR: {test}: the test process exited {code}\n{'-' * 70}\n{text}\n"
-        return text, {"errors": 1}, int(ran[-1]) if ran else 1, False
-    return text, counts, int(ran[-1]), code == 0
+        return text, {"errors": 1}, ran or 1, False
+    return text, counts, ran, code == 0
+
+
+def one(result, test):
+    """A worker: run the test as unittest would, then write what it counted to the file `result`."""
+    r = unittest.main(module=None, argv=["unittest", test], exit=False).result
+    kinds = (("failures", r.failures), ("errors", r.errors), ("skipped", r.skipped),
+             ("expected failures", r.expectedFailures), ("unexpected successes", r.unexpectedSuccesses))
+    Path(result).write_text(json.dumps([r.testsRun, {k: len(v) for k, v in kinds if v}]))
+    return 0 if r.wasSuccessful() else 1
 
 
 def report(test, text):
@@ -90,5 +102,5 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--one"]:  # a worker: sys.path already has tests/ (this script's folder), add the repo as -m would
         sys.path.insert(1, str(TESTS.parent))
-        unittest.main(module=None, argv=["unittest", sys.argv[2]])
+        sys.exit(one(*sys.argv[2:4]))
     sys.exit(main())
