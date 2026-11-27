@@ -39,10 +39,11 @@ def run(test):
             ran, counts = json.loads(result.read_text())
         except (OSError, ValueError):
             ran, counts = None, {}
-    if ran is None or (code and not (counts.keys() - {"skipped", "expected failures"})):  # it died: show all it said
+    failed = counts.keys() - {"skipped", "expected failures"}
+    if ran is None or (code and not failed):  # it died: show all it said
         text = f"{RULE}\nERROR: {test}: the test process exited {code}\n{'-' * 70}\n{text}\n"
         return text, {"errors": 1}, ran or 1, False
-    return text, counts, ran, code == 0
+    return text, counts, ran, not code and not failed  # both: a failed test's process can still exit 0 (atexit)
 
 
 def one(result, test):
@@ -50,7 +51,8 @@ def one(result, test):
     r = unittest.main(module=None, argv=["unittest", test], exit=False).result
     kinds = (("failures", r.failures), ("errors", r.errors), ("skipped", r.skipped),
              ("expected failures", r.expectedFailures), ("unexpected successes", r.unexpectedSuccesses))
-    Path(result).write_text(json.dumps([r.testsRun, {k: len(v) for k, v in kinds if v}]))
+    ran = r.testsRun or len(r.skipped)  # a setUpClass or setUpModule that skips: no body ran, the test still counts, as skipped
+    Path(result).write_text(json.dumps([ran, {k: len(v) for k, v in kinds if v}]))
     return 0 if r.wasSuccessful() else 1
 
 

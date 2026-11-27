@@ -92,6 +92,14 @@ class ParTest(unittest.TestCase):
                      "ERROR: test_made_up.T.test_dies_late: the test process exited 3", "Ran 6 tests"):
             self.assertIn(want, res.stderr)
         self.assertRegex(res.stderr, r"\nFAILED \((?=.*failures=1)(?=.*errors=3)(?=.*skipped=1).*\)\n$")
+        res = self.par(head + "    def test_bad_exit_0(self):\n        import atexit; atexit.register(os._exit, 0); self.fail('hidden')\n")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("AssertionError: hidden", res.stderr)
+        self.assertRegex(res.stderr, r"\nFAILED \(failures=1\)\n$")
+        res = self.par(head + "    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest('no tool')\n"
+                       "    def test_a(self): pass\n    def test_b(self): pass\n")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stderr, r"Ran 2 tests in [\d.]+s \(-j 3\)\n\nOK \(skipped=2\)\n$")
         res = self.par("import no_such_module\n")  # nothing loads: not a pass, and the real reason is shown
         self.assertEqual(res.returncode, 1, res.stderr)
         self.assertIn("No module named 'no_such_module'", res.stderr)
