@@ -59,6 +59,34 @@ class MacAppTest(unittest.TestCase):
         self.assertIn("if (!document.hidden) toastLeads();", (ROOT / "rail.js").read_text())
 
 
+class ParTest(unittest.TestCase):
+    def par(self, source):
+        """Runs a copy of tests/par.py over one made-up test file."""
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        shutil.copy(ROOT / "tests" / "par.py", d)
+        (d / "test_made_up.py").write_text("import os, unittest\n" + source)
+        return subprocess.run([sys.executable, str(d / "par.py"), "-j", "3"], capture_output=True, text=True, timeout=60)
+
+    def test_parallel_runner_reports_like_unittest(self):
+        head = "class T(unittest.TestCase):\n"
+        ok = "    def test_ok(self): print('quiet noise')\n    @unittest.skip('no')\n    def test_skip(self): pass\n"
+        res = self.par(head + ok)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stderr, r"Ran 2 tests in [\d.]+s \(-j 3\)\n\nOK \(skipped=1\)\n$")
+        self.assertNotIn("quiet noise", res.stdout + res.stderr)
+        res = self.par(head + ok + "    def test_bad(self): self.assertEqual(1, 2)\n    def test_boom(self): raise KeyError('boom')\n"
+                       "    def test_dies(self): print('last words', flush=True); os._exit(7)\n")
+        self.assertEqual(res.returncode, 1, res.stderr)
+        for want in ("FAIL: test_bad (", "AssertionError: 1 != 2", "ERROR: test_boom (", "KeyError: 'boom'",
+                     "ERROR: test_made_up.T.test_dies: the test process exited 7", "last words", "Ran 5 tests"):
+            self.assertIn(want, res.stderr)
+        self.assertRegex(res.stderr, r"\nFAILED \((?=.*failures=1)(?=.*errors=2)(?=.*skipped=1).*\)\n$")
+        res = self.par("import no_such_module\n")  # nothing loads: not a pass, and the real reason is shown
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("No module named 'no_such_module'", res.stderr)
+
+
 class CoteamTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

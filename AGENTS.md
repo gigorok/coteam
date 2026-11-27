@@ -32,7 +32,8 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
 ## Run and check
 
 ```sh
-python3 -m unittest discover tests      # no tokens; about 80 s
+python3 -m unittest discover tests      # no tokens; about 80 s; the reference run
+python3 tests/par.py                    # the same tests, a process each, 8 at once (-j N): about 15 s
 ./coteam ui --port 7790                 # with COTEAM_HOME set to a scratch folder
 ```
 
