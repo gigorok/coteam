@@ -432,19 +432,17 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
 const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolean) }), el = (tag, cls, text) => ({ cls, kids: [text] });
 const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
 const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
-""" + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + src[src.index("function shortModel"):src.index("// A member's row in the chat list")] + row + """
+""" + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
 const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
 const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, {}).kids[0]);
 const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
 blocked = 1; out.push(go({}));
-const names = [["claude-opus-5-5"], ["claude-sonnet-5-5[1m]"], ["claude-haiku-4-5-20251001"], ["opus[1m]"], ["sonnet"], ["claude-default"], ["default"], [""], [null],
-  ["gpt-5.5", "codex"], ["gpt-5-codex", "codex"], ["gpt-5-2025-08-07", "codex"]].map(([n, c]) => shortModel(n, c || "claude"));
-out.push(names.join(" "), go({ model: "claude-opus-5-5", effort: "medium" }));
+out.push(go({ model: "claude-opus-5-5", effort: "medium" }), go({ model: "" }));
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(opus · med)|s(done: x))")
-        self.assertEqual(out.pop(), "opus sonnet haiku opus sonnet default default default default gpt-5.5 gpt-5-codex gpt-5")
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(default)|s(done: x))")
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(claude-opus-5-5 · medium)|s(done: x))")
         self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(sonnet)|s(done: x))",
                                head + "r(dot())|mdl(sonnet)|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(sonnet)|s(done: x))"])
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
