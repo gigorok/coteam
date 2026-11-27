@@ -572,7 +572,17 @@ const asOf = (head, state, ts) => stateOf(head) !== "working" || state === "work
 const teamState = (name, state, list) => name === "lead" && list.some(x => x.busy || x.queued || x.state === "working" || x.state === "queued") ? "working" : state;
 // A status headline; a stale one is muted, its age kept apart so a cut-off line still shows it.
 const headline = (text, age) => age == null ? el("span", "sh", text) : h("span", { class: "stale muted" }, el("span", "sh", text), el("span", "age", age));
-// labels (status notes only): a "**Label:** text" line (up to 3 words) is a two-column row.
+// labels (status notes only): a "**Label:** text" or "Label: text" line is a two-column row, any other plain line a block of its own.
+function labelOf(l) {
+  const m = /^\*\*([^\s*:]+(?: [^\s*:]+){0,2}):\*\* +(\S.*)$/.exec(l);
+  if (m) return m;
+  const p = /^(needs you)\s*:\s*(\S.*)$/i.exec(l)  // any spacing, as needsOf takes it
+    || /^(?![-#|>*\s]|\d+[.)] )([^*[]+?): +(\S.*)$/.exec(l);  // up to the first ": "; no "[", so a link's caption isn't cut
+  if (!p) return null;
+  // short: 3 words and 32 characters beside a "(note)", 48 with it; sentence punctuation, a URL or a cut "(" or code span means prose
+  const short = p[1].replace(/\([^()]*\)/g, " ").trim();
+  return p[1].length <= 48 && short && short.length <= 32 && short.split(/\s+/).length <= 3 && !/[.;,!?] |:\/\/|[()]/.test(short) && p[1].split("`").length % 2 ? p : null;
+}
 function md(text, labels) {
   const lines = text.split("\n"), out = [];
   let buf = [], i = 0;
@@ -595,7 +605,7 @@ function md(text, labels) {
       out.push(h("div", { class: "tbl" }, h("table", null, h("thead", null, row("th", l)), h("tbody", null, rows))));
     } else if ((m = /^#{1,3} +(.*)/.exec(l))) {
       flush(); out.push(h("div", null, h("b", null, inline(m[1])))); i++;
-    } else if (labels && (m = /^\*\*([^\s*:]+(?: [^\s*:]+){0,2}):\*\* +(\S.*)$/.exec(l))) {
+    } else if (labels && (m = labelOf(l))) {
       flush(); const need = m[1].toLowerCase() === "needs you" && needsOf(l);
       out.push(h("div", { class: need ? "kv kvyou" : "kv" }, h("b", { class: "k" }, inline(m[1])), h("div", { class: "v" }, inline(m[2])))); i++;
     } else if (item.test(l)) {
@@ -607,6 +617,9 @@ function md(text, labels) {
       }
       const list = its => h(its[0].o ? "ol" : "ul", null, its.map(x => h("li", null, inline(x.n), x.kids && x.kids.length ? list(x.kids) : null)));
       out.push(list(items));
+    } else if (labels) {
+      if (l.trim()) out.push(h("div", { class: "ln" }, inline(l)));
+      i++;
     } else { buf.push(l); i++; }
   }
   flush();

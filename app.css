@@ -231,10 +231,12 @@
   .status .live { font-size: 12px; color: var(--muted); }
   .status .notes { max-width: none; margin-top: 4px; } /* .entry styles md() output; no chat-bubble width */
   .status .notes > * { margin: 4px 0; } .status .notes ul, .status .notes ol { padding-left: 20px; }
-  /* "**Label:** text" rows: the text wraps under itself, never under the label */
+  .status .notes > .ln, .status .notes > .kv { margin: 7px 0; }  /* one status line each: a gap tells them apart from wrapped text */
+  /* "Label: text" rows: the text wraps under itself, never under the label */
   .status .kv { display: flex; align-items: baseline; gap: 10px; }
-  .status .kv .k { flex: 0 0 6.5rem; font-size: 12px; color: var(--muted); }
+  .status .kv .k { flex: 0 0 8.5rem; font-size: 12px; color: var(--muted); }
   .status .kv .v { flex: 1; min-width: 0; }
+  @media (max-width: 600px) { .status .kv .k { flex-basis: 6.5rem; } }  /* phones: the text needs the width */
   .status .kv.kvyou .k { color: color-mix(in srgb, var(--work) 75%, var(--text)); }
   .status .kv.kvyou .v { color: color-mix(in srgb, var(--work) 35%, var(--text)); }
   #queue { flex: none; max-height: 25vh; overflow: auto; padding: 8px 18px; background: var(--raise); border-top: 1px solid var(--line); border-left: 3px solid var(--queue); overflow-wrap: anywhere; }
