@@ -512,7 +512,7 @@ console.log(JSON.stringify(out));"""
         cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
         js = """const inline = s => s.includes("`") ? "inline:" + s : s, codeBox = c => "code:" + c;
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
-""" + cut("const needsOf", "\n};\n") + cut("function md(", "\n}\n") + """
+""" + cut("const needsOf", "\n};\n") + cut("function labelOf(", "\n}\n") + cut("function md(", "\n}\n") + """
 const notes = ["**Now:** nothing", "- **Item:** x", "**Needs you:** none.", "**Needs you:** merge x", "**`PATH`:** y",
   "```", "**In:** code", "```", "**one two three four:** long", "**Open:**"].join("\\n");
 const table = ["a | b", "--- | ---", "**Build:** package | ok", "plain | row"].join("\\n");
@@ -525,6 +525,26 @@ console.log(JSON.stringify([rows.filter(r => r.cls?.startsWith("kv")).map(r => [
         self.assertTrue(same)  # a pipe-less table's bold-label row stays in the table
         self.assertIn("**Build:** package", table)
         self.assertFalse(chat)  # chat messages get no rows
+
+    def test_page_status_notes_plain_lines(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
+        labels = ["Needs you: OK to push", "!13656 (target master): pushed", "DAPI-13739: MR", "Go-live list (before debit_enabled): a, b",
+                  "!13795 DAPI-13753: closed", "Needs you: none"]
+        plain = ["Tax-rules conflicts on hold; #34 pending.", "The pipeline is green except one job: lint", "Done. Next: review", "http://x.test/a: down",
+                 "see http://x.test: down", "#49: shots", "> Note: x", "| Note: x", "1) Note: x", "(see note: x) later", "Run `a: b` now", "Open:", "A" * 33 + ": x",
+                 "Go (" + "x" * 48 + "): y"]
+        js = """const inline = s => s, codeBox = c => c;
+const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
+""" + cut("const needsOf", "\n};\n") + cut("function labelOf(", "\n}\n") + cut("function md(", "\n}\n") + f"""
+const text = {json.dumps(chr(10).join(labels + [""] + plain))};
+console.log(JSON.stringify([md(text, true).map(r => [r.cls, r.cls === "ln" ? r.kids[0] : r.kids[0].kids[0]]), md(text)]));"""
+        rows, chat = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(rows, [["kv kvyou" if x == labels[0] else "kv", x.split(": ")[0]] for x in labels] + [["ln", x] for x in plain])
+        self.assertEqual(chat, ["\n".join(labels + [""] + plain)])  # chat messages stay one run of text
 
     def test_members_serves_status_ts_for_fired_members_too(self):
         self.coteam("hire", "rita", "--role", "x")
