@@ -452,6 +452,22 @@ console.log(JSON.stringify(out));"""
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
         self.assertIn("subs(m) && ` · ${subs(m)}`", src)  # subs is a bare label: the Members tab adds its own separator
 
+    def test_page_chat_member_list_sets_the_lead_apart(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        fn = src[src.index("function memberRows"):src.index("\n}\n", src.index("function memberRows")) + 3]
+        js = """const h = (tag, a, ...kids) => `${a.class} ${a["aria-hidden"]} ${kids}`;
+""" + fn + """
+const go = (...n) => memberRows(n.map(name => ({ name })), m => m.name);
+console.log(JSON.stringify([go("lead", "a", "b"), go("lead"), go("a", "b"), go()]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["lead", "cap true Team", "a", "b"], ["lead"], ["a", "b"], []])
+        css = (ROOT / "app.css").read_text()  # the lead's tint comes first, so hover and the selected row win
+        self.assertLess(css.index("#members button.lead {"), css.index("#members button:hover"))
+        self.assertLess(css.index("#members button.lead {"), css.index('#members button[aria-current="true"]'))
+
     def test_page_stale_working_headline(self):
         import shutil
         if not shutil.which("node"):

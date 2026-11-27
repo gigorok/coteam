@@ -86,17 +86,23 @@ const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" 
 function memberRow(m, ot, o) {
   const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
   const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
-  return h("li", null, h("button", { "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
+  return h("li", null, h("button", { class: m.name === "lead" ? "lead" : "", "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
     st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
     h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
       nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
     h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
 }
+// A "Team" caption sets the lead's row apart from the others. Decoration only (aria-hidden), so the list still counts members.
+function memberRows(list, row) {
+  const rows = list.map(m => row(m)), i = list.findIndex(m => m.name === "lead");
+  if (i >= 0 && list.length > i + 1) rows.splice(i + 1, 0, h("li", { class: "cap", "aria-hidden": "true" }, "Team"));
+  return rows;
+}
 function render() {
   const focused = document.activeElement?.dataset?.name;
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
-  $("members").replaceChildren(...members.filter(listed).map(m => memberRow(m, ot, state(m.name))));
+  $("members").replaceChildren(...memberRows(members.filter(listed), m => memberRow(m, ot, state(m.name))));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));

@@ -1,6 +1,6 @@
   :root {
     color-scheme: dark;
-    --bg: #151a21; --panel: #1c232d; --raise: #232b37; --line: #2b3442; --text: #e4e8ef; --muted: #8d97a8;
+    --bg: #151a21; --panel: #1c232d; --raise: #232b37; --lead: #27303d; --line: #2b3442; --text: #e4e8ef; --muted: #8d97a8;
     --work: #e3a33c; --done: #5dbb8c; --block: #e66a5c; --queue: #6f9de2; --idle: #5b6577;
     --claude: #c96a43; --codex: #3b78c4; --focus: #8fb5ff; --on-focus: #0d1420;
     /* IBM Plex if it's installed; no web fonts, the page makes no requests outside this machine */
@@ -8,7 +8,7 @@
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   /* light palette: the early script sets data-theme from the choice (Auto follows the OS) */
-  :root[data-theme=light] { color-scheme: light; --bg: #f2f4f7; --panel: #fff; --raise: #f7f8fa; --line: #dde2e9; --text: #18202b; --muted: #5d6878;
+  :root[data-theme=light] { color-scheme: light; --bg: #f2f4f7; --panel: #fff; --raise: #f7f8fa; --lead: #edf0f4; --line: #dde2e9; --text: #18202b; --muted: #5d6878;
     --work: #b7780f; --done: #2f8f60; --block: #c4473a; --queue: #3c6fc2; --idle: #a3acb9; --focus: #2b63d9; --on-focus: #fff; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -194,6 +194,8 @@
   .chat { display: grid; grid-template-columns: 260px minmax(0, 1fr); flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
   #members { margin: 0; padding: 0; list-style: none; overflow: auto; border-right: 1px solid var(--line); }
   #members button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto); gap: 2px 8px; width: 100%; padding: 8px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #members button.lead { background: var(--lead); }  /* before :hover and the selected row, which win */
+  #members .cap { padding: 7px 14px 1px; font-size: 11px; color: var(--muted); }
   #members button:hover { background: var(--raise); }
   #members button[aria-current="true"] { background: var(--raise); box-shadow: inset 2px 0 var(--focus); }
   #members button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
