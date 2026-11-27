@@ -252,6 +252,17 @@ $("log").onscroll = ev => {
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
 $("newmsg").onclick = () => { toBottom(); };
+function thumb(f) {
+  const a = h("a", { href: fileUrl(f), target: "_blank", rel: "noopener", onclick: viewImage },
+    h("img", { src: fileUrl(f), alt: f.path.split("/").pop(), loading: "lazy",
+      onload: () => { if (pinned) toBottom(); }, onerror: () => a.remove() }));
+  return a;
+}
+// The image paths in the "Attached files:" list that ends a message of yours; the server only serves those that are real uploads.
+function attachedImages(text) {
+  const list = text.match(/(?:^|\n)Attached files:\n((?:- .+(?:\n|$))+)$/);
+  return list ? list[1].split("\n").map(l => l.slice(2)).filter(p => IMG.test(p)) : [];
+}
 async function showThumbs() {
   if (thumbsBusy || !thumbWait.length || view !== "team") return;
   thumbsBusy = true;
@@ -262,12 +273,7 @@ async function showThumbs() {
     teamFiles = files;
     thumbWait = thumbWait.filter(p => {
       const found = chatImages(p.text, files);
-      p.box.replaceChildren(...found.map(f => {
-        const a = h("a", { href: fileUrl(f), target: "_blank", rel: "noopener", onclick: viewImage },
-          h("img", { src: fileUrl(f), alt: f.path.split("/").pop(), loading: "lazy",
-            onload: () => { if (pinned) toBottom(); }, onerror: () => a.remove() }));
-        return a;
-      }));
+      p.box.replaceChildren(...found.map(thumb));
       return !found.length && Date.now() - Date.parse(p.ts) < 60000;
     });
     if (pinned) toBottom();
@@ -347,6 +353,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     }
     const thumbs = el("div", "thumbs");
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
+    if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
     const box = h("div", { class: `entry ${e.kind}${from}` },
       h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts),
         ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
