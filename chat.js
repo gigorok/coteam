@@ -88,7 +88,7 @@ function shortModel(model, cli) {
   if (cli !== "codex") s = s.replace(/^claude-/, "").replace(/(-\d+)+$/, "");
   return !s || /(^|-)default$/.test(s) ? "default" : s;
 }
-// A member's row in the chat list, three lines: icon, name and what's live (tags, blocked badge or unread dot), then the status, then model and effort.
+// A member's row in the chat list, three lines: icon, name and what's live (tags, blocked badge or unread dot), then model and effort, then the status.
 function memberRow(m, ot, o) {
   const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
   const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
@@ -99,8 +99,8 @@ function memberRow(m, ot, o) {
     h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
       nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
-    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts))),
-    h("span", { class: "mdl", title: full }, model)));
+    h("span", { class: "mdl", title: full }, model),
+    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts))),));
 }
 // A "Team" caption sets the lead's row apart from the others. Decoration only (aria-hidden), so the list still counts members.
 function memberRows(list, row) {
