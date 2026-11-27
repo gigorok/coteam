@@ -1,4 +1,5 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+import fcntl
 import json
 import os
 import re
@@ -19,6 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COTEAM = ROOT / "coteam"
+# Hermetic git: the developer's own config (global hooks, git-lfs, signing) cost ~0.2 s per test commit and checkout.
+os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                  GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 PAGE = ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
 
 
@@ -87,11 +91,23 @@ class CoteamTest(unittest.TestCase):
         return [json.loads(line) for line in (self.home / "logs" / f"{name}.jsonl").read_text().splitlines()]
 
     def wait_for(self, cond, what):
-        for _ in range(100):
+        deadline = time.monotonic() + 20  # only a failing test waits this long
+        while time.monotonic() < deadline:
             if cond():
                 return
-            time.sleep(0.1)
+            time.sleep(0.02)
         self.fail(f"timed out waiting for {what}")
+
+    def wait_idle(self, name, home=None):
+        """A reply or output shows up before the drainer ends: wait for its run lock before a step that needs the member idle."""
+        def free():
+            with open((home or self.home) / "locks" / f"{name}.run", "a") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+                return True
+        self.wait_for(free, f"{name} to go idle")
 
     def slow_turn(self, home, member="lead", text="SLOW", team="main"):
         """Starts a long fake turn; returns its (drain pid, CLI pid)."""
@@ -215,8 +231,8 @@ class CoteamTest(unittest.TestCase):
 
     def test_shutdown_force_kills_a_stubborn_cli(self):
         _, cli = self.slow_turn(self.home, text="SLOW stubborn")
-        time.sleep(0.5)  # let the fake set its handler
-        self.coteam("shutdown")
+        self.wait_for(self.calls_list, "the fake to set its handler")  # it records the call after that
+        self.coteam("shutdown", COTEAM_KILL_GRACE="0.5")
         self.wait_for(lambda: not self.alive(cli), "the CLI to be force-killed")
 
     def test_shutdown_ignores_stale_pid_files(self):
@@ -1549,6 +1565,8 @@ const out = {};
         self.assertEqual((lead_call["member"], lead_call["prompt"]), ("lead", "[from rita]\nping"))
         self.assertEqual((reply_call["member"], reply_call["prompt"]), ("rita", "[reply from lead]\necho: [from rita]\nping"))
         self.assertEqual(len(self.calls_list()), 4)
+        self.wait_idle("lead")  # a turn writes the roster after its reply is out
+        self.wait_idle("rita")
         # suggestions are the human's next prompt: the lead's turn keeps one (it reports to the human), rita's reply turn doesn't
         roster = json.loads((self.home / "roster.json").read_text())
         self.assertEqual((roster["lead"]["suggestion"], roster["rita"]["suggestion"]), ("run the tests", ""))
@@ -1741,6 +1759,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.calls_list()) == 1 and not self.coteam("ls").stdout.count("busy"), "turn 1")
         self.coteam("say", "bob", "again")
         self.wait_for(lambda: any(e["text"] == "codex: again" for e in self.log("bob")), "turn 2")
+        self.wait_idle("bob")  # the usage row comes after the answer
         from importlib.machinery import SourceFileLoader  # codex context use: size and window both come from the rollout file
         mod = SourceFileLoader("coteam_mod", str(ROOT / "coteam")).load_module()
         mod.core.CODEX_DIR = self.tmp / "codex"
@@ -1802,6 +1821,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(Path(reply_call["cwd"]).resolve(), (web / "worktrees" / "rita").resolve())
         self.assertFalse((self.home / "logs" / "lead.jsonl").read_text().count("ping"))
 
+        self.wait_idle("rita", web)
         self.assertIn("coteam-web/rita kept", self.coteam("--team", "web", "fire", "rita").stdout)
         self.assertIn("rita", self.coteam("ls").stdout)
 
@@ -1947,6 +1967,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(json.loads((self.home / "team.json").read_text())["schedules"][0]["last"], "2026-11-09")
         # archived teams don't run
         self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "later")
+        self.wait_idle("lead", self.home / "teams" / "other")
         self.coteam("archive", "other")
         n = len(self.calls_list())
         mod.run_schedules(datetime(2026, 11, 10, 12, 0))
@@ -2126,6 +2147,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("model set to opus", (self.home / "logs" / "bob.jsonl").read_text())
 
         # spend: claude turns cost $0.25 and 1060 tokens each, codex turns 2030 tokens and no cost
+        self.wait_idle("harry")
         self.coteam("fire", "harry")  # fired members still count in the team total
         out = self.coteam("usage").stdout
         self.assertRegex(out, r"bob +\$ +0\.75 +3,030 in +150 out +3 turns")
@@ -2304,6 +2326,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("background task stopped by you: rspec spec/models", [e["text"] for e in self.log("rita") if e["kind"] == "event"])
         self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
         self.assertFalse(self.gate.exists())
+        self.wait_idle("rita")
         self.assertEqual(self.bgstop("bg1"), (400, {"error": "rita isn't working"}))
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
@@ -2351,6 +2374,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def stop_leaves_nothing(self, *cmd, break_log=False, break_queue=False):
         """A turn whose background commands outlive a TERMed CLI, one ignoring TERM: `cmd` must end them all."""
         self.env["FAKE_KEEP_BG"] = self.env["FAKE_BG_STUBBORN"] = "1"
+        self.env["COTEAM_KILL_GRACE"] = "0.5"  # the stubborn child sits out the whole grace
         self.bg_turn()
         stubborn, bg = Path(str(self.calls) + ".stubborn"), Path(str(self.calls) + ".bg")
         self.wait_for(lambda: stubborn.exists() and stubborn.read_text().strip() and bg.exists(), "the background command")
@@ -2381,6 +2405,14 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_stop_kills_even_when_the_queue_cant_be_dropped(self):
         self.stop_leaves_nothing("stop", "rita", break_queue=True)
+
+    def test_kill_grace_keeps_its_defaults(self):
+        from coteam_lib import turns
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("COTEAM_KILL_GRACE", None)
+            self.assertEqual((turns.kill_grace(1), turns.kill_grace(5)), (1, 5))
+            os.environ["COTEAM_KILL_GRACE"] = "0.5"
+            self.assertEqual((turns.kill_grace(1), turns.kill_grace(5)), (0.5, 0.5))
 
     def in_process(self):
         from importlib.machinery import SourceFileLoader
@@ -2619,7 +2651,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         for n, model in enumerate(["gpt-6-astra", "gpt-6.1-sol"], 1):
             self.coteam("say", "bob", f"turn {n}", FAKE_CODEX_MODEL=model)
             self.wait_for(lambda: (self.home / "usage.jsonl").exists() and len([x for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]) == n, f"turn {n}")
-            self.wait_for(lambda: not (self.home / "teams" / ".run-main" / "bob.pid").exists(), f"turn {n} ends")
+            self.wait_idle("bob")  # or its drainer, with this FAKE_CODEX_MODEL, takes the next message too
         rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
         self.assertEqual([r["model"] for r in rows], ["gpt-6-astra", "gpt-6.1-sol"])  # not the previous turn's or the default
         self.assertFalse(any(r.get("model_guess") for r in rows))
@@ -3133,6 +3165,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "rita", "FAIL", COTEAM_MEMBER="lead")  # the CLI reports an error
         self.wait_for(replies, "the failure reply")
         self.assertIn("turn failed", replies()[0])
+        self.wait_idle("rita")  # or its drainer, with the working CLI, takes the next messages
         # the CLI can't even start: the drainer survives, logs it, tells the sender, and goes on to the next message
         gone = str(self.tmp / "no-such-cli")
         self.coteam("say", "rita", "one", COTEAM_MEMBER="lead", COTEAM_CLAUDE=gone)
@@ -3261,6 +3294,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(call("/api/say", {"name": "lead", "text": "hi"}, **{"Content-Type": "application/json"})[0], 200)
         self.wait_for(lambda: any(e["text"] == "echo: hi" for e in json.loads(call("/api/log/lead?after=0")[1])["entries"]),
                       "lead's answer via the API")
+        self.wait_idle("lead")
 
         js = {"Content-Type": "application/json"}
         # overview: every team at once, with states, tapes, spend, today's figures and the activity feed

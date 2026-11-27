@@ -294,6 +294,11 @@ def run_turn(name, msg):
             r[name]["context_hash"] = digest
 
 
+def kill_grace(default):
+    """Seconds between a TERM and the KILL. Only the tests set COTEAM_KILL_GRACE, so those with a TERM-ignoring process don't wait it out."""
+    return float(os.environ.get("COTEAM_KILL_GRACE") or default)
+
+
 def stop(name, turn=None):
     """Stop a member's turn, its background commands too, and drop its queue. turn: the CLI pid the caller saw (the
     page's members poll), so a Stop arriving after that turn ended neither stops the next one nor drops its messages."""
@@ -312,7 +317,7 @@ def stop(name, turn=None):
         if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
-        threading.Thread(target=lambda: (time.sleep(1), kill_turn(*res))).start()
+        threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
         unlink_safe(path("queue", f"{name}.jsonl"))
     log_quietly(name, f"stopped by {who()}")
@@ -472,7 +477,7 @@ def stop_task(name, task_id):
     log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),
-        time.sleep(1)  # a descendant of the CLI or not: a child that ignored TERM outlives its shell and is reparented
+        time.sleep(kill_grace(1))  # a descendant of the CLI or not: a child that ignored TERM outlives its shell and is reparented
         try:
             left = writers(out, "--", out)
         except Err:  # lsof exits 1 when nobody holds the file
@@ -566,7 +571,7 @@ def team_members(t):
 
 def shutdown():
     """Stop every running turn in every team. Queues stay, for `coteam resume` or the next `say`."""
-    sent, seen, stopped, deadline = set(), {}, 0, time.time() + 5
+    sent, seen, stopped, deadline = set(), {}, 0, time.time() + kill_grace(5)
     write_safe(core.ROOT / "shutdown", str(time.time()))  # one marker for every team: drain() compares it to its kick time
     while True:  # until nothing runs: a turn on its way out can still have kicked another member
         running = False

@@ -20,12 +20,12 @@ with open(transcript, "a") as f:
 cost = transcript + ".cost"  # the real CLI reports the session's running total, not the turn's cost
 total = (float(open(cost).read()) if os.path.exists(cost) else 0) + 0.25
 open(cost, "w").write(str(total))
+if prompt.startswith("SLOW") and "stubborn" in prompt:  # before the call is recorded: a test waits for that, then signals
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
                         "member": os.environ.get("COTEAM_MEMBER")}) + "\n")
 if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" also ignores SIGTERM
-    if "stubborn" in prompt:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(120)
 if prompt.endswith("NAP"):  # a short turn, for a Stop that comes just as it ends
     time.sleep(1)
