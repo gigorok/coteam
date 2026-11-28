@@ -111,6 +111,8 @@ def serve(port):
                     return self.reply(200, usage())
                 if u.path == "/api/settings":
                     return self.reply(200, settings())
+                if u.path == "/api/groups":
+                    return self.reply(200, member_groups())
                 if u.path == "/api/schedules":
                     return self.reply(200, schedules())
                 if u.path == "/api/commands":
@@ -183,6 +185,8 @@ def serve(port):
                 if self.path == "/api/settings":
                     apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
                     return self.reply(200, {"ok": True})
+                if self.path == "/api/group-save":
+                    return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
                 if self.path == "/api/schedule-add":
                     return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"))})
                 if self.path == "/api/schedule-rm":

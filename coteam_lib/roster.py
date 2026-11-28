@@ -237,6 +237,27 @@ def set_groups(name, groups):
     log(name, "coteam", f"groups set to {', '.join(groups) or 'none'} by {who()}", "event")
 
 
+def member_groups():
+    """Every group with its file or a member: [{name, text, members}]. An archived team lists its fired members too."""
+    all_ = bool(archived(core.HOME))
+    who_in = [(m.get("display", n), m["groups"]) for n, m in roster().items() if all_ or m["state"] == "active"]
+    # plain files only: a member can plant a symlink or fifo here, and the server must neither follow nor hang on it
+    files = {p.stem: p for p in path("groups").glob("*.md") if NAME.fullmatch(p.stem) and p.is_file() and not p.is_symlink()}
+    return [{"name": g, "text": files[g].read_text(errors="replace").strip() if g in files else "",
+             "members": [d for d, gs in who_in if g in gs]} for g in sorted({*files, *(g for _, gs in who_in for g in gs)})]
+
+
+def save_group(name, text, new=False):
+    """Write groups/<name>.md. new: a name as typed, which must not have a file yet. Returns the group's id."""
+    name = to_id(name) if new else check_name(name)
+    p = path("groups", f"{name}.md")
+    if new and os.path.lexists(p):
+        raise Err(f"group {name} already exists")
+    # shortcut: last save wins, like shared.md: a page left open can overwrite the lead's newer edit; compare mtimes if that bites
+    write_safe(p, text.strip() + "\n")
+    return name
+
+
 def set_permanent(name, on):
     with edit_roster() as r:
         member(name, r)["permanent"] = on or None

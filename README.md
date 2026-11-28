@@ -184,6 +184,7 @@ while `coteam ui` runs: if the server was down, the message goes late, at most o
 ./coteam model rita sonnet         # from rita's next turn; `default` goes back to the CLI's default
 ./coteam effort rita low           # low, medium, high, xhigh or max, from rita's next turn; hire takes --effort too
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
+                                   # (edit those files, or add one, in the page's Settings tab under Groups)
 ./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`
                                    # goes back to the guess from the role
 ./coteam permanent rita on         # tag rita "permanent" and protect rita from fire (`fire --force` overrides);

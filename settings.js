@@ -53,6 +53,46 @@ $("tpl-form").append(
   h("div", { id: "tpl-members", class: "grid" }),
   h("div", { class: "actions" }, h("button", { class: "primary", id: "tpl-save" }, "Save as template")));
 foldForm($("tpl-form"), "Templates", "start new teams from this setup");
+// Member groups (groups/<group>.md; "mg" keeps them apart from the folded GROUPS above): a form per group, then a new one.
+const mgMembers = g => g.members.length ? "Members: " + g.members.join(", ") : "No members";
+function mgForm(g, t) {  // t: Save goes to the team the box was drawn for, even if the page has switched since
+  const text = h("textarea", { rows: 5 }), save = h("button", { class: "small" }, "Save group");
+  text.value = g.text;
+  return h("form", { class: "grid", "data-group": g.name, onsubmit: guard(async ev => {
+    ev.preventDefault();
+    await api("/api/group-save", { name: g.name, text: text.value }, t);
+    save.textContent = "Saved"; setTimeout(() => { save.textContent = "Save group"; }, 1500);
+  }) }, h("label", null, g.name, el("small", "", mgMembers(g)), text), h("div", { class: "actions" }, save));
+}
+$("mg-box").append(
+  h("p", { class: "muted", style: "margin:0" }, "A group's text goes to each of its members on every turn, from groups/<name>.md in the team folder. Choose a member's groups when you hire them, or with coteam groups."),
+  h("div", { id: "mg-list" }),
+  h("form", { class: "grid", id: "mg-new" },
+    h("label", null, "New group", el("small", "", "Letters, digits, spaces, - and _, starting with a letter."),
+      h("input", { id: "mg-name", required: true, pattern: "[A-Za-z][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. backend" })),
+    h("label", null, "Group text", h("textarea", { id: "mg-text", rows: 3, required: true, placeholder: "Rules this sub-team shares: its repo, test commands, don'ts" })),
+    h("div", { class: "actions" }, h("button", { class: "small" }, "Create group"))));
+const mgSum = foldForm($("mg-box"), "Groups", "");
+$("tab-settings").insertBefore($("mg-box-grp"), $("tpl-form-grp"));  // right under the settings that hold Team context
+const mgCount = () => { const n = $("mg-list").querySelectorAll("form").length; mgSum.textContent = n ? `${n} group${n === 1 ? "" : "s"}` : "none"; };
+async function fillMemberGroups() {
+  const t = team, list = await api("/api/groups", undefined, t);
+  if (t !== team) return;
+  $("mg-new").reset();
+  $("mg-list").replaceChildren(...list.map(g => mgForm(g, t)));
+  mgCount();
+}
+$("mg-new").onsubmit = guard(async ev => {
+  ev.preventDefault();
+  const t = team, text = $("mg-text").value, r = await api("/api/group-save", { name: $("mg-name").value, text, new: true }, t);
+  const g = (await api("/api/groups", undefined, t)).find(x => x.name === r.name);
+  if (t !== team) return;
+  $("mg-new").reset();
+  // only the new box is drawn: redrawing the list would drop unsaved text in the others
+  const box = mgForm(g, t), old = $("mg-list").querySelector(`[data-group="${g.name}"]`);  // listed already: a member's group with no file yet
+  old ? old.replaceWith(box) : $("mg-list").append(box);
+  mgCount();
+});
 // Schedules: the running `coteam ui` sends the text at that local time on those days (once a day, late if it was down).
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 $("sch-form").append(
@@ -83,7 +123,7 @@ $("sch-form").onsubmit = guard(async ev => {
   $("sch-text").value = ""; await fillSchedules();
 });
 async function fillSettings() {
-  await fillSchedules();
+  await Promise.all([fillSchedules(), fillMemberGroups()]);
   const cur = await api("/api/settings");
   for (const k of ["name", ...FIELDS.map(f => f[0])]) setField("s-" + k, cur[k]);
   refresh($("settings-form"));

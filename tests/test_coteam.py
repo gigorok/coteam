@@ -2311,6 +2311,52 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("coteam groups <member> a,b", system(2))
         self.assertNotIn("coteam groups", (ROOT / "lead.md").read_text())  # or a new lead would read it twice
 
+    def test_groups_in_settings(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "web,db")
+        self.coteam("hire", "ann", "--role", "x", "--groups", "web")
+        self.coteam("fire", "ann")
+        (self.home / "groups" / "web.md").write_text("Use npm.\n")
+        secret = self.tmp / "secret"
+        secret.write_text("SECRET")
+        (self.home / "groups" / "planted.md").symlink_to(secret)  # not followed: not listed, not written
+        os.mkfifo(self.home / "groups" / "pipe.md")  # reading it would hang the server
+        (self.home / "groups" / "Not A Group.md").write_text("x")
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def call(url, body=None):
+            url, body = as_main(url, body)
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"} if body is not None else {})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        web = {"name": "web", "text": "Use npm.", "members": ["bob"]}
+        db = {"name": "db", "text": "", "members": ["bob"]}  # a member's group with no file yet
+        self.assertEqual(call("/api/groups"), (200, [db, web]))
+        self.assertEqual(call("/api/group-save", {"name": "web", "text": " Use yarn. "})[0], 200)
+        self.assertEqual((self.home / "groups" / "web.md").read_text(), "Use yarn.\n")
+        self.assertEqual(call("/api/group-save", {"name": "Data Team", "text": "SQL", "new": True}), (200, {"ok": True, "name": "data-team"}))
+        self.assertEqual((self.home / "groups" / "data-team.md").read_text(), "SQL\n")
+        self.assertIn("already exists", call("/api/group-save", {"name": "web", "text": "gone", "new": True})[1]["error"])
+        for bad in ({"name": "../shared"}, {"name": "../shared", "new": True}, {"name": "Web"}, {"name": "", "new": True},
+                    {"name": "planted"}, {"name": "planted", "new": True}):
+            self.assertEqual(call("/api/group-save", {**bad, "text": "bad"})[0], 400, bad)
+        self.assertEqual((secret.read_text(), (self.home / "groups" / "web.md").read_text()), ("SECRET", "Use yarn.\n"))
+        self.coteam("archive", "main")
+        self.assertEqual(call("/api/group-save", {"name": "web", "text": "late"})[0], 400)
+        listed = {g["name"]: (g["text"], sorted(g["members"])) for g in call("/api/groups")[1]}
+        self.assertEqual(listed["web"], ("Use yarn.", ["ann", "bob"]))  # read-only, and the fired members still show
+        page = page_text()
+        self.assertIn('$("mg-box").inert = old', page)
+        self.assertIn("#mg-box .actions, #mg-new", page)
+
     def test_icon(self):
         roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
         self.coteam("hire", "tess", "--role", "QA: tests the pages", "--icon", "🧪")

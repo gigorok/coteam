@@ -177,7 +177,7 @@
   .facts .over { color: var(--block); }
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
-  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #sch-form button, .reply-btn, .pin-btn, #pins .small) { display: none; }
+  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #sch-form button, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
   .modal { max-width: min(460px, calc(100vw - 32px)); padding: 20px 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
   .modal h2 { margin: 0 0 10px; font-size: 16px; }
@@ -410,6 +410,8 @@
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   .grp form.grid { max-width: none; }
+  #mg-box, #mg-list { display: grid; gap: 16px; } #mg-list:empty { display: none; }
+  #mg-new { padding-top: 16px; border-top: 1px solid var(--line); }
   .savebar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); box-shadow: 0 -1px var(--line); }
   @media (max-width: 600px) { .grp > summary span { display: none; } }
   .two { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
