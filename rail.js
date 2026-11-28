@@ -12,7 +12,7 @@ async function loadOverview() {
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
   if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
-  if (!document.hidden) toastLeads();  // hidden (the app's 10 s refresh): a toast would expire unseen, so the poll on return toasts
+  toastLeads();
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
   drawRail();
   drawLimits();
@@ -108,7 +108,7 @@ function drawDash() {
   const all = teams.flatMap(t => t.members.map(m => ({ ...m, t })));
   const needs = needsYou(), working = all.filter(m => m.state === "working").length, waiting = all.reduce((n, m) => n + m.queued, 0);
   const lede = [needs.length ? `${needs.length} thing${needs.length > 1 ? "s need" : " needs"} you.` : "Nothing needs you.",
-    working ? `${working} member${working === 1 ? " is" : "s are"} working` : "No one is working", waiting ? `, ${waiting} message${waiting > 1 ? "s are" : " is"} waiting.` : "."].join(" ").replace(" ,", ",");
+    working ? `${working} member${working === 1 ? " is" : "s are"} working` : "No one is working", waiting ? `, ${waiting} message${waiting > 1 ? "s are" : " is"} waiting.` : "."].join(" ").replace(/ (?=[,.])/, "");
   const week = over.week, max = Math.max(...week.map(d => d.cost_usd), 0.01);
   const weekCost = week.reduce((n, d) => n + d.cost_usd, 0), weekTok = week.reduce((n, d) => n + d.tokens, 0);
   const order = { working: 0, queued: 1, failed: 2, blocked: 3, done: 4, idle: 5 };

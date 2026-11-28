@@ -27,15 +27,14 @@
   nav a:hover { color: var(--text); background: var(--raise); }
   nav a[aria-current="page"] { color: var(--text); background: var(--raise); box-shadow: inset 2px 0 var(--focus); }
   nav .group { margin: 18px 10px 6px; font-size: 12px; color: var(--muted); }
-  /* a folder: icon, name, count, chevron on the right; its teams hang off a thin guide line */
+  /* a folder: icon, chevron, name, count; its teams hang off a thin guide line */
   nav .fgroup { margin-top: 4px; }
   nav button.folder { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 9px; align-items: center; padding: 7px 10px; color: var(--muted); cursor: pointer; border-radius: 6px; }
   nav button.folder:hover { color: var(--text); background: var(--raise); }
   nav button.folder:focus-visible { outline: 2px solid var(--focus); }
   nav button.folder::before { content: ""; flex: none; width: 13px; height: 10px; border: 1.5px solid currentColor; border-radius: 1px 3px 3px 3px; box-shadow: -1.5px -2.5px 0 -1px currentColor; margin: 2px 0 0 1px; }
   nav button.folder span:nth-child(2) { flex: 1; }
-  nav button.folder .chev { order: 3; width: 10px; text-align: center; font-size: 10px; }
-  nav button.folder .n { order: 2; }
+  nav button.folder .chev { width: 12px; margin-right: -3px; text-align: center; font-size: 19px; line-height: 16px; }
   nav .fgroup > a { margin-left: 17px; padding-left: 14px; border-radius: 0 6px 6px 0; box-shadow: inset 1px 0 var(--line); }
   nav .fgroup > a[aria-current="page"] { box-shadow: inset 2px 0 var(--focus); }
   .folder-h { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
@@ -113,7 +112,7 @@
   .need .quote { grid-column: 2 / 4; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .need .when { font-size: 12px; color: var(--muted); white-space: nowrap; }
   .need .actions { grid-column: 2 / 4; margin-top: 6px; }
-  .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: var(--on-focus); background: var(--work); }
+  .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: #0d1420; background: var(--work); }
   .side { display: flex; flex-direction: column; gap: 24px; }
   .total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
   .total b { font-size: 26px; font-weight: 600; letter-spacing: -.02em; }
@@ -273,7 +272,7 @@
   .sfolded .sfold .stale { flex: 0 1 auto; }
   #members .stale .sh { overflow: hidden; text-overflow: ellipsis; }
   .stale .age { flex: none; white-space: pre; font-weight: 400; }
-  .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; }
+  .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
   #lead-status { max-height: 25vh; margin: 0 0 12px; padding: 8px 14px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-radius: 8px; } /* Chat tab only, above the chat: keep the composer on screen. No border shorthand: .status's left colour follows the state */
   #logbox { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -359,7 +358,7 @@
   .entry.block .acts { display: flex; gap: 6px; margin-left: auto; }
   .entry.block.ok { background: color-mix(in srgb, var(--done) 10%, var(--panel)); border-color: color-mix(in srgb, var(--done) 45%, var(--line)); border-left-color: var(--done); }
   .entry.block.quiet { padding: 2px 12px; color: var(--muted); background: none; border-color: transparent; }
-  .mbadge { justify-self: end; padding: 0 7px; font: 600 11px/18px var(--sans); color: var(--on-focus); background: var(--work); border-radius: 9px; white-space: nowrap; }
+  .mbadge { justify-self: end; padding: 0 7px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; white-space: nowrap; }
   .sbx { display: inline-block; margin-left: 7px; padding: 0 5px; border: 1px solid var(--line, currentColor); border-radius: 8px; font-size: 10px; font-weight: 400; font-style: normal; color: var(--muted, gray); vertical-align: 1px; white-space: nowrap; }
   nav .bdot { flex: none; display: inline-block; width: 8px; height: 8px; margin-left: 7px; border-radius: 50%; background: var(--work); vertical-align: 1px; }
   #say { --one: 39px; position: relative; display: flex; align-items: flex-end; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
@@ -497,3 +496,6 @@
   .limnote { position: absolute; left: -6px; top: calc(100% + 4px); z-index: 5; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--bg); border-radius: 4px; }
   /* narrow screens: one line that scrolls sideways */
   @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { margin-top: -8px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
+  @media (forced-colors: active) { .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
+    .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
+    .st.failed { forced-color-adjust: none; border-color: transparent transparent CanvasText; } }  /* else the triangle's clear sides are painted: a square */
