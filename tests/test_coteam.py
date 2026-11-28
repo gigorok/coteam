@@ -2015,6 +2015,37 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         finally:
             codex.unlink()
 
+    def test_save_limits_from_several_writers_at_once(self):
+        from coteam_lib import clis, core
+        errors = []
+
+        def writer(n):
+            try:
+                for i in range(100):
+                    clis.save_limits(f"tool{n}", {"week": {"label": "week", "used": i, "resets": 5}})
+            except Exception as e:
+                errors.append(repr(e))
+        with unittest.mock.patch.object(core, "ROOT", self.root):
+            threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        self.assertIsInstance(json.loads((self.root / "limits.json").read_text()), dict)
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_failing_plan_limits_save_does_not_fail_a_turn(self):
+        (self.root / "limits.json").mkdir()  # the rename onto it fails, for claude's event and codex's rollout alike
+        self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        for name in ("lead", "bob"):
+            self.coteam("say", name, "hi")
+            self.wait_idle(name)
+            log = self.log(name)
+            self.assertEqual([e["text"] for e in log if e["kind"] == "error"], [])
+            self.assertTrue(any(e["kind"] == "result" for e in log), log)
+        self.assertEqual(list(self.root.glob("*.tmp")), [])  # no staged file left behind
+
     def test_plan_limits(self):
         # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview
         self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
@@ -3028,8 +3059,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_stop_one_background_task(self):
         pids = self.stop_bg_task()
         self.wait_for(lambda: not self.alive(pids["task"]), "the task's shell to die")
-        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")  # SIGTERM was enough
         self.wait_for(lambda: self.rita_replies()[1:2] == ["second report"], "the turn going on after the stop")
+        # read after the report: the fake CLI writes it once its poll sees the shell dead, before that second result
+        self.assertEqual(Path(str(self.calls) + ".bgexit").read_text(), "-15")  # SIGTERM was enough
         # in the same turn, a reader of the task's file and a writer of another tasks dir's bg1.output were left alone
         self.assertEqual(json.loads(Path(str(self.calls) + ".decoys").read_text()), [None, None])
         self.wait_for(lambda: not self.alive(self.cli), "the CLI to end")

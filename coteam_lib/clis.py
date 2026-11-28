@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from pathlib import Path
 
 from . import core
@@ -245,7 +246,12 @@ def save_limits(tool, wins, merge=False):
     at = now()
     # shortcut: no lock; two teams finishing a turn at the same instant can drop one update, the next turn restores it
     cur[tool] = {**(cur.get(tool) if merge and isinstance(cur.get(tool), dict) else {}), **{k: {**w, "at": at} for k, w in wins.items()}}
-    write_json(p, cur)
+    # a staging file of this write's own: turns of any team end together, and a shared one is renamed away under the other writer
+    tmp = p.with_name(f"{p.name}.{os.getpid()}-{secrets.token_hex(4)}.tmp")
+    try:
+        replace_safe(p, json.dumps(cur) + "\n", tmp)
+    finally:
+        unlink_safe(tmp)  # still there only if the write failed
 
 
 def codex_limits(m):
