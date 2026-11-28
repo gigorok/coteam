@@ -228,6 +228,8 @@ def run_turn(name, msg):
             elif kind == "tool":
                 log(name, name, value, "tool")
                 last_tool = value
+            elif kind == "ran":  # a Codex command ended, maybe after a later one started
+                last_tool = value
             elif kind == "blocked" and value not in hit:  # once per domain and turn; the page shows Allow
                 hit.add(value)
                 log(name, "coteam", f"{value}\n{last_tool}", "block")

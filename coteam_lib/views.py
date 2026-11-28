@@ -109,8 +109,8 @@ def bg_tail(name, task_id):
     return {"text": "\n".join(lines[-15:])}
 
 
-def subagents(name):
-    return sum(bool(t.get("agent")) for t in background(name) if isinstance(t, dict))
+def subagents(tasks):
+    return sum(bool(t.get("agent")) for t in tasks if isinstance(t, dict))
 
 
 def status_mtime(name):
@@ -126,10 +126,10 @@ def members():
     r = roster()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": background(n) if on else [], "subagents": subagents(n) if on else 0, "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at")}
-            for n, m in r.items() for on in [m["state"] == "active"]]  # a fired member is only read: skip the costly per-member reads
+            for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]]  # a fired member is only read: skip the costly per-member reads
 
 
 def is_entry(e):  # what the page and the overview need from a log line; anything else is skipped
@@ -337,7 +337,7 @@ def member_view(name, m, now):
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
-            "queued": waiting, "subagents": subagents(name), "bg_running": bool(bg),
+            "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg),
             "step": last_step(name, entries) if working else None,
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,

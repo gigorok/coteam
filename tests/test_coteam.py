@@ -2042,7 +2042,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "bob", "third")
         self.wait_for(lambda: len(self.calls_list()) == 3, "turn 3")
         self.assertIn("New shared fact.", self.calls_list()[2]["prompt"])
-        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"][:1], ["shell: ls"])
+        self.wait_idle("bob")  # the call is recorded before the turn logs its steps
+        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"],
+                         ["shell: ls"] * sum("exec" in c["argv"][:1] for c in self.calls_list()))  # once a turn, not again at its end
 
         # a sandboxed `coteam say` waits for the turn to end, then lead runs and bob gets the reply
         self.coteam("say", "bob", "PING")
@@ -2917,6 +2919,23 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         gate.write_text("")
         self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
+
+    def test_codex_command_is_a_step_from_its_start(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import codex_events
+        item = {"type": "command_execution", "command": "npm test", "exit_code": None, "status": "in_progress"}
+        self.assertEqual(list(codex_events({"type": "item.started", "item": item})), [("tool", "shell: npm test")])
+        done = {**item, "exit_code": 0, "status": "completed"}
+        self.assertEqual(list(codex_events({"type": "item.completed", "item": done})), [("ran", "shell: npm test")])
+        self.assertEqual(list(codex_events({"type": "item.started", "item": {"type": "file_change", "changes": []}})), [])
+
+    def test_a_notebook_step_is_its_file_name_without_the_cell_source(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import claude_events
+        from coteam_lib.views import last_step
+        call = {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": "/w t/nb/a.ipynb", "new_source": "SECRET = 1"}}
+        text = dict(claude_events({"type": "assistant", "message": {"content": [call]}}))["tool"]
+        self.assertEqual(last_step("rita", [{"kind": "tool", "from": "rita", "text": text}]), "NotebookEdit: a.ipynb")
 
     def test_subagent_step_events(self):
         from importlib.machinery import SourceFileLoader
