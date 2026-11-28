@@ -261,7 +261,7 @@ function drawTabs() {
 }
 
 function switchTeam(t) {
-  stash(); team = t;
+  stash(); swapDraft(null); team = t;
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); asks = []; $("askbar").hidden = true;

@@ -584,6 +584,38 @@ console.log(JSON.stringify(out));"""
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
         self.assertIn('m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ")', src)  # subs is a bare label: the Members tab adds its own separator
 
+    def test_page_chat_composer_draft_stays_with_its_member(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
+        js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
+let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
+const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "";
+const api = (url, body, t) => { sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
+""" + part + """
+const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
+const show = () => [box.value, pending.map(f => f.name)];
+(async () => {
+  const out = [];
+  go("t", "a"); box.value = "for a"; pending.push({ name: "f", size: 1 });
+  go("t", "b"); out.push(show()); box.value = "for b";
+  go("u", "a"); out.push(show());  // the same name in another team
+  go("t", "a"); out.push(show());
+  const p = sendMessage(); go("t", "b");  // switched while the files are being read
+  await new Promise(setImmediate); release(); await p;
+  out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
+  const q = sendMessage(); await new Promise(setImmediate); release(); await q;
+  go("t", "a"); go("t", "b"); out.push(show());
+  console.log(JSON.stringify([out, sent]));
+})();"""
+        out, sent = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []]])
+        self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []]])
+        self.assertIn("stash(); swapDraft(null); team = t;", src)
+        self.assertIn("swapDraft(name && `${team}/${name}`); current = name;", src)
+
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil
         if not shutil.which("node"):
@@ -945,7 +977,7 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
         self.assertIn("saved.get(`${team}/${name}`)", sel)
-        self.assertLess(page.index("stash(); team = t;"), page.index("members = []; current = null;"))
+        self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
         self.assertIn("after !== next", page)  # a stale answer after leaving and returning is dropped
@@ -1010,7 +1042,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pin
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
