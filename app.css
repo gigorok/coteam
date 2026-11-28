@@ -507,8 +507,8 @@
   .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
   /* a column of its own beside the limits, so a narrow strip scrolling sideways never goes under it */
   #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 22px; }
-  .limwork { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; color: inherit; text-decoration: none; }
-  .limwork:hover { text-decoration: underline; }
+  .limwork { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  .limwork:hover, .limwork[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limwork.muted { color: var(--muted); }
   .limhead { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
   .limtool { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
@@ -523,6 +523,14 @@
   .lim.stale { --c: var(--muted); color: var(--muted); }
   /* over the page, not in the strip's flow: the strip keeps its height, so --limh doesn't change and a long chat isn't laid out again on every click */
   .limnote { position: absolute; left: -6px; top: calc(100% + 4px); z-index: 5; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--bg); border-radius: 4px; }
+  /* who is working: under the counter, at the right */
+  .limpanel { left: auto; right: 0; width: max-content; max-width: min(640px, 100%); max-height: 60vh; overflow-y: auto; padding: 6px 10px; border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .15); }
+  .limpanel a { display: flex; align-items: center; gap: 6px; padding: 3px 0; white-space: nowrap; color: var(--muted); text-decoration: none; }
+  .limpanel a:hover b { text-decoration: underline; }
+  .limpanel b { color: var(--text); font-weight: 600; }
+  .limpanel a > * { overflow: hidden; text-overflow: ellipsis; }
+  .limpanel .st { flex: none; }
+  .limpanel .step { flex: 1 1 0; min-width: 12ch; margin-left: 8px; font-family: var(--mono); font-size: 11px; }
   /* narrow screens: one line that scrolls sideways */
   @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { margin-top: -8px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
   @media (forced-colors: active) { .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
