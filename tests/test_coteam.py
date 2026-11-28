@@ -548,7 +548,7 @@ console.log(JSON.stringify(out));"""
         self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
         self.assertRegex(css, r"#members \.mdl \{ grid-column: 2 / 4;[^}]*text-overflow: ellipsis")
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
-        self.assertIn("subs(m) && ` · ${subs(m)}`", src)  # subs is a bare label: the Members tab adds its own separator
+        self.assertIn('m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ")', src)  # subs is a bare label: the Members tab adds its own separator
 
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil
@@ -3076,6 +3076,27 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
+
+    def test_page_sets_model_and_effort(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.background_api()
+        mine = lambda: json.loads((self.home / "roster.json").read_text())["rita"]
+        row = lambda: next(m for t in self.get_json("/api/overview")["teams"] for m in t["members"] if m["name"] == "rita")
+        self.assertIsNone(row()["model_set"])
+        for key, value in (("model", "haiku"), ("effort", "low")):
+            self.assertEqual(self.post(f"/api/{key}", {"name": "rita", key: value})[0], 200)
+            self.assertEqual(mine()[key], value)
+        self.assertEqual((row()["model_set"], row()["effort"]), ("haiku", "low"))
+        for key in ("model", "effort"):
+            code, body = self.post(f"/api/{key}", {"name": "rita", key: "no such one"})
+            self.assertEqual((code, body["error"][:len(key) + 4]), (400, f"bad {key}"))
+            self.assertEqual(self.post(f"/api/{key}", {"name": "nobody", key: ""})[0], 400)
+            self.assertEqual(self.post(f"/api/{key}", {"name": "rita", key: ""})[0], 200)  # "" is the default choice
+            self.assertIsNone(mine()[key])
+
+    def get_json(self, url):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{url}") as r:
+            return json.loads(r.read())
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):

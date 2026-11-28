@@ -208,6 +208,8 @@ def serve(port):
                     "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text")),
                     "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
+                    "/api/model": lambda: set_model(to_id(s("name")), s("model")),
+                    "/api/effort": lambda: set_effort(to_id(s("name")), s("effort")),
                 }
                 if self.path not in actions:
                     return self.reply(404, {"error": "not found"})
