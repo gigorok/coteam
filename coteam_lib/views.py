@@ -121,14 +121,22 @@ def status_mtime(name):
         return None
 
 
+def last_worked(name, entries):
+    """When the member last worked: its newest line that a turn itself wrote. Not an incoming message (it may be the member's
+    own, logged before the CLI starts), nor a coteam line (a member may be named coteam; "last" counts those too)."""
+    # shortcut: null once later lines push those out of the log tail; a self-sent message logged before the mark still counts
+    return next((e["ts"] for e in reversed(entries) if e["from"] == name and e["kind"] in ("msg", "tool", "result") and not e.get("incoming")), None)
+
+
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
-    r = roster()
+    r, gone = roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
              "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
-             "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at")}
+             "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
+             "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
             for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]]  # a fired member is only read: skip the costly per-member reads
 
 
@@ -346,6 +354,7 @@ def member_view(name, m, now):
             "error": pick(lambda e: e["kind"] == "error"),
             "blocks": [{"ts": e["ts"], "domain": e["text"].split("\n")[0]} for e in entries if e["kind"] == "block"][-20:],
             "last": entries[-1]["ts"] if entries else None, "tape": tape,
+            "worked": last_worked(name, marked),
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": marked}
 
 

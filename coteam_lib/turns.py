@@ -150,7 +150,7 @@ def team_links():
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
-    log(name, msg["from"], msg["text"], msg["kind"])
+    log(name, msg["from"], msg["text"], msg["kind"], incoming=True)  # the mark tells a message to itself from its own words
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]

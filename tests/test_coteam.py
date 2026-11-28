@@ -550,6 +550,7 @@ console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"),
         js = """let current = "lead", blocked = 0, isUnread = true;
 const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolean) }), el = (tag, cls, text) => ({ cls, kids: [text] });
 const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
+const ago = ts => ts + " ago", rowProgress = () => null;
 const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
 """ + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
 const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
@@ -557,13 +558,20 @@ const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet",
 const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
 blocked = 1; out.push(go({}));
 out.push(go({ model: "claude-opus-5-5", effort: "medium" }), go({ model: "" }));
+blocked = 0; isUnread = false;
+const when = (m, o) => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "", queued: 0, ...m }, {}, o).kids[0].kids[3]);
+console.error(JSON.stringify([when({}, { state: "idle", worked: "T" }), when({}, { state: "working", worked: "T" }), when({ busy: true }), when({}, { state: "idle", worked: null }), when({}), when({ worked: "F" })]));
 console.log(JSON.stringify(out));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(res.stderr), ["mdl(span(sonnet)|wk(worked T ago))", "mdl(span(sonnet)|wk(working now))",
+                                                  "mdl(span(sonnet)|wk(working now))", "mdl(span(sonnet))", "mdl(span(sonnet))",
+                                                  "mdl(span(sonnet)|wk(worked F ago))"])  # no overview row: an archived team's member
+        out = json.loads(res.stdout)
         head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(default)|s(done: x))")
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(claude-opus-5-5 · medium)|s(done: x))")
-        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(sonnet)|s(done: x))",
-                               head + "r(dot())|mdl(sonnet)|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(sonnet)|s(done: x))"])
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(default))|s(done: x))")
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(claude-opus-5-5 · medium))|s(done: x))")
+        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(span(sonnet))|s(done: x))",
+                               head + "r(dot())|mdl(span(sonnet))|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(span(sonnet))|s(done: x))"])
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):
@@ -571,7 +579,8 @@ console.log(JSON.stringify(out));"""
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
         # crowded rows: the name's side keeps its room, the live tags give way
         self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
-        self.assertRegex(css, r"#members \.mdl \{ grid-column: 2 / 4;[^}]*text-overflow: ellipsis")
+        self.assertRegex(css, r"#members \.mdl > :first-child \{[^}]*text-overflow: ellipsis")  # the model cuts, the time doesn't
+        self.assertIn("#members .wk { flex: none;", css)
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
         self.assertIn('m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ")', src)  # subs is a bare label: the Members tab adds its own separator
 
@@ -1927,6 +1936,47 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
 """ + src[i:src.index("\n}\n", i) + 3] + """
 (async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
+
+    def test_overview_says_when_a_member_last_worked(self):
+        self.coteam("hire", "rita", "--role", "x")
+        code = "import json; from coteam_lib import views; print(json.dumps({m['name']: m for m in views.overview()['teams'][0]['members']}['rita']))"
+        rita = lambda: json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertIsNone(rita()["worked"])  # "hired by" is no work
+        self.coteam("say", "rita", "hi")
+        self.wait_idle("rita")
+        own = [e["ts"] for e in self.log("rita") if e["from"] == "rita"][-1]
+        self.assertEqual(rita()["worked"], own)
+        with open(self.home / "logs" / "rita.jsonl", "a") as f:
+            f.write(json.dumps({"ts": "2099-01-01T00:00:00+00:00", "from": "coteam", "kind": "event", "text": "model set"}) + "\n")
+        got = rita()
+        self.assertEqual((got["worked"], got["last"]), (own, "2099-01-01T00:00:00+00:00"))
+
+    def last_worked(self, name):
+        code = f"from coteam_lib import views; views.use_team('main'); print(views.last_worked({name!r}, views.tail(views.path('logs', {name + '.jsonl'!r}))))"
+        return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_last_worked_skips_a_message_to_itself_when_the_launch_fails(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "note to self", COTEAM_MEMBER="rita", COTEAM_TEAM="main", COTEAM_CLAUDE=str(self.tmp / "no-such-cli"))
+        self.wait_for(lambda: any(e["kind"] == "error" for e in self.log("rita")), "the failed launch")
+        self.assertIn(("rita", "msg", "note to self"), [(e["from"], e["kind"], e["text"]) for e in self.log("rita")])
+        self.assertEqual(self.last_worked("rita"), "None")
+
+    def test_last_worked_skips_coteams_lines_for_a_member_named_coteam(self):
+        self.coteam("hire", "coteam", "--role", "x")
+        self.assertEqual(self.log("coteam")[-1]["from"], "coteam")  # "hired by you"
+        self.assertEqual(self.last_worked("coteam"), "None")
+
+    def test_members_serves_worked_for_an_archived_teams_chat(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "hi")
+        self.wait_idle("rita")
+        own = [e["ts"] for e in self.log("rita") if e["from"] == "rita"][-1]
+        code = "import json; from coteam_lib import views; views.use_team('main', archived_ok=True); print(json.dumps({m['name']: m['worked'] for m in views.members()}))"
+        worked = lambda: json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertIsNone(worked()["rita"])  # a live team's rows take it from the overview
+        self.coteam("archive", "main")
+        self.assertEqual(worked(), {"lead": None, "rita": own})
 
     def test_overview_gives_a_working_member_the_running_turns_last_step(self):
         self.coteam("hire", "rita", "--role", "x")
