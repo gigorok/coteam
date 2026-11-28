@@ -443,6 +443,32 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("v-team").classList.toggle("missing", !!over && !t)', head[:head.index("if (!t)")])
         self.assertIn("#v-team.missing > [role=tabpanel] { display: none !important; }", page)
 
+    def test_page_settings_of_the_last_team_cannot_be_saved_to_the_next(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        fill = page[page.index("let setFor = null;"):page.index('$("tpl-form").onsubmit')]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, reset() { values[id] = ""; }, replaceChildren() {} };
+const values = {}, setField = (id, v) => { if (id === "s-context") values["settings-form"] = v; }, FIELDS = [["context"]], refresh = () => {}, tplLabel = () => {}, schSum = {}, members = [];
+const fillMemberGroups = () => {}, fillSchedules = async () => {}, held = [];
+let team = "a", tplNames = [];
+const api = (url, body, t) => new Promise(r => held.push(() => r(url === "/api/templates" ? [] : { context: t })));
+""" + fill + """
+const tick = () => new Promise(r => setTimeout(r)), seen = () => [values["settings-form"], $("settings-form").button.disabled];
+(async () => {
+  const out = [], step = async () => { held.shift()(); await tick(); };
+  fillSettings(); await tick(); await step(); await step(); out.push(seen());  // a is in
+  team = "b"; fillSettings(); await tick(); out.push(seen());                  // b loading
+  team = "c"; fillSettings(); await tick(); await step(); out.push(seen());    // b answers late
+  await step(); await step(); out.push(seen());
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [["a", False], ["", True], ["", True], ["c", False]])
+
     def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
         page = page_text()
         settings = page[page.index('<div id="tab-settings"'):]

@@ -118,7 +118,8 @@ function showCap() {
   e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
 }
 async function fillSchedules() {
-  const list = await api("/api/schedules");
+  const t = team, list = await api("/api/schedules", undefined, t);
+  if (t !== team) return;
   schSum.textContent = list.length ? `${list.length} schedule${list.length === 1 ? "" : "s"}` : "none";
   $("sch-list").replaceChildren(...(list.length ? list.map(x => h("li", null,
     h("span", null, h("b", null, `${x.at} ${x.days}`), " ", x.to, " ", el("span", "muted", first(x.text))),
@@ -134,13 +135,29 @@ $("sch-form").onsubmit = guard(async ev => {
   await api("/api/schedule-add", { to: $("sch-to").value, at: $("sch-at").value, days: $("sch-days").value, text: $("sch-text").value });
   $("sch-text").value = ""; await fillSchedules();
 });
+let setFor = null;  // the team whose values the settings forms hold
+// A disabled submit button stops Enter too; unlike inert (drawTeamHead's) it leaves the fields focusable for showCap.
+const lockSettings = on => ["settings-form", "sch-form", "tpl-form"].forEach(id => { $(id).querySelector(".primary").disabled = on; });
 async function fillSettings() {
+  const t = team;
+  if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
+    setFor = null; lockSettings(true);
+    for (const id of ["settings-form", "sch-form", "tpl-form"]) $(id).reset();
+    refresh($("settings-form"));
+    for (const id of ["sch-list", "sch-to", "tpl-members"]) $(id).replaceChildren();
+    schSum.textContent = ""; tplNames = []; tplLabel();
+  }
   fillMemberGroups();  // not awaited, and it catches its own errors
   await fillSchedules();
-  const cur = await api("/api/settings");
+  if (t !== team) return;  // the page moved on while this loaded
+  const cur = await api("/api/settings", undefined, t);
+  if (t !== team) return;
   for (const k of ["name", ...FIELDS.map(f => f[0])]) setField("s-" + k, cur[k]);
   refresh($("settings-form"));
-  tplNames = (await api("/api/templates")).map(t => t.name); tplLabel();
+  setFor = t; lockSettings(false);
+  const names = (await api("/api/templates", undefined, t)).map(x => x.name);
+  if (t !== team) return;
+  tplNames = names; tplLabel();
   $("tpl-members").replaceChildren(...members.filter(m => m.name !== "lead" && m.state === "active").map(m =>
     h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: true }), m.display, permTag(m))));
 }
