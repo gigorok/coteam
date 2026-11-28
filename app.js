@@ -85,7 +85,12 @@ function span(ts) {  // how long since ts, for things happening now: "8 s", "12 
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
 }
 // A working member's status file is only rewritten at the end of a turn, so show live progress instead.
-const progress = o => o?.state === "working" ? `working${o.since ? ` for ${span(o.since.ts)}` : ""}${o.last ? `, last step ${span(o.last)} ago` : ""}` : null;
+// A turn with no new log line for 10 minutes and nothing running in the background may be stuck (or in one long command: the step says which).
+const stalled = o => o?.state === "working" && !o.bg_running && o.last && Date.now() - new Date(o.last) > 6e5 ? el("span", "stall", `no step for ${span(o.last)}`) : null;
+const workingFor = o => `working${o.since ? ` for ${span(o.since.ts)}` : ""}`;
+const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", stalled(o) || o.last && `last step ${span(o.last)} ago`].filter(Boolean) : null;
+// The same in a member's row: the current step, which truncates, then the time, which doesn't.
+const rowProgress = o => o?.state === "working" ? [el("span", "step", o.step || workingFor(o)), stalled(o) || o.last && el("span", "", `${span(o.last)} ago`)].filter(Boolean) : null;
 const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
 // Plan limits (over.limits, from the last turns' CLI output) in a strip on top of every page, by % left.
 // The one colour rule: low under 20% left, mid under 40%, ok otherwise.

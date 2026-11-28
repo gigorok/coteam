@@ -149,7 +149,8 @@ function drawDash() {
         tapes.length ? h("div", { class: "list" }, tapes.map(m => h("a", { class: "tape-row", href: `#/teams/${m.t.id}/chat/${m.name}` },
           h("div", { class: "tape-who" }, st(m.state), h("b", null, m.display), el("span", "", m.t.name)),
           h("div", { class: "tape", "aria-hidden": "true" }, m.tape.map((c, i) => h("i", { class: (c + (m.state === "working" && i === 47 ? " live" : "")).trim() || false }))),
-          el("div", "now", m.state === "working" ? `working ${m.since ? ago(m.since.ts).replace(" ago", "") : ""}` : m.state === "queued" ? `${m.queued} waiting` : m.state))))
+          m.state === "working" ? h("div", { class: "now" }, h("div", null, stalled(m) || `working ${m.since ? span(m.since.ts) : ""}`), m.step && h("div", { class: "step", title: m.step }, m.step))
+            : el("div", "now", m.state === "queued" ? `${m.queued} waiting` : m.state))))
           : h("div", { class: "empty" }, el("p", "", "Nobody worked in the last 24 hours.")),
         h("div", { class: "tape-scale" }, el("span", ""), h("div", null, scale.map(s => el("span", "", s)), el("span", "", "now")), el("span", ""))),
       h("section", { class: "wide feed", "aria-labelledby": "feed-h" },

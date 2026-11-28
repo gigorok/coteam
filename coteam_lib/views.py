@@ -109,8 +109,8 @@ def bg_tail(name, task_id):
     return {"text": "\n".join(lines[-15:])}
 
 
-def subagents(name):
-    return sum(bool(t.get("agent")) for t in background(name) if isinstance(t, dict))
+def subagents(tasks):
+    return sum(bool(t.get("agent")) for t in tasks if isinstance(t, dict))
 
 
 def status_mtime(name):
@@ -126,10 +126,10 @@ def members():
     r = roster()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": background(n) if on else [], "subagents": subagents(n) if on else 0, "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at")}
-            for n, m in r.items() for on in [m["state"] == "active"]]  # a fired member is only read: skip the costly per-member reads
+            for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]]  # a fired member is only read: skip the costly per-member reads
 
 
 def is_entry(e):  # what the page and the overview need from a log line; anything else is skipped
@@ -289,6 +289,20 @@ def when(ts):
         return None
 
 
+def last_step(name, entries):
+    """The running turn's latest tool call as one short line ("Bash: npm test"), or None. A file tool shows file names only."""
+    for e in reversed(entries):
+        if e["kind"] == "tool":
+            line = " ".join(e["text"].split())
+            tool, sep, rest = line.partition(": ")
+            if tool in ("Read", "Edit", "Write", "NotebookEdit", "edit"):  # "edit" is Codex's, with a list
+                line = tool + sep + ", ".join(os.path.basename(p) for p in rest.split(", "))
+            return line if len(line) <= 80 else line[:79] + "…"
+        if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name:  # where this turn began
+            return None
+    return None
+
+
 def member_view(name, m, now):
     """A member's state for the overview, from their log, status file, queue and run lock."""
     entries = tail(path("logs", f"{name}.jsonl"))
@@ -317,12 +331,14 @@ def member_view(name, m, now):
         # shortcut: null when that entry is older than the log tail, so a very long turn's answer to the human is missed; save the asker with the turn if that happens
         # shortcut: a `coteam say` to itself is logged like its own text and skipped (only until its self-reply is answered); mark incoming entries in the log if that matters
         answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
+    bg = background(name)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
-            "queued": waiting, "subagents": subagents(name),
+            "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg),
+            "step": last_step(name, entries) if working else None,
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,
             "error": pick(lambda e: e["kind"] == "error"),

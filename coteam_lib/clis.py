@@ -12,7 +12,7 @@ from .settings import *
 
 def brief(inp):
     inp = inp or {}
-    s = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("url") or json.dumps(inp)
+    s = inp.get("command") or inp.get("file_path") or inp.get("notebook_path") or inp.get("pattern") or inp.get("url") or json.dumps(inp)
     return str(s)[:300]
 
 
@@ -213,8 +213,9 @@ def codex_events(e):
         yield "started", e["thread_id"]
     elif t == "item.completed" and item.get("type") == "agent_message":
         yield "text", item.get("text", "")
-    elif t == "item.completed" and item.get("type") == "command_execution":
-        yield "tool", f"shell: {item.get('command', '')}"[:300]
+    elif t in ("item.started", "item.completed") and item.get("type") == "command_execution":
+        # logged when it starts, so a long command shows while it runs; its end only says which command a block belongs to
+        yield "tool" if t == "item.started" else "ran", f"shell: {item.get('command', '')}"[:300]
         if item.get("status") == "failed" or item.get("exit_code") not in (0, None):  # a successful command may just print the phrase
             yield from (("blocked", h) for h in blocked_hosts(item.get("aggregated_output") or ""))
     elif t == "item.completed" and item.get("type") == "file_change":

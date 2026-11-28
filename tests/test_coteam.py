@@ -1846,6 +1846,49 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
 (async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
+    def test_overview_gives_a_working_member_the_running_turns_last_step(self):
+        self.coteam("hire", "rita", "--role", "x")
+        code = "import json; from coteam_lib import views, core; from coteam_lib.teams import use_team; print(json.dumps(views.overview()))"
+
+        def rita():
+            o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+            return next(m for m in o["teams"][0]["members"] if m["name"] == "rita")
+
+        def add(frm, kind, text):
+            with open(self.home / "logs" / "rita.jsonl", "a") as f:
+                f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": frm, "kind": kind, "text": text}) + "\n")
+
+        add("rita", "tool", "Bash: an earlier turn")
+        self.assertIsNone(rita()["step"])  # idle
+        self.slow_turn(self.home, "rita")
+        self.wait_for(lambda: self.log("rita")[-1]["text"] == "SLOW", "the turn's message in the log")
+        got = rita()
+        self.assertEqual((got["state"], got["step"], got["bg_running"]), ("working", None, False))  # not the earlier turn's
+        add("rita", "tool", "edit: /w t/src/app.js, /w t/app.css")
+        add("rita", "msg", "its own text between tools")
+        self.assertEqual(rita()["step"], "edit: app.js, app.css")
+        add("rita", "tool", "Bash: npm test &&\n  " + "x" * 200)
+        step = rita()["step"]
+        self.assertEqual((len(step), step[:22], step[-1]), (80, "Bash: npm test && xxxx", "…"))
+        (self.home / "logs" / "rita.background.json").write_text(json.dumps([{"description": "d", "since": "2026-01-01T00:00:00+00:00"}]))
+        self.assertTrue(rita()["bg_running"])
+        self.coteam("stop", "rita")
+
+    def test_page_a_working_member_shows_its_step_and_a_stall_after_ten_quiet_minutes(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        fns = src[src.index("const stalled ="):src.index("const spendText")]
+        js = """const el = (tag, cls, text) => cls + ":" + text, span = ts => Math.round((Date.now() - ts) / 60000) + " min";
+""" + fns + """
+const at = min => Date.now() - min * 60000, w = { state: "working", since: { ts: at(20) }, last: at(14), step: "Bash: npm test" };
+console.log(JSON.stringify([rowProgress(w), rowProgress({ ...w, bg_running: true }), rowProgress({ ...w, last: at(9) }).length && !!stalled({ ...w, last: at(9) }),
+  rowProgress({ ...w, step: null }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })]));"""
+        got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(got, [["step:Bash: npm test", "stall:no step for 14 min"], ["step:Bash: npm test", ":14 min ago"], False,
+                               ["step:working for 20 min", "stall:no step for 14 min"], ["working for 20 min", ", ", "stall:no step for 14 min"],
+                               ["working for 20 min", ", ", "last step 2 min ago"], None, None])
+
     def test_overview_says_who_each_last_answer_was_for(self):
         for who in ("rita", "lou", "pam"):
             self.coteam("hire", who, "--role", "x")
@@ -1999,7 +2042,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "bob", "third")
         self.wait_for(lambda: len(self.calls_list()) == 3, "turn 3")
         self.assertIn("New shared fact.", self.calls_list()[2]["prompt"])
-        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"][:1], ["shell: ls"])
+        self.wait_idle("bob")  # the call is recorded before the turn logs its steps
+        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"],
+                         ["shell: ls"] * sum("exec" in c["argv"][:1] for c in self.calls_list()))  # once a turn, not again at its end
 
         # a sandboxed `coteam say` waits for the turn to end, then lead runs and bob gets the reply
         self.coteam("say", "bob", "PING")
@@ -2874,6 +2919,23 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         gate.write_text("")
         self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
+
+    def test_codex_command_is_a_step_from_its_start(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import codex_events
+        item = {"type": "command_execution", "command": "npm test", "exit_code": None, "status": "in_progress"}
+        self.assertEqual(list(codex_events({"type": "item.started", "item": item})), [("tool", "shell: npm test")])
+        done = {**item, "exit_code": 0, "status": "completed"}
+        self.assertEqual(list(codex_events({"type": "item.completed", "item": done})), [("ran", "shell: npm test")])
+        self.assertEqual(list(codex_events({"type": "item.started", "item": {"type": "file_change", "changes": []}})), [])
+
+    def test_a_notebook_step_is_its_file_name_without_the_cell_source(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import claude_events
+        from coteam_lib.views import last_step
+        call = {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": "/w t/nb/a.ipynb", "new_source": "SECRET = 1"}}
+        text = dict(claude_events({"type": "assistant", "message": {"content": [call]}}))["tool"]
+        self.assertEqual(last_step("rita", [{"kind": "tool", "from": "rita", "text": text}]), "NotebookEdit: a.ipynb")
 
     def test_subagent_step_events(self):
         from importlib.machinery import SourceFileLoader

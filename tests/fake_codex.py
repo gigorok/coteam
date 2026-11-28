@@ -44,17 +44,23 @@ with open(day / f"rollout-2026-11-05T00-00-00-{thread}.jsonl", "a") as f:
 counter = home / f"fake-total-{thread}"  # turn.completed usage is the session's running total
 turns = int(counter.read_text() or 0) + 1 if counter.exists() else 1
 counter.write_text(str(turns))
+def command(started_only=False, **item):  # like the real CLI: item.started (running, no exit code yet), then item.completed
+    item = {"type": "command_execution", "id": item["command"], **item}
+    start = {"type": "item.started", "item": {**item, "aggregated_output": "", "exit_code": None, "status": "in_progress"}}
+    return [start] if started_only else [start, {"type": "item.completed", "item": item}]
+
+
+fetch = command(command="git fetch", exit_code=-1, status="failed", aggregated_output=
+    'curl: (56) CONNECT tunnel failed, response 403\nNetwork access to "github.com" was blocked: domain is not on the allowlist for the current sandbox mode.')
 for event in (
     {"type": "thread.started", "thread_id": thread},
     {"type": "turn.started"},
     {"type": "item.completed", "item": {"type": "reasoning", "text": "hmm"}},
-    {"type": "item.completed", "item": {"type": "command_execution", "command": "ls", "exit_code": 0}},
-    *([{"type": "item.completed", "item": {"type": "command_execution", "command": "git fetch", "exit_code": -1, "status": "failed", "aggregated_output":
-        'curl: (56) CONNECT tunnel failed, response 403\nNetwork access to "github.com" was blocked: domain is not on the allowlist for the current sandbox mode.'}}]
-      if "BLOCKME" in last else []),
-    *([{"type": "item.completed", "item": {"type": "command_execution", "command": "cat doc.md", "exit_code": 0, "status": "completed", "aggregated_output":
-        'Network access to "github.com" was blocked: domain is not on the allowlist for the current sandbox mode.'}}]
-      if "OKTEXT" in last else []),
+    *command(command="ls", exit_code=0),
+    # a second command starts and ends while git fetch runs: the block must still name git fetch
+    *([fetch[0], *command(command="pwd", exit_code=0), fetch[1]] if "BLOCKME" in last else []),
+    *(command(command="cat doc.md", exit_code=0, status="completed", aggregated_output=
+        'Network access to "github.com" was blocked: domain is not on the allowlist for the current sandbox mode.') if "OKTEXT" in last else []),
     {"type": "item.completed", "item": {"type": "agent_message", "text": "codex: " + last}},
     {"type": "turn.completed", "usage": {"input_tokens": 2000 * turns, "cached_input_tokens": 1500 * turns, "output_tokens": 30 * turns}},
 ):
