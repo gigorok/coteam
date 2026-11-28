@@ -158,10 +158,10 @@ def read_log(name, after, limit=0, before=None):
 MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpinned
 
 
-def read_pins(name):
+def read_pins(name, strict=False):
     check_name(name)
-    text = read("pins", f"{name}.json")
-    return json.loads(text) if text else []  # a damaged one still fails, so set_pin can't write over it
+    text = read("pins", f"{name}.json", strip=not strict, strict=strict)
+    return json.loads(text) if text else []  # strict (set_pin): a damaged, blank or unreadable one fails, so it isn't written over
 
 
 def set_pin(name, key, who, ts, text, on):
@@ -171,7 +171,7 @@ def set_pin(name, key, who, ts, text, on):
     if not key or len(key) > 200:
         raise Err("bad message key")
     with locked(f"{name}.pins"):
-        pins = [p for p in read_pins(name) if p["key"] != key]
+        pins = [p for p in read_pins(name, strict=True) if p["key"] != key]
         if on:
             if len(pins) >= MAX_PINS:
                 raise Err(f"{MAX_PINS} pins is the most; unpin one first")
@@ -186,7 +186,7 @@ def usage():
     return {**read_usage(), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens")}
 
 
-def usage_rows():
+def usage_rows(strict=False):
     """usage.jsonl rows with cost_usd made per turn. Claude's figure is the session's running total, so a turn
     costs the rise over that session's previous figure (a rehired name starts a new session); a lower figure counts whole.
     Codex's tokens are running totals too (Claude's are per turn), handled the same way.
@@ -199,7 +199,7 @@ def usage_rows():
         ros = roster()
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         ros = {}
-    lines = read("usage.jsonl").splitlines()
+    lines = read("usage.jsonl", strict=strict).splitlines()
     for line in lines:
         try:
             u = json.loads(line)
@@ -232,10 +232,10 @@ def usage_rows():
     return rows
 
 
-def read_usage():
-    """Spend per member and for the whole team, fired members included."""
+def read_usage(strict=False):
+    """Spend per member and for the whole team, fired members included (strict: Err for an unreadable ledger)."""
     total, by = {"cost_usd": 0.0, "tokens_in": 0, "tokens_out": 0, "turns": 0, "estimate": False}, {}
-    for u in usage_rows():
+    for u in usage_rows(strict):
         for t in (total, by.setdefault(u["member"], dict.fromkeys(total, 0))):
             t["turns"] += u.get("turns", 1)  # a backfill line stands for several earlier turns
             t["estimate"] = bool(t["estimate"] or u.get("estimate"))

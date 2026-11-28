@@ -59,7 +59,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
-            rewrite(name, line + read("queue", f"{name}.jsonl", strip=False))
+            rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
             with open_safe(q, "a") as f:  # whole line or nothing: a failed write (disk full) is cut back off, so a retry can't join or repeat it
                 fd, data = f.fileno(), line.encode()

@@ -115,9 +115,11 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
   `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
   Reads of files members can write (roles, shared.md, logs, queues, pins, the JSON files in `logs/`) go through `read()` or
-  `open_safe(p, "r"/"rb")` the same way; a bad file reads as a missing one.
+  `open_safe(p, "r"/"rb")` the same way; a bad file reads as a missing one, except with `read(strict=True)` (queue rewrites, pin edits,
+  the spend cap), which raises where taking it as empty would lose data or lift a check.
   What members must not touch at all lives in `teams/` under the root (outside every team's folder): the pid
-  files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`) and hire's checkout before it is renamed into
+  files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`), the files list `/api/file` serves (`files.json` there: a lock
+  on one file in `logs/` loses to a member renaming `logs/` away) and hire's checkout before it is renamed into
   `worktrees/` (`teams/.stage-*`); `teams()` skips them (no roster).
 - The one exception to stdlib only: `app/` is a small native Mac app in Swift (a Chrome `--app` window can't have its own Dock icon); no Xcode project, no packages.
 - Keep it small: stdlib only, no new files unless needed, no options nobody asked for. A known

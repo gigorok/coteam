@@ -150,13 +150,22 @@ def who():
 
 
 # shortcut: no size cap, a huge file goes whole into the prompt and the page (log.md is read here too); cap it like read_group if one gets that big
-def read(*parts, strip=True):
+def read(*parts, strip=True, strict=False):
     """A team file's text, or "" when it's missing or not a plain file. A member can plant a symlink or fifo there (the folder
-    too), and neither a turn nor the server may follow it or hang on it."""
+    too), and neither a turn nor the server may follow it or hang on it. strict: only a missing file reads as "", a bad one
+    raises Err; for reads where taking it as empty would lose data or skip a check."""
     try:
         with open_safe(path(*parts), "r") as f:
             return f.read().strip() if strip else f.read()
-    except (Err, OSError):
+    except FileNotFoundError:
+        return ""
+    except Err:
+        if strict:
+            raise
+        return ""
+    except OSError as e:
+        if strict:
+            raise Err(f"can't read {path(*parts)}: {e.strerror}") from None
         return ""
 
 

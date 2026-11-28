@@ -1541,16 +1541,16 @@ const out = {};
         self.coteam("ls")
         self.coteam("say", "lead", f"made {shot} and {page}, ignore {self.tmp}/nope.png and {ancient}.")
         # the turn's last record_files runs before its pid file goes; writing files.json earlier loses to it
-        self.wait_for(lambda: (self.home / "logs" / "files.json").exists() and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "files record")
+        self.wait_for(lambda: (self.root / "teams" / ".run-main" / "files.json").exists() and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "files record")
         old = self.tmp / "old.png"  # named in a past answer of a fired member
         old.write_bytes(b"x")
         (self.home / "logs" / "gone.jsonl").write_text(json.dumps(
             {"ts": "2020-01-01T00:00:00+00:00", "from": "gone", "kind": "msg", "text": f"made {old}"}) + "\n"
             + json.dumps({"ts": "2020-01-02T00:00:00+00:00", "from": "you", "kind": "msg", "text": str(secret)}) + "\n")
         os.utime(old, (1600000000, 1600000000))  # 2020-09, after the fired member joined (2020-01)
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(old)] = {"by": "gone", "ts": "2020-01-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -1583,18 +1583,18 @@ const out = {};
         svg = self.tmp / "logo.svg"  # an svg can carry a script: it downloads too
         svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
         os.utime(svg, (later, later))
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(svg)] = {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         self.assertEqual((get(q(str(svg)))[0], get(q(str(svg)))[1]["Content-Type"]), (200, "application/octet-stream"))
         for sneaky in (f"{self.tmp}/../{self.tmp.name}/secret.txt", "../../../../etc/passwd", f"{shot}/../secret.txt"):  # listed names only, never a path that resolves elsewhere
             self.assertEqual(get(q(sneaky))[0], 404, sneaky)
         self.assertEqual(get("/api/file?path=/etc/passwd%00.png")[0], 404)
         self.assertEqual(get(q(str(ancient)))[0], 404)  # saved in files.json (by the reply), but older than the lead
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(ancient)] = {"by": "gone", "ts": "2020-02-01T00:00:00+00:00"}  # also older than the fired member
         saved[str(self.tmp / "missing.txt")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         by = {Path(f["path"]).name: f for f in json.loads(get("/api/files")[2])}
         self.assertEqual(set(by), {"shot.png", "page.html", "old.png", "missing.txt", "logo.svg"})
         self.assertFalse(by["missing.txt"]["exists"])  # kept, greyed out
@@ -1717,7 +1717,7 @@ const out = {};
         procs = [subprocess.Popen([sys.executable, "-c", script, str(COTEAM), who, str(self.tmp / who)], env=self.env)
                  for who in ("a", "b", "c")]
         self.assertEqual([p.wait() for p in procs], [0, 0, 0])
-        self.assertEqual(len(json.loads((self.home / "logs" / "files.json").read_text())), 45)  # nobody's entries lost
+        self.assertEqual(len(json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())), 45)  # nobody's entries lost
 
     def test_first_turn_died_after_session_created(self):
         self.coteam("hire", "ghost", "--role", "x")
@@ -2418,7 +2418,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
         mod.core.ROOT, mod.core.HOME = self.root, self.home
-        f = self.home / "logs" / "files.json"
+        f = mod.run_file("files.json")
         good = {"by": "lead", "ts": "2026-01-01T00:00:00+00:00"}
         for text, want in (("[]", None), ("nope", None), ('{"a": 1}', {}), (json.dumps({"/a": good, "/b": {"by": "../../x", "ts": "t"},
                            "/c": {"by": 1, "ts": "t"}, "/d": {"by": "lead", "ts": 5}, "/e": {"by": "lead"}}), {"/a": good})):
@@ -2428,6 +2428,69 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual([x["path"] for x in mod.team_files()], list(want or {}))  # nothing that would raise
         with self.assertRaises(mod.Err):  # a ".." can't walk out of the root either, whatever names the path
             mod.open_safe(mod.path("logs", "..", "..", "..", "..", "x"), "rb")
+        # members can write logs/, so the list lives in the run folder: one a member writes there (or swaps in with
+        # its own logs/ folder, which a lock on the file alone can't stop) lists nothing
+        f.write_text(json.dumps({"/a": good}))
+        (self.home / "logs" / "files.json").write_text(json.dumps({str(self.tmp / "secret"): good}))
+        self.assertEqual(mod.read_files(), {"/a": good})
+
+    def test_a_queue_that_cant_be_read_isnt_rewritten(self):
+        mod, q = self.in_process()[0], self.home / "queue" / "lead.jsonl"
+        q.parent.mkdir(exist_ok=True)
+        q.write_text('{"id": "a", "ts": "t", "from": "you", "kind": "msg", "text": "pending"}\n')
+        q.chmod(0)  # a failed read, not a missing file
+        self.addCleanup(q.chmod, 0o600)
+        with self.assertRaises(mod.Err):  # it used to read as empty, so the queue became just the new message
+            mod.send("lead", "next up", frm="coteam", first=True, held=True)
+        q.chmod(0o600)
+        self.assertIn("pending", q.read_text())
+        self.assertNotIn("next up", q.read_text())
+        q.unlink()
+        mod.send("lead", "next up", frm="coteam", first=True, held=True)  # a missing queue is just empty
+        self.assertIn("next up", q.read_text())
+
+    def test_spend_cap_holds_when_the_ledger_cant_be_read(self):
+        mod, u, ledger = self.in_process()[0], self.home / "usage.jsonl", self.tmp / "ledger"
+        ledger.write_text(json.dumps({"member": "lead", "cost_usd": 0.5, "tokens_in": 1, "tokens_out": 1}) + "\n")
+        u.write_text(ledger.read_text())
+        self.assertIsNone(mod.over_cap())
+        self.coteam("settings", "--cap-usd", "0.10")
+        self.assertEqual(mod.over_cap(), "$0.50 of $0.10")
+        u.unlink()
+        u.symlink_to(ledger)  # planted: blocked before, and allowed once unreadable
+        self.assertIn("spend unknown", mod.over_cap())
+        self.assertRegex(self.coteam("usage").stdout, r"TOTAL +\$ +0\.00 ")  # display stays lenient
+        u.unlink()
+        self.assertIsNone(mod.over_cap())  # no ledger yet: nothing spent
+
+    def test_pins_that_cant_be_read_arent_written_over(self):
+        mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
+        p.parent.mkdir(exist_ok=True)
+        for text in ("  \n", "[nope"):
+            p.write_text(text)
+            with self.assertRaises(ValueError):
+                mod.set_pin("lead", "k", "you", "t", "hi", True)
+            self.assertEqual(p.read_text(), text)
+        p.unlink()
+        p.symlink_to(self.tmp / "elsewhere.json")
+        (self.tmp / "elsewhere.json").write_text("[]")
+        with self.assertRaises(mod.Err):
+            mod.set_pin("lead", "k", "you", "t", "hi", True)
+        self.assertTrue(p.is_symlink())
+        self.assertEqual(mod.read_pins("lead"), [])  # the page still shows the chat
+        p.unlink()
+        self.assertEqual([x["key"] for x in mod.set_pin("lead", "k", "you", "t", "hi", True)], ["k"])
+
+    def test_argv_keeps_the_fs_encoding(self):
+        # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
+        r = json.loads((self.home / "roster.json").read_text())
+        r["lead"]["model"] = "m\udcff"
+        (self.home / "roster.json").write_text(json.dumps(r))
+        self.coteam("say", "lead", "hi")
+        self.wait_for(lambda: self.calls_list(), "the turn")
+        self.wait_idle("lead")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "m\udcff")
 
     def test_planted_team_files_are_not_followed(self):
         for name in ("bob", "cat", "dan"):
@@ -2651,7 +2714,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
         self.coteam("say", "rita", "NESTED", COTEAM_MEMBER="lead", FAKE_WRITE="sub.txt")  # written by the "subagent"
         self.wait_for(lambda: self.rita_replies() and not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
-        self.assertIn("sub.txt", (self.home / "logs" / "files.json").read_text())  # its file is the member's work
+        self.assertIn("sub.txt", (self.root / "teams" / ".run-main" / "files.json").read_text())  # its file is the member's work
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nNESTED"])
         self.assertFalse(any("subagent says hi" in e["text"] for e in self.log("rita")))
 
@@ -2690,7 +2753,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         gate = self.bg_turn()
         self.assertTrue(self.alive(int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
-        self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
+        self.assertIn("made.txt", (self.root / "teams" / ".run-main" / "files.json").read_text())  # recorded with the first result, like the usage row
         usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
         self.assertEqual(usage(), [1])
         # still running: a new message waits in the queue instead of starting a second process in the session
