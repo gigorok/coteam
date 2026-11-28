@@ -437,7 +437,10 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("tab-settings").append($("dzone"))', page)
         fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
         self.assertIn("none && !t.archived && t.total.cost_usd > 50", fact)
-        self.assertIn("showCap()", fact)
+        self.assertIn('if (tab !== "settings") {', fact)  # route() would reload the forms over unsaved edits
+        self.assertEqual(fact.count("route();"), 1)
+        head = page[page.index("function drawTeamHead"):]
+        self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
 
     def test_page_team_status_panel_is_on_the_chat_tab_only(self):
         page = page_text()

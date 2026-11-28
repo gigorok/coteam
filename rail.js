@@ -189,14 +189,21 @@ function spendFact(t) {
   return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
     e.preventDefault();
-    if (location.hash !== href) history.pushState(null, "", href);
-    route(); showCap();  // route() now, not on hashchange: the field must be visible to take focus
+    if (tab !== "settings") {  // already open: route() would reload the forms over unsaved edits
+      history.pushState(null, "", href);
+      route();  // now, not on hashchange: the field must be visible to take focus
+    }
+    showCap();
   } }, text));
 }
 
 function drawTeamHead() {
   const t = teamOf(team);
-  if (!t) { $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren(); return; }
+  if (!t) {
+    $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren();
+    $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = true;  // not the last team's
+    return;
+  }
   $("t-name").textContent = $("t-name").title = t.name; setTitle(`${t.name} · coteam`);
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
   const spendFocused = document.activeElement?.id === "t-spend";
