@@ -8,18 +8,58 @@ function drawMembersTab(t) {
   $("m-show").value = show; $("m-show").disabled = !!t.archived;
   const fired = show === "active" ? [] : members.filter(m => m.state === "fired").map(m => ({ ...m, role: first(m.role), fired: true }));
   const rows = [...(show === "fired" ? [] : t.members), ...fired];
-  $("m-rows").replaceChildren(...rows.map(m => {
-    const u = t.by_member[m.name];
-    return h("tr", { class: m.fired ? "fired" : "" },
+  setRows($("m-rows"), rows.map(m => {
+    const u = t.by_member[m.name], live = !m.fired && !t.archived;
+    const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
+    return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
       h("td", null, h("b", null, avatar(m), m.display), permTag(m), el("div", "role", m.role)),
-      h("td", null, badge(m)),
+      h("td", null, live ? [badge({ cli: m.cli }), picker(m, "model", m.model_set, modelList, m.model), picker(m, "effort", m.effort, effortList)] : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
-        : h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts)), subs(m) && ` · ${subs(m)}`)),
+        : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
       el("td", "num", String(u?.turns ?? 0)),
       h("td", { class: "num", title: u?.estimate ? ESTIMATE : null }, !u ? "" : m.cli !== "codex" ? usd(u.cost_usd, u.estimate) : u.cost_usd ? `${usd(u.cost_usd, u.estimate)} · ${tok(u.tokens_in + u.tokens_out)} tokens` : `${tok(u.tokens_in + u.tokens_out)} tokens`),
       el("td", "mono", m.branch || (m.fired && !m.repo ? "team folder" : "own worktree")),
-      h("td", { class: "acts" }, h("a", { class: "btn small", href: `#/teams/${t.id}/chat/${m.name}` }, m.fired ? "History" : "Chat")));
-  }), ...(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
+      h("td", { class: "acts" }, h("a", { class: "btn small", "data-focus": "chat", href: `#/teams/${t.id}/chat/${m.name}` }, m.fired ? "History" : "Chat"),
+        live && m.state === "working" && h("button", { class: "small danger", type: "button", "data-focus": "stop", "aria-label": `Stop ${m.display}`, title: "Stops the running turn and drops the queued messages", onclick: guard(async () => {  // the turn the page shows, as in the chat's Stop
+          const turn = members.find(x => x.name === m.name)?.turn;
+          if (!turn) throw new Error("The turn changed; try again.");
+          await api("/api/stop", { name: m.name, turn }, t.id);
+          loadMembers(); poll(loadOverview)();
+        }) }, "Stop")));
+  }).concat(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
+}
+// A row's model or effort choice. set: the roster's own value (none: the CLI's default); runs: what the default is right now, if known.
+function picker(m, key, set, lists, runs) {
+  const list = lists[m.cli] || [], t = team;
+  const dflt = !set && runs && runs !== "default" ? `default (${runs})` : `default ${key}`;
+  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || dflt}. A change applies from ${m.display}'s next turn` },  // the value too: the narrow box cuts a full model id off
+    h("option", { value: "" }, dflt),
+    [...(set && !list.includes(set) ? [set] : []), ...list].map(x => h("option", { value: x, selected: x === set }, x)));  // a full model id set from the CLI stays listed
+  sel.onchange = guard(async () => {
+    try { await api(`/api/${key}`, { name: m.name, [key]: sel.value }, t); }
+    catch (e) { sel.value = set || ""; throw e; }
+    loadMembers(); await poll(loadOverview)();
+  });
+  return sel;
+}
+// Redraws only the cells that changed: polls must not close an open picker or take focus (or a click) from a button.
+function setRows(body, rows) {
+  const old = new Map([...body.children].map(r => [r.dataset.key, r]));
+  const next = rows.map(r => {
+    const o = r.dataset.key && old.get(r.dataset.key);
+    if (!o) return r;
+    o.className = r.className;
+    [...r.children].forEach((cell, i) => {
+      const was = o.children[i];
+      if (was.isEqualNode(cell)) return;
+      const key = was.contains(document.activeElement) && document.activeElement.dataset.focus;
+      was.replaceWith(cell);
+      if (key) (cell.querySelector(`[data-focus="${key}"]`) || cell.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // a vanished Stop leaves focus on Chat
+    });
+    return o;
+  });
+  for (const r of [...body.children]) if (!next.includes(r)) r.remove();  // first, so the rows that stay needn't move (moving one drops its focus)
+  next.forEach((r, i) => { if (body.children[i] !== r) body.insertBefore(r, body.children[i] || null); });
 }
 // Newest PAGE items of a list plus a "Show more" footer. The shown count survives redraws (polls) and resets when `key` (team + filter) changes.
 const PAGE = 50, shown = {};

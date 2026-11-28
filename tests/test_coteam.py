@@ -573,7 +573,7 @@ console.log(JSON.stringify(out));"""
         self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
         self.assertRegex(css, r"#members \.mdl \{ grid-column: 2 / 4;[^}]*text-overflow: ellipsis")
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
-        self.assertIn("subs(m) && ` · ${subs(m)}`", src)  # subs is a bare label: the Members tab adds its own separator
+        self.assertIn('m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ")', src)  # subs is a bare label: the Members tab adds its own separator
 
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil
@@ -2895,9 +2895,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
         self.assertEqual(sum(e["text"] == "second report" and e["kind"] != "result" for e in self.log("rita")), 1)  # logged, though no text event said it
 
-    def bg_turn(self, text="BGRUN"):
+    def bg_turn(self, text="BGRUN", model=None):
         """A turn that answers, then keeps its process alive on a background command. Returns the gate file that ends it."""
-        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo), *(["--model", model] if model else []))
         gate = self.tmp / "gate"
         self.env["FAKE_GATE"] = str(gate)
         self.coteam("say", "rita", text, COTEAM_MEMBER="lead", FAKE_WRITE="made.txt")
@@ -2944,6 +2944,16 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 return next(m for m in json.loads(r.read()) if m["name"] == "rita")
         self.api_member = member
         return lambda: member()["background"]
+
+    def test_model_changed_during_a_turn_keeps_no_old_last_model(self):
+        gate = self.bg_turn(model="haiku")  # rita has answered; the turn runs until the gate opens
+        self.coteam("model", "rita", "default")
+        mine = lambda: json.loads((self.home / "roster.json").read_text())["rita"]
+        gate.write_text("")
+        self.wait_idle("rita")
+        self.assertEqual(mine()["last_model"], "")  # the old model's, so the page would show it as the default
+        self.coteam("say", "rita", "again")  # an undisturbed turn still records what it ran on
+        self.wait_for(lambda: mine()["last_model"] == "claude-default", "the next turn's model")
 
     def test_background_tasks_listed_while_running(self):
         gate = self.bg_turn()
@@ -3101,6 +3111,30 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
+
+    def test_page_sets_model_and_effort(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.background_api()
+        mine = lambda: json.loads((self.home / "roster.json").read_text())["rita"]
+        row = lambda: next(m for t in self.get_json("/api/overview")["teams"] for m in t["members"] if m["name"] == "rita")
+        self.assertIsNone(row()["model_set"])
+        for key, value in (("model", "haiku"), ("effort", "low")):
+            self.assertEqual(self.post(f"/api/{key}", {"name": "rita", key: value})[0], 200)
+            self.assertEqual(mine()[key], value)
+        self.assertEqual((row()["model_set"], row()["effort"]), ("haiku", "low"))
+        for key in ("model", "effort"):
+            code, body = self.post(f"/api/{key}", {"name": "rita", key: "no such one"})
+            self.assertEqual((code, body["error"][:len(key) + 4]), (400, f"bad {key}"))
+            self.assertEqual(self.post(f"/api/{key}", {"name": "nobody", key: ""})[0], 400)
+            self.assertEqual(self.post(f"/api/{key}", {"name": "rita", key: ""})[0], 200)  # "" is the default choice
+            self.assertIsNone(mine()[key])
+            self.post(f"/api/{key}", {"name": "rita", key: "haiku" if key == "model" else "low"})
+            self.assertEqual(self.post(f"/api/{key}", {"name": "rita"}), (400, {"error": f"no {key} given"}))
+            self.assertIsNotNone(mine()[key])  # a missing field is not the default choice
+
+    def get_json(self, url):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{url}") as r:
+            return json.loads(r.read())
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):

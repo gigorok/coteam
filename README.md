@@ -150,6 +150,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 - The dashboard, the teams list, and each team's chat, members, files and links, activity and settings.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
+- A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
+  and picks their model and effort (from their next turn).
 - Attach files with the paperclip button, or paste or drop them on the message box (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path).

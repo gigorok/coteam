@@ -411,6 +411,8 @@
   .file.gone { opacity: .5; }
   .members td:nth-child(3), .members td.mono { overflow-wrap: anywhere; } /* a long path or branch breaks instead of widening the table... */
   #m-show { width: auto; } #tab-members .head .actions { flex-wrap: nowrap; align-items: center; }
+  .members select { display: block; width: 11.5em; max-width: 100%; margin-top: 4px; padding-top: 3px; padding-bottom: 3px; padding-left: 8px; font-size: 12px; text-overflow: ellipsis; border-radius: 6px; }
+  .members td.acts { white-space: nowrap; } .members td.acts button { margin-left: 6px; }
   .members tr.fired { color: var(--muted); } .members tr.fired .badge { opacity: .6; }
   .members td:nth-child(3) { min-width: 200px; } .members td.mono { min-width: 9em; } /* ...and these keep auto layout from squeezing them to a letter per line next to a long role */
   #hire-panel { margin-bottom: 20px; }
@@ -451,7 +453,7 @@
   .tpl-members li > span:first-child { flex: 1 1 0; }
   .tpl-members li > span:nth-child(2) { max-width: 40%; }
   /* WebKit's native select ignores padding and min-height and comes out shorter than an input: draw it like one, with a CSS arrow */
-  form.grid select { appearance: none; -webkit-appearance: none; padding-right: 30px; line-height: normal;
+  .members select, form.grid select { appearance: none; -webkit-appearance: none; padding-right: 30px; line-height: normal;
     background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 15px center / 5px 5px no-repeat,
       linear-gradient(-45deg, transparent 50%, currentColor 50%) right 10px center / 5px 5px no-repeat var(--bg); }
   .two > label { grid-row: span 3; grid-template-rows: subgrid; row-gap: 6px; } /* heading, hint and box rows shared across the row, so a label without a hint still lines up */
@@ -479,6 +481,8 @@
     .tape-scale > :first-child, .tape-scale > :last-child { display: none; }
     .chat { height: auto; }
     table.members { display: block; overflow-x: auto; }
+    .members th, .members td { padding-left: 7px; padding-right: 7px; } .members td:first-child { min-width: 130px; } .members td:nth-child(3) { min-width: 150px; }
+    .members select { width: 10em; } .members td.mono { min-width: 7em; } .members td.acts button { margin-left: 2px; }
     #conv-head .grow { flex-basis: 100%; }
     #logbox { flex: none; }
     #log { flex: none; max-height: 70vh; min-height: 200px; } /* the composer stays in reach */

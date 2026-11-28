@@ -323,7 +323,8 @@ def run_turn(name, msg):
         if wins:
             save_limits("codex", wins)
     with edit_roster() as r:
-        r[name]["last_model"] = seen
+        if r[name].get("model") == m.get("model"):  # changed during the turn: `seen` is the old one's, and set_model cleared it
+            r[name]["last_model"] = seen
         if window:
             r[name]["window"] = window
         if msg["from"] == "you" or name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
