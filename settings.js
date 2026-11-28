@@ -57,10 +57,12 @@ foldForm($("tpl-form"), "Templates", "start new teams from this setup");
 const mgMembers = g => g.members.length ? "Members: " + g.members.join(", ") : "No members";
 function mgForm(g, t) {  // t: Save goes to the team the box was drawn for, even if the page has switched since
   const text = h("textarea", { rows: 5 }), save = h("button", { class: "small" }, "Save group");
-  text.value = g.text;
+  text.defaultValue = g.text;  // value !== defaultValue marks an unsaved draft
   return h("form", { class: "grid", "data-group": g.name, onsubmit: guard(async ev => {
     ev.preventDefault();
-    await api("/api/group-save", { name: g.name, text: text.value }, t);
+    const sent = text.value;
+    await api("/api/group-save", { name: g.name, text: sent }, t);
+    text.defaultValue = sent;  // saved: the next fill may replace it
     save.textContent = "Saved"; setTimeout(() => { save.textContent = "Save group"; }, 1500);
   }) }, h("label", null, g.name, el("small", "", mgMembers(g)), text), h("div", { class: "actions" }, save));
 }
@@ -75,26 +77,32 @@ $("mg-box").append(
 const mgSum = foldForm($("mg-box"), "Groups", "");
 $("tab-settings").insertBefore($("mg-box-grp"), $("tpl-form-grp"));  // right under the settings that hold Team context
 const mgCount = () => { const n = $("mg-list").querySelectorAll("form").length; mgSum.textContent = n ? `${n} group${n === 1 ? "" : "s"}` : "none"; };
-async function fillMemberGroups() {
+// A refill of the same team keeps the boxes with unsaved text; fillSettings empties the list on a team change.
+const mgDrafts = () => new Map([...$("mg-list").querySelectorAll("form")].filter(f => { const x = f.querySelector("textarea"); return x.value !== x.defaultValue; }).map(f => [f.dataset.group, f]));
+async function fillMemberGroups(stale) {
   const t = team;
-  $("mg-new").reset(); $("mg-list").replaceChildren(); mgSum.textContent = "";
   try {  // its own errors stay in the section: the rest of the tab must load without it
     const list = await api("/api/groups", undefined, t);
-    if (t !== team) return;
-    $("mg-list").replaceChildren(...list.map(g => mgForm(g, t)));
+    if (stale()) return;
+    const drafts = mgDrafts();
+    $("mg-list").replaceChildren(...list.map(g => {
+      const box = drafts.get(g.name);
+      if (box) box.querySelector("small").textContent = mgMembers(g);
+      return box || mgForm(g, t);
+    }));
     mgCount();
   } catch (e) {
-    if (t !== team) return;
+    if (stale()) return;
     mgSum.textContent = "couldn't load";
-    $("mg-list").replaceChildren(el("p", "mg-err", "Couldn't load the groups: " + e.message));
+    $("mg-list").replaceChildren(el("p", "mg-err", "Couldn't load the groups: " + e.message), ...mgDrafts().values());
   }
 }
 $("mg-new").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const t = team, text = $("mg-text").value, r = await api("/api/group-save", { name: $("mg-name").value, text, new: true }, t);
+  const t = team, name = $("mg-name").value, text = $("mg-text").value, r = await api("/api/group-save", { name, text, new: true }, t);
   const g = (await api("/api/groups", undefined, t)).find(x => x.name === r.name);
   if (t !== team) return;
-  $("mg-new").reset();
+  if ($("mg-name").value === name && $("mg-text").value === text) $("mg-new").reset();  // not a newer draft
   // only the new box is drawn: redrawing the list would drop unsaved text in the others
   const box = mgForm(g, t), old = $("mg-list").querySelector(`[data-group="${g.name}"]`);  // listed already: a member's group with no file yet
   old ? old.replaceWith(box) : $("mg-list").append(box);
@@ -117,9 +125,10 @@ function showCap() {
   const e = $("s-cap_usd");
   e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
 }
+let schSeq = 0;  // like overSeq: only the newest load draws, also after going to another team and back
 async function fillSchedules() {
-  const t = team, list = await api("/api/schedules", undefined, t);
-  if (t !== team) return;
+  const t = team, n = ++schSeq, list = await api("/api/schedules", undefined, t);
+  if (t !== team || n !== schSeq) return;
   schSum.textContent = list.length ? `${list.length} schedule${list.length === 1 ? "" : "s"}` : "none";
   $("sch-list").replaceChildren(...(list.length ? list.map(x => h("li", null,
     h("span", null, h("b", null, `${x.at} ${x.days}`), " ", x.to, " ", el("span", "muted", first(x.text))),
@@ -132,34 +141,44 @@ async function fillSchedules() {
 }
 $("sch-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  await api("/api/schedule-add", { to: $("sch-to").value, at: $("sch-at").value, days: $("sch-days").value, text: $("sch-text").value });
-  $("sch-text").value = ""; await fillSchedules();
+  const t = team, text = $("sch-text").value;
+  await api("/api/schedule-add", { to: $("sch-to").value, at: $("sch-at").value, days: $("sch-days").value, text }, t);
+  if (t !== team) return;
+  if ($("sch-text").value === text) $("sch-text").value = "";  // not a newer draft
+  await fillSchedules();
 });
 let setFor = null;  // the team whose values the settings forms hold
+let setSeq = 0, was = {};  // was: the values last filled (or saved); a field that differs holds an unsaved edit
+const formValues = () => ({ ...values("s-"), name: $("s-name").value });
 // A disabled submit button stops Enter too; unlike inert (drawTeamHead's) it leaves the fields focusable for showCap.
-const lockSettings = on => ["settings-form", "sch-form", "tpl-form"].forEach(id => { $(id).querySelector(".primary").disabled = on; });
+const lock = (on, ...ids) => ids.forEach(id => { $(id).querySelector(".primary").disabled = on; });
 async function fillSettings() {
-  const t = team;
+  const t = team, n = ++setSeq, stale = () => n !== setSeq || t !== team;
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
-    setFor = null; lockSettings(true);
-    for (const id of ["settings-form", "sch-form", "tpl-form"]) $(id).reset();
+    setFor = t; lock(true, "settings-form", "sch-form", "tpl-form");
+    for (const id of ["settings-form", "sch-form", "tpl-form", "mg-new"]) $(id).reset();
     refresh($("settings-form"));
-    for (const id of ["sch-list", "sch-to", "tpl-members"]) $(id).replaceChildren();
-    schSum.textContent = ""; tplNames = []; tplLabel();
+    for (const id of ["sch-list", "sch-to", "tpl-members", "mg-list"]) $(id).replaceChildren();
+    schSum.textContent = mgSum.textContent = ""; tplNames = []; tplLabel();
+    was = formValues();
   }
-  fillMemberGroups();  // not awaited, and it catches its own errors
+  fillMemberGroups(stale);  // not awaited, and it catches its own errors
   await fillSchedules();
-  if (t !== team) return;  // the page moved on while this loaded
+  if (stale()) return;
   const cur = await api("/api/settings", undefined, t);
-  if (t !== team) return;
-  for (const k of ["name", ...FIELDS.map(f => f[0])]) setField("s-" + k, cur[k]);
+  if (stale()) return;
+  const now = formValues();
+  for (const k of ["name", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
   refresh($("settings-form"));
-  setFor = t; lockSettings(false);
-  const names = (await api("/api/templates", undefined, t)).map(x => x.name);
-  if (t !== team) return;
-  tplNames = names; tplLabel();
-  $("tpl-members").replaceChildren(...members.filter(m => m.name !== "lead" && m.state === "active").map(m =>
-    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: true }), m.display, permTag(m))));
+  lock(false, "settings-form", "sch-form");
+  // its own member list: the page's may not have loaded for this team yet, and a template saved without it has no members
+  const [tpls, list] = await Promise.all([api("/api/templates", undefined, t), api("/api/members", undefined, t)]);
+  if (stale()) return;
+  tplNames = tpls.map(x => x.name); tplLabel();
+  const off = new Set([...$("tpl-members").querySelectorAll("input:not(:checked)")].map(i => i.value));
+  $("tpl-members").replaceChildren(...list.filter(m => m.name !== "lead" && m.state === "active").map(m =>
+    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: !off.has(m.name) }), m.display, permTag(m))));
+  lock(false, "tpl-form");
 }
 $("tpl-form").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -170,7 +189,9 @@ $("tpl-form").onsubmit = guard(async ev => {
 });
 $("settings-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  await api("/api/settings", { ...values("s-"), name: $("s-name").value });
+  const n = setSeq, t = team, sent = formValues();
+  await api("/api/settings", sent, t);
+  if (n === setSeq && t === team) was = sent;
   $("err").textContent = ""; poll(loadOverview)();
   const b = $("settings-form").querySelector(".primary");
   b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save settings"; }, 1500);
