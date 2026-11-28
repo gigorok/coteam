@@ -66,9 +66,9 @@ def member(name, r=None):
     return m
 
 
-def log(name, frm, text, kind="msg"):
+def log(name, frm, text, kind="msg", **extra):
     with open_safe(path("logs", f"{name}.jsonl"), "a") as f:
-        f.write(json.dumps({"ts": now(), "from": frm, "kind": kind, "text": text}) + "\n")
+        f.write(json.dumps({"ts": now(), "from": frm, "kind": kind, "text": text, **extra}) + "\n")
 
 
 def init():

@@ -49,7 +49,7 @@ OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tm
                    "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()), sid, "tasks", "bg1.output")
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
-bg = prompt == "[from lead]\nBGRUN"  # exact: the lead's own turn on the reply quotes the word
+bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
     {"type": "system", "subtype": "init", "slash_commands": ["work-report", "ponytail:ponytail-help", "compact", "doctor"],
      "terminal_slash_commands": ["doctor"]},

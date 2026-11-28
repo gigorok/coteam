@@ -57,7 +57,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
 - Members are turn-based: each message runs `claude -p --resume <id>` or `codex exec resume <id>`
   in the member's workdir, from a detached `_drain` process. A member is only a session id in
   `roster.json`, so nothing needs restoring after a reboot.
-- A `claude -p` process stays alive after its first `result` while a background command runs, then answers again. Each new result is delivered when it arrives; the member stays busy and new messages wait until the process exits, so one session never has two processes.
+- A `claude -p` process stays alive after its first `result` while a background command runs, then answers again. Each new result is delivered when it arrives and marked in the log (`result` entry: first line, `to` = who it is for, `you` for the human; the chat never gets it, the dashboard feed's answers are the ones for `you`); the member stays busy and new messages wait until the process exits, so one session never has two processes.
 - State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
   per member, members write only their own `status/<name>.md`. No database.
 - Teams: every team lives in `teams/<id>`, the same way; the root holds only what is global (templates, `limits.json`,

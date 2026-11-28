@@ -2795,7 +2795,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: any("a later result failed" in e["text"] for e in self.log("rita") if e["kind"] == "error"), "later error")
         rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines()]
         self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
-        self.assertEqual(sum(e["text"] == "second report" for e in self.log("rita")), 1)  # logged, though no text event said it
+        self.assertEqual(sum(e["text"] == "second report" and e["kind"] != "result" for e in self.log("rita")), 1)  # logged, though no text event said it
 
     def bg_turn(self, text="BGRUN"):
         """A turn that answers, then keeps its process alive on a background command. Returns the gate file that ends it."""
@@ -3752,16 +3752,18 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "qa", "--role", "x")
         self.coteam("hire", "dev", "--role", "x")
         say("lead", "hi")
+        # dev goes first: its answer would split qa's run if it shared a second with "two" and not with "one"
+        say("qa", "for dev only", frm="dev")  # qa's answer is dev's, not the human's; dev's turn on the reply is for the human
         say("qa", "one")
         say("qa", "two")
-        say("qa", "for dev only", frm="dev")  # one member answering another, and dev's turn on the reply: neither is shown
         say("qa", "FAIL")
         say("qa", "BLOCKME")
         feed = self.feed()
         got = [(e["who"], e["kind"], e["n"], e["text"].split()[-1]) for e in feed]
-        self.assertEqual([g for g in got if g[0] != "lead"], [
+        self.assertEqual([g for g in got if g[0] == "qa"], [
             ("qa", "answer", 1, "BLOCKME"), ("qa", "block", 1, "github.com"), ("qa", "error", 1, "FAIL"), ("qa", "answer", 2, "two")])
         self.assertEqual([g for g in got if g[0] == "lead"], [("lead", "answer", 1, "hi")])
+        self.assertEqual([(g[1], g[2]) for g in got if g[0] == "dev"], [("answer", 1)])
         self.assertNotIn("hired by", json.dumps(feed))
 
     def feed(self):
@@ -3770,51 +3772,71 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 unittest.mock.patch.object(core, "HOME", core.HOME):
             return views.overview()["feed"]
 
-    def test_dashboard_feed_folds_only_neighbouring_answers_whatever_shares_their_second(self):
-        self.coteam("hire", "qa", "--role", "x")
-        def write(name, log, hours=()):  # every line in the same second unless given: line numbers don't compare across logs
-            (self.home / "logs" / f"{name}.jsonl").write_text("".join(
-                json.dumps({"ts": f"2026-01-01T{hours[i] if hours else 10}:00:00+00:00", "from": f, "kind": k, "text": t}) + "\n"
-                for i, (f, k, t) in enumerate(log)))
-        write("lead", [("you", "msg", "q"), ("coteam", "event", "x"), ("lead", "msg", "mine")])
-        write("qa", [("you", "msg", "q"), ("qa", "msg", "one"), ("you", "msg", "q"), ("qa", "msg", "two"),
-                     ("you", "msg", "q"), ("coteam", "block", "github.com\nBash: ls"), ("coteam", "block", "pypi.org\nBash: ls"),
-                     ("coteam", "error", "turn failed (exit 1): a"), ("coteam", "error", "turn failed (exit 1): b")])
-        self.assertEqual([(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"],
-                         [("turn failed (exit 1): b", 1), ("turn failed (exit 1): a", 1), ("pypi.org", 1), ("github.com", 1), ("two", 2)])
-        # another member's answer in between ends the run: one row never covers hours of the feed
-        write("lead", [("you", "msg", "q"), ("lead", "msg", "mine")], (11, 11))
-        write("qa", [("you", "msg", "q"), ("qa", "msg", "one"), ("you", "msg", "q"), ("qa", "msg", "two")], (10, 10, 12, 12))
-        self.assertEqual([(e["who"], e["text"], e["n"]) for e in self.feed()], [("qa", "two", 1), ("lead", "mine", 1), ("qa", "one", 1)])
+    def results(self, name):
+        return [(e["to"], e["text"]) for e in self.log(name) if e["kind"] == "result"]
 
-    def test_dashboard_feed_rules(self):
-        from coteam_lib.views import activity
-        def got(name, log, working=False):
-            entries = [{"from": f, "kind": k, "text": t, "ts": ""} for f, k, t in log]
-            return [(e["text"], kind) for _, e, kind in activity(name, entries, working)]
-        turn = [("you", "msg", "q"), ("qa", "msg", "looking"), ("qa", "msg", "the answer")]
-        self.assertEqual(got("qa", turn), [("the answer", "answer")])  # not what it said on the way
-        self.assertEqual(got("qa", turn, working=True), [])
-        # a stopped or failed turn has no answer; a drainer crash is worded by its exception
-        for end in ("stopped by you", "stopped: app closed"):
-            self.assertEqual(got("qa", turn + [("coteam", "event", end)]), [])
-        for end in ("turn failed (exit 1): x", "OSError: disk full", "no active member named qa"):
-            self.assertEqual(got("qa", turn + [("coteam", "error", end)]), [(end, "error")])
-        # these errors end no turn: the good answer before them stays
-        for note in ("reply not delivered: x", "dropped a damaged queue line: {", "queued, but no drainer started: x",
-                     "schedule 1: x; retrying next minute", "a later result failed: x",
-                     "process ended with exit 1 after answering: any background work's follow-up won't come"):
-            self.assertEqual(got("qa", turn + [("coteam", "error", note)]), [(note, "error"), ("the answer", "answer")])
-        self.assertEqual(got("qa", turn + [("coteam", "event", "background task stopped by you: x")]), [("the answer", "answer")])
-        self.assertEqual(got("qa", [("lead", "msg", "q"), ("qa", "msg", "a")]), [("a", "answer")])
-        self.assertEqual(got("lead", [("coteam", "msg", "q"), ("lead", "msg", "a")]), [("a", "answer")])
-        # the lead's turn on a member's reply is its report to the human
-        self.assertEqual(got("lead", [("qa", "reply", "done"), ("lead", "msg", "the report")]), [("the report", "answer")])
-        # internal traffic: a member asking the lead and what the lead says back; and a turn that began before the log tail
-        self.assertEqual(got("lead", [("dev", "msg", "Can I edit this?"), ("lead", "msg", "yes")]), [])
-        self.assertEqual(got("lead", [("lead", "msg", "a")]), [])
-        self.assertEqual(got("qa", [("dev", "msg", "q"), ("qa", "msg", "a")]), [])
-        self.assertEqual(got("qa", [("qa", "msg", "a")]), [])
+    def test_dashboard_feed_marks_who_each_result_is_for(self):
+        self.coteam("hire", "qa", "--role", "x")
+        self.coteam("say", "qa", "from you")
+        self.wait_idle("qa")
+        self.coteam("say", "qa", "from the lead", COTEAM_MEMBER="lead")
+        self.wait_idle("qa")
+        self.wait_idle("lead")
+        self.coteam("say", "lead", "Can I edit this?", COTEAM_MEMBER="qa")
+        self.wait_idle("lead")
+        self.wait_idle("qa")
+        self.assertEqual([to for to, _ in self.results("qa")], ["you", "lead", "you"])  # the last: its turn on the lead's reply
+        # the lead's turn on qa's reply is its report to the human; what it tells qa's own question goes back to qa
+        self.assertEqual([to for to, _ in self.results("lead")], ["you", "qa"])
+        # a message to itself starts a private follow-up: neither turn may replace the answer the human got
+        before = [(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"]
+        self.coteam("say", "qa", "private", COTEAM_MEMBER="qa")
+        self.wait_for(lambda: len(self.results("qa")) == 5, "qa's two turns on its own message")
+        self.wait_idle("qa")
+        self.assertEqual([to for to, _ in self.results("qa")][3:], ["qa", "qa"])
+        self.assertEqual([(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"], before)
+        # the marks are not part of the chat, and the page's line numbers still count them
+        from coteam_lib import core, views
+        with unittest.mock.patch.object(core, "HOME", self.home), unittest.mock.patch.object(core, "ROOT", self.root):
+            chat = views.read_log("qa", 0)
+        self.assertEqual(chat["next"], len(self.log("qa")))
+        self.assertEqual([e["kind"] for e in chat["entries"]], [e["kind"] for e in self.log("qa") if e["kind"] != "result"])
+
+    def test_dashboard_feed_shows_delivered_results_not_what_was_said_around_them(self):
+        self.coteam("hire", "qa", "--role", "x")
+        self.coteam("say", "qa", "LATERFAIL")  # a result, then progress text, then a later result that fails
+        self.wait_idle("qa")
+        self.assertIn("late note", [e["text"] for e in self.log("qa")])
+        self.assertEqual([(e["kind"], e["text"]) for e in self.feed() if e["who"] == "qa"],
+                         [("error", "a later result failed: second report"), ("answer", "echo: LATERFAIL")])
+        gate = self.tmp / "gate"
+        self.coteam("say", "lead", "BGRUN", FAKE_GATE=str(gate))  # a delivered report shows while the turn still runs
+        self.addCleanup(gate.touch)
+        self.wait_for(lambda: [e["text"] for e in self.feed() if e["who"] == "lead"] == ["echo: BGRUN"], "the report")
+        self.assertTrue((self.root / "teams" / ".run-main" / "lead.pid").exists())
+        gate.touch()
+        self.wait_idle("lead")
+
+    def test_dashboard_feed_folds_one_members_neighbouring_answers_of_one_day(self):
+        self.coteam("hire", "qa", "--role", "x")
+        def write(name, log):  # (kind, text, when); lines without a "when" share one second: line numbers don't compare across logs
+            (self.home / "logs" / f"{name}.jsonl").write_text("".join(json.dumps(
+                {"ts": f"2026-01-{(at or ['15T10'])[0]}:00:00+00:00", "from": name, "kind": kind.split()[0], "text": text,
+                 **({"to": kind.split()[1]} if " " in kind else {})}) + "\n" for kind, text, *at in log))
+        write("lead", [("event", "x"), ("result you", "mine")])
+        # said on the way, or in an old log: never an answer, however the turn ended (a Stop or shutdown may log nothing)
+        write("qa", [("msg", "Still looking"), ("result you", "one"), ("result lead", "for the lead"), ("result you", "two"),
+                     ("block", "github.com\nBash: ls"), ("block", "pypi.org\nBash: ls"), ("error", "a"), ("error", "b")])
+        self.assertEqual([(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"],
+                         [("b", 1), ("a", 1), ("pypi.org", 1), ("github.com", 1), ("two", 2)])
+        # another member's answer in between ends the run, so one row never covers hours of the feed
+        write("lead", [("result you", "mine", "15T11")])
+        write("qa", [("result you", "one", "15T10"), ("result you", "two", "15T12")])
+        self.assertEqual([(e["text"], e["n"]) for e in self.feed()], [("two", 1), ("mine", 1), ("one", 1)])
+        # nor days, with nothing in between (noon, so the local day differs in any time zone)
+        write("lead", [])
+        write("qa", [("result you", "old", "01T12"), ("result you", "one", "15T12"), ("result you", "two", "15T12")])
+        self.assertEqual([(e["text"], e["n"]) for e in self.feed()], [("two", 2), ("old", 1)])
 
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
