@@ -346,6 +346,9 @@ def member_view(name, m, now):
             "error": pick(lambda e: e["kind"] == "error"),
             "blocks": [{"ts": e["ts"], "domain": e["text"].split("\n")[0]} for e in entries if e["kind"] == "block"][-20:],
             "last": entries[-1]["ts"] if entries else None, "tape": tape,
+            # when it last worked: only a turn writes lines from the member itself ("last" counts coteam's events too).
+            # shortcut: null once later events push those lines out of the log tail
+            "worked": next((e["ts"] for e in reversed(marked) if e["from"] == name), None),
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": marked}
 
 
