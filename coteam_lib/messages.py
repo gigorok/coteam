@@ -201,9 +201,14 @@ def drain(name, kicked=None):
         except (OSError, ValueError):
             return False
     while True:
-        with locked(f"{name}.run", block=False) as got:
+        with locked(f"{name}.run", block=False, wait=PROBE_WAIT) as got:
             if not got:
                 return  # another drainer is on it
+            # shortcut: shutdown and drain hand off without a lock of their own: a popped message whose turn hasn't started
+            # can be lost on shutdown, overlapping shutdowns can let turns start early, and a turn can start right as shutdown
+            # runs; upgrade to a queue that keeps the message until the CLI has it, and a shutdown that owns an flock
+            if stale():  # we may have waited out the drainer shutdown just killed: halt() still needs its .pid
+                return
             write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
             unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
             while True:
