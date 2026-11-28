@@ -213,7 +213,12 @@ def drain(name, kicked=None):
                 cap = queued(name) and over_cap()
                 if cap:
                     last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
-                    if "spend cap reached" not in last:
+                    try:  # noted already? only coteam's own event counts: any other line may quote the phrase
+                        e = json.loads(last)
+                        noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        noted = False
+                    if not noted:
                         log(name, "coteam", f"spend cap reached ({cap}); messages wait until the cap is raised "
                                             "in team settings", "event")
                     return  # the message stays queued; apply_settings kicks us again

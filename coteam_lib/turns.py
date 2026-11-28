@@ -246,9 +246,12 @@ def run_turn(name, msg):
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         log(name, name, value)
                     record_files(name, m["workdir"], written, text)
-                    if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
-                        log(name, name, first_line(text.strip())[:200], "result", to=to)
                     reply(text or "(no answer)")
+                    if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
+                        try:
+                            log(name, name, first_line(text.strip())[:200], "result", to=to)
+                        except (Err, OSError):
+                            pass  # a lost feed row must not fail a turn whose answer is already out
             elif kind == "error":
                 if done:  # a later result failing must not lose the report already written
                     log(name, "coteam", f"a later result failed: {value}", "error")

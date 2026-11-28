@@ -343,10 +343,17 @@ class CoteamTest(unittest.TestCase):
         self.coteam("say", "lead", "first")
         self.wait_for(lambda: self.calls_list(), "the first turn")
         self.wait_for(lambda: "usage.jsonl" in os.listdir(self.home) and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "its spend")
+        self.wait_idle("lead")
         self.coteam("settings", "--cap-usd", "0.1")
+        with open(self.home / "logs" / "lead.jsonl", "a") as f:  # a last line that only quotes the notice
+            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "result", "text": "spend cap reached", "to": "you"}) + "\n")
+        notices = lambda: [e for e in self.log("lead") if e["kind"] == "event" and e["text"].startswith("spend cap reached")]  # noqa: E731
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "over cap"}) + "\n")
         self.coteam("resume")
-        self.wait_for(lambda: any("spend cap reached" in e["text"] for e in self.log("lead")), "the cap event")
+        self.wait_for(notices, "the cap event")
+        self.coteam("resume")
+        time.sleep(0.5)
+        self.assertEqual(len(notices()), 1)  # said once while it stays the last line
         self.assertEqual(len(self.calls_list()), 1)
         self.assertIn("over cap", (self.home / "queue" / "lead.jsonl").read_text())
 
@@ -3314,6 +3321,28 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(len(waits), 1)
         self.assertEqual(q.read_text(), before)
         self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
+
+    def test_a_result_mark_that_cant_be_written_still_delivers_the_reply(self):
+        mod, turns = self.in_process()
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "lead", "question", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")  # queued, no drainer
+        log, failed = turns.log, []
+
+        def broken(name, who, text, *a, **kw):
+            if a[:1] == ("result",):
+                failed.append(text)
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return log(name, who, text, *a, **kw)
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(turns, "log", broken):
+            mod.drain("lead")
+        self.assertEqual(len(failed), 1)
+        self.wait_for(lambda: any(e["kind"] == "reply" for e in self.log("bob")), "the reply")
+        self.wait_idle("bob")
+        replies = [e["text"] for e in self.log("bob") if e["kind"] == "reply"]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("echo:", replies[0])
+        self.assertNotIn("turn failed", replies[0])
+        self.assertEqual([e for e in self.log("lead") if e["kind"] == "error"], [])
 
     def test_shutdown_terms_the_cli_when_ps_fails(self):
         mod, turns = self.in_process()
