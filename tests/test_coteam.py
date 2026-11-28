@@ -4481,7 +4481,7 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
 const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
-const document = {activeElement: null}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
+let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 """ + src[start:src.index("// the chat view fills", start)] + """
 const now = Date.now() / 1000;
 const out = [[19, 20, 39, 40, 100].map(limLvl), limitWins()];
@@ -4530,9 +4530,15 @@ over.teams = [team("coteam dev", [["qa", "working", "QA", "Bash: ls\\nmore"], ["
   team("old", [["x", "working"]], {archived: "t"}), team("bad", [["y", "working"]], {unreadable: true})];
 drawLimits(); work.push(item(), panel());
 const kw = lims.kids[1]; drawLimits(); work.push(lims.kids[1] === kw);
+const a11y = () => [lims.kids[1].props["aria-controls"], ...["id", "role", "aria-label"].map(k => lims.kids[2].props[k])];
+const named = a11y();
 over.teams[0].members[0].step = "Edit: a.js"; drawLimits(); work.push(lims.kids[1] !== kw, flat(lims.kids[2].kids[0]).includes("Edit: a.js"));
 const wb = {dataset: {lim: "working coteam-dev/qa"}, focus() { work.push("focused"); }};
 document.activeElement = wb; lims.querySelectorAll = () => [wb]; over.teams[0].members[0].step = null; drawLimits(); document.activeElement = null;
+// the focused link goes (its member stopped): focus lands on the count
+lims.querySelectorAll = () => [{dataset: {lim: "working"}, focus() { work.push("on the count"); }}];
+document.activeElement = {dataset: {lim: "working coteam-dev/gone"}}; limSig = ""; drawLimits(); document.activeElement = null;
+lims.querySelectorAll = () => [wb];
 lims.kids[2].kids[0].props.onclick(); work.push(panel() !== null);  // still there during the click, so the link is followed
 await new Promise(r => setTimeout(r)); work.push(panel(), item()[2]);
 // one thing open under the strip: a limit window closes the list, and the list closes the window's line
@@ -4540,17 +4546,28 @@ over.limits = {claude: {a: {label: "a", used: 10}}}; drawLimits(); lims.kids[1].
 work.push([lims.kids.length, lims.kids[2].props.class, item()[2]]);
 lims.kids[1].props.onclick(); work.push([lims.kids.length, lims.kids[2].props.class, lims.kids[0].kids[1].kids[1].props["aria-expanded"]]);
 lims.kids[1].props.onclick(); work.push(panel());
-// like a popover: Escape closes either one and focuses its button; a click outside the strip closes, one inside doesn't
-const esc = key => limEscape({key, preventDefault() {}, stopPropagation() {}});
-const out_ = inside => limOutside({composedPath: () => inside ? [lims] : []});
+// like a popover: Escape closes either one and focuses its button (not from another field); so do a click or focus leaving the strip
+const inStrip = {}, elsewhere = {};
+lims.contains = n => n === inStrip;
+const esc = (key, more) => limEscape({key, preventDefault() {}, ...more});
+const click = inside => limOutside({composedPath: () => inside ? [lims] : []});
+const leave = to => limLeave({relatedTarget: to});
 const shut = [];
 for (const [open, lim] of [[() => lims.kids[1].props.onclick(), "working"], [() => lims.kids[0].kids[1].kids[1].props.onclick(), "claude a"]]) {
   lims.querySelectorAll = () => [{dataset: {lim}, focus() { shut.push("focus " + lim); }}];
-  open(); esc("a"); out_(true); shut.push(limOpen); esc("Escape"); shut.push(limOpen, lims.kids.length);
-  open(); out_(false); shut.push(limOpen, lims.kids.length);
+  open(); esc("a"); esc("Escape", {defaultPrevented: true}); dialog = {}; esc("Escape"); dialog = null; click(true); leave(null); leave(inStrip); shut.push(limOpen);
+  esc("Escape"); shut.push(limOpen, lims.kids.length);
+  open(); document.activeElement = elsewhere; esc("Escape"); document.activeElement = null; shut.push(limOpen);
+  open(); click(false); shut.push(limOpen, lims.kids.length);
+  open(); leave(elsewhere); shut.push(limOpen, lims.kids.length);
 }
 esc("Escape");  // nothing open: no focus moved
 work.push(shut);
+// closed, a new step leaves the buttons alone
+over.teams[0].members[0].state = "working"; drawLimits(); const idle = lims.kids[1];
+over.teams[0].members[0].step = "Bash: pwd"; drawLimits(); work.push(lims.kids[1] === idle, idle.props["aria-controls"] || null);
+lims.kids[1].props.onclick(); over.teams.forEach(t => t.members.forEach(m => m.state = "idle")); drawLimits();
+work.push(named, lims.kids[2].kids[0].props.role);
 out.push(work);
 console.log(JSON.stringify(out));
 """
@@ -4558,11 +4575,12 @@ console.log(JSON.stringify(out));
         qa = ["#/teams/coteam-dev/chat/qa", "working coteam-dev/qa", "<a><span.st.working>|<b>QA|<span>· coteam dev|<span.step>Bash: ls"]
         lead = ["#/teams/web-team/chat/lead", "working web-team/lead", "<a><span.st.working>|<b>lead|<span>· web team"]
         self.assertEqual(out.pop(), [True, ["button", "limwork muted", "false", "<span>0 working", 0], None,
-                                     ["button", "limwork muted", "true", "<span>0 working", 0], ["limnote limpanel", "Nobody is working."],
+                                     ["button", "limwork muted", "true", "<span>0 working", 0], ["limnote limpanel", [None, None, "<span>Nobody is working."]],
                                      ["button", "limwork", "true", "<span>2 working", 0], ["limnote limpanel", qa, lead],
-                                     True, True, True, "focused", True, None, "false",
+                                     True, True, True, "focused", "on the count", True, None, "false",
                                      [3, "limnote", "false"], [3, "limnote limpanel", "false"], None,
-                                     ["working", "focus working", None, 2, None, 2, "claude a", "focus claude a", None, 2, None, 2]])
+                                     [x for k in ("working", "claude a") for x in (k, "focus " + k, None, 2, None, None, 2, None, 2)],
+                                     True, None, ["limpanel", "limpanel", "region", "Who is working"], "status"])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
         self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
@@ -4591,7 +4609,9 @@ console.log(JSON.stringify(out));
         self.assertRegex(css, r"#lims:not\(\[hidden\]\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto")
         self.assertNotRegex(css, r"\.limwork \{[^}]*(sticky|absolute)")
         self.assertIn('if (e.key === "Tab") e.target.scrollIntoView', src)
-        self.assertIn('$("lims").addEventListener("keydown", limEscape)', src)
+        for hook in ('document.addEventListener("keydown", limEscape)', '$("lims").addEventListener("focusout", limLeave)',
+                     'window.addEventListener("hashchange", limClose)'):
+            self.assertIn(hook, src)
         self.assertIn('window.addEventListener("click", limOutside, true)', src)
 
     def test_page_chat_images(self):

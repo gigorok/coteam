@@ -114,15 +114,15 @@ const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.
 let limOpen = null, limSig = "", limHeld = false;  // what shows under the strip: a window's key (its exact times) or "working" (who is)
 // At the strip's right end: how many members are working now, in all live teams; a click shows who in a panel under the strip.
 function workingItem(who) {
-  return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"),
+  return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"), "aria-controls": limOpen === "working" && "limpanel",
     onclick: () => { limOpen = limOpen === "working" ? null : "working"; drawLimits(); } },
     h("span", { class: `st ${who.length ? "working" : "idle"}`, "aria-hidden": "true" }), el("span", "", `${who.length} working`));
 }
 function workingPanel(who) {
-  return h("div", { class: "limnote limpanel" }, who.length ? who.map(w => h("a", { href: `#/teams/${w.team}/chat/${w.name}`, "data-lim": `working ${w.team}/${w.name}`,
+  return h("div", { class: "limnote limpanel", id: "limpanel", role: "region", "aria-label": "Who is working" }, who.length ? who.map(w => h("a", { href: `#/teams/${w.team}/chat/${w.name}`, "data-lim": `working ${w.team}/${w.name}`,
     // closed after the click: a link taken off the page during it isn't followed
     onclick: () => setTimeout(() => { limOpen = null; drawLimits(); }) },
-    st("working"), el("b", "", w.display), el("span", "", `· ${w.teamName}`), w.step && h("span", { class: "step", title: w.step }, w.step))) : "Nobody is working.");
+    st("working"), el("b", "", w.display), el("span", "", `· ${w.teamName}`), w.step && h("span", { class: "step", title: w.step }, w.step))) : h("span", { role: "status" }, "Nobody is working."));
 }
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
@@ -131,7 +131,8 @@ function drawLimits() {
   const st0 = $("lims").querySelector(".limpanel")?.scrollTop || 0;
   const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
     .flatMap(t => t.members.filter(m => m.state === "working")
-      .map(m => ({ team: t.id, teamName: t.name, name: m.name, display: m.display || m.name, step: first(m.step) })));
+      // steps only while they show: closed, a new step must not rebuild the strip
+      .map(m => ({ team: t.id, teamName: t.name, name: m.name, display: m.display || m.name, step: limOpen === "working" ? first(m.step) : "" })));
   const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
@@ -142,7 +143,13 @@ function drawLimits() {
   $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   if (panel) panel.scrollTop = st0;  // and a long list of workers
-  [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === foc)?.focus({ preventScroll: true });  // a redraw keeps keyboard focus, not jumping the page to the top
+  // a redraw keeps keyboard focus; a worker's link that is gone leaves it on the count
+  if (foc && !limFocus(foc) && foc.startsWith("working ")) limFocus("working");
+}
+function limFocus(key) {
+  const b = [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === key);
+  b?.focus({ preventScroll: true });  // not jumping the page to the top
+  return b;
 }
 // one window: a button, so a tap, click or Enter shows its exact times without hover; again hides them
 function limItem(w) {
@@ -152,19 +159,27 @@ function limItem(w) {
       : [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", `${w.left}%`)],
     w.soon && h("time", { class: "muted", datetime: new Date(w.resets * 1000).toISOString() }, `resets in ${w.in}`));
 }
-// What is open under the strip floats over the page, so it closes like a popover: Escape from inside the strip (focus goes back
-// to the button that opened it), or a click or tap outside. composedPath, as the strip's own buttons are replaced on a redraw.
+// What is open under the strip floats over the page, so it closes like a popover: on Escape, a click or tap outside, focus
+// moving out and a change of page.
+function limClose() { if (limOpen) { limOpen = null; drawLimits(); } }
+// A dialog, or a field that took the key (the composer's command list), keeps its Escape.
 function limEscape(e) {
-  if (e.key !== "Escape" || !limOpen) return;
-  e.preventDefault(); e.stopPropagation();
-  const was = limOpen;
-  limOpen = null; drawLimits();
-  [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === was)?.focus({ preventScroll: true });
+  if (e.key !== "Escape" || !limOpen || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+  e.preventDefault();
+  // back to the button that opened it; also from nowhere (Safari doesn't focus a clicked button), never out of another field
+  const was = limOpen, at = document.activeElement, back = !at || at === document.body || $("lims").contains(at);
+  limClose();
+  if (back) limFocus(was);
 }
-function limOutside(e) { if (limOpen && !e.composedPath().includes($("lims"))) { limOpen = null; drawLimits(); } }
+// composedPath, as the strip's own buttons are replaced on a redraw
+function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); }
+// no relatedTarget: a redraw removing the focused node, or focus going nowhere (a click there is limOutside's)
+function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
 // the chat view fills the window: take the strip's height off it
 new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").offsetHeight ? `${$("lims").offsetHeight + 4}px` : "0px")).observe($("lims"));
-$("lims").addEventListener("keydown", limEscape);
+document.addEventListener("keydown", limEscape);
+$("lims").addEventListener("focusout", limLeave);
+window.addEventListener("hashchange", limClose);
 window.addEventListener("click", limOutside, true);  // capture: a handler that stops the event can't keep it open
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 // Tab to a window half out of a narrow row: Chrome leaves it cut off. Keys only: a press must not move the button it is on.
