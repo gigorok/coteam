@@ -130,7 +130,7 @@ def serve(port):
                         if not f:
                             return self.reply(404, {"error": "not one of the team's files"})
                     if not f:  # nonblock and a plain file: a fifo or device swapped in after the isfile check must not hang the server
-                        f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK), "rb")
+                        f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb")
                         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                             f.close()
                             return self.reply(404, {"error": "not one of the team's files"})

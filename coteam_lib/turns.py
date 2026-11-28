@@ -184,9 +184,9 @@ def run_turn(name, msg):
     # codex refuses a symlinked writable root), so only Claude starts from the fd; do codex too if it ever follows one
     at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and m["cli"] == "claude" else {"cwd": m["workdir"]}
     try:
-        # a UTF-8 prompt whatever the locale (read() gives any character, the CLIs read UTF-8); argv stays str, in the fs
-        # encoding, so a non-UTF-8 path still launches on Linux. Claude's role and shared context ride in argv
-        # (--append-system-prompt), in the locale's encoding: an unencodable character there fails the turn.
+        # a UTF-8 prompt whatever the locale (read() gives any character, the CLIs read UTF-8); argv stays str, encoded with
+        # os.fsencode, so a non-UTF-8 path still launches on Linux. Claude's role and shared context ride in argv
+        # (--append-system-prompt) the same way: a character the fs encoding can't hold fails the turn.
         proc = subprocess.Popen(cmd, env=env, encoding="utf-8", errors="replace", start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
     finally:
         if wd is not None:
@@ -498,13 +498,6 @@ def stop_task(name, task_id):
         raise Err("that background task isn't running any more, or can't be stopped") from None
     out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
     targets = task_procs(pid, out)
-    with locked(f"{name}.queue"):  # TERM and notice together: a turn the TERM ends can't pop an older message first
-        sent = signal_all(targets, signal.SIGTERM)
-        if not sent:
-            raise Err("that task's process is gone; it may have just ended")
-        send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
-             frm="coteam", first=True, held=True)
-    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),
         time.sleep(kill_grace(1))  # a descendant of the CLI or not: a child that ignored TERM outlives its shell and is reparented
@@ -513,7 +506,14 @@ def stop_task(name, task_id):
         except Err:  # lsof exits 1 when nobody holds the file
             return
         signal_all({t for p in left for t in ((os.killpg, pgid(p)), (os.kill, p))} & sent, signal.SIGKILL)
-    threading.Thread(target=kill_rest, daemon=True).start()
+    with locked(f"{name}.queue"):  # TERM and notice together: a turn the TERM ends can't pop an older message first
+        sent = signal_all(targets, signal.SIGTERM)
+        if not sent:
+            raise Err("that task's process is gone; it may have just ended")
+        threading.Thread(target=kill_rest, daemon=True).start()  # first, as in stop_turn: a failed notice can't skip the KILL
+        send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
+             frm="coteam", first=True, held=True)
+    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
 
 def run_file(name):

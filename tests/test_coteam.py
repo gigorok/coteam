@@ -2947,6 +2947,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.bgstop("bg1"), (400, {"error": "rita isn't working"}))
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_stopped_task_is_killed_even_if_its_notice_cant_be_queued(self):
+        self.env["FAKE_BG_STUBBORN"] = "1"
+        self.gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
+        q = self.home / "queue" / "rita.jsonl"
+        q.write_text("")
+        q.chmod(0)  # the notice's strict prepend raises after the TERM
+        self.addCleanup(q.chmod, 0o600)
+        code, body = self.bgstop("bg1")
+        self.assertEqual(code, 400, body)
+        child = int(Path(str(self.calls) + ".stubborn").read_text())
+        self.wait_for(lambda: not self.alive(child), "the SIGKILL")
+        q.chmod(0o600)
+        self.gate.write_text("")
+        self.wait_idle("rita")
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_background_task_ignoring_sigterm(self):
         self.env["FAKE_BG_STUBBORN"] = "1"
         pids = self.stop_bg_task()  # returns at once; the SIGKILL comes a second later, off the request
