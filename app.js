@@ -221,6 +221,64 @@ function toastLeads() {
   }
 }
 
+// Quick switcher: Cmd+K (Ctrl+K off Mac) jumps to any team or active member in the overview.
+// With nothing typed, members who need you (needsYou() in rail.js: a "Needs you" line, blocked, failed) come first.
+function switchItems(q) {
+  const teams = over?.teams || [], urgent = needsYou(teams).filter(n => ["needs", "failed", "blocked"].includes(n.st));
+  const items = byFolder(teams).flatMap(([, list]) => list).flatMap(t => [{ href: `#/teams/${t.id}`, name: t.name, sub: t.archived ? "archived team" : "team", texts: [t.name] },
+    ...t.members.map(m => ({ m, href: `#/teams/${t.id}/chat/${m.name}`, name: m.display, sub: t.name, mark: urgent.find(n => n.m === m)?.st, texts: [t.name, m.name, m.display] }))]);
+  const s = q.trim().toLowerCase();
+  if (s) return items.filter(i => i.texts.some(x => x.toLowerCase().includes(s)));
+  const rank = i => (urgent.findIndex(n => n.m === i.m) + 1) || urgent.length + 1;  // teams have no m: never found
+  return items.sort((a, b) => rank(a) - rank(b));
+}
+const MARKS = { needs: "needs you", failed: "failed", blocked: "blocked" };
+let switcher;
+function openSwitcher() {
+  if (!switcher) {
+    switcher = h("dialog", { id: "switcher", class: "modal", "aria-label": "Jump to a team or member" });
+    switcher.onclick = e => { if (e.target === switcher) switcher.close(); };  // the backdrop
+    document.body.append(switcher);
+  }
+  // shortcut: the list is made on opening and on typing, not by the 3 s poll; redraw from loadOverview if it ever stays open that long
+  let items = [], pick = 0;
+  const go = i => { switcher.close(); location.hash = i.href; };
+  const input = h("input", { type: "text", role: "combobox", "aria-label": "Jump to a team or member", "aria-controls": "sw-list", "aria-expanded": "true", "aria-autocomplete": "list", placeholder: "Jump to a team or member", autocomplete: "off", spellcheck: "false" });
+  const list = h("ul", { id: "sw-list", role: "listbox", "aria-label": "Teams and members" }), none = h("p", { class: "muted", role: "status" });
+  const select = n => {
+    pick = n;
+    [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === n)));
+    if (!items.length) return input.removeAttribute("aria-activedescendant");
+    input.setAttribute("aria-activedescendant", `sw-${n}`);
+    list.children[n].scrollIntoView({ block: "nearest" });
+  };
+  const draw = () => {
+    items = switchItems(input.value);
+    list.replaceChildren(...items.map((i, n) => h("li", { id: `sw-${n}`, role: "option", onclick: () => go(i), onmousedown: e => e.preventDefault() },  // focus stays in the input
+      i.m ? st(i.m.state) : el("span", "sw-team"), el("b", "", i.name), el("span", "muted", i.sub), i.mark && el("span", `tag ${i.mark}`, MARKS[i.mark]))));
+    none.textContent = items.length ? "" : "Nothing matches.";
+    select(0);
+  };
+  input.oninput = draw;
+  input.onkeydown = e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) select((pick + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length); }
+    else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (items[pick]) go(items[pick]); }
+  };
+  switcher.replaceChildren(input, list, none);
+  switcher.showModal();  // focus trap, Esc and the focus going back on close are the browser's
+  draw();
+  input.focus();
+}
+// Mac: Cmd only (Ctrl+K deletes to the end of the line in a text field there).
+const MAC = /Mac|iP/.test(navigator.platform);
+document.addEventListener("keydown", e => {
+  // e.code: a non-Latin layout types another letter on the K key
+  if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !(e.key.toLowerCase() === "k" || e.code === "KeyK" && !/^[a-z]$/i.test(e.key))) return;
+  e.preventDefault();
+  if (switcher?.open) switcher.close();
+  else if (!document.querySelector("dialog[open]")) openSwitcher();  // never on top of another dialog
+});
+
 // The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.
 const needsOf = s => {
   for (const l of (s || "").split("\n")) {
