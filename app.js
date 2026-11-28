@@ -92,7 +92,7 @@ const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", s
 // The same in a member's row: the current step, which truncates, then the time, which doesn't.
 const rowProgress = o => o?.state === "working" ? [el("span", "step", o.step || workingFor(o)), stalled(o) || o.last && el("span", "", `${span(o.last)} ago`)].filter(Boolean) : null;
 const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
-// Plan limits (over.limits, from the last turns' CLI output) in a strip on top of every page, by % left.
+// Plan limits (over.limits, from the last turns' CLI output) in a strip on top of every page, by % left (and who is working).
 // The one colour rule: low under 20% left, mid under 40%, ok otherwise.
 const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
 // Every window of both CLIs. Reset time and usage are independent: gone = a known reset already passed (the figure is stale),
@@ -112,19 +112,26 @@ const winTitle = w => `${w.tool} ${w.label}: ` + [w.left != null && `${w.left}% 
   w.soon && `resets ${time(w.resets * 1000)}`].filter(Boolean).join(", ") + (w.at ? ` (as of ${time(w.at)})` : "");
 const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
 let limOpen = null, limSig = "", limHeld = false;  // the window (its key) whose exact times show in the line under the strip
+// At the strip's right end: how many members are working now, in all live teams; the title says who.
+function workingItem(who) {
+  return h("a", { class: who.length ? "limwork" : "limwork muted", href: "#/", "data-lim": "working", title: who.join(", ") || "nobody is working" },
+    h("span", { class: `st ${who.length ? "working" : "idle"}`, "aria-hidden": "true" }), el("span", "", `${who.length} working`));
+}
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
   const foc = document.activeElement?.dataset?.lim, sl = $("lims").querySelector(".limrow")?.scrollLeft || 0;
-  const row = h("div", { class: "limrow" }, el("span", "limhead", "Plan left"),
-    tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
-  $("lims").hidden = !ws.length;
-  const sig = JSON.stringify([ws, open?.key]);  // same picture: keep the buttons
+  const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
+    .flatMap(t => t.members.filter(m => m.state === "working").map(m => `${m.display || m.name} · ${t.name}`));
+  const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
+    tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))), over ? workingItem(who) : null);
+  $("lims").hidden = !over;
+  const sig = JSON.stringify([ws, open?.key, who, !over]);  // same picture: keep the buttons
   if (sig === limSig) return;
   limSig = sig;
   $("lims").replaceChildren(row, ...(open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
-  [...$("lims").querySelectorAll("button")].find(b => b.dataset.lim === foc)?.focus({ preventScroll: true });  // a redraw keeps keyboard focus, not jumping the page to the top
+  [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === foc)?.focus({ preventScroll: true });  // a redraw keeps keyboard focus, not jumping the page to the top
 }
 // one window: a button, so a tap, click or Enter shows its exact times without hover; again hides them
 function limItem(w) {

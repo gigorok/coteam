@@ -489,6 +489,10 @@
   /* plan limits: one thin strip on top of every page; colour by what's left (limLvl in app.js), a stale window is grey */
   #lims { position: relative; margin: -14px 0 18px; padding: 0 0 8px; font-size: 12px; border-bottom: 1px solid var(--line); }
   .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+  /* sticky: stays in sight when a narrow strip scrolls sideways */
+  .limwork { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; position: sticky; right: 0; padding: 2px 0 2px 8px; white-space: nowrap; color: inherit; text-decoration: none; background: var(--bg); }
+  .limwork:hover { text-decoration: underline; }
+  .limwork.muted { color: var(--muted); }
   .limhead { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
   .limtool { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
   .limtool > b { font-weight: 600; }

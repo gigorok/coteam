@@ -4462,9 +4462,24 @@ time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
 // a focused window keeps focus across a redraw without scrolling the page
 const fb = {dataset: {lim: "claude a"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
+// the working count at the right end: shown without any limits, live readable teams only, redrawn when who works changes
+over = null; limSig = ""; drawLimits(); const work = [lims.hidden];
+const team = (name, members, more) => ({name, members: members.map(([n, state, display]) => ({name: n, state, display})), ...more});
+over = {limits: {}, teams: [team("web team", [["lead", "idle"]])]};
+const item = () => { const a = lims.kids[0].kids.at(-1); return [lims.hidden, a.props.href, a.props.class, a.props.title, flat(a.kids[1]), lims.kids[0].kids.length]; };
+drawLimits(); work.push(item());
+over.teams = [team("coteam dev", [["qa", "working", "QA"], ["dev", "queued"]]), team("web team", [["lead", "working"]]),
+  team("old", [["x", "working"]], {archived: "t"}), team("bad", [["y", "working"]], {unreadable: true})];
+drawLimits(); work.push(item());
+const wb = {dataset: {lim: "working"}, focus() { work.push("focused"); }};
+document.activeElement = wb; lims.querySelectorAll = () => [wb]; over.teams[0].members[0].state = "idle"; drawLimits(); work.push(item());
+out.push(work);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), [True, [False, "#/", "limwork muted", "nobody is working", "<span>0 working", 1],
+                                     [False, "#/", "limwork", "QA · coteam dev, lead · web team", "<span>2 working", 1],
+                                     "focused", [False, "#/", "limwork", "lead · web team", "<span>1 working", 1]])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
         self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
