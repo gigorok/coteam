@@ -152,8 +152,20 @@ function limItem(w) {
       : [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", `${w.left}%`)],
     w.soon && h("time", { class: "muted", datetime: new Date(w.resets * 1000).toISOString() }, `resets in ${w.in}`));
 }
+// What is open under the strip floats over the page, so it closes like a popover: Escape from inside the strip (focus goes back
+// to the button that opened it), or a click or tap outside. composedPath, as the strip's own buttons are replaced on a redraw.
+function limEscape(e) {
+  if (e.key !== "Escape" || !limOpen) return;
+  e.preventDefault(); e.stopPropagation();
+  const was = limOpen;
+  limOpen = null; drawLimits();
+  [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === was)?.focus({ preventScroll: true });
+}
+function limOutside(e) { if (limOpen && !e.composedPath().includes($("lims"))) { limOpen = null; drawLimits(); } }
 // the chat view fills the window: take the strip's height off it
 new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").offsetHeight ? `${$("lims").offsetHeight + 4}px` : "0px")).observe($("lims"));
+$("lims").addEventListener("keydown", limEscape);
+window.addEventListener("click", limOutside, true);  // capture: a handler that stops the event can't keep it open
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 // Tab to a window half out of a narrow row: Chrome leaves it cut off. Keys only: a press must not move the button it is on.
 $("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });

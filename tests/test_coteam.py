@@ -4540,6 +4540,17 @@ over.limits = {claude: {a: {label: "a", used: 10}}}; drawLimits(); lims.kids[1].
 work.push([lims.kids.length, lims.kids[2].props.class, item()[2]]);
 lims.kids[1].props.onclick(); work.push([lims.kids.length, lims.kids[2].props.class, lims.kids[0].kids[1].kids[1].props["aria-expanded"]]);
 lims.kids[1].props.onclick(); work.push(panel());
+// like a popover: Escape closes either one and focuses its button; a click outside the strip closes, one inside doesn't
+const esc = key => limEscape({key, preventDefault() {}, stopPropagation() {}});
+const out_ = inside => limOutside({composedPath: () => inside ? [lims] : []});
+const shut = [];
+for (const [open, lim] of [[() => lims.kids[1].props.onclick(), "working"], [() => lims.kids[0].kids[1].kids[1].props.onclick(), "claude a"]]) {
+  lims.querySelectorAll = () => [{dataset: {lim}, focus() { shut.push("focus " + lim); }}];
+  open(); esc("a"); out_(true); shut.push(limOpen); esc("Escape"); shut.push(limOpen, lims.kids.length);
+  open(); out_(false); shut.push(limOpen, lims.kids.length);
+}
+esc("Escape");  // nothing open: no focus moved
+work.push(shut);
 out.push(work);
 console.log(JSON.stringify(out));
 """
@@ -4550,7 +4561,8 @@ console.log(JSON.stringify(out));
                                      ["button", "limwork muted", "true", "<span>0 working", 0], ["limnote limpanel", "Nobody is working."],
                                      ["button", "limwork", "true", "<span>2 working", 0], ["limnote limpanel", qa, lead],
                                      True, True, True, "focused", True, None, "false",
-                                     [3, "limnote", "false"], [3, "limnote limpanel", "false"], None])
+                                     [3, "limnote", "false"], [3, "limnote limpanel", "false"], None,
+                                     ["working", "focus working", None, 2, None, 2, "claude a", "focus claude a", None, 2, None, 2]])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
         self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
@@ -4579,6 +4591,8 @@ console.log(JSON.stringify(out));
         self.assertRegex(css, r"#lims:not\(\[hidden\]\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto")
         self.assertNotRegex(css, r"\.limwork \{[^}]*(sticky|absolute)")
         self.assertIn('if (e.key === "Tab") e.target.scrollIntoView', src)
+        self.assertIn('$("lims").addEventListener("keydown", limEscape)', src)
+        self.assertIn('window.addEventListener("click", limOutside, true)', src)
 
     def test_page_chat_images(self):
         # chatImages() from index.html under node: only listed, existing, safe images that the text names
