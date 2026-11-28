@@ -69,7 +69,7 @@ class MacAppTest(unittest.TestCase):
         self.assertIn('evaluateJavaScript("loadOverview()")', src)  # the page stops polling while hidden
         self.assertIn("withTimeInterval: 10", src)
         self.assertRegex((ROOT / "app.js").read_text(), r"function markSeen\([^)]*\) \{\n  if \(document\.hidden")
-        self.assertIn("if (!document.hidden) toastLeads();", (ROOT / "rail.js").read_text())
+        self.assertIn("if (document.hidden && prev !== undefined) continue;", (ROOT / "app.js").read_text())
 
 
 class ParTest(unittest.TestCase):
@@ -714,6 +714,19 @@ console.log(JSON.stringify(out));"""
         self.assertIn('m.name === "lead"', page)
         self.assertIn('ts && prev !== undefined && ts > prev && !(view === "team" && team === t.id)', page)
         self.assertIn('leadTs[t.id] = ts || prev || ""', page)  # a baseline even before the lead's first answer
+
+    def test_page_toast_baseline_is_seeded_while_the_page_is_hidden(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        i = app.index("function toastLeads")
+        js = """let over, view = "dash", team, shown = [], document = {hidden: true};
+const leadTs = {}, toast = (t, m) => shown.push(m.answer.ts);
+""" + app[i:app.index("\n}\n", i) + 3] + """
+const poll = ts => { over = {teams: [{id: "t", members: [{name: "lead", answer: ts && {ts}}]}]}; toastLeads(); };
+poll(); poll("1"); const hidden = shown.length;
+document.hidden = false; poll("1"); console.log(JSON.stringify([hidden, shown]));"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [0, ["1"]])
 
     def test_page_toasts_stay_clear_of_the_composer_and_cap_the_stack(self):
         page = page_text()

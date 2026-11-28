@@ -178,7 +178,7 @@ function markSeen(teamId, name, ts) {
   seen[`${teamId}/${name}`] = ts; try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
 }
 
-// Toast when another team's lead answers. Last answer ts per team is kept in memory; the first poll only records.
+// Toast when another team's lead answers. Last answer ts per team is kept in memory; the first poll that sees a team only records.
 const leadTs = {};
 function toast(t, m) {
   const card = h("div", { class: "toast" });
@@ -197,6 +197,7 @@ function toast(t, m) {
 function toastLeads() {
   for (const t of over.teams) {
     const m = t.members.find(m => m.name === "lead"), prev = leadTs[t.id], ts = m?.answer?.ts;
+    if (document.hidden && prev !== undefined) continue;  // hidden (the app's 10 s refresh): a toast would expire unseen, so the poll on return toasts
     leadTs[t.id] = ts || prev || "";  // a baseline for every team seen, so a first answer later still toasts
     if (ts && prev !== undefined && ts > prev && !(view === "team" && team === t.id)) toast(t, m);
   }
