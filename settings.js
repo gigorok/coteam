@@ -112,6 +112,11 @@ $("sch-form").append(
   h("label", null, "Message", h("textarea", { id: "sch-text", rows: 3, required: true, placeholder: "What the member should do" })),
   h("div", { class: "actions" }, h("button", { class: "primary" }, "Add schedule")));
 const schSum = foldForm($("sch-form"), "Schedules", "");
+$("tab-settings").append($("dzone"));  // last, after the groups foldForm appended
+function showCap() {
+  const e = $("s-cap_usd");
+  e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
+}
 async function fillSchedules() {
   const list = await api("/api/schedules");
   schSum.textContent = list.length ? `${list.length} schedule${list.length === 1 ? "" : "s"}` : "none";

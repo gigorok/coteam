@@ -794,7 +794,7 @@ $("archive").onclick = () => {
   const id = team, name = teamOf(id)?.name ?? id;  // the team named in the dialog, even if the page moves on while it is open
   if (!archiveBox) {
     archiveBox = h("dialog", { class: "modal", "aria-labelledby": "archive-h" });
-    archiveBox.onclose = () => { archiveBox.replaceChildren(); if (!$("archive").hidden) $("archive").focus(); };
+    archiveBox.onclose = () => { archiveBox.replaceChildren(); if (!$("dzone").hidden) $("archive").focus(); };
     document.body.append(archiveBox);
   }
   const cancel = h("button", { type: "button", onclick: () => archiveBox.close() }, "Cancel");
