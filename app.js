@@ -139,13 +139,14 @@ new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").off
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
-// the higher share when both caps are set: either one stops turns
-const capUsed = t => Math.max(t.cap_usd ? t.total.cost_usd / t.cap_usd : 0, t.cap_tokens ? (t.total.tokens_in + t.total.tokens_out) / t.cap_tokens : 0);
+// As over_cap() on the server: the higher share (either cap stops turns), a 0 cap is reached, and whenever turns wait (t.over) at least 1.
+const capUsed = t => Math.max(t.over ? 1 : 0, ...[[t.total.cost_usd, t.cap_usd], [t.total.tokens_in + t.total.tokens_out, t.cap_tokens]].map(([n, cap]) => cap == null ? 0 : cap ? n / cap : 1));
+const spendUnknown = t => !!t.over && t.over.startsWith("spend unknown");  // over_cap()'s unreadable ledger: held, but no cap reached
 function meter(t) {
   if (t.unreadable) return null;
   const p = capUsed(t);
-  return h("div", { class: "meter", role: "img", "aria-label": `${Math.round(p * 100)}% of the cap` },
-    h("i", { class: p >= 1 ? "over" : p >= .7 ? "warn" : "", style: `width:${Math.min(100, p * 100)}%` }));
+  return h("div", { class: "meter", role: "img", "aria-label": spendUnknown(t) ? t.over : `${Math.round(p * 100)}% of the cap` },
+    h("i", { class: p >= 1 ? "over" : Math.round(p * 100) >= 70 ? "warn" : "", style: `width:${Math.min(100, p * 100)}%` }));
 }
 
 // Fold the sidebar; the choice is remembered. Only the class on <html> carries the state, so re-renders can't lose it.

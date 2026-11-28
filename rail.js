@@ -85,7 +85,7 @@ function needsYou(teams = over.teams) {
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
     }
     const waiting = t.members.reduce((n, m) => n + m.queued, 0);
-    if (t.over && waiting) items.push({ st: "queued", t, what: "Spend cap reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
+    if (t.over && waiting) items.push({ st: "queued", t, what: spendUnknown(t) ? "Spend unknown" : "Spend cap reached", when: t.last, quote: `${t.over}. ${waiting} message${waiting > 1 ? "s are" : " is"} waiting to start.`, settings: true });
   }
   return items.sort((a, b) => (b.when || "").localeCompare(a.when || ""));
 }
@@ -181,8 +181,8 @@ function drawTeams() {
 // The spend, linking to the cap field in Settings (plain text in an archived team: its settings are read-only).
 function spendFact(t) {
   const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
-  const p = capUsed(t), low = !t.over && !t.archived && p >= .7;  // the meter's amber threshold
-  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap") + (low ? `, ${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "");
+  const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
+  const text = spendText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "cap reached"}: new turns wait` : none ? ", no cap" : " cap") + (low ? `, ${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "");
   const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
   if (t.archived) return el("span", cls, text);
   return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {
