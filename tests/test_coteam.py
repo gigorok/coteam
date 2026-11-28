@@ -906,9 +906,29 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("form.grid select { appearance: none;", page)  # same box as an input in WebKit too, so fields line up
         # "anywhere" alone squeezes them; "break-word" alone lets one long path or branch widen the table past the page: both are needed
         self.assertIn(".members td:nth-child(3), .members td.mono { overflow-wrap: anywhere; }", page)
-        self.assertIn(".members td:nth-child(3) { min-width: 200px; } .members td.mono { min-width: 9em; }", page)
+        self.assertIn(".members td:nth-child(3) { width: 35%; min-width: 200px; } .members td.mono { min-width: 9em; }", page)
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
+
+    def test_page_members_tab_rows_are_compact(self):
+        # checked in headless Chrome: one line for badge and pickers, two lines of role, light and dark
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        fn = src[src.index("function picker"):src.index("// Redraws only the cells")]
+        js = """const team = "t", modelList = {claude: ["sonnet"]};
+const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f => f;
+""" + fn + """
+const go = (key, set, runs) => { const s = picker({name: "a", display: "A", cli: "claude"}, key, set, {claude: []}, runs); return [s.kids[0].kids[0], s.a.title.split(". A change")[0]]; };
+console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", null, "claude-opus-5-5[1m]"), go("model", null, "gpt-5.2-codex"), go("model", null, "default"), go("model", "sonnet", "sonnet"), go("effort", null)]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["opus (default)", "Model: default (claude-opus-5-5)"], ["opus[1m] (default)", "Model: default (claude-opus-5-5[1m])"],
+                               ["gpt-5.2-codex (default)", "Model: default (gpt-5.2-codex)"], ["default model", "Model: default model"],
+                               ["default model", "Model: sonnet"], ["auto effort", "Effort: default effort"]])
+        self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
+        self.assertIn("-webkit-line-clamp: 2;", src)
+        self.assertIn("field-sizing: content;", src)
 
     def test_page_chat_position_is_kept_per_team_and_member(self):
         page = page_text()
