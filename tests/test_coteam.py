@@ -499,6 +499,31 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         self.assertIsNone(none)  # "none", a member's own line and archived teams don't count
         self.assertEqual(title, "(1) coteam")  # the Dock badge: only teams with an unread lead answer
 
+    def test_page_quick_switcher_filters_by_name_and_puts_who_needs_you_first(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
+        cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
+        js = """const unread = (t, m) => !!m.answer, first = s => s;
+let over = null;
+""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + cut(app, "const noMatch", "\n") + """
+const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
+const empty = switchItems("").length;
+over = {teams: [
+  {id: "old", name: "Old web", archived: "1", members: []},
+  {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
+  {id: "ops", name: "Ops", members: [m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
+const got = q => switchItems(q).map(i => [i.href.slice(8), i.mark || ""]);
+console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"), got("zzz"), switchItems("old")[0].sub, [noMatch(" "), noMatch("zzz")]]));"""
+        empty, every, web, ann, qa, none, sub, texts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(empty, 0)  # opened before the first overview
+        # newest need first; an unread answer is no need; then teams with their members, archived last
+        self.assertEqual(every, [["ops/chat/rita", "blocked"], ["ops/chat/bob", "failed"], ["web/chat/lead", "needs"], ["web", ""], ["web/chat/qa", ""], ["ops", ""], ["ops/chat/webby", ""], ["old", ""]])
+        # typed: the plain order; a team's name finds its members too
+        self.assertEqual(web, [["web", ""], ["web/chat/lead", "needs"], ["web/chat/qa", ""], ["ops/chat/webby", ""], ["old", ""]])
+        self.assertEqual((ann, qa, none, sub), ([["web/chat/qa", ""]], [["web/chat/qa", ""]], [], "archived team"))
+        self.assertEqual(texts, ["No teams yet.", "Nothing matches."])
+
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
         (self.home / "status").mkdir(exist_ok=True)
@@ -803,7 +828,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("folded = Object.create(null)", page)  # a folder named __proto__ must work
         self.assertNotIn("list.map(row)", page)  # map would pass the index as a second argument
         self.assertNotIn("infolder", page)  # the old indent rule is gone
-        self.assertEqual(page.count("byFolder(teams)"), 3)  # rail and teams page
+        self.assertEqual(page.count("byFolder(teams)"), 4)  # rail, teams page and quick switcher
 
     def test_page_answers_are_tagged_with_what_they_reply_to(self):
         page = page_text()
