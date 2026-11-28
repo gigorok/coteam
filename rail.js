@@ -196,7 +196,7 @@ function drawTeamHead() {
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
   $("archive").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
-  $("settings-form").inert = $("sch-form").inert = old || !!t.unreadable;
+  $("settings-form").inert = $("sch-form").inert = $("mg-box").inert = old || !!t.unreadable;
   if (tab === "members") drawMembersTab(t);
 }
 

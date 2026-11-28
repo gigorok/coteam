@@ -42,6 +42,12 @@ def system_prompt(name, m):
                      "offers, optional questions and \"when you're ready\" items go elsewhere in the status.")
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
         parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine. Give waiting or monitoring to a member with `coteam say` (hire one if needed, e.g. on a cheap model) and end your turn; its answer comes back to you as a message.")
+        parts.append("Member groups: groups/<group>.md in the team folder is added to the instructions of every member in that group. "
+                     "Create a group only when the team has sub-teams with different long-lived rules (a different repo or stack, their own test commands, "
+                     "their own don'ts); otherwise use shared.md. Write groups/<group>.md yourself and keep it current: when one member learns something "
+                     "the whole sub-team needs, add it there instead of telling each member with `coteam say`. Put a new hire into the matching group "
+                     "(`coteam hire ... --groups a`); one-off members (a reviewer) need none. Fix wrong groups with `coteam groups <member> a,b` "
+                     "('' clears them); it applies from their next turn.")
     if name == "lead" and info.get("lead_instructions"):
         parts.append(f"Extra instructions from the human for leading this team:\n{info['lead_instructions']}")
     if sandbox_on():
@@ -51,7 +57,7 @@ def system_prompt(name, m):
                      # Claude runs its excluded coteam commands outside the sandbox only in their plain form
                      "Run coteam commands plain, as their own command: no `cd x &&` before them, no env prefix, no $(...) in them, "
                      "or they run sandboxed and fail; so keep `coteam say` messages inline in quotes, not read from a file.")
-    parts += [f"Context for group {g}:\n{read('groups', g + '.md')}" for g in m["groups"]]
+    parts += [f"Context for group {g}:\n{text}" for g in m["groups"] if (text := read_group(g))]
     return "\n\n".join(parts)
 
 
@@ -73,7 +79,7 @@ def claude_cmd(name, m, prompt):
         locked = [str(p) for p in sandbox_locked(git_dirs(m))]
         box = ["--settings", json.dumps({"sandbox": {
             "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
-            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "icon", "permanent"))],
+            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "groups", "icon", "permanent"))],
             # a glob locks the name itself, so a locked folder's contents need /** too
             "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)]},
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},

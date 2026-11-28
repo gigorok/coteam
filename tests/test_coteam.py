@@ -2281,6 +2281,123 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse([a for a in self.calls_list()[4]["argv"] if str(a).startswith("model_reasoning_effort")])
         self.assertIn("effort set to max", (self.home / "logs" / "bob.jsonl").read_text())
 
+    def test_groups(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "web")
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        (self.home / "groups" / "db.md").write_text("We use Postgres.")
+        self.coteam("groups", "Bob", " db, web,db,")  # display name; spaces, repeats and empty parts dropped
+        self.assertEqual(roster()["bob"]["groups"], ["db", "web"])
+        for bad in ("db,A/b", "../x"):
+            self.assertIn("bad name", self.coteam("groups", "bob", bad, ok=False).stderr)
+        self.coteam("groups", "nobody", "db", ok=False)
+        self.assertEqual(roster()["bob"]["groups"], ["db", "web"])
+        system = lambda i: self.calls_list()[i]["argv"][self.calls_list()[i]["argv"].index("--append-system-prompt") + 1]  # noqa: E731
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "turn in db")
+        self.assertIn("Context for group db:\nWe use Postgres.", system(0))
+        self.assertNotIn("Member groups:", system(0))  # the rule is the lead's
+        self.wait_idle("bob")
+        self.coteam("groups", "bob", "")
+        self.assertEqual(roster()["bob"]["groups"], [])
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "turn in no group")
+        self.assertNotIn("Context for group", system(1))
+        self.assertIn("groups set to none", (self.home / "logs" / "bob.jsonl").read_text())
+        # a lead hired before the rule keeps its old copy of lead.md and still gets it, once
+        (self.home / "roles" / "lead.md").write_text("Team lead, old copy.\n")
+        self.coteam("say", "lead", "hi")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "lead's turn")
+        self.assertEqual(system(2).count("Member groups:"), 1)
+        self.assertIn("coteam groups <member> a,b", system(2))
+        self.assertNotIn("coteam groups", (ROOT / "lead.md").read_text())  # or a new lead would read it twice
+
+    def test_bad_group_file_is_left_out_of_the_turn(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "pipe,planted,linked,huge,binary,absent,db")
+        groups, secret = self.home / "groups", self.tmp / "secret"
+        secret.write_text("SECRET")
+        os.mkfifo(groups / "pipe.md")  # an open that waits for a writer would hang the turn
+        (groups / "planted.md").symlink_to(secret)
+        os.link(secret, groups / "linked.md")
+        (groups / "huge.md").write_text("x" * 65537)
+        (groups / "binary.md").write_bytes(b"\xff")
+        (groups / "db.md").write_text("We use Postgres.")
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "the turn to start")
+        argv = self.calls_list()[0]["argv"]
+        system = argv[argv.index("--append-system-prompt") + 1]
+        self.assertEqual(re.findall(r"Context for group (\S+):", system), ["db"])
+        self.assertIn("We use Postgres.", system)
+        self.assertNotIn("SECRET", system)
+
+    def test_groups_in_settings(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "web,db")
+        self.coteam("hire", "ann", "--role", "x", "--groups", "web")
+        self.coteam("fire", "ann")
+        (self.home / "groups" / "web.md").write_text("Use npm.\n")
+        secret = self.tmp / "secret"
+        secret.write_text("SECRET")
+        (self.home / "groups" / "planted.md").symlink_to(secret)  # not followed: not listed, not written
+        os.mkfifo(self.home / "groups" / "pipe.md")  # reading it would hang the server
+        os.link(secret, self.home / "groups" / "linked.md")
+        (self.home / "groups" / "huge.md").write_text("x" * 65537)  # shown cut short, a Save would truncate it
+        (self.home / "groups" / "binary.md").write_bytes(b"\xff")
+        (self.home / "groups" / "folder.md").mkdir()
+        self.coteam("hire", "cat", "--role", "x", "--groups", "pipe,huge")  # nor listed as an empty group a Save would write over
+        (self.home / "groups" / "Not A Group.md").write_text("x")
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def call(url, body=None):
+            url, body = as_main(url, body)
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"} if body is not None else {})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        web = {"name": "web", "text": "Use npm.", "members": ["bob"]}
+        db = {"name": "db", "text": "", "members": ["bob"]}  # a member's group with no file yet
+        self.assertEqual(call("/api/groups"), (200, [db, web]))
+        self.assertEqual(call("/api/group-save", {"name": "web", "text": " Use yarn. "})[0], 200)
+        self.assertEqual((self.home / "groups" / "web.md").read_text(), "Use yarn.\n")
+        self.assertEqual(call("/api/group-save", {"name": "Data Team", "text": "SQL", "new": True}), (200, {"ok": True, "name": "data-team"}))
+        self.assertEqual((self.home / "groups" / "data-team.md").read_text(), "SQL\n")
+        for taken in ("web", "pipe", "huge", "planted"):
+            self.assertIn("already exists", call("/api/group-save", {"name": taken, "text": "gone", "new": True})[1]["error"], taken)
+        self.assertIn("at most 64 KB", call("/api/group-save", {"name": "web", "text": "x" * 65536})[1]["error"])
+        self.coteam("fire", "cat")
+        for bad in ({"name": "../shared"}, {"name": "../shared", "new": True}, {"name": "Web"}, {"name": "", "new": True},
+                    {"name": "planted"}, {"name": "linked"}, {"name": "pipe"}):
+            self.assertEqual(call("/api/group-save", {**bad, "text": "bad"})[0], 400, bad)
+        self.assertEqual((secret.read_text(), (self.home / "groups" / "web.md").read_text()), ("SECRET", "Use yarn.\n"))
+        # the whole folder swapped for a symlink: nothing behind it is listed or written
+        folder, outside = self.home / "groups", self.tmp / "outside"
+        outside.mkdir()
+        (outside / "leak.md").write_text("SECRET")
+        folder.rename(self.home / "groups.real")
+        folder.symlink_to(outside)
+        status, out = call("/api/groups")
+        self.assertEqual(status, 400)
+        self.assertNotIn("SECRET", json.dumps(out))
+        for new in (True, False):
+            self.assertEqual(call("/api/group-save", {"name": "leak", "text": "bad", "new": new})[0], 400)
+        self.assertEqual([(p.name, p.read_text()) for p in outside.iterdir()], [("leak.md", "SECRET")])
+        folder.unlink()
+        (self.home / "groups.real").rename(folder)
+        self.coteam("archive", "main")
+        self.assertEqual(call("/api/group-save", {"name": "web", "text": "late"})[0], 400)
+        listed = {g["name"]: (g["text"], sorted(g["members"])) for g in call("/api/groups")[1]}
+        self.assertEqual(listed["web"], ("Use yarn.", ["ann", "bob"]))  # read-only, and the fired members still show
+        page = page_text()
+        self.assertIn('  fillMemberGroups();  // not awaited', page)  # a failing /api/groups must not stop the rest of Settings
+        self.assertIn('$("mg-box").inert = old', page)
+        self.assertIn("#mg-box .actions, #mg-new", page)
+
     def test_icon(self):
         roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
         self.coteam("hire", "tess", "--role", "QA: tests the pages", "--icon", "🧪")
@@ -3353,6 +3470,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         # only the coteam commands that must write the roster or start a receiver; settings stays sandboxed
         self.assertEqual(box["excludedCommands"][:2], ["docker *", "coteam say *"])
         self.assertIn("coteam hire *", box["excludedCommands"])
+        self.assertIn("coteam groups *", box["excludedCommands"])
         self.assertFalse([c for c in box["excludedCommands"] if c.startswith(("coteam *", "coteam settings"))])
         # no localhost (the coteam server's API), and unlisted hosts refused outright
         self.assertEqual(box["network"], {"allowedDomains": ["example.com", "*.github.com"], "allowLocalBinding": False, "strictAllowlist": True})

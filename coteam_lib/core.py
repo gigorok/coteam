@@ -90,24 +90,29 @@ def dir_fd(d, make=False):
 
 
 def open_safe(p, mode="w"):
-    """open(p, mode) for writing under ROOT ("w", "a", "wb", "ab"): refuses a symlink anywhere below ROOT, a hard link, a fifo."""
+    """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "rb"): refuses a symlink anywhere below ROOT, a hard link, a fifo.
+    "x" creates only (FileExistsError); reading a missing file is FileNotFoundError."""
     p, d = Path(p), dir_fd(Path(p).parent)
+    read = mode[0] == "r"
+    flags = os.O_RDONLY if read else os.O_WRONLY | os.O_CREAT | (os.O_EXCL if "x" in mode else 0) | (os.O_APPEND if "a" in mode else 0)
     try:
         for i in range(5):
             try:
-                fd = os.open(p.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_APPEND if "a" in mode else 0), 0o644, dir_fd=d)
+                fd = os.open(p.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=d)
                 break
             except FileNotFoundError:  # macOS: two processes creating the same file at once can get ENOENT
-                if i == 4:
+                if i == 4 or read:
                     raise
-    except OSError:
-        raise Err(f"{p} is not a plain file (a symlink?); coteam won't write to it") from None
+    except OSError as e:
+        if isinstance(e, FileExistsError) or read and isinstance(e, FileNotFoundError):
+            raise
+        raise Err(f"{p} is not a plain file (a symlink?); coteam won't {'read' if read else 'write to'} it") from None
     finally:
         os.close(d)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:  # a hard link to team.json is as bad as a symlink
         os.close(fd)
-        raise Err(f"{p} is not a plain file (a hard link?); coteam won't write to it")
+        raise Err(f"{p} is not a plain file (a hard link?); coteam won't {'read' if read else 'write to'} it")
     if "w" in mode:
         os.ftruncate(fd, 0)
     return os.fdopen(fd, mode)
@@ -145,6 +150,21 @@ def read(*parts):
         return path(*parts).read_text().strip()
     except FileNotFoundError:
         return ""
+
+
+# shortcut: a longer group file is skipped by turns and left off the page (cut short, a Save would truncate it); raise this if a real one gets there
+GROUP_MAX = 64 * 1024  # bytes
+
+
+def read_group(name):
+    """groups/<name>.md, or None when it can't be read whole. A member can plant a symlink or fifo there (the folder too),
+    and neither a turn nor the server may follow it or hang on it."""
+    try:
+        with open_safe(path("groups", f"{name}.md"), "rb") as f:
+            data = f.read(GROUP_MAX + 1)
+        return data.decode().strip() if len(data) <= GROUP_MAX else None
+    except (Err, OSError, UnicodeDecodeError):
+        return None
 
 
 def first_line(text):

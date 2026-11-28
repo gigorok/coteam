@@ -1,4 +1,4 @@
-"""The roster: locks, hire/fire and the per-member settings (model, effort, icon, permanent)."""
+"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent)."""
 import fcntl
 import json
 import os
@@ -115,6 +115,16 @@ def icon_of(name, m, role):
     return next((i for k, i in ICONS if re.search(r"\b" + k, role)), "👤")
 
 
+def split_groups(text):
+    """"a, b" as typed -> ["a", "b"]."""
+    return list(dict.fromkeys(g.strip() for g in text.split(",") if g.strip()))
+
+
+def check_groups(groups):
+    for g in groups:
+        check_name(g)
+
+
 def check_hire(role, groups, cli, model, effort, icon=None):
     """Validate a member's fields; returns the effort to store."""
     check_icon(icon)
@@ -125,8 +135,7 @@ def check_hire(role, groups, cli, model, effort, icon=None):
         raise Err(f"bad model {model!r}")
     if cli in CLIS:
         effort = check_effort(cli, effort)
-    for g in groups:
-        check_name(g)
+    check_groups(groups)
     if not role.strip():
         raise Err("a role is required")
     if cli not in CLIS:
@@ -218,6 +227,56 @@ def set_effort(name, effort):
         effort = check_effort(member(name, r)["cli"], effort)
         member(name, r)["effort"] = effort
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
+
+
+def set_groups(name, groups):
+    """Replace a member's groups; it applies from their next turn."""
+    check_groups(groups)
+    with edit_roster() as r:
+        member(name, r)["groups"] = groups
+    log(name, "coteam", f"groups set to {', '.join(groups) or 'none'} by {who()}", "event")
+
+
+def member_groups():
+    """Every group with its file or a member: [{name, text, members}]. An archived team lists its fired members too.
+    A group whose file can't be read whole is left out, so the page can't save an empty or cut text over it."""
+    files, bad = {}, set()
+    try:  # a member can plant a symlink or fifo here (the folder too), and the server must neither follow nor hang on it
+        d = dir_fd(path("groups"))
+    except FileNotFoundError:
+        entries = []
+    else:
+        try:
+            entries = os.listdir(d)
+        finally:
+            os.close(d)
+    for f in entries:
+        g = f[:-3]
+        if f.endswith(".md") and NAME.fullmatch(g):
+            text = read_group(g)
+            if text is None:
+                bad.add(g)
+            else:
+                files[g] = text
+    all_ = bool(archived(core.HOME))
+    who_in = [(m.get("display", n), m["groups"]) for n, m in roster().items() if all_ or m["state"] == "active"]
+    return [{"name": g, "text": files.get(g, ""), "members": [d for d, gs in who_in if g in gs]}
+            for g in sorted({*files, *(g for _, gs in who_in for g in gs)} - bad)]
+
+
+def save_group(name, text, new=False):
+    """Write groups/<name>.md. new: a name as typed, which must not have a file yet. Returns the group's id."""
+    name = to_id(name) if new else check_name(name)
+    text = text.strip() + "\n"
+    if len(text.encode()) > GROUP_MAX:
+        raise Err(f"a group's text can be at most {GROUP_MAX // 1024} KB")
+    # shortcut: last save wins, like shared.md: a page left open can overwrite the lead's newer edit; compare mtimes if that bites
+    try:
+        with open_safe(path("groups", f"{name}.md"), "x" if new else "w") as f:  # "x": no gap between the check and the write
+            f.write(text)
+    except FileExistsError:
+        raise Err(f"group {name} already exists") from None
+    return name
 
 
 def set_permanent(name, on):

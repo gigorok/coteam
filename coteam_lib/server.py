@@ -111,6 +111,8 @@ def serve(port):
                     return self.reply(200, usage())
                 if u.path == "/api/settings":
                     return self.reply(200, settings())
+                if u.path == "/api/groups":
+                    return self.reply(200, member_groups())
                 if u.path == "/api/schedules":
                     return self.reply(200, schedules())
                 if u.path == "/api/commands":
@@ -183,6 +185,8 @@ def serve(port):
                 if self.path == "/api/settings":
                     apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
                     return self.reply(200, {"ok": True})
+                if self.path == "/api/group-save":
+                    return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
                 if self.path == "/api/schedule-add":
                     return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"))})
                 if self.path == "/api/schedule-rm":
@@ -192,7 +196,7 @@ def serve(port):
                 actions = {
                     "/api/say": lambda: send(to_id(s("name")), attach(to_id(s("name")), s("text"), b.get("files") or [])),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
-                                              [g.strip() for g in s("groups").split(",") if g.strip()],
+                                              split_groups(s("groups")),
                                               s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),
                     "/api/fire": lambda: fire(to_id(s("name"))),
                     "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
