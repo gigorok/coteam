@@ -114,7 +114,8 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   have written; git dirs come from the roster's repo (`git_dirs`), never from the worktree's `.git` file.
   A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
   `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
-  `read()` (roles, shared.md, status, log.md) reads the same way and gives "" for a bad file.
+  Reads of files members can write (roles, shared.md, logs, queues, pins, the JSON files in `logs/`) go through `read()` or
+  `open_safe(p, "r"/"rb")` the same way; a bad file reads as a missing one.
   What members must not touch at all lives in `teams/` under the root (outside every team's folder): the pid
   files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`) and hire's checkout before it is renamed into
   `worktrees/` (`teams/.stage-*`); `teams()` skips them (no roster).

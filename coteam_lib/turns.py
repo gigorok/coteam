@@ -27,9 +27,11 @@ def named_files(workdir, paths, text):
 
 
 def read_files():
+    """{path: {"by", "ts"}}, or None when unreadable. Members can write it: drop what would break a turn or the page."""
     try:
-        return json.loads(path("logs", "files.json").read_text())
-    except (OSError, ValueError):
+        saved = json.loads(read("logs", "files.json"))
+        return {p: v for p, v in saved.items() if isinstance(v, dict) and isinstance(v.get("by"), str) and NAME.fullmatch(v["by"]) and isinstance(v.get("ts"), str)}
+    except (ValueError, AttributeError):
         return None
 
 
@@ -55,9 +57,9 @@ def record_files(name, workdir, paths, answer):
 def joined(name):
     """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
     try:
-        with open(path("logs", f"{name}.jsonl")) as f:
+        with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
             return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
-    except (OSError, ValueError, KeyError):
+    except (Err, OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -119,7 +121,11 @@ def team_links():
     seen = {}
     # shortcut: reads every log on each request (lines without "http" are skipped before parsing); cache by file size if logs get huge
     for p in path("logs").glob("*.jsonl"):
-        with open(p, errors="replace") as f:
+        try:
+            f = open_safe(p, "r")
+        except (Err, OSError):
+            continue
+        with f:
             for line in f:
                 if "http" not in line:
                     continue
@@ -176,7 +182,8 @@ def run_turn(name, msg):
     # codex refuses a symlinked writable root), so only Claude starts from the fd; do codex too if it ever follows one
     at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and m["cli"] == "claude" else {"cwd": m["workdir"]}
     try:
-        proc = subprocess.Popen(cmd, env=env, text=True, start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
+        # UTF-8 prompt and argv whatever the locale: read() gives any character, and the CLIs read UTF-8
+        proc = subprocess.Popen([a.encode() for a in cmd], env=env, encoding="utf-8", errors="replace", start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
     finally:
         if wd is not None:
             os.close(wd)
@@ -186,8 +193,7 @@ def run_turn(name, msg):
         signal_group(proc.pid, signal.SIGKILL)
         proc.communicate()
         with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
-            q = path("queue", f"{name}.jsonl")
-            rewrite(name, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
+            rewrite(name, json.dumps(msg) + "\n" + read("queue", f"{name}.jsonl", strip=False))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
         log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
@@ -483,7 +489,7 @@ def stop_task(name, task_id):
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
-        desc, out = next((t["description"], t["out"]) for t in json.loads(path("logs", f"{name}.background.json").read_text()) if t.get("id") == task_id)
+        desc, out = next((t["description"], t["out"]) for t in json.loads(read("logs", f"{name}.background.json")) if t.get("id") == task_id)
     except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
     out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-prompt = sys.stdin.read()
+prompt = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
                         "member": os.environ.get("COTEAM_MEMBER")}) + "\n")

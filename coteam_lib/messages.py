@@ -59,7 +59,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
         if first:  # next up, ahead of what already waits
-            rewrite(name, line + (q.read_text() if q.exists() else ""))
+            rewrite(name, line + read("queue", f"{name}.jsonl", strip=False))
         else:
             with open_safe(q, "a") as f:  # whole line or nothing: a failed write (disk full) is cut back off, so a retry can't join or repeat it
                 fd, data = f.fileno(), line.encode()
@@ -116,16 +116,14 @@ def kick(name):
 
 
 def queued(name):
-    q = path("queue", f"{name}.jsonl")
-    return len(q.read_text().splitlines()) if q.exists() else 0
+    return len(read("queue", f"{name}.jsonl").splitlines())
 
 
 def queue_list(name):
     """What is waiting, next first. Read under the queue lock so pop()'s rewrite is never seen half done; writes nothing."""
     member(name)
     with locked(f"{name}.queue"):
-        q = path("queue", f"{name}.jsonl")
-        lines = q.read_text().splitlines() if q.exists() else []
+        lines = read("queue", f"{name}.jsonl").splitlines()
     out = []
     for line in lines:
         try:
@@ -140,8 +138,7 @@ def pop(name):
     """The next message, or None. Damaged lines before it are dropped and logged, so they can't strand the good ones."""
     msg, bad = None, []
     with locked(f"{name}.queue"):
-        q = path("queue", f"{name}.jsonl")
-        lines = q.read_text().splitlines() if q.exists() else []
+        lines = read("queue", f"{name}.jsonl").splitlines()
         if not lines:
             return None
         while lines and msg is None:
@@ -165,8 +162,7 @@ def drop(name, id, ts, frm, text):
     """Remove the queued message with this id; leaves a notice in the log."""
     with locked(f"{name}.queue"):
         member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
-        q = path("queue", f"{name}.jsonl")
-        lines = q.read_text().splitlines() if q.exists() else []
+        lines = read("queue", f"{name}.jsonl").splitlines()
         for i, line in enumerate(lines):
             try:
                 e = json.loads(line)
@@ -216,7 +212,7 @@ def drain(name, kicked=None):
                     return  # the message stays queued for `coteam resume`
                 cap = queued(name) and over_cap()
                 if cap:
-                    last = (path("logs", f"{name}.jsonl").read_text().splitlines() or [""])[-1]
+                    last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
                     if "spend cap reached" not in last:
                         log(name, "coteam", f"spend cap reached ({cap}); messages wait until the cap is raised "
                                             "in team settings", "event")

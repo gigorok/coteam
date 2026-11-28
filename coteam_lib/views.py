@@ -37,7 +37,7 @@ def commands(name):
     if member(name).get("cli", "claude") != "claude":
         return []
     try:
-        return json.loads(path("logs", f"{name}.commands.json").read_text())
+        return json.loads(read("logs", f"{name}.commands.json"))
     except (OSError, ValueError):
         return []
 
@@ -47,7 +47,7 @@ def background(name):
     if not busy(name):
         return []
     try:
-        return json.loads(path("logs", f"{name}.background.json").read_text())
+        return json.loads(read("logs", f"{name}.background.json"))
     except (OSError, ValueError):
         return []
 
@@ -140,11 +140,7 @@ def read_log(name, after, limit=0, before=None):
     """Log lines after `after`; or, with a limit, the last `limit` lines before line `before` (default: the end).
     `start` is the first line returned: the page knows there are older ones while it is above 0."""
     check_name(name)
-    try:
-        text = path("logs", f"{name}.jsonl").read_text()
-    except FileNotFoundError:
-        text = ""
-    lines = text.split("\n")[:-1]  # drop a partly written last line; it is picked up next poll
+    lines = read("logs", f"{name}.jsonl", strip=False).split("\n")[:-1]  # drop a partly written last line; it is picked up next poll
     # shortcut: rereads the whole log on every poll; tail by byte offset if logs get big
     end = len(lines) if before is None else max(0, min(before, len(lines)))
     start = max(0, end - limit) if limit > 0 else after
@@ -164,10 +160,8 @@ MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpi
 
 def read_pins(name):
     check_name(name)
-    try:
-        return json.loads(path("pins", f"{name}.json").read_text())
-    except FileNotFoundError:
-        return []
+    text = read("pins", f"{name}.json")
+    return json.loads(text) if text else []  # a damaged one still fails, so set_pin can't write over it
 
 
 def set_pin(name, key, who, ts, text, on):
@@ -205,10 +199,7 @@ def usage_rows():
         ros = roster()
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         ros = {}
-    try:
-        lines = path("usage.jsonl").read_text().splitlines()
-    except FileNotFoundError:
-        lines = []
+    lines = read("usage.jsonl").splitlines()
     for line in lines:
         try:
             u = json.loads(line)
@@ -271,11 +262,11 @@ DEFAULT_SHARED = "# Shared context for every member"
 def tail(p, max_bytes=128 * 1024):
     """The last JSON lines of a log, without reading all of it (the server answers one request at a time)."""
     try:
-        with open(p, "rb") as f:
+        with open_safe(p, "rb") as f:
             size = f.seek(0, 2)
             f.seek(max(0, size - max_bytes))
             lines = f.read().decode(errors="replace").split("\n")
-    except OSError:
+    except (Err, OSError):
         return []
     if size > max_bytes:
         lines = lines[1:]  # cut in the middle
