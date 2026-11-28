@@ -1,4 +1,5 @@
 """A member's turn: files and links it names, run_turn, stop/halt, shutdown and resume."""
+import contextlib
 import json
 import os
 import re
@@ -264,7 +265,8 @@ def run_turn(name, msg):
             elif kind == "suggestion":
                 suggestion = value
             elif kind == "limits":
-                save_limits(*value)
+                with contextlib.suppress(Err, OSError):  # the page's plan limits are never worth a failed turn
+                    save_limits(*value)
             elif kind == "background":
                 tasks = value
                 since = {t["task_id"]: since.get(t["task_id"]) or now() for t in value}
@@ -316,9 +318,10 @@ def run_turn(name, msg):
         log(name, "coteam", note, "error")
         reply(f"({note})")
     seen = transcript_model(m)
-    wins = codex_limits(m) if cli == "codex" else {}
-    if wins:
-        save_limits("codex", wins)
+    with contextlib.suppress(Err, OSError):  # as above
+        wins = codex_limits(m) if cli == "codex" else {}
+        if wins:
+            save_limits("codex", wins)
     with edit_roster() as r:
         r[name]["last_model"] = seen
         if window:
