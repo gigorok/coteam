@@ -560,11 +560,12 @@ blocked = 1; out.push(go({}));
 out.push(go({ model: "claude-opus-5-5", effort: "medium" }), go({ model: "" }));
 blocked = 0; isUnread = false;
 const when = (m, o) => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "", queued: 0, ...m }, {}, o).kids[0].kids[3]);
-console.error(JSON.stringify([when({}, { state: "idle", worked: "T" }), when({}, { state: "working", worked: "T" }), when({ busy: true }), when({}, { state: "idle", worked: null }), when({})]));
+console.error(JSON.stringify([when({}, { state: "idle", worked: "T" }), when({}, { state: "working", worked: "T" }), when({ busy: true }), when({}, { state: "idle", worked: null }), when({}), when({ worked: "F" })]));
 console.log(JSON.stringify(out));"""
         res = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(res.stderr), ["mdl(span(sonnet)|wk(worked T ago))", "mdl(span(sonnet)|wk(working now))",
-                                                  "mdl(span(sonnet)|wk(working now))", "mdl(span(sonnet))", "mdl(span(sonnet))"])
+                                                  "mdl(span(sonnet)|wk(working now))", "mdl(span(sonnet))", "mdl(span(sonnet))",
+                                                  "mdl(span(sonnet)|wk(worked F ago))"])  # no overview row: an archived team's member
         out = json.loads(res.stdout)
         head = "button(st idle|b(av|nm(Rita))|"
         self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(default))|s(done: x))")
@@ -1949,6 +1950,33 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
             f.write(json.dumps({"ts": "2099-01-01T00:00:00+00:00", "from": "coteam", "kind": "event", "text": "model set"}) + "\n")
         got = rita()
         self.assertEqual((got["worked"], got["last"]), (own, "2099-01-01T00:00:00+00:00"))
+
+    def last_worked(self, name):
+        code = f"from coteam_lib import views; views.use_team('main'); print(views.last_worked({name!r}, views.tail(views.path('logs', {name + '.jsonl'!r}))))"
+        return subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_last_worked_skips_a_message_to_itself_when_the_launch_fails(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "note to self", COTEAM_MEMBER="rita", COTEAM_TEAM="main", COTEAM_CLAUDE=str(self.tmp / "no-such-cli"))
+        self.wait_for(lambda: any(e["kind"] == "error" for e in self.log("rita")), "the failed launch")
+        self.assertIn(("rita", "msg", "note to self"), [(e["from"], e["kind"], e["text"]) for e in self.log("rita")])
+        self.assertEqual(self.last_worked("rita"), "None")
+
+    def test_last_worked_skips_coteams_lines_for_a_member_named_coteam(self):
+        self.coteam("hire", "coteam", "--role", "x")
+        self.assertEqual(self.log("coteam")[-1]["from"], "coteam")  # "hired by you"
+        self.assertEqual(self.last_worked("coteam"), "None")
+
+    def test_members_serves_worked_for_an_archived_teams_chat(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "hi")
+        self.wait_idle("rita")
+        own = [e["ts"] for e in self.log("rita") if e["from"] == "rita"][-1]
+        code = "import json; from coteam_lib import views; views.use_team('main', archived_ok=True); print(json.dumps({m['name']: m['worked'] for m in views.members()}))"
+        worked = lambda: json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertIsNone(worked()["rita"])  # a live team's rows take it from the overview
+        self.coteam("archive", "main")
+        self.assertEqual(worked(), {"lead": None, "rita": own})
 
     def test_overview_gives_a_working_member_the_running_turns_last_step(self):
         self.coteam("hire", "rita", "--role", "x")

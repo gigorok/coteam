@@ -112,7 +112,7 @@ function memberRow(m, ot, o) {
   const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
   const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
   const model = [m.model || "default", m.effort].filter(Boolean).join(" · ");
-  const worked = liveState(m, o) === "working" ? "working now" : o?.worked && `worked ${ago(o.worked)}`;
+  const worked = liveState(m, o) === "working" ? "working now" : (o || m).worked && `worked ${ago((o || m).worked)}`;
   return h("li", null, h("button", { class: m.name === "lead" ? "lead" : "", "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
     st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
     h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
