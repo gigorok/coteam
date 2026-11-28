@@ -411,6 +411,7 @@
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   .grp form.grid { max-width: none; }
   #mg-box, #mg-list { display: grid; gap: 16px; } #mg-list:empty { display: none; }
+  .mg-err { margin: 0; color: var(--block); overflow-wrap: anywhere; }
   #mg-new { padding-top: 16px; border-top: 1px solid var(--line); }
   .savebar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); box-shadow: 0 -1px var(--line); }
   @media (max-width: 600px) { .grp > summary span { display: none; } }

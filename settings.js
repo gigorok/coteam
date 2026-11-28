@@ -76,11 +76,18 @@ const mgSum = foldForm($("mg-box"), "Groups", "");
 $("tab-settings").insertBefore($("mg-box-grp"), $("tpl-form-grp"));  // right under the settings that hold Team context
 const mgCount = () => { const n = $("mg-list").querySelectorAll("form").length; mgSum.textContent = n ? `${n} group${n === 1 ? "" : "s"}` : "none"; };
 async function fillMemberGroups() {
-  const t = team, list = await api("/api/groups", undefined, t);
-  if (t !== team) return;
-  $("mg-new").reset();
-  $("mg-list").replaceChildren(...list.map(g => mgForm(g, t)));
-  mgCount();
+  const t = team;
+  $("mg-new").reset(); $("mg-list").replaceChildren(); mgSum.textContent = "";
+  try {  // its own errors stay in the section: the rest of the tab must load without it
+    const list = await api("/api/groups", undefined, t);
+    if (t !== team) return;
+    $("mg-list").replaceChildren(...list.map(g => mgForm(g, t)));
+    mgCount();
+  } catch (e) {
+    if (t !== team) return;
+    mgSum.textContent = "couldn't load";
+    $("mg-list").replaceChildren(el("p", "mg-err", "Couldn't load the groups: " + e.message));
+  }
 }
 $("mg-new").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -123,7 +130,8 @@ $("sch-form").onsubmit = guard(async ev => {
   $("sch-text").value = ""; await fillSchedules();
 });
 async function fillSettings() {
-  await Promise.all([fillSchedules(), fillMemberGroups()]);
+  fillMemberGroups();  // not awaited, and it catches its own errors
+  await fillSchedules();
   const cur = await api("/api/settings");
   for (const k of ["name", ...FIELDS.map(f => f[0])]) setField("s-" + k, cur[k]);
   refresh($("settings-form"));

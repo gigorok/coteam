@@ -2320,6 +2320,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         secret.write_text("SECRET")
         (self.home / "groups" / "planted.md").symlink_to(secret)  # not followed: not listed, not written
         os.mkfifo(self.home / "groups" / "pipe.md")  # reading it would hang the server
+        os.link(secret, self.home / "groups" / "linked.md")
+        (self.home / "groups" / "huge.md").write_text("x" * 65537)  # shown cut short, a Save would truncate it
+        (self.home / "groups" / "binary.md").write_bytes(b"\xff")
+        (self.home / "groups" / "folder.md").mkdir()
+        self.coteam("hire", "cat", "--role", "x", "--groups", "pipe,huge")  # nor listed as an empty group a Save would write over
         (self.home / "groups" / "Not A Group.md").write_text("x")
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0))
@@ -2344,16 +2349,34 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((self.home / "groups" / "web.md").read_text(), "Use yarn.\n")
         self.assertEqual(call("/api/group-save", {"name": "Data Team", "text": "SQL", "new": True}), (200, {"ok": True, "name": "data-team"}))
         self.assertEqual((self.home / "groups" / "data-team.md").read_text(), "SQL\n")
-        self.assertIn("already exists", call("/api/group-save", {"name": "web", "text": "gone", "new": True})[1]["error"])
+        for taken in ("web", "pipe", "huge", "planted"):
+            self.assertIn("already exists", call("/api/group-save", {"name": taken, "text": "gone", "new": True})[1]["error"], taken)
+        self.assertIn("at most 64 KB", call("/api/group-save", {"name": "web", "text": "x" * 65536})[1]["error"])
+        self.coteam("fire", "cat")
         for bad in ({"name": "../shared"}, {"name": "../shared", "new": True}, {"name": "Web"}, {"name": "", "new": True},
-                    {"name": "planted"}, {"name": "planted", "new": True}):
+                    {"name": "planted"}, {"name": "linked"}, {"name": "pipe"}):
             self.assertEqual(call("/api/group-save", {**bad, "text": "bad"})[0], 400, bad)
         self.assertEqual((secret.read_text(), (self.home / "groups" / "web.md").read_text()), ("SECRET", "Use yarn.\n"))
+        # the whole folder swapped for a symlink: nothing behind it is listed or written
+        folder, outside = self.home / "groups", self.tmp / "outside"
+        outside.mkdir()
+        (outside / "leak.md").write_text("SECRET")
+        folder.rename(self.home / "groups.real")
+        folder.symlink_to(outside)
+        status, out = call("/api/groups")
+        self.assertEqual(status, 400)
+        self.assertNotIn("SECRET", json.dumps(out))
+        for new in (True, False):
+            self.assertEqual(call("/api/group-save", {"name": "leak", "text": "bad", "new": new})[0], 400)
+        self.assertEqual([(p.name, p.read_text()) for p in outside.iterdir()], [("leak.md", "SECRET")])
+        folder.unlink()
+        (self.home / "groups.real").rename(folder)
         self.coteam("archive", "main")
         self.assertEqual(call("/api/group-save", {"name": "web", "text": "late"})[0], 400)
         listed = {g["name"]: (g["text"], sorted(g["members"])) for g in call("/api/groups")[1]}
         self.assertEqual(listed["web"], ("Use yarn.", ["ann", "bob"]))  # read-only, and the fired members still show
         page = page_text()
+        self.assertIn('  fillMemberGroups();  // not awaited', page)  # a failing /api/groups must not stop the rest of Settings
         self.assertIn('$("mg-box").inert = old', page)
         self.assertIn("#mg-box .actions, #mg-new", page)
 

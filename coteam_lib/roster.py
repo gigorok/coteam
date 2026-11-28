@@ -237,24 +237,52 @@ def set_groups(name, groups):
     log(name, "coteam", f"groups set to {', '.join(groups) or 'none'} by {who()}", "event")
 
 
+# shortcut: a longer group file is left off the page (cut short, a Save would truncate it); raise this if a real one gets there
+GROUP_MAX = 64 * 1024  # bytes
+
+
 def member_groups():
-    """Every group with its file or a member: [{name, text, members}]. An archived team lists its fired members too."""
+    """Every group with its file or a member: [{name, text, members}]. An archived team lists its fired members too.
+    A group whose file can't be read whole is left out, so the page can't save an empty or cut text over it."""
+    files, bad = {}, set()
+    try:  # a member can plant a symlink or fifo here (the folder too), and the server must neither follow nor hang on it
+        d = dir_fd(path("groups"))
+    except FileNotFoundError:
+        entries = []
+    else:
+        try:
+            entries = os.listdir(d)
+        finally:
+            os.close(d)
+    for f in entries:
+        g = f[:-3]
+        if f.endswith(".md") and NAME.fullmatch(g):
+            try:
+                with open_safe(path("groups", f), "rb") as fh:
+                    data = fh.read(GROUP_MAX + 1)
+                if len(data) > GROUP_MAX:
+                    raise Err(f"{f} is too long")
+                files[g] = data.decode().strip()
+            except (Err, OSError, UnicodeDecodeError):
+                bad.add(g)
     all_ = bool(archived(core.HOME))
     who_in = [(m.get("display", n), m["groups"]) for n, m in roster().items() if all_ or m["state"] == "active"]
-    # plain files only: a member can plant a symlink or fifo here, and the server must neither follow nor hang on it
-    files = {p.stem: p for p in path("groups").glob("*.md") if NAME.fullmatch(p.stem) and p.is_file() and not p.is_symlink()}
-    return [{"name": g, "text": files[g].read_text(errors="replace").strip() if g in files else "",
-             "members": [d for d, gs in who_in if g in gs]} for g in sorted({*files, *(g for _, gs in who_in for g in gs)})]
+    return [{"name": g, "text": files.get(g, ""), "members": [d for d, gs in who_in if g in gs]}
+            for g in sorted({*files, *(g for _, gs in who_in for g in gs)} - bad)]
 
 
 def save_group(name, text, new=False):
     """Write groups/<name>.md. new: a name as typed, which must not have a file yet. Returns the group's id."""
     name = to_id(name) if new else check_name(name)
-    p = path("groups", f"{name}.md")
-    if new and os.path.lexists(p):
-        raise Err(f"group {name} already exists")
+    text = text.strip() + "\n"
+    if len(text.encode()) > GROUP_MAX:
+        raise Err(f"a group's text can be at most {GROUP_MAX // 1024} KB")
     # shortcut: last save wins, like shared.md: a page left open can overwrite the lead's newer edit; compare mtimes if that bites
-    write_safe(p, text.strip() + "\n")
+    try:
+        with open_safe(path("groups", f"{name}.md"), "x" if new else "w") as f:  # "x": no gap between the check and the write
+            f.write(text)
+    except FileExistsError:
+        raise Err(f"group {name} already exists") from None
     return name
 
 
