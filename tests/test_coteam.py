@@ -436,6 +436,116 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("dzone").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
+    def test_page_missing_team_hides_every_tab(self):
+        page = page_text()
+        head = page[page.index("function drawTeamHead"):]
+        # before the early return, so it is also removed when a real team is drawn again; no values of the last team, nothing to save
+        self.assertIn('$("v-team").classList.toggle("missing", !!over && !t)', head[:head.index("if (!t)")])
+        self.assertIn("#v-team.missing > [role=tabpanel] { display: none !important; }", page)
+
+    def test_page_settings_loads_keep_to_their_team_and_keep_unsaved_edits(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        schedules = page[page.index("let schSeq = 0;"):page.index("let tplMembers = null;")]
+        groups = page[page.index("const mgDrafts = "):page.index('$("mg-new").onsubmit')]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, querySelectorAll: () => [], reset() {}, replaceChildren(...k) { this.kids = k; } };
+const resets = { "settings-form": ["s-context", "s-name"], "mg-new": [] };
+for (const [f, ids] of Object.entries(resets)) $(f).reset = () => ids.forEach(i => $(i).value = "");
+const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
+const refresh = () => {}, tplLabel = () => {}, schSum = {}, mgSum = {}, members = [], h = (tag, p, ...k) => k, el = h, permTag = () => "", guard = f => f, poll = f => f, loadOverview = () => {};
+const mgForm = g => "new " + g.name, mgMembers = () => "", mgCount = () => {}, held = [];
+let team = "a", tplNames = [];
+const api = (url, body, t) => new Promise((ok, no) => held.push({ url, t, ok, no }));
+""" + groups + schedules + """
+const tick = () => new Promise(r => setTimeout(r));
+const answer = async (url, data, t) => { const i = held.findIndex(x => x.url === url && (!t || x.t === t)); held.splice(i, 1)[0].ok(data); await tick(); };
+const load = async (ctx) => { await answer("/api/schedules", []); await answer("/api/settings", { context: ctx, name: "N" }); };
+const state = () => [$("s-context").value, $("settings-form").button.disabled, $("tpl-form").button.disabled];
+(async () => {
+  const out = {};
+  held.length = 0; fillSettings(); await tick(); await load("a1");
+  out.beforeTemplates = state();
+  await answer("/api/templates", []); await answer("/api/members", [{ name: "dev", display: "Dev", state: "active" }]);
+  out.filled = [...state(), $("tpl-members").kids.length];
+  // same team again: an edited field stays, an untouched one is refilled
+  $("s-context").value = "typed"; held.length = 0; fillSettings(); await tick(); await load("a2");
+  out.edited = [$("s-context").value, $("s-name").value];
+  // a -> b: b's form is empty and locked, a late a reply changes nothing
+  held.length = 0; team = "b"; fillSettings(); await tick(); out.loading = state();
+  const oldB = held.splice(0);
+  // b -> a -> b: the older b load answers after the newer one filled and the user typed
+  team = "a"; fillSettings(); await tick(); held.length = 0;
+  team = "b"; fillSettings(); await tick(); await load("b-new"); $("s-context").value = "b typed";
+  held.length = 0; held.push(...oldB.filter(x => x.url === "/api/schedules")); await answer("/api/schedules", []);
+  out.older = [$("s-context").value, held.some(x => x.url === "/api/settings")];
+  // templates failing: the template form stays locked
+  held.length = 0; team = "c"; fillSettings().catch(() => {}); await tick(); await load("c");
+  held.find(x => x.url === "/api/templates").no(new Error("x")); await tick(); out.noTemplates = state();
+  // a schedule added on c answers after the page moved to d and the user typed there
+  held.length = 0; $("sch-text").value = "for c"; $("sch-form").onsubmit({ preventDefault() {} });
+  team = "d"; $("sch-text").value = "for d"; await answer("/api/schedule-add", {});
+  out.draft = [$("sch-text").value, held.length];
+  // groups: a box with unsaved text survives a refill
+  const box = { dataset: { group: "g" }, querySelector: s => s === "textarea" ? { value: "draft", defaultValue: "saved" } : {} };
+  $("mg-list").querySelectorAll = () => [box]; held.length = 0; fillMemberGroups(() => false); await tick();
+  await answer("/api/groups", [{ name: "g" }, { name: "other" }]);
+  out.groups = $("mg-list").kids.map(k => k === box ? "kept" : k);
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, {"beforeTemplates": ["a1", False, True], "filled": ["a1", False, False, 1], "edited": ["typed", "N"],
+                               "loading": ["", True, True], "older": ["b typed", False], "noTemplates": ["c", False, True],
+                               "draft": ["for d", 0], "groups": ["kept", "new other"]})
+
+    def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("let setFor = null;"):page.index("let tplMembers = null;")]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, querySelectorAll: () => [], reset() { this.value = ""; }, replaceChildren() {} };
+const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
+const refresh = () => {}, tplLabel = () => {}, schSum = {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {};
+const fillMemberGroups = () => {}, fillSchedules = async () => {}, errors = [], held = [];
+const poll = fn => () => fn().catch(e => errors.push(e.message));
+let team = "a", tplNames = [];
+const api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, ok, no }));
+""" + code + """
+const tick = () => new Promise(r => setTimeout(r)), take = (url, post) => held.splice(held.findIndex(x => x.url === url && !!x.body === !!post), 1)[0];
+const answer = async (x, data) => { x.ok(data); await tick(); };
+const finish = async ctx => { await answer(take("/api/settings"), { context: ctx }); await answer(take("/api/templates"), []); await answer(take("/api/members"), []); };
+(async () => {
+  const out = {};
+  poll(fillSettings)(); await tick(); await finish("old");
+  // a load is in flight, a save succeeds, then the load answers with the old value
+  poll(fillSettings)(); await tick(); const late = take("/api/settings");
+  $("s-context").value = "new"; $("settings-form").onsubmit({ preventDefault() {} }); await answer(take("/api/settings", true), {});
+  await answer(late, { context: "old" }); out.afterLate = $("s-context").value;
+  await finish("new"); out.afterSave = $("s-context").value;
+  // a refresh whose templates request fails: the template form stays locked
+  held.length = 0; poll(fillSettings)(); await tick(); await answer(take("/api/settings"), { context: "new" });
+  take("/api/templates").no(new Error("tpl")); await tick(); out.tpl = [$("tpl-form").button.disabled, errors.splice(0)];
+  // a rejected load of a team the page has left shows nothing
+  held.length = 0; poll(fillSettings)(); await tick(); const old = take("/api/settings");
+  team = "b"; poll(fillSettings)(); await tick(); old.no(new Error("from a")); await tick(); out.left = errors;
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, {"afterLate": "new", "afterSave": "new", "tpl": [True, ["tpl"]], "left": []})
+
+    def test_page_a_missing_team_that_appears_loads_the_open_tab(self):
+        page = page_text()
+        head = page[page.index("let missingTeam = null;"):]
+        head = head[:head.index("// ---------- routing")]
+        self.assertIn("const appeared = !!t && missingTeam === team;", head)
+        self.assertIn("if (appeared) drawTabs();", head)
+
     def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
         page = page_text()
         settings = page[page.index('<div id="tab-settings"'):]
@@ -2902,7 +3012,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         listed = {g["name"]: (g["text"], sorted(g["members"])) for g in call("/api/groups")[1]}
         self.assertEqual(listed["web"], ("Use yarn.", ["ann", "bob"]))  # read-only, and the fired members still show
         page = page_text()
-        self.assertIn('  fillMemberGroups();  // not awaited', page)  # a failing /api/groups must not stop the rest of Settings
+        self.assertIn('  fillMemberGroups(stale);  // not awaited', page)  # a failing /api/groups must not stop the rest of Settings
         self.assertIn('$("mg-box").inert = old', page)
         self.assertIn("#mg-box .actions, #mg-new", page)
 

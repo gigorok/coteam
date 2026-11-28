@@ -197,8 +197,12 @@ function spendFact(t) {
   } }, text));
 }
 
+let missingTeam = null;  // the open team, while the overview doesn't have it
 function drawTeamHead() {
   const t = teamOf(team);
+  const appeared = !!t && missingTeam === team;
+  missingTeam = over && !t ? team : null;
+  $("v-team").classList.toggle("missing", !!over && !t);  // the tabs still hold the last team's values: hide them all
   if (!t) {
     $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren();
     $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = true;  // not the last team's
@@ -221,7 +225,8 @@ function drawTeamHead() {
   $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
   $("settings-form").inert = $("sch-form").inert = $("mg-box").inert = old || !!t.unreadable;
-  if (tab === "members") drawMembersTab(t);
+  if (appeared) drawTabs();  // load the open tab: its first load found no team
+  else if (tab === "members") drawMembersTab(t);
 }
 
 // ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<tab>[/<member>]] ----------
