@@ -154,6 +154,11 @@ const formValues = () => ({ ...values("s-"), name: $("s-name").value });
 const lock = (on, ...ids) => ids.forEach(id => { $(id).querySelector(".primary").disabled = on; });
 async function fillSettings() {
   const t = team, n = ++setSeq, stale = () => n !== setSeq || t !== team;
+  try { await drawSettings(t, stale); }
+  catch (e) { if (!stale()) throw e; }  // a dropped load's error isn't this page's
+}
+async function drawSettings(t, stale) {
+  lock(true, "tpl-form");  // on every load: a failed one must not leave the old member list savable
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
     setFor = t; lock(true, "settings-form", "sch-form", "tpl-form");
     for (const id of ["settings-form", "sch-form", "tpl-form", "mg-new"]) $(id).reset();
@@ -189,10 +194,14 @@ $("tpl-form").onsubmit = guard(async ev => {
 });
 $("settings-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const n = setSeq, t = team, sent = formValues();
+  const t = team, sent = formValues();
   await api("/api/settings", sent, t);
-  if (n === setSeq && t === team) was = sent;
   $("err").textContent = ""; poll(loadOverview)();
+  if (t === team) {
+    const now = formValues();
+    for (const k in sent) if (now[k] === sent[k]) was[k] = sent[k];  // saved; any other difference stays as it was
+    poll(fillSettings)();  // drops a load in flight, which may hold the values from before this save
+  }
   const b = $("settings-form").querySelector(".primary");
   b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save settings"; }, 1500);
 });

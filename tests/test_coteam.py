@@ -501,6 +501,44 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
                                "loading": ["", True, True], "older": ["b typed", False], "noTemplates": ["c", False, True],
                                "draft": ["for d", 0], "groups": ["kept", "new other"]})
 
+    def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("let setFor = null;"):page.index("let tplMembers = null;")]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, querySelectorAll: () => [], reset() { this.value = ""; }, replaceChildren() {} };
+const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
+const refresh = () => {}, tplLabel = () => {}, schSum = {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {};
+const fillMemberGroups = () => {}, fillSchedules = async () => {}, errors = [], held = [];
+const poll = fn => () => fn().catch(e => errors.push(e.message));
+let team = "a", tplNames = [];
+const api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, ok, no }));
+""" + code + """
+const tick = () => new Promise(r => setTimeout(r)), take = (url, post) => held.splice(held.findIndex(x => x.url === url && !!x.body === !!post), 1)[0];
+const answer = async (x, data) => { x.ok(data); await tick(); };
+const finish = async ctx => { await answer(take("/api/settings"), { context: ctx }); await answer(take("/api/templates"), []); await answer(take("/api/members"), []); };
+(async () => {
+  const out = {};
+  poll(fillSettings)(); await tick(); await finish("old");
+  // a load is in flight, a save succeeds, then the load answers with the old value
+  poll(fillSettings)(); await tick(); const late = take("/api/settings");
+  $("s-context").value = "new"; $("settings-form").onsubmit({ preventDefault() {} }); await answer(take("/api/settings", true), {});
+  await answer(late, { context: "old" }); out.afterLate = $("s-context").value;
+  await finish("new"); out.afterSave = $("s-context").value;
+  // a refresh whose templates request fails: the template form stays locked
+  held.length = 0; poll(fillSettings)(); await tick(); await answer(take("/api/settings"), { context: "new" });
+  take("/api/templates").no(new Error("tpl")); await tick(); out.tpl = [$("tpl-form").button.disabled, errors.splice(0)];
+  // a rejected load of a team the page has left shows nothing
+  held.length = 0; poll(fillSettings)(); await tick(); const old = take("/api/settings");
+  team = "b"; poll(fillSettings)(); await tick(); old.no(new Error("from a")); await tick(); out.left = errors;
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, {"afterLate": "new", "afterSave": "new", "tpl": [True, ["tpl"]], "left": []})
+
     def test_page_a_missing_team_that_appears_loads_the_open_tab(self):
         page = page_text()
         head = page[page.index("let missingTeam = null;"):]
