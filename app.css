@@ -411,16 +411,18 @@
   .file.gone { opacity: .5; }
   .members td:nth-child(3), .members td.mono { overflow-wrap: anywhere; } /* a long path or branch breaks instead of widening the table... */
   #m-show { width: auto; } #tab-members .head .actions { flex-wrap: nowrap; align-items: center; }
-  .members .runs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 182px; } /* narrow: the effort wraps, the model stays by the badge */
+  .members .runs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+  @media (max-width: 1000px) { .members .runs { min-width: 182px; } } /* no rail, so there is room to keep the model by the badge */
   .members th, .members td { padding-left: 8px; padding-right: 8px; }
-  @media (min-width: 1280px) { .members .runs { min-width: 270px; } } /* badge and both pickers on one line; only a long model id wraps, and the table never outgrows the page */
-  /* a picker reads as text next to the badge: a box only under the pointer or focus. Without field-sizing (Safari) a fixed width */
-  .members select { appearance: none; -webkit-appearance: none; width: 11em; max-width: 14em; padding: 1px 16px 1px 5px; font-size: 12px; line-height: 18px; text-overflow: ellipsis; border-color: transparent; border-radius: 6px;
+  @media (min-width: 1280px) { .members .runs { min-width: 282px; } } /* badge and both pickers on one line; a longer model id wraps the effort */
+  /* a picker reads as text next to the badge: a box only under the pointer or focus. Without field-sizing (Safari) fixed widths that fit one line at 1280 */
+  .members select { appearance: none; -webkit-appearance: none; width: 12em; max-width: 14em; padding: 1px 16px 1px 5px; font-size: 12px; line-height: 18px; text-overflow: ellipsis; border-color: transparent; border-radius: 6px;
     background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 8px center / 4px 4px no-repeat,
       linear-gradient(-45deg, transparent 50%, var(--muted) 50%) right 4px center / 4px 4px no-repeat transparent; }
   .members select:hover, .members select:focus-visible { border-color: var(--line); background-color: var(--bg); }
-  @supports (field-sizing: content) { .members select { width: auto; field-sizing: content; } }
-  .members td:first-child { min-width: 150px; } .members td:first-child .role { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 24em; overflow: hidden; overflow-wrap: anywhere; }
+  .members select[data-focus="effort"] { width: 7em; }
+  @supports (field-sizing: content) { .members select, .members select[data-focus="effort"] { width: auto; field-sizing: content; } }
+  .members td:first-child { min-width: 130px; } .members td:first-child .role { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 24em; overflow: hidden; overflow-wrap: anywhere; }
   .members td.acts > * { margin: 0 6px 4px 0; } /* Stop goes under Chat when the row is short of room */
   .members tr.fired { color: var(--muted); } .members tr.fired .badge { opacity: .6; }
   .members td:nth-child(3) { width: 35%; min-width: 200px; } .members td.mono { min-width: 9em; } /* ...and these keep auto layout from squeezing them to a letter per line; Now gets the spare room */
@@ -490,7 +492,7 @@
     .tape-scale > :first-child, .tape-scale > :last-child { display: none; }
     .chat { height: auto; }
     table.members { display: block; overflow-x: auto; }
-    .members th, .members td { padding-left: 7px; padding-right: 7px; } .members td:first-child { min-width: 130px; } .members td:nth-child(3) { min-width: 150px; }
+    .members th, .members td { padding-left: 7px; padding-right: 7px; } .members td:nth-child(3) { min-width: 150px; }
     .members td.mono { min-width: 7em; }
     #conv-head .grow { flex-basis: 100%; }
     #logbox { flex: none; }

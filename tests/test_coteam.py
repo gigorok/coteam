@@ -928,7 +928,8 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
                                ["default model", "Model: sonnet"], ["auto effort", "Effort: default effort"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
-        self.assertIn("field-sizing: content;", src)
+        # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto
+        self.assertRegex(src, r'select\[data-focus="effort"\] \{ width: 7em; \}\n  @supports \(field-sizing: content\) \{ \.members select, \.members select\[data-focus="effort"\] \{ width: auto;')
 
     def test_page_chat_position_is_kept_per_team_and_member(self):
         page = page_text()
