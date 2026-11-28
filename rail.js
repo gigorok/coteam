@@ -180,22 +180,38 @@ function drawTeams() {
     : h("div", { class: "empty" }, el("p", "", "A team starts with its own lead, who hires the rest."), h("a", { class: "btn primary", href: "#/new" }, "Create a team")));
 }
 
+// The spend, linking to the cap field in Settings (plain text in an archived team: its settings are read-only).
+function spendFact(t) {
+  const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
+  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap");
+  const cls = t.over ? "over" : none && !t.archived && t.total.cost_usd > 50 ? "nocap" : "";
+  if (t.archived) return el("span", cls, text);
+  return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
+    e.preventDefault();
+    if (location.hash !== href) history.pushState(null, "", href);
+    route(); showCap();  // route() now, not on hashchange: the field must be visible to take focus
+  } }, text));
+}
+
 function drawTeamHead() {
   const t = teamOf(team);
   if (!t) { $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren(); return; }
   $("t-name").textContent = $("t-name").title = t.name; setTitle(`${t.name} · coteam`);
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
+  const spendFocused = document.activeElement?.id === "t-spend";
   $("t-facts").replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : [
     t.allow_domains ? h("span", { title: "network only to allowed domains" }, "sandbox on") : el("span", "muted", "no sandbox"),
     t.repo ? el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : el("span", "", "No default repo"),
     el("span", "", `${t.members.length} member${t.members.length === 1 ? "" : "s"}`),
-    el("span", t.over ? "over" : "", spendText(t) + (t.over ? ", cap reached: new turns wait" : t.cap_usd == null && t.cap_tokens == null ? ", no cap" : " cap")),
+    spendFact(t),
     el("span", "", `active ${ago(t.last)}`)]);
   $("t-facts").title = $("t-facts").textContent;  // truncated in a narrow row
+  if (spendFocused) $("t-spend")?.focus({ preventScroll: true });  // a poll's redraw keeps keyboard focus
   if ($("tabs").children[1]) $("tabs").children[1].textContent = tabName("members");
   const old = !!t.archived;
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
-  $("archive").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
+  $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
   $("settings-form").inert = $("sch-form").inert = $("mg-box").inert = old || !!t.unreadable;
   if (tab === "members") drawMembersTab(t);

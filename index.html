@@ -61,7 +61,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
     <div class="thead">
       <div class="tname"><h1 id="t-name"></h1><div class="facts" id="t-facts"></div></div>
       <div class="tabs" role="tablist" id="tabs"></div>
-      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button><button class="danger" id="archive" type="button">Archive</button></div>
+      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button></div>
     </div>
 
     <div id="tab-chat" role="tabpanel">
@@ -138,6 +138,10 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
       <form class="grid" id="settings-form"></form>
       <div id="mg-box"></div>
       <form class="grid" id="sch-form"></form>
+      <section class="dzone" id="dzone" aria-labelledby="dzone-h">
+        <div><h2 id="dzone-h">Danger zone</h2><p class="muted">Archiving fires everyone on the team. Their files, logs and branches are kept.</p></div>
+        <button class="danger" id="archive" type="button">Archive</button>
+      </section>
       <form class="grid" id="tpl-form"></form>
     </div>
   </section>

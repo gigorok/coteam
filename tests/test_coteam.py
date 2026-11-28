@@ -426,8 +426,18 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         head = page[page.index("function drawTeamHead"):]
         head = head[:head.index("\n}\n")]
         self.assertIn('t.unreadable ? [el("span", "muted", "unreadable files")]', head)
-        self.assertIn('$("archive").hidden = old || !!t.unreadable', head)
+        self.assertIn('$("dzone").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
+
+    def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
+        page = page_text()
+        settings = page[page.index('<div id="tab-settings"'):]
+        self.assertLess(settings.index('id="dzone"'), settings.index('id="archive"'))
+        self.assertNotIn('id="archive"', page[:page.index('<div id="tab-settings"')])
+        self.assertIn('$("tab-settings").append($("dzone"))', page)
+        fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
+        self.assertIn("none && !t.archived && t.total.cost_usd > 50", fact)
+        self.assertIn("showCap()", fact)
 
     def test_page_team_status_panel_is_on_the_chat_tab_only(self):
         page = page_text()

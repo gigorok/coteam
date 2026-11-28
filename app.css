@@ -172,13 +172,18 @@
   /* team page */
   .crumbs { margin-bottom: 6px; font-size: 13px; color: var(--muted); }
   .crumbs a:hover { color: var(--text); }
-  /* name and facts on the first line, tabs and Archive (or the archived note and Restore) under it */
+  /* name and facts on the first line, tabs (and an archived team's note and Restore) under it */
   .thead { display: flex; flex-wrap: wrap; align-items: stretch; gap: 20px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
   .tname { flex: 1 0 100%; min-width: 0; display: flex; align-items: baseline; gap: 14px; }
   .tname h1 { flex: none; max-width: 50%; margin: 0; overflow: hidden; font-size: 18px; white-space: nowrap; text-overflow: ellipsis; }
-  .facts { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+  .facts { flex: 1; min-width: 0; margin: -4px; padding: 4px; overflow: hidden; font-size: 13px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
   .facts span { margin-right: 18px; }
   .facts .over { color: var(--block); }
+  #t-spend { text-decoration: underline dotted; text-underline-offset: 3px; }
+  #t-spend:hover { text-decoration-style: solid; }
+  /* spending with no cap: the "Needs you" amber, dark text in both themes */
+  .facts .nocap { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
+  @media (forced-colors: active) { .facts .nocap { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
   :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #sch-form button, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
@@ -405,6 +410,9 @@
   form.grid label small { font-size: 13px; font-weight: 400; color: var(--muted); }
   /* folded settings groups: a card per group, its summary line hidden on a phone */
   #tab-settings { display: grid; gap: 16px; max-width: 680px; }
+  .dzone { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 14px 18px; border: 1px solid var(--block); border-radius: 10px; background: var(--panel); }
+  .dzone h2 { margin: 0; color: var(--block); } .dzone p { margin: 4px 0 0; font-size: 13px; }
+  .dzone button { flex: none; }
   .grp { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
   .grp > summary { display: flex; align-items: baseline; gap: 12px; padding: 12px 18px; cursor: pointer; list-style: none; }
   .grp > summary::-webkit-details-marker { display: none; }
