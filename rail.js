@@ -4,6 +4,7 @@ async function loadOverview() {
   const n = ++overSeq, d = await api("/api/overview");
   if (n !== overSeq) return;  // a newer load started meanwhile (a poll, the refresh on return): its data wins
   over = d;
+  for (const t of over.teams) if (t.archived) dropTeamDrafts(t.id);  // however it was archived: this page, another, the CLI
   $("ver").replaceChildren(h("span", {}, d.version || ""));
   $("folders").replaceChildren(...[...new Set(over.teams.filter(t => !t.archived && t.folder).map(t => t.folder))].sort((a, b) => a.localeCompare(b)).map(f => h("option", { value: f })));  // suggestions for the Folder fields
   if (!seen) {  // first visit: start with nothing unread
@@ -261,7 +262,7 @@ function drawTabs() {
 }
 
 function switchTeam(t) {
-  stash(); team = t;
+  stash(); swapDraft(null); team = t;
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); asks = []; $("askbar").hidden = true;

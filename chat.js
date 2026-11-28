@@ -182,7 +182,7 @@ function render() {
 
 function select(name) {
   if (name === current) return;
-  stash(); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
+  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); asks = []; lastIn = null; $("askbar").hidden = true;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -196,6 +196,7 @@ function select(name) {
   since = null; openSeq++; lineWait = null;
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
   render();
+  fit();  // the restored draft's height
   restoreScroll();  // after render, which can resize the log; if the log is hidden, drawTabs gets here once it shows
   poll(loadCommands)();
   loadLog();
@@ -484,6 +485,24 @@ async function loadLog() {
   }
 }
 
+// Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
+// shortcut: memory only, a reload drops drafts; the reply-to quote is not kept (select clears it).
+const drafts = new Map();
+let draftKey = null;
+function swapDraft(key) {
+  if (key === draftKey) return;
+  if (draftKey) drafts.set(draftKey, { text: $("msg").value, files: pending });
+  const d = drafts.get(key);
+  draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
+}
+
+// Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).
+function dropDraft(key) {
+  drafts.delete(key);
+  if (key === draftKey) { $("msg").value = ""; pending = []; showChips(); }
+}
+const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
+
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -492,14 +511,22 @@ $("say").onsubmit = guard(async ev => {
   try { await sendMessage(); } finally { sending = false; }
 });
 async function sendMessage() {
+  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
-  if ((!text && !pending.length) || !current) return;
+  if ((!text && !sent.length) || !name) return;
   if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
-  if (pending.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
-  const files = await Promise.all(pending.map(async f => ({ name: f.name, data: await b64(f) })));
-  await api("/api/say", { name: current, text, files });
-  $("msg").value = ""; fit(); $("cmds").hidden = true; pending = []; showChips(); setReply();
-  toBottom(); loadLog(); loadMembers();
+  if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
+  const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
+  await api("/api/say", { name, text, files }, t);
+  // take out only what was sent: text or files added since stay
+  const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
+  const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
+  if (here) {
+    $("msg").value = left.text; pending = left.files; fit(); $("cmds").hidden = true; showChips();
+    if (replyTo === reply) setReply();
+    toBottom();
+  } else if (left) drafts.set(key, left);
+  loadLog(); loadMembers();
 }
 
 // Pins: kept on the server per member (so the phone and the Mac agree). A message has no id; its key is ts|from|text hash,
@@ -784,10 +811,13 @@ $("stop").onclick = guard(async () => {  // the turn the page shows: a Stop arri
 });
 $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
-  const r = await api("/api/fire", { name: current });
-  $("err").textContent = r.note ? `Fired ${nameOf(current)}: ${r.note}` : "";
-  saved.delete(logKey); logKey = null;  // a rehired member of the same name starts a fresh chat
-  current = null; await loadMembers(); poll(loadOverview)();
+  const name = current, t = team, label = nameOf(name), key = `${t}/${name}`, r = await api("/api/fire", { name }, t);
+  $("err").textContent = r.note ? `Fired ${label}: ${r.note}` : "";
+  saved.delete(key);  // a rehired member of the same name starts a fresh chat
+  dropDraft(key);  // and an empty composer
+  if (logKey === key) logKey = null;
+  if (team === t && current === name) current = null;  // the page may show another chat by now: leave that one alone
+  await loadMembers(); poll(loadOverview)();
 });
 // Archive asks first in a modal: Cancel or Esc closes it, focus starts on Cancel.
 let archiveBox;
