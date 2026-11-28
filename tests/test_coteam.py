@@ -4480,6 +4480,7 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         js = """let time = x => 'T'; let over = null;
 const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
+const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
 const document = {activeElement: null}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 """ + src[start:src.index("// the chat view fills", start)] + """
 const now = Date.now() / 1000;
@@ -4516,24 +4517,40 @@ time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
 // a focused window keeps focus across a redraw without scrolling the page
 const fb = {dataset: {lim: "claude a"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
-// the working count at the right end: shown without any limits, live readable teams only, redrawn when who works changes
-over = null; limSig = ""; drawLimits(); const work = [lims.hidden];
-const team = (name, members, more) => ({name, members: members.map(([n, state, display]) => ({name: n, state, display})), ...more});
+// the working count at the right end: shown without any limits, live readable teams only, redrawn when who works or their step changes;
+// a button that opens the list of who is working, each a link to their chat
+over = null; limOpen = null; limSig = ""; lims.querySelector = () => null; drawLimits(); const work = [lims.hidden];
+const team = (name, members, more) => ({id: name.replace(" ", "-"), name, members: members.map(([n, state, display, step]) => ({name: n, state, display, step})), ...more});
 over = {limits: {}, teams: [team("web team", [["lead", "idle"]])]};
-const item = () => { const a = lims.kids[1]; return [lims.hidden, a.props.href, a.props.class, a.props.title, flat(a.kids[1]), lims.kids[0].kids.length]; };  // beside the row, not in it
-drawLimits(); work.push(item());
-over.teams = [team("coteam dev", [["qa", "working", "QA"], ["dev", "queued"]]), team("web team", [["lead", "working"]]),
+const item = () => { const a = lims.kids[1]; return [a.tag, a.props.class, a.props["aria-expanded"], flat(a.kids[1]), lims.kids[0].kids.length]; };  // beside the row, not in it
+const panel = () => lims.kids[2] ? [lims.kids[2].props.class, ...lims.kids[2].kids.map(a => typeof a === "string" ? a : [a.props.href, a.props["data-lim"], flat(a)])] : null;
+drawLimits(); work.push(item(), panel());
+lims.kids[1].props.onclick(); work.push(item(), panel());
+over.teams = [team("coteam dev", [["qa", "working", "QA", "Bash: ls\\nmore"], ["dev", "queued"]]), team("web team", [["lead", "working"]]),
   team("old", [["x", "working"]], {archived: "t"}), team("bad", [["y", "working"]], {unreadable: true})];
-drawLimits(); work.push(item());
-const wb = {dataset: {lim: "working"}, focus() { work.push("focused"); }};
-document.activeElement = wb; lims.querySelectorAll = () => [wb]; over.teams[0].members[0].state = "idle"; drawLimits(); work.push(item());
+drawLimits(); work.push(item(), panel());
+const kw = lims.kids[1]; drawLimits(); work.push(lims.kids[1] === kw);
+over.teams[0].members[0].step = "Edit: a.js"; drawLimits(); work.push(lims.kids[1] !== kw, flat(lims.kids[2].kids[0]).includes("Edit: a.js"));
+const wb = {dataset: {lim: "working coteam-dev/qa"}, focus() { work.push("focused"); }};
+document.activeElement = wb; lims.querySelectorAll = () => [wb]; over.teams[0].members[0].step = null; drawLimits(); document.activeElement = null;
+lims.kids[2].kids[0].props.onclick(); work.push(panel() !== null);  // still there during the click, so the link is followed
+await new Promise(r => setTimeout(r)); work.push(panel(), item()[2]);
+// one thing open under the strip: a limit window closes the list, and the list closes the window's line
+over.limits = {claude: {a: {label: "a", used: 10}}}; drawLimits(); lims.kids[1].props.onclick(); lims.kids[0].kids[1].kids[1].props.onclick();
+work.push([lims.kids.length, lims.kids[2].props.class, item()[2]]);
+lims.kids[1].props.onclick(); work.push([lims.kids.length, lims.kids[2].props.class, lims.kids[0].kids[1].kids[1].props["aria-expanded"]]);
+lims.kids[1].props.onclick(); work.push(panel());
 out.push(work);
 console.log(JSON.stringify(out));
 """
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out.pop(), [True, [False, "#/", "limwork muted", "nobody is working", "<span>0 working", 0],
-                                     [False, "#/", "limwork", "QA · coteam dev, lead · web team", "<span>2 working", 0],
-                                     "focused", [False, "#/", "limwork", "lead · web team", "<span>1 working", 0]])
+        out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
+        qa = ["#/teams/coteam-dev/chat/qa", "working coteam-dev/qa", "<a><span.st.working>|<b>QA|<span>· coteam dev|<span.step>Bash: ls"]
+        lead = ["#/teams/web-team/chat/lead", "working web-team/lead", "<a><span.st.working>|<b>lead|<span>· web team"]
+        self.assertEqual(out.pop(), [True, ["button", "limwork muted", "false", "<span>0 working", 0], None,
+                                     ["button", "limwork muted", "true", "<span>0 working", 0], ["limnote limpanel", "Nobody is working."],
+                                     ["button", "limwork", "true", "<span>2 working", 0], ["limnote limpanel", qa, lead],
+                                     True, True, True, "focused", True, None, "false",
+                                     [3, "limnote", "false"], [3, "limnote limpanel", "false"], None])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
         self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
