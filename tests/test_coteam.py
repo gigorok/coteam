@@ -1541,16 +1541,16 @@ const out = {};
         self.coteam("ls")
         self.coteam("say", "lead", f"made {shot} and {page}, ignore {self.tmp}/nope.png and {ancient}.")
         # the turn's last record_files runs before its pid file goes; writing files.json earlier loses to it
-        self.wait_for(lambda: (self.home / "logs" / "files.json").exists() and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "files record")
+        self.wait_for(lambda: (self.root / "teams" / ".run-main" / "files.json").exists() and not (self.root / "teams" / ".run-main" / "lead.pid").exists(), "files record")
         old = self.tmp / "old.png"  # named in a past answer of a fired member
         old.write_bytes(b"x")
         (self.home / "logs" / "gone.jsonl").write_text(json.dumps(
             {"ts": "2020-01-01T00:00:00+00:00", "from": "gone", "kind": "msg", "text": f"made {old}"}) + "\n"
             + json.dumps({"ts": "2020-01-02T00:00:00+00:00", "from": "you", "kind": "msg", "text": str(secret)}) + "\n")
         os.utime(old, (1600000000, 1600000000))  # 2020-09, after the fired member joined (2020-01)
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(old)] = {"by": "gone", "ts": "2020-01-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -1583,18 +1583,18 @@ const out = {};
         svg = self.tmp / "logo.svg"  # an svg can carry a script: it downloads too
         svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
         os.utime(svg, (later, later))
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(svg)] = {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         self.assertEqual((get(q(str(svg)))[0], get(q(str(svg)))[1]["Content-Type"]), (200, "application/octet-stream"))
         for sneaky in (f"{self.tmp}/../{self.tmp.name}/secret.txt", "../../../../etc/passwd", f"{shot}/../secret.txt"):  # listed names only, never a path that resolves elsewhere
             self.assertEqual(get(q(sneaky))[0], 404, sneaky)
         self.assertEqual(get("/api/file?path=/etc/passwd%00.png")[0], 404)
         self.assertEqual(get(q(str(ancient)))[0], 404)  # saved in files.json (by the reply), but older than the lead
-        saved = json.loads((self.home / "logs" / "files.json").read_text())
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(ancient)] = {"by": "gone", "ts": "2020-02-01T00:00:00+00:00"}  # also older than the fired member
         saved[str(self.tmp / "missing.txt")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
-        (self.home / "logs" / "files.json").write_text(json.dumps(saved))
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         by = {Path(f["path"]).name: f for f in json.loads(get("/api/files")[2])}
         self.assertEqual(set(by), {"shot.png", "page.html", "old.png", "missing.txt", "logo.svg"})
         self.assertFalse(by["missing.txt"]["exists"])  # kept, greyed out
@@ -1717,7 +1717,7 @@ const out = {};
         procs = [subprocess.Popen([sys.executable, "-c", script, str(COTEAM), who, str(self.tmp / who)], env=self.env)
                  for who in ("a", "b", "c")]
         self.assertEqual([p.wait() for p in procs], [0, 0, 0])
-        self.assertEqual(len(json.loads((self.home / "logs" / "files.json").read_text())), 45)  # nobody's entries lost
+        self.assertEqual(len(json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())), 45)  # nobody's entries lost
 
     def test_first_turn_died_after_session_created(self):
         self.coteam("hire", "ghost", "--role", "x")
@@ -1902,7 +1902,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_context_use_after_compact(self):
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
-        mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.CLAUDE_DIR = self.tmp / "claude2"
         d = mod.core.CLAUDE_DIR / "projects" / "p"
         d.mkdir(parents=True)
@@ -1975,7 +1975,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_idle("bob")  # the usage row comes after the answer
         from importlib.machinery import SourceFileLoader  # codex context use: size and window both come from the rollout file
         mod = SourceFileLoader("coteam_mod", str(ROOT / "coteam")).load_module()
-        mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.CODEX_DIR = self.tmp / "codex"
         self.assertEqual(mod.context_use({"cli": "codex", "session_id": "thread-1"}), {"tokens": 2500, "window": 10000, "limit": 10000})
         c1, c2 = self.calls_list()
@@ -2347,6 +2347,151 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.home / "shared.md").read_bytes(), "caf\u00e9 \u2713".encode())
 
+    def test_prompt_reaches_the_cli_as_utf8_whatever_the_locale(self):
+        latin1 = {"LC_ALL": "en_US.ISO8859-1", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # the drainer inherits it
+        self.coteam("hire", "bob", "--role", "caf\u00e9 \u2713")
+        self.coteam("say", "bob", "caf\u00e9 \u2713", **latin1)
+        self.wait_for(lambda: self.calls_list(), "bob's turn")
+        call = self.calls_list()[0]
+        self.assertEqual(call["prompt"], "caf\u00e9 \u2713")
+        self.assertIn("Your role:\ncaf\u00e9 \u2713\n", call["argv"][call["argv"].index("--append-system-prompt") + 1])
+        self.wait_idle("bob")
+
+    def test_planted_logs_queues_and_json_files_are_not_followed(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("hire", "ann", "--role", "x")
+        self.coteam("say", "ann", "hi")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "ann's first turn")
+        self.wait_idle("ann")
+        self.slow_turn(self.home, "bob")  # busy: its background tasks are read
+        self.addCleanup(subprocess.run, [sys.executable, str(COTEAM), "stop", "bob"], env=self.env, capture_output=True)  # if it fails
+        out, logs = self.tmp / "outside", self.home / "logs"
+        out.mkdir()
+        (out / "secret.txt").write_text("SECRET")
+        entry = {"ts": "2099-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "SECRET https://secret.example"}
+        planted = {  # where a member plants it: what coteam would show or run if it followed the link
+            logs / "ann.jsonl": json.dumps(entry) + "\n", self.home / "queue" / "ann.jsonl": json.dumps({"id": "x", **entry}) + "\n",
+            logs / "bob.background.json": json.dumps([{"id": "bg1", "description": "SECRET", "out": str(out / "secret.txt")}]),
+            logs / "files.json": json.dumps({str(out / "secret.txt"): {"by": "ann", "ts": "2099-01-01T00:00:00+00:00"}}),
+            self.home / "pins" / "ann.json": json.dumps([{"key": "k", "who": "SECRET", "ts": "t", "text": "SECRET"}]),
+            logs / "ann.commands.json": json.dumps([{"name": "SECRET"}])}
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def call(url, body=None):
+            url, body = as_main(url, body)
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{url}", data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"} if body is not None else {})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:  # a fifo read would hang here
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        (self.home / "pins").mkdir(exist_ok=True)
+        for i, plant in enumerate((os.mkfifo, None)):
+            for f, text in planted.items():
+                f.unlink(missing_ok=True)
+                if plant:
+                    plant(f)
+                else:
+                    (out / f"{i}-{f.name}").write_text(text)
+                    f.symlink_to(out / f"{i}-{f.name}")
+            for url in ("/api/members", "/api/overview", "/api/log/ann?after=0", "/api/log/ann?limit=200", "/api/queue/ann",
+                        "/api/files", "/api/links", "/api/pins/ann", "/api/commands?name=ann", f"/api/file?path={out / 'secret.txt'}"):
+                code, body = call(url)
+                self.assertEqual(code, 404 if "/file?" in url else 200, (url, body))
+                self.assertNotIn("SECRET", body, url)
+            self.assertEqual(call("/api/bgstop", {"name": "bob", "id": "bg1"})[0], 400)
+            self.assertIn("isn't running", call("/api/bgstop", {"name": "bob", "id": "bg1"})[1])
+            subprocess.run([sys.executable, str(COTEAM), "_drain", "ann"], env=self.env, timeout=20, check=True)  # no hang, no turn
+        self.assertEqual(len(self.calls_list()), 2)  # ann's first turn and bob's slow one
+        self.assertFalse(any("SECRET" in c["prompt"] for c in self.calls_list()))
+        self.coteam("stop", "bob")
+        self.wait_idle("bob")
+
+    def test_files_json_written_by_a_member_cant_break_turns_or_the_page(self):
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        f = mod.run_file("files.json")
+        good = {"by": "lead", "ts": "2026-01-01T00:00:00+00:00"}
+        for text, want in (("[]", None), ("nope", None), ('{"a": 1}', {}), (json.dumps({"/a": good, "/b": {"by": "../../x", "ts": "t"},
+                           "/c": {"by": 1, "ts": "t"}, "/d": {"by": "lead", "ts": 5}, "/e": {"by": "lead"}}), {"/a": good})):
+            f.write_text(text)
+            self.assertEqual(mod.read_files(), want, text)
+            mod.record_files("lead", str(self.tmp), [], "")  # a turn's record still works: a list here was a TypeError
+            self.assertEqual([x["path"] for x in mod.team_files()], list(want or {}))  # nothing that would raise
+        with self.assertRaises(mod.Err):  # a ".." can't walk out of the root either, whatever names the path
+            mod.open_safe(mod.path("logs", "..", "..", "..", "..", "x"), "rb")
+        # members can write logs/, so the list lives in the run folder: one a member writes there (or swaps in with
+        # its own logs/ folder, which a lock on the file alone can't stop) lists nothing
+        f.write_text(json.dumps({"/a": good}))
+        (self.home / "logs" / "files.json").write_text(json.dumps({str(self.tmp / "secret"): good}))
+        self.assertEqual(mod.read_files(), {"/a": good})
+
+    def test_a_queue_that_cant_be_read_isnt_rewritten(self):
+        mod, q = self.in_process()[0], self.home / "queue" / "lead.jsonl"
+        q.parent.mkdir(exist_ok=True)
+        q.write_text('{"id": "a", "ts": "t", "from": "you", "kind": "msg", "text": "pending"}\n')
+        q.chmod(0)  # a failed read, not a missing file
+        self.addCleanup(q.chmod, 0o600)
+        with self.assertRaises(mod.Err):  # it used to read as empty, so the queue became just the new message
+            mod.send("lead", "next up", frm="coteam", first=True, held=True)
+        q.chmod(0o600)
+        self.assertIn("pending", q.read_text())
+        self.assertNotIn("next up", q.read_text())
+        q.unlink()
+        mod.send("lead", "next up", frm="coteam", first=True, held=True)  # a missing queue is just empty
+        self.assertIn("next up", q.read_text())
+
+    def test_spend_cap_holds_when_the_ledger_cant_be_read(self):
+        mod, u, ledger = self.in_process()[0], self.home / "usage.jsonl", self.tmp / "ledger"
+        ledger.write_text(json.dumps({"member": "lead", "cost_usd": 0.5, "tokens_in": 1, "tokens_out": 1}) + "\n")
+        u.write_text(ledger.read_text())
+        self.assertIsNone(mod.over_cap())
+        self.coteam("settings", "--cap-usd", "0.10")
+        self.assertEqual(mod.over_cap(), "$0.50 of $0.10")
+        u.unlink()
+        u.symlink_to(ledger)  # planted: blocked before, and allowed once unreadable
+        self.assertIn("spend unknown", mod.over_cap())
+        self.assertRegex(self.coteam("usage").stdout, r"TOTAL +\$ +0\.00 ")  # display stays lenient
+        u.unlink()
+        self.assertIsNone(mod.over_cap())  # no ledger yet: nothing spent
+
+    def test_pins_that_cant_be_read_arent_written_over(self):
+        mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
+        p.parent.mkdir(exist_ok=True)
+        for text in ("  \n", "[nope"):
+            p.write_text(text)
+            with self.assertRaises(ValueError):
+                mod.set_pin("lead", "k", "you", "t", "hi", True)
+            self.assertEqual(p.read_text(), text)
+        p.unlink()
+        p.symlink_to(self.tmp / "elsewhere.json")
+        (self.tmp / "elsewhere.json").write_text("[]")
+        with self.assertRaises(mod.Err):
+            mod.set_pin("lead", "k", "you", "t", "hi", True)
+        self.assertTrue(p.is_symlink())
+        self.assertEqual(mod.read_pins("lead"), [])  # the page still shows the chat
+        p.unlink()
+        self.assertEqual([x["key"] for x in mod.set_pin("lead", "k", "you", "t", "hi", True)], ["k"])
+
+    def test_argv_keeps_the_fs_encoding(self):
+        # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
+        r = json.loads((self.home / "roster.json").read_text())
+        r["lead"]["model"] = "m\udcff"
+        (self.home / "roster.json").write_text(json.dumps(r))
+        self.coteam("say", "lead", "hi")
+        self.wait_for(lambda: self.calls_list(), "the turn")
+        self.wait_idle("lead")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "m\udcff")
+
     def test_planted_team_files_are_not_followed(self):
         for name in ("bob", "cat", "dan"):
             self.coteam("hire", name, "--role", "x")
@@ -2569,7 +2714,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
         self.coteam("say", "rita", "NESTED", COTEAM_MEMBER="lead", FAKE_WRITE="sub.txt")  # written by the "subagent"
         self.wait_for(lambda: self.rita_replies() and not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
-        self.assertIn("sub.txt", (self.home / "logs" / "files.json").read_text())  # its file is the member's work
+        self.assertIn("sub.txt", (self.root / "teams" / ".run-main" / "files.json").read_text())  # its file is the member's work
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nNESTED"])
         self.assertFalse(any("subagent says hi" in e["text"] for e in self.log("rita")))
 
@@ -2608,7 +2753,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         gate = self.bg_turn()
         self.assertTrue(self.alive(int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
         self.assertEqual(self.rita_replies(), ["echo: [from lead]\nBGRUN"])
-        self.assertIn("made.txt", (self.home / "logs" / "files.json").read_text())  # recorded with the first result, like the usage row
+        self.assertIn("made.txt", (self.root / "teams" / ".run-main" / "files.json").read_text())  # recorded with the first result, like the usage row
         usage = lambda: [json.loads(x)["turns"] for x in (self.home / "usage.jsonl").read_text().splitlines() if '"rita"' in x]  # noqa: E731
         self.assertEqual(usage(), [1])
         # still running: a new message waits in the queue instead of starting a second process in the session
@@ -2802,6 +2947,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.bgstop("bg1"), (400, {"error": "rita isn't working"}))
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_stopped_task_is_killed_even_if_its_notice_cant_be_queued(self):
+        self.env["FAKE_BG_STUBBORN"] = "1"
+        self.gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: background() and background()[0].get("id"), "the stoppable task")
+        q = self.home / "queue" / "rita.jsonl"
+        q.write_text("")
+        q.chmod(0)  # the notice's strict prepend raises after the TERM
+        self.addCleanup(q.chmod, 0o600)
+        code, body = self.bgstop("bg1")
+        self.assertEqual(code, 400, body)
+        child = int(Path(str(self.calls) + ".stubborn").read_text())
+        self.wait_for(lambda: not self.alive(child), "the SIGKILL")
+        q.chmod(0o600)
+        self.gate.write_text("")
+        self.wait_idle("rita")
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_background_task_ignoring_sigterm(self):
         self.env["FAKE_BG_STUBBORN"] = "1"
         pids = self.stop_bg_task()  # returns at once; the SIGKILL comes a second later, off the request
@@ -2905,7 +3068,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
         fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
                      kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
-                     path=lambda *a: tasks, signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
+                     path=lambda *a: tasks, read=lambda *a: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
         for value in (None, "abc"):
             with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(core, "ROOT", self.tmp), \
@@ -3209,7 +3372,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
-        mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         row = lambda i, c, **k: json.dumps({"member": "a", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
                                             **({"tokens_cached": c} if c is not None else {}), "tokens_out": 0, "cost_usd": None, **k}) + "\n"
         est = lambda: [bool(u.get("estimate")) for u in mod.usage_rows()]  # noqa: E731
@@ -3793,7 +3956,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         # limit = the last N lines, limit + before = the N lines before a line; `start` says where the slice begins, `next` stays the line count
         from importlib.machinery import SourceFileLoader
         mod = SourceFileLoader("coteam_mod_log", str(ROOT / "coteam")).load_module()
-        mod.core.HOME = self.home
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.TEAM = "main"
         log = self.home / "logs" / "lead.jsonl"
         log.parent.mkdir(exist_ok=True)

@@ -27,14 +27,18 @@ def named_files(workdir, paths, text):
 
 
 def read_files():
+    """{path: {"by", "ts"}}, or None when unreadable. In the run folder: /api/file serves what it lists, so members mustn't
+    write it (a lock on logs/files.json alone loses to a member swapping in a logs/ folder of its own). Checked anyway."""
     try:
-        return json.loads(path("logs", "files.json").read_text())
-    except (OSError, ValueError):
+        with open_safe(run_file("files.json"), "r") as f:
+            saved = json.load(f)
+        return {p: v for p, v in saved.items() if isinstance(v, dict) and isinstance(v.get("by"), str) and NAME.fullmatch(v["by"]) and isinstance(v.get("ts"), str)}
+    except (Err, OSError, ValueError, AttributeError):
         return None
 
 
 def write_files(saved):
-    write_json(path("logs", "files.json"), saved)
+    write_json(run_file("files.json"), saved)
 
 
 def load_files():
@@ -55,9 +59,9 @@ def record_files(name, workdir, paths, answer):
 def joined(name):
     """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
     try:
-        with open(path("logs", f"{name}.jsonl")) as f:
+        with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
             return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
-    except (OSError, ValueError, KeyError):
+    except (Err, OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -119,7 +123,11 @@ def team_links():
     seen = {}
     # shortcut: reads every log on each request (lines without "http" are skipped before parsing); cache by file size if logs get huge
     for p in path("logs").glob("*.jsonl"):
-        with open(p, errors="replace") as f:
+        try:
+            f = open_safe(p, "r")
+        except (Err, OSError):
+            continue
+        with f:
             for line in f:
                 if "http" not in line:
                     continue
@@ -176,7 +184,10 @@ def run_turn(name, msg):
     # codex refuses a symlinked writable root), so only Claude starts from the fd; do codex too if it ever follows one
     at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and m["cli"] == "claude" else {"cwd": m["workdir"]}
     try:
-        proc = subprocess.Popen(cmd, env=env, text=True, start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
+        # a UTF-8 prompt whatever the locale (read() gives any character, the CLIs read UTF-8); argv stays str, encoded with
+        # os.fsencode, so a non-UTF-8 path still launches on Linux. Claude's role and shared context ride in argv
+        # (--append-system-prompt) the same way: a character the fs encoding can't hold fails the turn.
+        proc = subprocess.Popen(cmd, env=env, encoding="utf-8", errors="replace", start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **at)
     finally:
         if wd is not None:
             os.close(wd)
@@ -186,8 +197,7 @@ def run_turn(name, msg):
         signal_group(proc.pid, signal.SIGKILL)
         proc.communicate()
         with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
-            q = path("queue", f"{name}.jsonl")
-            rewrite(name, json.dumps(msg) + "\n" + (q.read_text() if q.exists() else ""))
+            rewrite(name, json.dumps(msg) + "\n" + read("queue", f"{name}.jsonl", strip=False, strict=True))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
         log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
@@ -483,18 +493,11 @@ def stop_task(name, task_id):
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
-        desc, out = next((t["description"], t["out"]) for t in json.loads(path("logs", f"{name}.background.json").read_text()) if t.get("id") == task_id)
+        desc, out = next((t["description"], t["out"]) for t in json.loads(read("logs", f"{name}.background.json")) if t.get("id") == task_id)
     except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
     out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
     targets = task_procs(pid, out)
-    with locked(f"{name}.queue"):  # TERM and notice together: a turn the TERM ends can't pop an older message first
-        sent = signal_all(targets, signal.SIGTERM)
-        if not sent:
-            raise Err("that task's process is gone; it may have just ended")
-        send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
-             frm="coteam", first=True, held=True)
-    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),
         time.sleep(kill_grace(1))  # a descendant of the CLI or not: a child that ignored TERM outlives its shell and is reparented
@@ -503,7 +506,14 @@ def stop_task(name, task_id):
         except Err:  # lsof exits 1 when nobody holds the file
             return
         signal_all({t for p in left for t in ((os.killpg, pgid(p)), (os.kill, p))} & sent, signal.SIGKILL)
-    threading.Thread(target=kill_rest, daemon=True).start()
+    with locked(f"{name}.queue"):  # TERM and notice together: a turn the TERM ends can't pop an older message first
+        sent = signal_all(targets, signal.SIGTERM)
+        if not sent:
+            raise Err("that task's process is gone; it may have just ended")
+        threading.Thread(target=kill_rest, daemon=True).start()  # first, as in stop_turn: a failed notice can't skip the KILL
+        send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
+             frm="coteam", first=True, held=True)
+    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
 
 
 def run_file(name):

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-prompt = sys.stdin.read()
+prompt = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
 sid = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a in ("--session-id", "--resume")), "none")
 model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "claude-default"
 transcript = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "x", sid + ".jsonl")  # like claude's session file

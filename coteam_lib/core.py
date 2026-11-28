@@ -4,7 +4,6 @@ The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X f
 tests change them, and a star-imported copy would go stale.
 """
 import functools
-import io
 import json
 import os
 import re
@@ -69,11 +68,14 @@ def path(*parts):
 # which runs unsandboxed, writes next. Every write under ROOT goes through these: no symlink below ROOT, plain files only.
 def dir_fd(d, make=False):
     """An fd for folder d under ROOT, opened one part at a time without following symlinks (make: create missing parts)."""
+    parts = Path(d).relative_to(ROOT).parts  # lexical: a ".." would walk out of ROOT
+    if ".." in parts:
+        raise Err(f"{d} is not a plain folder under {ROOT}; coteam won't use it")
     if make:
         ROOT.mkdir(parents=True, exist_ok=True)
     fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        for part in Path(d).relative_to(ROOT).parts:
+        for part in parts:
             if make:
                 try:
                     os.mkdir(part, dir_fd=fd)
@@ -91,7 +93,7 @@ def dir_fd(d, make=False):
 
 
 def open_safe(p, mode="w"):
-    """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "rb"): refuses a symlink anywhere below ROOT, a hard link, a fifo.
+    """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "r", "rb"): refuses a symlink anywhere below ROOT, a hard link, a fifo.
     "x" creates only (FileExistsError); reading a missing file is FileNotFoundError."""
     p, d = Path(p), dir_fd(Path(p).parent)
     read = mode[0] == "r"
@@ -116,7 +118,8 @@ def open_safe(p, mode="w"):
         raise Err(f"{p} is not a plain file (a hard link?); coteam won't {'read' if read else 'write to'} it")
     if "w" in mode:
         os.ftruncate(fd, 0)
-    return os.fdopen(fd, mode, encoding=None if "b" in mode else "utf-8")  # not the locale's: read() decodes UTF-8
+    text = "b" not in mode  # UTF-8, not the locale's, both ways; a bad byte read is replaced, as a member may write any
+    return os.fdopen(fd, mode, encoding="utf-8" if text else None, errors="replace" if text and read else None)
 
 
 def write_safe(p, text):
@@ -147,13 +150,22 @@ def who():
 
 
 # shortcut: no size cap, a huge file goes whole into the prompt and the page (log.md is read here too); cap it like read_group if one gets that big
-def read(*parts):
+def read(*parts, strip=True, strict=False):
     """A team file's text, or "" when it's missing or not a plain file. A member can plant a symlink or fifo there (the folder
-    too), and neither a turn nor the server may follow it or hang on it."""
-    try:  # TextIOWrapper: the same newline handling as read_text
-        with io.TextIOWrapper(open_safe(path(*parts), "rb"), encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    except (Err, OSError):
+    too), and neither a turn nor the server may follow it or hang on it. strict: only a missing file reads as "", a bad one
+    raises Err; for reads where taking it as empty would lose data or skip a check."""
+    try:
+        with open_safe(path(*parts), "r") as f:
+            return f.read().strip() if strip else f.read()
+    except FileNotFoundError:
+        return ""
+    except Err:
+        if strict:
+            raise
+        return ""
+    except OSError as e:
+        if strict:
+            raise Err(f"can't read {path(*parts)}: {e.strerror}") from None
         return ""
 
 

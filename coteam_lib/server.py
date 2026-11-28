@@ -129,7 +129,12 @@ def serve(port):
                         f = open_upload(p)  # the person's attachments
                         if not f:
                             return self.reply(404, {"error": "not one of the team's files"})
-                    with f or open(p, "rb") as f:
+                    if not f:  # nonblock and a plain file: a fifo or device swapped in after the isfile check must not hang the server
+                        f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb")
+                        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                            f.close()
+                            return self.reply(404, {"error": "not one of the team's files"})
+                    with f:
                         big = os.fstat(f.fileno()).st_size > MAX_SERVE
                         data = b"" if big else f.read(MAX_SERVE + 1)  # one over: it can grow after the fstat
                     if big or len(data) > MAX_SERVE:
