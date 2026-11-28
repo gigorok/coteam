@@ -721,12 +721,15 @@ console.log(JSON.stringify(out));"""
         app = (ROOT / "app.js").read_text()
         i = app.index("function toastLeads")
         js = """let over, view = "dash", team, shown = [], document = {hidden: true};
-const leadTs = {}, toast = (t, m) => shown.push(m.answer.ts);
-""" + app[i:app.index("\n}\n", i) + 3] + """
+const toast = (t, m) => shown.push(m.answer.ts);
+""" + re.search("const leadTs = .*", app)[0] + "\n" + app[i:app.index("\n}\n", i) + 3] + """
 const poll = ts => { over = {teams: [{id: "t", members: [{name: "lead", answer: ts && {ts}}]}]}; toastLeads(); };
 poll(); poll("1"); const hidden = shown.length;
-document.hidden = false; poll("1"); console.log(JSON.stringify([hidden, shown]));"""
-        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [0, ["1"]])
+document.hidden = false; poll("1");
+const one = (id, ts, more) => { over = {teams: [{id, members: ts ? [{name: "lead", answer: {ts}}] : [], ...more}]}; toastLeads(); };
+document.hidden = true; one("broken", "", {unreadable: true}); one("constructor"); one("constructor", "2");
+document.hidden = false; one("broken", "9"); one("constructor", "2"); console.log(JSON.stringify([hidden, shown]));"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [0, ["1", "2"]])
 
     def test_page_toasts_stay_clear_of_the_composer_and_cap_the_stack(self):
         page = page_text()
