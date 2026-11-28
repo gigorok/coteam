@@ -496,6 +496,13 @@ function swapDraft(key) {
   draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
 }
 
+// Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).
+function dropDraft(key) {
+  drafts.delete(key);
+  if (key === draftKey) { $("msg").value = ""; pending = []; showChips(); }
+}
+const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
+
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -504,15 +511,21 @@ $("say").onsubmit = guard(async ev => {
   try { await sendMessage(); } finally { sending = false; }
 });
 async function sendMessage() {
-  const name = current, t = team, key = draftKey, sent = pending;  // reading files takes a while: the page may switch meanwhile
+  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
   if ((!text && !sent.length) || !name) return;
   if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
   await api("/api/say", { name, text, files }, t);
-  if (draftKey === key) { $("msg").value = ""; fit(); $("cmds").hidden = true; pending = []; showChips(); setReply(); toBottom(); }
-  else drafts.delete(key);
+  // take out only what was sent: text or files added since stay
+  const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
+  const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
+  if (here) {
+    $("msg").value = left.text; pending = left.files; fit(); $("cmds").hidden = true; showChips();
+    if (replyTo === reply) setReply();
+    toBottom();
+  } else if (left) drafts.set(key, left);
   loadLog(); loadMembers();
 }
 
@@ -798,11 +811,13 @@ $("stop").onclick = guard(async () => {  // the turn the page shows: a Stop arri
 });
 $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
-  const key = draftKey, r = await api("/api/fire", { name: current });
-  $("err").textContent = r.note ? `Fired ${nameOf(current)}: ${r.note}` : "";
-  saved.delete(logKey); logKey = null;  // a rehired member of the same name starts a fresh chat
-  swapDraft(null); drafts.delete(key);  // and an empty composer
-  current = null; await loadMembers(); poll(loadOverview)();
+  const name = current, t = team, label = nameOf(name), key = `${t}/${name}`, r = await api("/api/fire", { name }, t);
+  $("err").textContent = r.note ? `Fired ${label}: ${r.note}` : "";
+  saved.delete(key);  // a rehired member of the same name starts a fresh chat
+  dropDraft(key);  // and an empty composer
+  if (logKey === key) logKey = null;
+  if (team === t && current === name) current = null;  // the page may show another chat by now: leave that one alone
+  await loadMembers(); poll(loadOverview)();
 });
 // Archive asks first in a modal: Cancel or Esc closes it, focus starts on Cancel.
 let archiveBox;

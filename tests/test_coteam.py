@@ -616,6 +616,47 @@ const show = () => [box.value, pending.map(f => f.name)];
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("swapDraft(name && `${team}/${name}`); current = name;", src)
 
+    def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
+        fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
+        js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
+let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
+const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "";
+const loadMembers = async () => {};
+const api = () => new Promise(ok => release = () => ok({}));
+""" + part + fire + """
+const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; logKey = n && `${t}/${n}`; };
+const box = $("msg"), show = () => [box.value, pending.map(f => f.name)], file = name => ({ name, size: 1 });
+const during = async (start, meanwhile) => { const p = start(); await new Promise(setImmediate); meanwhile(); release(); await p; };
+(async () => {
+  const out = [];
+  // a follow-up typed after switching away and back, then left behind before the send completes
+  go("t", "ann"); box.value = "first"; pending.push(file("a"));
+  await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); box.value = "follow-up"; pending.push(file("b")); go("t", "bob"); });
+  go("t", "ann"); out.push(show());
+  // the same, still in the box when it completes
+  await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); box.value = "again"; pending.push(file("c")); });
+  out.push(show());
+  // an archived team's drafts go, in the box and stored; other teams keep theirs
+  go("tt", "lead"); box.value = "kept"; go("t", "bob"); box.value = "bob"; go("t", "lead"); box.value = "old lead";
+  dropTeamDrafts("t"); out.push(show()); go("t", "bob"); out.push(show()); go("tt", "lead"); out.push(show());
+  // a late Fire answer: another team's member of that name is on screen
+  go("t", "ann"); box.value = "bye"; saved.set("t/ann", 1); saved.set("u/ann", 2);
+  await during($("fire").onclick, () => { go("u", "ann"); box.value = "hi"; });
+  out.push([team, current, logKey, [...saved.keys()], ...show()]); go("t", "ann"); out.push(show());
+  await during($("fire").onclick, () => {});
+  out.push([current, logKey]);
+  console.log(JSON.stringify(out));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["follow-up", ["b"]], ["again", ["c"]], ["", []], ["", []], ["kept", []],
+                               ["u", "ann", "u/ann", ["u/ann"], "hi", []], ["", []], [None, None]])
+        self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
+
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil
         if not shutil.which("node"):
@@ -981,7 +1022,7 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
         self.assertIn("after !== next", page)  # a stale answer after leaving and returning is dropped
-        self.assertIn("saved.delete(logKey)", page)  # firing forgets the chat
+        self.assertIn("saved.delete(key);", page)  # firing forgets the chat
         self.assertIn("shortcut: memory only", page)
 
     def test_page_tool_steps_fold_into_one_details_per_run(self):
