@@ -289,6 +289,20 @@ def when(ts):
         return None
 
 
+def last_step(name, entries):
+    """The running turn's latest tool call as one short line ("Bash: npm test"), or None. A file tool shows file names only."""
+    for e in reversed(entries):
+        if e["kind"] == "tool":
+            line = " ".join(e["text"].split())
+            tool, sep, rest = line.partition(": ")
+            if tool in ("Read", "Edit", "Write", "NotebookEdit", "edit"):  # "edit" is Codex's, with a list
+                line = tool + sep + ", ".join(os.path.basename(p) for p in rest.split(", "))
+            return line if len(line) <= 80 else line[:79] + "…"
+        if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name:  # where this turn began
+            return None
+    return None
+
+
 def member_view(name, m, now):
     """A member's state for the overview, from their log, status file, queue and run lock."""
     entries = tail(path("logs", f"{name}.jsonl"))
@@ -317,12 +331,14 @@ def member_view(name, m, now):
         # shortcut: null when that entry is older than the log tail, so a very long turn's answer to the human is missed; save the asker with the turn if that happens
         # shortcut: a `coteam say` to itself is logged like its own text and skipped (only until its self-reply is answered); mark incoming entries in the log if that matters
         answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
+    bg = background(name)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
-            "queued": waiting, "subagents": subagents(name),
+            "queued": waiting, "subagents": subagents(name), "bg_running": bool(bg),
+            "step": last_step(name, entries) if working else None,
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,
             "error": pick(lambda e: e["kind"] == "error"),

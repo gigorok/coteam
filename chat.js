@@ -67,7 +67,7 @@ function drawStatus(box, m, o, which) {
   const a = age != null && box.querySelector(".age");
   if (a) a.textContent = age;
   const l = box.querySelector(".ticker");
-  if (l) { l.textContent = live || ""; l.hidden = !live; }
+  if (l) { l.replaceChildren(...live || []); l.hidden = !live; }
 }
 
 // Sandbox blocks: the server logs a "block" entry (domain, then the command) when a turn's command hit a domain not on allow_domains.
@@ -118,7 +118,8 @@ function memberRow(m, ot, o) {
       nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
         : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
     h("span", { class: "mdl", title: model }, model),
-    h("span", { class: "s" }, progress(o) || headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
+    o?.state === "working" ? h("span", { class: "s run", title: o.step || false }, rowProgress(o))
+      : h("span", { class: "s" }, headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
 }
 // A "Team" caption sets the lead's row apart from the others. Decoration only (aria-hidden), so the list still counts members.
 function memberRows(list, row) {

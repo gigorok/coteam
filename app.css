@@ -134,7 +134,7 @@
   .legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .legend i { width: 12px; height: 10px; border-radius: 2px; }
-  .tape-row, .tape-scale { display: grid; grid-template-columns: 220px minmax(0, 1fr) 140px; align-items: center; gap: 16px; padding: 9px 18px; }
+  .tape-row, .tape-scale { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; align-items: center; gap: 16px; padding: 9px 18px; }
   .tape-row { border-top: 1px solid var(--line); }
   .tape-row:first-child { border-top: 0; }
   .tape-row:hover { background: var(--raise); }
@@ -148,6 +148,11 @@
   .tape-scale { padding-top: 6px; font-size: 11px; color: var(--muted); }
   .tape-scale div { display: flex; justify-content: space-between; }
   .now { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now .step { overflow: hidden; text-overflow: ellipsis; }
+  /* a stalled turn's time: amber mixed with the text colour reads at 12px in both themes; forced colours drop it, so underline there */
+  .stall { font-weight: 600; color: color-mix(in srgb, var(--work) 70%, var(--text)); }
+  @media (forced-colors: active) { .stall { text-decoration: underline; } }
+  #members .s.run { display: flex; gap: 8px; } #members .s.run > * { flex: none; } #members .s.run > .step { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .feed li { display: grid; grid-template-columns: 76px 240px minmax(0, 1fr); gap: 12px; padding: 9px 18px; border-top: 1px solid var(--line); }
   .feed li:first-child { border-top: 0; }
   .feed ol { margin: 0; padding: 0; list-style: none; }

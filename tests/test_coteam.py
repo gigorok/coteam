@@ -1846,6 +1846,49 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
 (async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
+    def test_overview_gives_a_working_member_the_running_turns_last_step(self):
+        self.coteam("hire", "rita", "--role", "x")
+        code = "import json; from coteam_lib import views, core; from coteam_lib.teams import use_team; print(json.dumps(views.overview()))"
+
+        def rita():
+            o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+            return next(m for m in o["teams"][0]["members"] if m["name"] == "rita")
+
+        def add(frm, kind, text):
+            with open(self.home / "logs" / "rita.jsonl", "a") as f:
+                f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": frm, "kind": kind, "text": text}) + "\n")
+
+        add("rita", "tool", "Bash: an earlier turn")
+        self.assertIsNone(rita()["step"])  # idle
+        self.slow_turn(self.home, "rita")
+        self.wait_for(lambda: self.log("rita")[-1]["text"] == "SLOW", "the turn's message in the log")
+        got = rita()
+        self.assertEqual((got["state"], got["step"], got["bg_running"]), ("working", None, False))  # not the earlier turn's
+        add("rita", "tool", "edit: /w t/src/app.js, /w t/app.css")
+        add("rita", "msg", "its own text between tools")
+        self.assertEqual(rita()["step"], "edit: app.js, app.css")
+        add("rita", "tool", "Bash: npm test &&\n  " + "x" * 200)
+        step = rita()["step"]
+        self.assertEqual((len(step), step[:22], step[-1]), (80, "Bash: npm test && xxxx", "…"))
+        (self.home / "logs" / "rita.background.json").write_text(json.dumps([{"description": "d", "since": "2026-01-01T00:00:00+00:00"}]))
+        self.assertTrue(rita()["bg_running"])
+        self.coteam("stop", "rita")
+
+    def test_page_a_working_member_shows_its_step_and_a_stall_after_ten_quiet_minutes(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        fns = src[src.index("const stalled ="):src.index("const spendText")]
+        js = """const el = (tag, cls, text) => cls + ":" + text, span = ts => Math.round((Date.now() - ts) / 60000) + " min";
+""" + fns + """
+const at = min => Date.now() - min * 60000, w = { state: "working", since: { ts: at(20) }, last: at(14), step: "Bash: npm test" };
+console.log(JSON.stringify([rowProgress(w), rowProgress({ ...w, bg_running: true }), rowProgress({ ...w, last: at(9) }).length && !!stalled({ ...w, last: at(9) }),
+  rowProgress({ ...w, step: null }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })]));"""
+        got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(got, [["step:Bash: npm test", "stall:no step for 14 min"], ["step:Bash: npm test", ":14 min ago"], False,
+                               ["step:working for 20 min", "stall:no step for 14 min"], ["working for 20 min", ", ", "stall:no step for 14 min"],
+                               ["working for 20 min", ", ", "last step 2 min ago"], None, None])
+
     def test_overview_says_who_each_last_answer_was_for(self):
         for who in ("rita", "lou", "pam"):
             self.coteam("hire", who, "--role", "x")
