@@ -347,13 +347,18 @@ def member_view(name, m, now):
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": entries}
 
 
+# errors coteam logs that don't end a turn (turns.py, messages.py, schedules.py). Any other error ends it: "turn failed",
+# or a drainer crash, which is worded by its exception and so has no text of its own to match
+NOT_A_TURNS_END = ("reply not delivered: ", "dropped a damaged queue line: ", "queued, but no drainer started: ", "schedule ",
+                   "a later result failed: ", "process ended with exit ")
+
+
 def activity(name, entries, working):
-    """(position, entry, kind) for what the dashboard feed shows from one member's log: answers to the human (the lead's) or
-    to the human or the lead (others'), failures and sandbox blocks."""
-    asker, said = None, None  # who began the turn; (position, entry) of its latest own text, the answer once the turn is over
-    askers = ("you", "coteam") if name == "lead" else ("you", "coteam", "lead")
-    # an asker older than the log tail is unknown: hidden, better than showing internal traffic
-    shown = lambda: said and asker in askers  # noqa: E731
+    """(position, entry, kind) for what the dashboard feed shows from one member's log: answers meant for the human or the
+    lead, failures and sandbox blocks."""
+    # wanted: the running turn's answer is for the feed; said: (position, entry) of its latest own text, the answer once it's over.
+    # A turn older than the log tail has an unknown start: hidden, better than showing internal traffic
+    wanted, said = False, None
     # shortcut: the log doesn't mark results, so a turn kept open by a background command shows its answer only when it ends,
     # and of several results only the last; mark results in the log if that matters
     for i, e in enumerate(entries):
@@ -361,19 +366,17 @@ def activity(name, entries, working):
         if kind == "msg" and frm == name:
             said = i, e
         elif kind in ("msg", "reply"):  # the next turn begins
-            if shown():
+            if wanted and said:
                 yield (*said, "answer")
-            asker, said = frm, None
+            # the lead's answer to a reply is its report to the human; to a member's `coteam say` it goes back to that member
+            wanted, said = frm in ("you", "coteam") or (kind == "reply" if name == "lead" else frm == "lead"), None
         elif kind in ("error", "block"):
-            if kind == "error":
-                # what a failed turn said on the way is no answer.
-                # shortcut: so is the last answer before an error logged between turns (a damaged queue line) or after the
-                # result (a reply not delivered); mark turn ends in the log if that hides too much
-                said = None
+            if kind == "error" and not e["text"].startswith(NOT_A_TURNS_END):
+                said = None  # what a failed turn said on the way is no answer
             yield i, e, kind
         elif kind == "event" and e["text"].startswith(("stopped by ", "stopped: ")):  # Stop, or the app closing
             said = None
-    if not working and shown():
+    if not working and wanted and said:
         yield (*said, "answer")
 
 
@@ -407,14 +410,9 @@ def overview():
                     stats["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
         for m in mem:
             entries = m.pop("entries")
-            mine = []  # folded here, per log: sorted with the others, a same-second row of another member could split a run
             for i, e, kind in activity(m["name"], entries, m["state"] == "working"):
-                row = {"seq": i, "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
-                       "who": m["display"], "kind": kind, "text": first_line(e["text"])[:200], "n": 1}
-                if kind == "answer" and mine and mine[-1]["kind"] == "answer":  # failures and blocks each keep their row
-                    row["n"] += mine.pop()["n"]
-                mine.append(row)
-            feed += mine
+                feed.append({"seq": i, "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
+                             "who": m["display"], "kind": kind, "text": first_line(e["text"])[:200], "n": 1})
             for e in entries:
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
@@ -425,12 +423,19 @@ def overview():
                     "base": info.get("base"), "folder": info.get("folder"), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
-    feed.sort(key=lambda e: (e["ts"], e.pop("seq")), reverse=True)  # ts has whole seconds; log order breaks ties
+    # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
+    feed.sort(key=lambda e: (e["ts"], e["team"], e["member"], e.pop("seq")), reverse=True)
+    rows = []  # a run of one member's answers folds into its newest; failures and blocks each keep their row
+    for e in feed:
+        if rows and e["kind"] == "answer" and all(rows[-1][k] == e[k] for k in ("team", "member", "kind")):
+            rows[-1]["n"] += 1
+        else:
+            rows.append(e)
     try:
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": core.version(),
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 
