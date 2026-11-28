@@ -232,12 +232,17 @@ function switchItems(q) {
   const rank = i => (urgent.findIndex(n => n.m === i.m) + 1) || urgent.length + 1;  // teams have no m: never found
   return items.sort((a, b) => rank(a) - rank(b));
 }
+const noMatch = q => q.trim() ? "Nothing matches." : "No teams yet.";
 const MARKS = { needs: "needs you", failed: "failed", blocked: "blocked" };
 let switcher;
 function openSwitcher() {
   if (!switcher) {
     switcher = h("dialog", { id: "switcher", class: "modal", "aria-label": "Jump to a team or member" });
-    switcher.onclick = e => { if (e.target === switcher) switcher.close(); };  // the backdrop
+    switcher.onclick = e => {  // the backdrop only: the dialog's own padding has the same target
+      const r = switcher.getBoundingClientRect();
+      if (e.target === switcher && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) switcher.close();
+    };
+    switcher.onmousedown = e => { if (e.target === switcher) e.preventDefault(); };  // a press on the padding must not take focus from the input
     document.body.append(switcher);
   }
   // shortcut: the list is made on opening and on typing, not by the 3 s poll; redraw from loadOverview if it ever stays open that long
@@ -256,13 +261,13 @@ function openSwitcher() {
     items = switchItems(input.value);
     list.replaceChildren(...items.map((i, n) => h("li", { id: `sw-${n}`, role: "option", onclick: () => go(i), onmousedown: e => e.preventDefault() },  // focus stays in the input
       i.m ? st(i.m.state) : el("span", "sw-team"), el("b", "", i.name), el("span", "muted", i.sub), i.mark && el("span", `tag ${i.mark}`, MARKS[i.mark]))));
-    none.textContent = items.length ? "" : "Nothing matches.";
+    none.textContent = items.length ? "" : noMatch(input.value);
     select(0);
   };
   input.oninput = draw;
   input.onkeydown = e => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) select((pick + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length); }
-    else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (items[pick]) go(items[pick]); }
+    else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (items[pick]) go(items[pick]); }  // 229: WebKit's Enter that ends an IME composition
   };
   switcher.replaceChildren(input, list, none);
   switcher.showModal();  // focus trap, Esc and the focus going back on close are the browser's
@@ -272,6 +277,7 @@ function openSwitcher() {
 // Mac: Cmd only (Ctrl+K deletes to the end of the line in a text field there).
 const MAC = /Mac|iP/.test(navigator.platform);
 document.addEventListener("keydown", e => {
+  if (e.isComposing) return;
   // e.code: a non-Latin layout types another letter on the K key
   if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !(e.key.toLowerCase() === "k" || e.code === "KeyK" && !/^[a-z]$/i.test(e.key))) return;
   e.preventDefault();

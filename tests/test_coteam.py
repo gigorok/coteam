@@ -506,7 +506,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s;
 let over = null;
-""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + """
+""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + cut(app, "const noMatch", "\n") + """
 const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
 const empty = switchItems("").length;
 over = {teams: [
@@ -514,14 +514,15 @@ over = {teams: [
   {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
   {id: "ops", name: "Ops", members: [m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
 const got = q => switchItems(q).map(i => [i.href.slice(8), i.mark || ""]);
-console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"), got("zzz"), switchItems("old")[0].sub]));"""
-        empty, every, web, ann, qa, none, sub = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"), got("zzz"), switchItems("old")[0].sub, [noMatch(" "), noMatch("zzz")]]));"""
+        empty, every, web, ann, qa, none, sub, texts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(empty, 0)  # opened before the first overview
         # newest need first; an unread answer is no need; then teams with their members, archived last
         self.assertEqual(every, [["ops/chat/rita", "blocked"], ["ops/chat/bob", "failed"], ["web/chat/lead", "needs"], ["web", ""], ["web/chat/qa", ""], ["ops", ""], ["ops/chat/webby", ""], ["old", ""]])
         # typed: the plain order; a team's name finds its members too
         self.assertEqual(web, [["web", ""], ["web/chat/lead", "needs"], ["web/chat/qa", ""], ["ops/chat/webby", ""], ["old", ""]])
         self.assertEqual((ann, qa, none, sub), ([["web/chat/qa", ""]], [["web/chat/qa", ""]], [], "archived team"))
+        self.assertEqual(texts, ["No teams yet.", "Nothing matches."])
 
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")

@@ -198,6 +198,8 @@
   #switcher li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
   #switcher li:hover { background: var(--raise); }
   #switcher li[aria-selected="true"] { background: color-mix(in srgb, var(--focus) 25%, transparent); }
+  #switcher li[aria-selected="true"] .muted { color: var(--text); }  /* grey on the highlight is hard to read */
+  @media (forced-colors: active) { #switcher li[aria-selected="true"] { outline: 2px solid CanvasText; outline-offset: -2px; } }  /* the fill is dropped */
   #switcher li > * { white-space: nowrap; }
   #switcher li b { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
   #switcher li .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
