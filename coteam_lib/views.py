@@ -150,7 +150,7 @@ def read_log(name, after, limit=0, before=None):
             e = json.loads(line)
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
-        if is_entry(e):
+        if is_entry(e) and e["kind"] != "result":  # the dashboard feed's mark: the text is in the chat already
             entries.append(e)
     return {"entries": entries, "next": len(lines), "start": start}
 
@@ -305,7 +305,9 @@ def last_step(name, entries):
 
 def member_view(name, m, now):
     """A member's state for the overview, from their log, status file, queue and run lock."""
-    entries = tail(path("logs", f"{name}.jsonl"))
+    marked = tail(path("logs", f"{name}.jsonl"))
+    # shortcut: the mark, like any later tool line, can push an answer of about 128 KB out of the tail (answer: null; the chat has it); read further back if that bites
+    entries = [e for e in marked if e["kind"] != "result"]  # the result marks are only for the feed
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
     working, waiting = busy(name), queued(name)
@@ -344,7 +346,7 @@ def member_view(name, m, now):
             "error": pick(lambda e: e["kind"] == "error"),
             "blocks": [{"ts": e["ts"], "domain": e["text"].split("\n")[0]} for e in entries if e["kind"] == "block"][-20:],
             "last": entries[-1]["ts"] if entries else None, "tape": tape,
-            "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": entries}
+            "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": marked}
 
 
 def overview():
@@ -375,28 +377,36 @@ def overview():
                     stats["turns"] += u.get("turns", 1)
                     stats["cost_usd"] += u.get("cost_usd") or 0
                     stats["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
-        names = {m["name"]: m["display"] for m in mem}
         for m in mem:
             for e in m.pop("entries"):
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
                     stats["failed"] += e["kind"] == "error" and e["text"].startswith("turn failed")
                     stats["from_you"] += e["kind"] == "msg" and e["from"] == "you"
-                if e["kind"] in ("msg", "event", "error"):  # replies repeat the sender's own answer
+                # answers are the results marked as the human's; a log written before results were marked shows none
+                answer = e["kind"] == "result" and e.get("to") == "you"
+                if answer or e["kind"] in ("error", "block"):
                     feed.append({"seq": len(feed), "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
-                                 "who": names.get(e["from"], e["from"]), "to": m["display"], "kind": e["kind"],
-                                 "text": first_line(e["text"])[:200]})
+                                 "who": m["display"], "kind": "answer" if answer else e["kind"], "text": first_line(e["text"])[:200], "n": 1})
         context = read("shared.md")
         out.append({**t, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
-    feed.sort(key=lambda e: (e["ts"], e.pop("seq")), reverse=True)  # ts has whole seconds; log order breaks ties
+    # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
+    feed.sort(key=lambda e: (e["ts"], e["team"], e["member"], e.pop("seq")), reverse=True)
+    day = lambda e: (when(e["ts"]) or now).astimezone().date()  # noqa: E731
+    rows = []  # a run of one member's answers on one day folds into its newest; failures and blocks each keep their row
+    for e in feed:
+        if rows and e["kind"] == "answer" and all(rows[-1][k] == e[k] for k in ("team", "member", "kind")) and day(rows[-1]) == day(e):
+            rows[-1]["n"] += 1
+        else:
+            rows.append(e)
     try:
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": core.version(),
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 

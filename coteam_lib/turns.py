@@ -207,6 +207,9 @@ def run_turn(name, msg):
     proc.stdin.close()
 
     reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
+    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
+    # from itself (after a `coteam say` to itself) is the member's own business
+    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
@@ -244,6 +247,11 @@ def run_turn(name, msg):
                         log(name, name, value)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
+                    if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
+                        try:
+                            log(name, name, first_line(text.strip())[:200], "result", to=to)
+                        except (Err, OSError):
+                            pass  # a lost feed row must not fail a turn whose answer is already out
             elif kind == "error":
                 if done:  # a later result failing must not lose the report already written
                     log(name, "coteam", f"a later result failed: {value}", "error")

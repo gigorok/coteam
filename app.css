@@ -157,7 +157,7 @@
   .feed ol { margin: 0; padding: 0; list-style: none; }
   .feed time { color: var(--muted); font: 12px/21px var(--mono); white-space: nowrap; }
   .feed .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .feed .txt.event { color: var(--muted); } .feed .txt.error { color: var(--block); }
+  .feed .txt.error, .feed .txt.block { color: var(--block); }
 
   /* teams list */
   .teams { display: flex; flex-direction: column; gap: 12px; }
