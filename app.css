@@ -182,8 +182,8 @@
   #t-spend { text-decoration: underline dotted; text-underline-offset: 3px; }
   #t-spend:hover { text-decoration-style: solid; }
   /* spending with no cap: the "Needs you" amber, dark text in both themes */
-  .facts .nocap { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
-  @media (forced-colors: active) { .facts .nocap { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
+  .facts .warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
+  @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
   :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #sch-form button, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }

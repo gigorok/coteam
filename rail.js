@@ -181,8 +181,9 @@ function drawTeams() {
 // The spend, linking to the cap field in Settings (plain text in an archived team: its settings are read-only).
 function spendFact(t) {
   const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
-  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap");
-  const cls = t.over ? "over" : none && !t.archived && t.total.cost_usd > 50 ? "nocap" : "";
+  const p = capUsed(t), low = !t.over && !t.archived && p >= .7;  // the meter's amber threshold
+  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap") + (low ? `, ${Math.max(0, 100 - Math.round(p * 100))}% left` : "");
+  const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
   if (t.archived) return el("span", cls, text);
   return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
