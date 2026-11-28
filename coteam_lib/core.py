@@ -152,6 +152,21 @@ def read(*parts):
         return ""
 
 
+# shortcut: a longer group file is skipped by turns and left off the page (cut short, a Save would truncate it); raise this if a real one gets there
+GROUP_MAX = 64 * 1024  # bytes
+
+
+def read_group(name):
+    """groups/<name>.md, or None when it can't be read whole. A member can plant a symlink or fifo there (the folder too),
+    and neither a turn nor the server may follow it or hang on it."""
+    try:
+        with open_safe(path("groups", f"{name}.md"), "rb") as f:
+            data = f.read(GROUP_MAX + 1)
+        return data.decode().strip() if len(data) <= GROUP_MAX else None
+    except (Err, OSError, UnicodeDecodeError):
+        return None
+
+
 def first_line(text):
     return text.split("\n", 1)[0]
 

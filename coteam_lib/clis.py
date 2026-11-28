@@ -57,7 +57,7 @@ def system_prompt(name, m):
                      # Claude runs its excluded coteam commands outside the sandbox only in their plain form
                      "Run coteam commands plain, as their own command: no `cd x &&` before them, no env prefix, no $(...) in them, "
                      "or they run sandboxed and fail; so keep `coteam say` messages inline in quotes, not read from a file.")
-    parts += [f"Context for group {g}:\n{read('groups', g + '.md')}" for g in m["groups"]]
+    parts += [f"Context for group {g}:\n{text}" for g in m["groups"] if (text := read_group(g))]
     return "\n\n".join(parts)
 
 

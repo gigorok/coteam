@@ -2311,6 +2311,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("coteam groups <member> a,b", system(2))
         self.assertNotIn("coteam groups", (ROOT / "lead.md").read_text())  # or a new lead would read it twice
 
+    def test_bad_group_file_is_left_out_of_the_turn(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "pipe,planted,linked,huge,binary,absent,db")
+        groups, secret = self.home / "groups", self.tmp / "secret"
+        secret.write_text("SECRET")
+        os.mkfifo(groups / "pipe.md")  # an open that waits for a writer would hang the turn
+        (groups / "planted.md").symlink_to(secret)
+        os.link(secret, groups / "linked.md")
+        (groups / "huge.md").write_text("x" * 65537)
+        (groups / "binary.md").write_bytes(b"\xff")
+        (groups / "db.md").write_text("We use Postgres.")
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "the turn to start")
+        argv = self.calls_list()[0]["argv"]
+        system = argv[argv.index("--append-system-prompt") + 1]
+        self.assertEqual(re.findall(r"Context for group (\S+):", system), ["db"])
+        self.assertIn("We use Postgres.", system)
+        self.assertNotIn("SECRET", system)
+
     def test_groups_in_settings(self):
         self.coteam("hire", "bob", "--role", "x", "--groups", "web,db")
         self.coteam("hire", "ann", "--role", "x", "--groups", "web")
