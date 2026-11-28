@@ -155,8 +155,7 @@ class CoteamTest(unittest.TestCase):
     def wait_idle(self, name, home=None):
         """A reply or output shows up before the drainer ends. Waits until no drainer of the member (or its CLI) is left:
         each has logs/<name>.stderr as its stderr from the moment it is kicked, so a late starter counts too, and so does
-        one that let go of the run lock and is about to look at the queue again. Takes no lock: a drainer that finds the
-        run lock taken gives up, which is also why a test must not poll `ls` or /api/members (busy()) while one starts."""
+        one that let go of the run lock and is about to look at the queue again."""
         # shortcut: needs lsof (macOS and most Linux have it); another way is needed for a system without it
         if not shutil.which("lsof"):
             raise unittest.SkipTest("needs lsof")
@@ -1331,6 +1330,106 @@ const out = {};
         self.coteam("fire", "rita")
         mod.run_schedules(datetime(2026, 11, 9, 9, 7))
         self.assertEqual(mod.schedules()[1]["last"], "2026-11-09")
+
+    def test_a_busy_probe_does_not_turn_away_a_drainer(self):
+        mod, _ = self.in_process()
+        rmod = sys.modules["coteam_lib.roster"]
+        self.coteam("say", "lead", "hi", CODEX_SANDBOX="1")  # queued, no drainer
+        with mod.locked("lead.run", shared=True):  # another probe
+            self.assertFalse(mod.busy("lead"))
+
+        # a probe holds the run lock; it lets go only once the drainer has found it taken and waits
+        probe = mod.locked("lead.run")
+        probe.__enter__()
+        held = [probe]
+        def release(_):
+            if held:
+                held.pop().__exit__(None, None, None)
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(rmod.time, "sleep", release):
+            mod.drain("lead")
+        self.assertFalse(held, "never waited for the lock")
+        self.assertEqual([c["prompt"] for c in self.calls_list()], ["hi"])
+        # a holder that stays (a real drainer) still makes a second one give up, and its message stays queued
+        self.coteam("say", "lead", "later", CODEX_SANDBOX="1")
+        with mod.locked("lead.run"), unittest.mock.patch.object(sys.modules["coteam_lib.messages"], "PROBE_WAIT", 0.05):
+            mod.drain("lead")
+        self.assertEqual(mod.queued("lead"), 1)
+        # one from before a shutdown that gets the lock while halt() is at work leaves the turn's pid file to it
+        turns = sys.modules["coteam_lib.turns"]
+        turns.run_file("lead.pid").write_text("12345\n")
+        mod.write_safe(self.root / "shutdown", str(time.time()))
+        mod.drain("lead", "1")
+        self.assertTrue(turns.run_file("lead.pid").exists())
+
+
+    def halting(self, mod, turns):
+        """A turn's CLI and its drain (stand-ins), recorded as a running drainer would: (pid file, CLI)."""
+        pidfile, cli, drain = mod.run_file("lead.pid"), self.cli_stand_in(), self.cli_stand_in()
+        pidfile.write_text(f"{cli.pid}\n{turns.started(cli.pid)}")
+        mod.run_file("lead.drain").write_text(str(drain.pid))
+        return pidfile, cli
+
+
+    def test_halt_reads_the_turns_pid_file_once(self):
+        mod, turns = self.in_process()
+        pidfile, cli = self.halting(mod, turns)
+        real = Path.read_text
+
+        def read_text(p, *a, **kw):
+            text = real(p, *a, **kw)
+            if p == pidfile:  # gone right after one read
+                p.unlink()
+            return text
+        with unittest.mock.patch.object(Path, "read_text", read_text), contextlib.redirect_stderr(None):
+            got = mod.halt("lead")
+        self.assertIsNotNone(got)  # checked by its start time, so shutdown can KILL it if it ignores the TERM
+        self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+
+    def test_halt_leaves_a_later_drainers_turn_alone(self):
+        mod, turns = self.in_process()
+        pidfile, _ = self.halting(mod, turns)
+        later, real = self.cli_stand_in(), turns.locked
+        record = f"{later.pid}\n{turns.started(later.pid)}"
+
+        @contextlib.contextmanager
+        def locked(name, *a, **kw):
+            with real(name, *a, **kw) as got:
+                yield got
+            if name == "lead.queue":  # a drainer that waited for the run lock records its turn as soon as halt() lets go
+                pidfile.write_text(record)
+        with unittest.mock.patch.object(turns, "locked", locked), contextlib.redirect_stderr(None):
+            mod.halt("lead")
+        self.assertEqual(pidfile.read_text() if pidfile.exists() else None, record)  # Stop can still find it
+
+    def test_halt_sees_a_cli_recorded_after_its_read(self):
+        mod, turns = self.in_process()
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.send("lead", "hi", frm="you")
+        reached, go, pidfile = self.home / "reached", self.home / "go", mod.run_file("lead.pid")
+        # a drainer that waits, its CLI started, until halt() has read .pid
+        code = ("import importlib, os, runpy, sys, time; sys.path.insert(0, os.path.dirname(sys.argv[1])); "
+                "t = importlib.import_module('coteam_lib.turns'); real, reached, go = t.started, sys.argv[2], sys.argv[3]\n"
+                "def started(pid):\n open(reached, 'w').close()\n while not os.path.exists(go): time.sleep(0.01)\n return real(pid)\n"
+                "t.started = started; sys.argv = [sys.argv[1], '_drain', 'lead']; runpy.run_path(sys.argv[0], run_name='__main__')")
+        drainer = subprocess.Popen([sys.executable, "-c", code, str(COTEAM), str(reached), str(go)], env=self.env)
+        self.addCleanup(lambda: (drainer.poll() is None and drainer.kill(), drainer.wait()))
+        self.wait_for(reached.exists, "the drainer between its CLI's start and its record")
+        real = turns.read_turn
+
+        def read_turn(p):  # nothing on record yet; the drainer goes on right after this read
+            got = real(p)
+            go.touch()
+            end = time.monotonic() + 1
+            while not pidfile.exists() and time.monotonic() < end:  # it records now, if nothing holds it off
+                time.sleep(0.01)
+            return got
+        with unittest.mock.patch.object(turns, "read_turn", read_turn):
+            mod.halt("lead")
+        drainer.wait(timeout=5)
+        self.wait_for(self.calls_list, "the CLI's exit")
+        self.assertEqual([c["prompt"] for c in self.calls_list()], [""])  # never prompted: stdin closed with the drainer
+
 
     def test_fire_holds_the_run_lock_and_saves_once(self):
         from importlib.machinery import SourceFileLoader

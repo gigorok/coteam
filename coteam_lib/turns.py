@@ -191,7 +191,8 @@ def run_turn(name, msg):
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
         log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
-    write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
+    with locked(f"{name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
+        write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
 
@@ -325,14 +326,14 @@ def stop(name, turn=None):
     pidfile = run_file(f"{name}.pid")
     with locked(f"{name}.queue"):  # the drainer pops under it: no next turn starts between the check and the clearing
         # busy() isn't proof alone: a new drainer holds the run lock before it clears a stale pid file (stop_turn checks the start time)
-        pid, got = read_pid(pidfile), read_turn(pidfile)
+        pid, start = read_turn(pidfile)
         if not busy(name) or pid is None:
             raise Err(f"{name} isn't working")
-        if got is None:  # run_turn found no ps that gives start times
+        if start is None:  # run_turn found no ps that gives start times
             raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
-        res = stop_turn(*got)
+        res = stop_turn(pid, start)
         if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
@@ -521,13 +522,13 @@ def read_pid(p):
 
 
 def read_turn(p):
-    """A turn's pid file: (pid, start time), or None (a file without a start time proves nothing)."""
-    pid = read_pid(p)
+    """A turn's pid file in one read: (pid, start time), either None if missing (a pid without a start time proves nothing)."""
     try:
-        start = p.read_text().split("\n")[1].strip()
-    except (OSError, IndexError):
-        return None
-    return (pid, start) if pid and start else None
+        first, _, start = p.read_text().partition("\n")
+        pid = int(first)
+    except (OSError, ValueError):
+        return None, None
+    return (pid, start.strip() or None) if pid > 1 else (None, None)  # killpg(0) or (-1) would hit us or everything
 
 
 def log_quietly(name, text, kind="event"):
@@ -553,20 +554,23 @@ def halt(name):
     drain_pid = read_pid(run_file(f"{name}.drain"))
     if drain_pid is None:
         return None  # just started and about to write it (the next round gets it), or started by older code
-    with locked(f"{name}.queue"):  # or the drain could die halfway through rewriting the queue
+    pidfile = run_file(f"{name}.pid")
+    # the drain records its CLI under the queue lock: what we read is the turn of the drain we signal (or, if none, a CLI
+    # it started but didn't record, which exits by itself: its stdin closed, it never got the prompt)
+    with locked(f"{name}.queue"):  # also so the drain can't die halfway through rewriting the queue
+        pid, start = read_turn(pidfile)
         try:
             os.kill(drain_pid, signal.SIGTERM)
         except OSError:
             pass
-    pidfile = run_file(f"{name}.pid")
-    pid, got = read_pid(pidfile), read_turn(pidfile)  # a CLI started just before the drain died and not recorded exits by itself: its stdin closed
+        if pid is not None:  # still under the lock: a drainer waiting for the run lock may record a new turn right after
+            unlink_safe(pidfile)
     if pid is None:
         return None
-    unlink_safe(pidfile)
     try:
-        if got is None:  # a turn run where ps gives no start times
+        if start is None:  # a turn run where ps gives no start times
             raise Err("ps gives no start time")
-        res = stop_turn(*got)
+        res = stop_turn(pid, start)
     except Err as e:  # ps failed: the drain just killed owned this pid file, so it names that turn's CLI
         # shortcut: TERM by group without the start-time check and no KILL later; retry ps if a stubborn CLI survives it
         print(f"can't check {name}'s turn ({e}); sending TERM anyway", file=sys.stderr)

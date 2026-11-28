@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,19 +16,30 @@ from .settings import *
 
 
 @contextmanager
-def locked(name, block=True):
-    """flock on locks/<name>. Yields False when block=False and someone else holds it."""
+def locked(name, block=True, wait=0, shared=False):
+    """flock on locks/<name>. Yields False when block=False and someone else still holds it after `wait` seconds."""
     with open_safe(path("locks", name), "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | (0 if block else fcntl.LOCK_NB))
-        except BlockingIOError:
-            yield False
-            return
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if block else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.01)
         yield True
 
 
+# busy() holds the run lock for an instant, so a drainer waits that out before it takes "held" for an answer.
+# shortcut: a probe suspended for longer than this still wins; the next send or `coteam resume` starts the message then
+PROBE_WAIT = 0.5
+
+
 def busy(name):
-    with locked(f"{name}.run", block=False) as got:
+    """Is a drainer (or fire) holding the run lock? A shared lock, so two probes at once don't see each other as busy."""
+    with locked(f"{name}.run", block=False, shared=True) as got:
         return not got
 
 
