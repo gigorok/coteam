@@ -6,14 +6,14 @@ $("m-show").onchange = () => { memShow = $("m-show").value; try { localStorage.s
 function drawMembersTab(t) {
   const show = t.archived ? "all" : memShow;  // everyone is fired on an archived team; the saved choice stays as it is
   $("m-show").value = show; $("m-show").disabled = !!t.archived;
-  const fired = show === "active" ? [] : members.filter(m => m.state === "fired").map(m => ({ ...m, role: first(m.role), fired: true }));
+  const fired = show === "active" ? [] : members.filter(m => m.state === "fired").map(m => ({ ...m, fired: true }));
   const rows = [...(show === "fired" ? [] : t.members), ...fired];
   setRows($("m-rows"), rows.map(m => {
     const u = t.by_member[m.name], live = !m.fired && !t.archived;
     const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
     return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
-      h("td", null, h("b", null, avatar(m), m.display), permTag(m), el("div", "role", m.role)),
-      h("td", null, live ? [badge({ cli: m.cli }), picker(m, "model", m.model_set, modelList, m.model), picker(m, "effort", m.effort, effortList)] : badge(m)),
+      h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
+      h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set, modelList, m.model), picker(m, "effort", m.effort, effortList)) : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
         : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
       el("td", "num", String(u?.turns ?? 0)),
@@ -31,9 +31,11 @@ function drawMembersTab(t) {
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default); runs: what the default is right now, if known.
 function picker(m, key, set, lists, runs) {
   const list = lists[m.cli] || [], t = team;
-  const dflt = !set && runs && runs !== "default" ? `default (${runs})` : `default ${key}`;
-  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || dflt}. A change applies from ${m.display}'s next turn` },  // the value too: the narrow box cuts a full model id off
-    h("option", { value: "" }, dflt),
+  const known = !set && runs && runs !== "default";
+  const dflt = known ? `default (${runs})` : `default ${key}`;  // in full, for the title; the option's label is short
+  const label = known ? `${runs.startsWith("claude-") ? runs.slice(7).replace(/-\d[\d-]*/, "") : runs} (default)` : key === "effort" ? "auto effort" : "default model";
+  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || dflt}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
+    h("option", { value: "" }, label),
     [...(set && !list.includes(set) ? [set] : []), ...list].map(x => h("option", { value: x, selected: x === set }, x)));  // a full model id set from the CLI stays listed
   sel.onchange = guard(async () => {
     try { await api(`/api/${key}`, { name: m.name, [key]: sel.value }, t); }
