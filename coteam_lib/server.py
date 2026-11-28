@@ -177,6 +177,11 @@ def serve(port):
                     raise Err("expected a JSON object")
                 s = lambda k: str(b.get(k) or "")  # noqa: E731
                 given = {k: s(k) for k in SETTINGS if k in b}
+
+                def need(k):  # for fields where "" means something ("default"), so a missing one mustn't read as it
+                    if not isinstance(b.get(k), str):
+                        raise Err(f"no {k} given")
+                    return b[k]
                 if self.path == "/api/teams":
                     return self.reply(200, {"ok": True, "id": new_team(s("name"), given, s("template") or None, b.get("members"))})
                 if self.path == "/api/template-delete":
@@ -208,8 +213,8 @@ def serve(port):
                     "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text")),
                     "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
-                    "/api/model": lambda: set_model(to_id(s("name")), s("model")),
-                    "/api/effort": lambda: set_effort(to_id(s("name")), s("effort")),
+                    "/api/model": lambda: set_model(to_id(s("name")), need("model")),
+                    "/api/effort": lambda: set_effort(to_id(s("name")), need("effort")),
                 }
                 if self.path not in actions:
                     return self.reply(404, {"error": "not found"})
