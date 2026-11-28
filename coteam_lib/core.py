@@ -4,6 +4,7 @@ The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X f
 tests change them, and a star-imported copy would go stale.
 """
 import functools
+import io
 import json
 import os
 import re
@@ -145,10 +146,14 @@ def who():
     return os.environ.get("COTEAM_MEMBER", "you")
 
 
+# shortcut: no size cap, a huge file goes whole into the prompt and the page (log.md is read here too); cap it like read_group if one gets that big
 def read(*parts):
-    try:
-        return path(*parts).read_text().strip()
-    except FileNotFoundError:
+    """A team file's text, or "" when it's missing or not a plain file. A member can plant a symlink or fifo there (the folder
+    too), and neither a turn nor the server may follow it or hang on it."""
+    try:  # TextIOWrapper: the same newline handling as read_text
+        with io.TextIOWrapper(open_safe(path(*parts), "rb"), encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except (Err, OSError):
         return ""
 
 

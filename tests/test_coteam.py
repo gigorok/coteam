@@ -2329,6 +2329,48 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("We use Postgres.", system)
         self.assertNotIn("SECRET", system)
 
+    def test_planted_team_files_are_not_followed(self):
+        for name in ("bob", "cat", "dan"):
+            self.coteam("hire", name, "--role", "x")
+        roles, shared, secret = self.home / "roles", self.home / "shared.md", self.tmp / "secret"
+        secret.write_text("SECRET")
+        shared.unlink()
+        shared.symlink_to(secret)
+        for name in ("bob", "cat", "dan"):
+            (roles / f"{name}.md").unlink()
+        os.mkfifo(roles / "bob.md")  # an open that waits for a writer would hang the turn
+        os.link(secret, roles / "cat.md")
+        (roles / "dan.md").write_bytes(b"caf\xff\r\nline two\r\n")  # bad bytes don't fail it either; newlines as read_text
+        system = lambda: [c["argv"][c["argv"].index("--append-system-prompt") + 1] for c in self.calls_list()]  # noqa: E731
+        for i, name in enumerate(("bob", "cat", "dan")):
+            self.coteam("say", name, "one")
+            self.wait_for(lambda: len(self.calls_list()) == i + 1, f"{name}'s turn")
+            self.assertNotIn("SECRET", system()[i])
+            self.wait_idle(name)
+        self.assertIn("Your role:\ncaf\ufffd\nline two\n\n", system()[2])
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+
+        def view():
+            for url in ("/api/members?team=main", "/api/settings?team=main", "/api/overview"):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{url}", timeout=10) as r:
+                    body = r.read().decode()
+                self.assertEqual(r.status, 200, url)
+                self.assertNotIn("SECRET", body, url)
+        view()
+        outside = self.tmp / "outside"  # the whole folder swapped for a link
+        outside.mkdir()
+        for name in ("lead", "bob", "cat", "dan"):
+            (outside / f"{name}.md").write_text("SECRET")
+        shutil.rmtree(roles)
+        roles.symlink_to(outside)
+        view()
+
     def test_groups_in_settings(self):
         self.coteam("hire", "bob", "--role", "x", "--groups", "web,db")
         self.coteam("hire", "ann", "--role", "x", "--groups", "web")
