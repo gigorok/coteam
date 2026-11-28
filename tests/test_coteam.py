@@ -4464,7 +4464,7 @@ const flat = n => typeof n === "string" ? n : `<${n.tag}${n.props?.class ? "." +
 const [wk, ov, h5] = limitWins().map(limItem);
 out.push([flat(wk), wk.props.type, wk.props.title, wk.kids[3].props.datetime === new Date((now + 9e4) * 1000).toISOString()], flat(ov),
   flat(h5), flat(limItem(limitWins().at(-1))));
-const note = () => lims.kids.length > 1 ? flat(lims.kids[1]) : null, btn = () => lims.kids[0].kids[1].kids[1];  // Claude week
+const note = () => lims.kids.length > 2 ? flat(lims.kids[2]) : null, btn = () => lims.kids[0].kids[1].kids[1];  // Claude week
 drawLimits(); const tog = [note()];
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
 drawLimits(); tog.push(note());  // the next poll keeps it open
@@ -4484,9 +4484,24 @@ time = x => 'D T'; drawLimits(); out.push([same, lims.kids[0] !== k0]);
 // a focused window keeps focus across a redraw without scrolling the page
 const fb = {dataset: {lim: "claude a"}, focus(o) { out.push(o); }};
 document.activeElement = fb; lims.querySelectorAll = () => [{dataset: {lim: "claude b"}, focus() { out.push("wrong"); }}, fb]; limSig = ""; drawLimits();
+// the working count at the right end: shown without any limits, live readable teams only, redrawn when who works changes
+over = null; limSig = ""; drawLimits(); const work = [lims.hidden];
+const team = (name, members, more) => ({name, members: members.map(([n, state, display]) => ({name: n, state, display})), ...more});
+over = {limits: {}, teams: [team("web team", [["lead", "idle"]])]};
+const item = () => { const a = lims.kids[1]; return [lims.hidden, a.props.href, a.props.class, a.props.title, flat(a.kids[1]), lims.kids[0].kids.length]; };  // beside the row, not in it
+drawLimits(); work.push(item());
+over.teams = [team("coteam dev", [["qa", "working", "QA"], ["dev", "queued"]]), team("web team", [["lead", "working"]]),
+  team("old", [["x", "working"]], {archived: "t"}), team("bad", [["y", "working"]], {unreadable: true})];
+drawLimits(); work.push(item());
+const wb = {dataset: {lim: "working"}, focus() { work.push("focused"); }};
+document.activeElement = wb; lims.querySelectorAll = () => [wb]; over.teams[0].members[0].state = "idle"; drawLimits(); work.push(item());
+out.push(work);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), [True, [False, "#/", "limwork muted", "nobody is working", "<span>0 working", 0],
+                                     [False, "#/", "limwork", "QA · coteam dev, lead · web team", "<span>2 working", 0],
+                                     "focused", [False, "#/", "limwork", "lead · web team", "<span>1 working", 0]])
         self.assertEqual(out[0], ["low", "mid", "mid", "ok", "ok"])
         self.assertEqual(out[1:3], [[], []])  # no data: nothing to show, the strip hides
         self.assertEqual(out[3], [["Claude", "week", 17, False, True, "low"], ["Claude", "overage", None, True, False, "stale"],
@@ -4511,6 +4526,10 @@ console.log(JSON.stringify(out));
         css = (ROOT / "app.css").read_text()
         self.assertRegex(css, r"#lims \{[^}]*position: relative")
         self.assertRegex(css, r"\.limnote \{[^}]*position: absolute")
+        # the working count has a column of its own (never over a limit button); Tab brings a half-hidden button into the row
+        self.assertRegex(css, r"#lims:not\(\[hidden\]\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto")
+        self.assertNotRegex(css, r"\.limwork \{[^}]*(sticky|absolute)")
+        self.assertIn('if (e.key === "Tab") e.target.scrollIntoView', src)
 
     def test_page_chat_images(self):
         # chatImages() from index.html under node: only listed, existing, safe images that the text names
