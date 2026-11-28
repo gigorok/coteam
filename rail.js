@@ -182,7 +182,7 @@ function drawTeams() {
 function spendFact(t) {
   const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
   const p = capUsed(t), low = !t.over && !t.archived && p >= .7;  // the meter's amber threshold
-  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap") + (low ? `, ${Math.max(0, 100 - Math.round(p * 100))}% left` : "");
+  const text = spendText(t) + (t.over ? ", cap reached: new turns wait" : none ? ", no cap" : " cap") + (low ? `, ${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "");
   const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
   if (t.archived) return el("span", cls, text);
   return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {

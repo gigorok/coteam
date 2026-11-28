@@ -1933,11 +1933,14 @@ console.log(JSON.stringify([rowProgress(w), rowProgress({ ...w, bg_running: true
         js = """const usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => b ? [b.class, a] : a;
 """ + cut("const spendText", "\n") + "\n" + cut("const capUsed", "\n") + "\n" + cut("function spendFact", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
 const t = (cost, o) => spendFact({ id: "a", total: { cost_usd: cost, tokens_in: 900, tokens_out: 50 }, cap_usd: 100, cap_tokens: null, ...o });
-console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: true }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null })]));"""
+console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: true }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null }),
+  t(10, { cap_tokens: 1000 }), t(80, { cap_tokens: 10000 }), t(99.6)]));"""
         got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(got, [["", "$69 of $100 cap"], ["warn", "$70 of $100 cap, 30% left"], ["warn", "$86 of $100 cap, 14% left"],
                                ["over", "$100 of $100, cap reached: new turns wait"], ["", "$86 of $100 cap"],
-                               ["warn", "$1 or 1000 tokens cap, 5% left"], ["warn", "$60, no cap"]])
+                               ["warn", "$1 or 1000 tokens cap, 5% left"], ["warn", "$60, no cap"],
+                               ["warn", "$10 of $100 or 1000 tokens cap, 5% left"], ["warn", "$80 of $100 or 10000 tokens cap, 20% left"],
+                               ["warn", "$99.6 of $100 cap, <1% left"]])
 
     def test_overview_says_who_each_last_answer_was_for(self):
         for who in ("rita", "lou", "pam"):

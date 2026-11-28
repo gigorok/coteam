@@ -181,7 +181,7 @@
   .facts .over { color: var(--block); }
   #t-spend { text-decoration: underline dotted; text-underline-offset: 3px; }
   #t-spend:hover { text-decoration-style: solid; }
-  /* spending with no cap: the "Needs you" amber, dark text in both themes */
+  /* a cap nearly used, or real spend with no cap: the "Needs you" amber, dark text in both themes */
   .facts .warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
   @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }

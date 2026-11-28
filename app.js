@@ -139,8 +139,8 @@ new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").off
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
-// shortcut: with both caps only the dollar one counts, take the higher share if teams set both
-const capUsed = t => t.cap_usd ? t.total.cost_usd / t.cap_usd : t.cap_tokens ? (t.total.tokens_in + t.total.tokens_out) / t.cap_tokens : 0;
+// the higher share when both caps are set: either one stops turns
+const capUsed = t => Math.max(t.cap_usd ? t.total.cost_usd / t.cap_usd : 0, t.cap_tokens ? (t.total.tokens_in + t.total.tokens_out) / t.cap_tokens : 0);
 function meter(t) {
   if (t.unreadable) return null;
   const p = capUsed(t);
