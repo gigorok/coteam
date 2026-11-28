@@ -347,6 +347,32 @@ def member_view(name, m, now):
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": entries}
 
 
+def activity(name, entries, working):
+    """(position, sender, entry, kind) for what the dashboard feed shows from one member's log: answers to the human or the
+    lead, failures and sandbox blocks."""
+    asker, said = None, None  # who began the turn; (position, entry) of its latest own text, the answer once the turn is over
+    # an asker older than the log tail is unknown: show the answer
+    shown = lambda: said and (name == "lead" or asker in (None, "you", "coteam", "lead"))  # noqa: E731
+    # shortcut: the log doesn't mark results, so a turn kept open by a background command shows its answer only when it ends,
+    # and of several results only the last; mark results in the log if that matters
+    for i, e in enumerate(entries):
+        kind, frm = e["kind"], e["from"]
+        if kind == "msg" and frm == name:
+            said = i, e
+        elif kind in ("msg", "reply"):  # the next turn begins
+            if shown():
+                yield said[0], name, said[1], "answer"
+            asker, said = frm, None
+            if kind == "msg" and name == "lead" and frm not in ("you", "coteam"):  # a member's `coteam say` to the lead
+                yield i, frm, e, "answer"
+        elif kind in ("error", "block"):
+            if kind == "error" and e["text"].startswith("turn failed"):
+                said = None  # what a failed turn said on the way is no answer
+            yield i, name, e, kind
+    if not working and shown():
+        yield said[0], name, said[1], "answer"
+
+
 def overview():
     now = datetime.now(timezone.utc)
     today = now.astimezone().date()
@@ -377,26 +403,32 @@ def overview():
                     stats["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
         names = {m["name"]: m["display"] for m in mem}
         for m in mem:
-            for e in m.pop("entries"):
+            entries = m.pop("entries")
+            for i, frm, e, kind in activity(m["name"], entries, m["state"] == "working"):
+                feed.append({"seq": i, "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
+                             "who": names.get(frm, frm), "kind": kind, "text": first_line(e["text"])[:200]})
+            for e in entries:
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
                     stats["failed"] += e["kind"] == "error" and e["text"].startswith("turn failed")
                     stats["from_you"] += e["kind"] == "msg" and e["from"] == "you"
-                if e["kind"] in ("msg", "event", "error"):  # replies repeat the sender's own answer
-                    feed.append({"seq": len(feed), "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
-                                 "who": names.get(e["from"], e["from"]), "to": m["display"], "kind": e["kind"],
-                                 "text": first_line(e["text"])[:200]})
         context = read("shared.md")
         out.append({**t, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
     feed.sort(key=lambda e: (e["ts"], e.pop("seq")), reverse=True)  # ts has whole seconds; log order breaks ties
+    rows = []  # newest first; a run of one member's rows of one kind folds into its newest (a failure never hides among answers)
+    for e in feed:
+        if rows and all(rows[-1][k] == e[k] for k in ("team", "who", "kind")):
+            rows[-1]["n"] += 1
+        else:
+            rows.append({**e, "n": 1})
     try:
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": core.version(),
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 

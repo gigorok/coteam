@@ -3743,6 +3743,45 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(team["allow_domains"], ["pypi.org"])
         self.assertEqual([m["blocks"][0]["domain"] for m in team["members"] if m["name"] in ("ann", "bob")], ["github.com", "github.com"])
 
+    def test_dashboard_feed_is_answers_failures_and_blocks_folded_per_member(self):
+        def say(name, text, to=None, frm=None):
+            self.coteam("say", name, text, **({"COTEAM_MEMBER": frm} if frm else {}))
+            self.wait_idle(name)
+            if frm:
+                self.wait_idle(frm)  # the reply is its next turn
+        self.coteam("hire", "qa", "--role", "x")
+        self.coteam("hire", "dev", "--role", "x")
+        say("lead", "hi")
+        say("qa", "one")
+        say("qa", "two")
+        say("qa", "for dev only", frm="dev")  # one member answering another, and dev's turn on the reply: neither is shown
+        say("qa", "FAIL")
+        say("qa", "BLOCKME")
+        from coteam_lib import core, views
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(core, "TEAM", core.TEAM), \
+                unittest.mock.patch.object(core, "HOME", core.HOME):
+            feed = views.overview()["feed"]
+        got = [(e["who"], e["kind"], e["n"], e["text"].split()[-1]) for e in feed]
+        self.assertEqual([g for g in got if g[0] != "lead"], [
+            ("qa", "answer", 1, "BLOCKME"), ("qa", "block", 1, "github.com"), ("qa", "error", 1, "FAIL"), ("qa", "answer", 2, "two")])
+        self.assertEqual([g for g in got if g[0] == "lead"], [("lead", "answer", 1, "hi")])
+        self.assertNotIn("hired by", json.dumps(feed))
+
+    def test_dashboard_feed_rules(self):
+        from coteam_lib.views import activity
+        def got(name, log, working=False):
+            entries = [{"from": f, "kind": k, "text": t, "ts": ""} for f, k, t in log]
+            return [(who, e["text"], kind) for _, who, e, kind in activity(name, entries, working)]
+        turn = [("you", "msg", "q"), ("qa", "msg", "looking"), ("qa", "msg", "the answer")]
+        self.assertEqual(got("qa", turn), [("qa", "the answer", "answer")])  # not what it said on the way
+        self.assertEqual(got("qa", turn, working=True), [])
+        self.assertEqual(got("qa", turn + [("coteam", "error", "process ended with exit 1")]),
+                         [("qa", "process ended with exit 1", "error"), ("qa", "the answer", "answer")])
+        # in the lead's log a member's `coteam say` shows; the copy of a member's answer (a reply) would show twice
+        self.assertEqual(got("lead", [("dev", "msg", "done"), ("lead", "msg", "ok"), ("qa", "reply", "copy"), ("lead", "msg", "noted")]),
+                         [("dev", "done", "answer"), ("lead", "ok", "answer"), ("lead", "noted", "answer")])
+        self.assertEqual(got("qa", [("lead", "msg", "q"), ("qa", "msg", "a")]), [("qa", "a", "answer")])
+
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
             n = len(self.calls_list())
