@@ -3757,30 +3757,51 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         say("qa", "for dev only", frm="dev")  # one member answering another, and dev's turn on the reply: neither is shown
         say("qa", "FAIL")
         say("qa", "BLOCKME")
-        from coteam_lib import core, views
-        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(core, "TEAM", core.TEAM), \
-                unittest.mock.patch.object(core, "HOME", core.HOME):
-            feed = views.overview()["feed"]
+        feed = self.feed()
         got = [(e["who"], e["kind"], e["n"], e["text"].split()[-1]) for e in feed]
         self.assertEqual([g for g in got if g[0] != "lead"], [
             ("qa", "answer", 1, "BLOCKME"), ("qa", "block", 1, "github.com"), ("qa", "error", 1, "FAIL"), ("qa", "answer", 2, "two")])
         self.assertEqual([g for g in got if g[0] == "lead"], [("lead", "answer", 1, "hi")])
         self.assertNotIn("hired by", json.dumps(feed))
 
+    def feed(self):
+        from coteam_lib import core, views
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(core, "TEAM", core.TEAM), \
+                unittest.mock.patch.object(core, "HOME", core.HOME):
+            return views.overview()["feed"]
+
+    def test_dashboard_feed_folds_each_log_before_sorting_and_keeps_every_failure_and_block(self):
+        self.coteam("hire", "qa", "--role", "x")
+        def write(name, log):  # every line in the same second: only the line numbers order them, and those don't compare across logs
+            (self.home / "logs" / f"{name}.jsonl").write_text("".join(
+                json.dumps({"ts": "2026-01-01T10:00:00+00:00", "from": f, "kind": k, "text": t}) + "\n" for f, k, t in log))
+        write("lead", [("you", "msg", "q"), ("coteam", "event", "x"), ("lead", "msg", "mine")])
+        write("qa", [("you", "msg", "q"), ("qa", "msg", "one"), ("you", "msg", "q"), ("qa", "msg", "two"),
+                     ("you", "msg", "q"), ("coteam", "block", "github.com\nBash: ls"), ("coteam", "block", "pypi.org\nBash: ls"),
+                     ("coteam", "error", "turn failed (exit 1): a"), ("coteam", "error", "turn failed (exit 1): b")])
+        self.assertEqual([(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"],
+                         [("turn failed (exit 1): b", 1), ("turn failed (exit 1): a", 1), ("pypi.org", 1), ("github.com", 1), ("two", 2)])
+
     def test_dashboard_feed_rules(self):
         from coteam_lib.views import activity
         def got(name, log, working=False):
             entries = [{"from": f, "kind": k, "text": t, "ts": ""} for f, k, t in log]
-            return [(who, e["text"], kind) for _, who, e, kind in activity(name, entries, working)]
+            return [(e["text"], kind) for _, e, kind in activity(name, entries, working)]
         turn = [("you", "msg", "q"), ("qa", "msg", "looking"), ("qa", "msg", "the answer")]
-        self.assertEqual(got("qa", turn), [("qa", "the answer", "answer")])  # not what it said on the way
+        self.assertEqual(got("qa", turn), [("the answer", "answer")])  # not what it said on the way
         self.assertEqual(got("qa", turn, working=True), [])
-        self.assertEqual(got("qa", turn + [("coteam", "error", "process ended with exit 1")]),
-                         [("qa", "process ended with exit 1", "error"), ("qa", "the answer", "answer")])
-        # in the lead's log a member's `coteam say` shows; the copy of a member's answer (a reply) would show twice
-        self.assertEqual(got("lead", [("dev", "msg", "done"), ("lead", "msg", "ok"), ("qa", "reply", "copy"), ("lead", "msg", "noted")]),
-                         [("dev", "done", "answer"), ("lead", "ok", "answer"), ("lead", "noted", "answer")])
-        self.assertEqual(got("qa", [("lead", "msg", "q"), ("qa", "msg", "a")]), [("qa", "a", "answer")])
+        # a stopped or failed turn has no answer, in whatever words it ended
+        for end in ("stopped by you", "stopped: app closed"):
+            self.assertEqual(got("qa", turn + [("coteam", "event", end)]), [])
+        for end in ("turn failed (exit 1): x", "OSError: disk full"):
+            self.assertEqual(got("qa", turn + [("coteam", "error", end)]), [(end, "error")])
+        self.assertEqual(got("qa", turn + [("coteam", "event", "background task stopped by you: x")]), [("the answer", "answer")])
+        self.assertEqual(got("qa", [("lead", "msg", "q"), ("qa", "msg", "a")]), [("a", "answer")])
+        self.assertEqual(got("lead", [("coteam", "msg", "q"), ("lead", "msg", "a")]), [("a", "answer")])
+        # internal traffic: a member asking the lead and what the lead says back; and an asker older than the log tail
+        self.assertEqual(got("lead", [("dev", "msg", "Can I edit this?"), ("lead", "msg", "yes"), ("qa", "reply", "done"), ("lead", "msg", "noted")]), [])
+        self.assertEqual(got("qa", [("dev", "msg", "q"), ("qa", "msg", "a")]), [])
+        self.assertEqual(got("qa", [("qa", "msg", "a")]), [])
 
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call

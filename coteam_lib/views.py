@@ -348,11 +348,12 @@ def member_view(name, m, now):
 
 
 def activity(name, entries, working):
-    """(position, sender, entry, kind) for what the dashboard feed shows from one member's log: answers to the human or the
-    lead, failures and sandbox blocks."""
+    """(position, entry, kind) for what the dashboard feed shows from one member's log: answers to the human (the lead's) or
+    to the human or the lead (others'), failures and sandbox blocks."""
     asker, said = None, None  # who began the turn; (position, entry) of its latest own text, the answer once the turn is over
-    # an asker older than the log tail is unknown: show the answer
-    shown = lambda: said and (name == "lead" or asker in (None, "you", "coteam", "lead"))  # noqa: E731
+    askers = ("you", "coteam") if name == "lead" else ("you", "coteam", "lead")
+    # an asker older than the log tail is unknown: hidden, better than showing internal traffic
+    shown = lambda: said and asker in askers  # noqa: E731
     # shortcut: the log doesn't mark results, so a turn kept open by a background command shows its answer only when it ends,
     # and of several results only the last; mark results in the log if that matters
     for i, e in enumerate(entries):
@@ -361,16 +362,19 @@ def activity(name, entries, working):
             said = i, e
         elif kind in ("msg", "reply"):  # the next turn begins
             if shown():
-                yield said[0], name, said[1], "answer"
+                yield (*said, "answer")
             asker, said = frm, None
-            if kind == "msg" and name == "lead" and frm not in ("you", "coteam"):  # a member's `coteam say` to the lead
-                yield i, frm, e, "answer"
         elif kind in ("error", "block"):
-            if kind == "error" and e["text"].startswith("turn failed"):
-                said = None  # what a failed turn said on the way is no answer
-            yield i, name, e, kind
+            if kind == "error":
+                # what a failed turn said on the way is no answer.
+                # shortcut: so is the last answer before an error logged between turns (a damaged queue line) or after the
+                # result (a reply not delivered); mark turn ends in the log if that hides too much
+                said = None
+            yield i, e, kind
+        elif kind == "event" and e["text"].startswith(("stopped by ", "stopped: ")):  # Stop, or the app closing
+            said = None
     if not working and shown():
-        yield said[0], name, said[1], "answer"
+        yield (*said, "answer")
 
 
 def overview():
@@ -401,12 +405,16 @@ def overview():
                     stats["turns"] += u.get("turns", 1)
                     stats["cost_usd"] += u.get("cost_usd") or 0
                     stats["tokens"] += (u.get("tokens_in") or 0) + (u.get("tokens_out") or 0)
-        names = {m["name"]: m["display"] for m in mem}
         for m in mem:
             entries = m.pop("entries")
-            for i, frm, e, kind in activity(m["name"], entries, m["state"] == "working"):
-                feed.append({"seq": i, "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
-                             "who": names.get(frm, frm), "kind": kind, "text": first_line(e["text"])[:200]})
+            mine = []  # folded here, per log: sorted with the others, a same-second row of another member could split a run
+            for i, e, kind in activity(m["name"], entries, m["state"] == "working"):
+                row = {"seq": i, "ts": e["ts"], "team": t["id"], "team_name": t["name"], "member": m["name"],
+                       "who": m["display"], "kind": kind, "text": first_line(e["text"])[:200], "n": 1}
+                if kind == "answer" and mine and mine[-1]["kind"] == "answer":  # failures and blocks each keep their row
+                    row["n"] += mine.pop()["n"]
+                mine.append(row)
+            feed += mine
             for e in entries:
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
@@ -418,17 +426,11 @@ def overview():
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
     feed.sort(key=lambda e: (e["ts"], e.pop("seq")), reverse=True)  # ts has whole seconds; log order breaks ties
-    rows = []  # newest first; a run of one member's rows of one kind folds into its newest (a failure never hides among answers)
-    for e in feed:
-        if rows and all(rows[-1][k] == e[k] for k in ("team", "who", "kind")):
-            rows[-1]["n"] += 1
-        else:
-            rows.append({**e, "n": 1})
     try:
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": feed[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 

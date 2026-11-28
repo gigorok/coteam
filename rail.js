@@ -96,8 +96,6 @@ function feedTime(ts) {
   return d.toDateString() === now.toDateString() ? time(ts) : d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-const FEED_MANY = { answer: "answers", error: "failures", block: "blocks" };
-
 function drawDash() {
   const v = $("v-dash"), teams = over.teams;
   const hour = new Date().getHours();
@@ -160,7 +158,7 @@ function drawDash() {
         over.feed.length ? h("ol", { class: "list" }, over.feed.slice(0, 15).map(e => h("li", null,
           h("time", { datetime: e.ts, title: new Date(e.ts).toLocaleString() }, feedTime(e.ts)),
           h("a", { href: `#/teams/${e.team}/chat/${e.member}` }, h("b", null, e.who), " ", el("span", "muted", e.team_name)),
-          h("span", { class: `txt ${e.kind}` }, e.n > 1 ? el("b", "", `${e.n} ${FEED_MANY[e.kind]}: `) : null,
+          h("span", { class: `txt ${e.kind}` }, e.n > 1 ? el("b", "", `${e.n} answers: `) : null,
             e.kind === "block" ? `blocked: ${e.text}` : e.text))))
         : h("div", { class: "empty" }, el("p", "", "No answers or failures yet.")))));
 }
