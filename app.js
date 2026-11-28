@@ -124,12 +124,12 @@ function drawLimits() {
   const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
     .flatMap(t => t.members.filter(m => m.state === "working").map(m => `${m.display || m.name} · ${t.name}`));
   const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
-    tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))), over ? workingItem(who) : null);
+    tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
   const sig = JSON.stringify([ws, open?.key, who, !over]);  // same picture: keep the buttons
   if (sig === limSig) return;
   limSig = sig;
-  $("lims").replaceChildren(row, ...(open ? [el("div", "limnote", open.title)] : []));
+  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === foc)?.focus({ preventScroll: true });  // a redraw keeps keyboard focus, not jumping the page to the top
 }
@@ -144,6 +144,8 @@ function limItem(w) {
 // the chat view fills the window: take the strip's height off it
 new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").offsetHeight ? `${$("lims").offsetHeight + 4}px` : "0px")).observe($("lims"));
 $("lims").addEventListener("pointerdown", () => { limHeld = true; });
+// Tab to a window half out of a narrow row: Chrome leaves it cut off. Keys only: a press must not move the button it is on.
+$("lims").addEventListener("keyup", e => { if (e.key === "Tab") e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });
 for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (limHeld) { limHeld = false; setTimeout(drawLimits); } });  // after the click, which comes right after pointerup; blur: released in another tab or window
 
 function meter(t) {
