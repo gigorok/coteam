@@ -1386,6 +1386,22 @@ const out = {};
         self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
 
 
+    def test_halt_leaves_a_later_drainers_turn_alone(self):
+        mod, turns = self.in_process()
+        pidfile, _ = self.halting(mod, turns)
+        later, real = self.cli_stand_in(), turns.locked
+        record = f"{later.pid}\n{turns.started(later.pid)}"
+
+        @contextlib.contextmanager
+        def locked(name, *a, **kw):
+            with real(name, *a, **kw) as got:
+                yield got
+            if name == "lead.queue":  # a drainer that waited for the run lock records its turn as soon as halt() lets go
+                pidfile.write_text(record)
+        with unittest.mock.patch.object(turns, "locked", locked), contextlib.redirect_stderr(None):
+            mod.halt("lead")
+        self.assertEqual(pidfile.read_text() if pidfile.exists() else None, record)  # Stop can still find it
+
     def test_halt_sees_a_cli_recorded_after_its_read(self):
         mod, turns = self.in_process()
         with unittest.mock.patch.object(mod.messages, "kick"):

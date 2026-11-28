@@ -563,9 +563,10 @@ def halt(name):
             os.kill(drain_pid, signal.SIGTERM)
         except OSError:
             pass
+        if pid is not None:  # still under the lock: a drainer waiting for the run lock may record a new turn right after
+            unlink_safe(pidfile)
     if pid is None:
         return None
-    unlink_safe(pidfile)
     try:
         if start is None:  # a turn run where ps gives no start times
             raise Err("ps gives no start time")
