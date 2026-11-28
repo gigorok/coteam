@@ -436,6 +436,13 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         self.assertIn('$("dzone").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
+    def test_page_missing_team_hides_every_tab(self):
+        page = page_text()
+        head = page[page.index("function drawTeamHead"):]
+        # before the early return, so it is also removed when a real team is drawn again; no values of the last team, nothing to save
+        self.assertIn('$("v-team").classList.toggle("missing", !!over && !t)', head[:head.index("if (!t)")])
+        self.assertIn("#v-team.missing > [role=tabpanel] { display: none !important; }", page)
+
     def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
         page = page_text()
         settings = page[page.index('<div id="tab-settings"'):]

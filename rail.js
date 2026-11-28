@@ -198,6 +198,7 @@ function spendFact(t) {
 
 function drawTeamHead() {
   const t = teamOf(team);
+  $("v-team").classList.toggle("missing", !!over && !t);  // the tabs still hold the last team's values: hide them all
   if (!t) {
     $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren();
     $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = true;  // not the last team's
