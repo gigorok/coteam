@@ -192,7 +192,7 @@ def serve(port):
                 actions = {
                     "/api/say": lambda: send(to_id(s("name")), attach(to_id(s("name")), s("text"), b.get("files") or [])),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
-                                              [g.strip() for g in s("groups").split(",") if g.strip()],
+                                              split_groups(s("groups")),
                                               s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),
                     "/api/fire": lambda: fire(to_id(s("name"))),
                     "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),

@@ -78,6 +78,9 @@ def main():
     ef = sub.add_parser("effort", help="change a member's effort level from their next turn")
     ef.add_argument("name")
     ef.add_argument("effort", help="e.g. low, high or max, or 'default' for the CLI's default")
+    gr = sub.add_parser("groups", help="change a member's groups from their next turn")
+    gr.add_argument("name")
+    gr.add_argument("groups", help="comma-separated, replacing the old ones; '' clears them")
     ic = sub.add_parser("icon", help="change a member's icon")
     ic.add_argument("name")
     ic.add_argument("icon", help="one emoji, or 'default' for the guess from the role")
@@ -135,7 +138,7 @@ def main():
             names = None if a.members is None else [n for n in a.members.split(",") if n.strip()]
             print(f"saved template {save_template(a.name, names)}")
             return
-        if a.cmd in ("fire", "say", "stop", "model", "effort", "icon", "permanent") or (a.cmd == "schedule" and a.sub == "add"):
+        if a.cmd in ("fire", "say", "stop", "model", "effort", "groups", "icon", "permanent") or (a.cmd == "schedule" and a.sub == "add"):
             a.name = to_id(a.name)  # accept display names too: coteam say "Jane Doe" ...
         if a.cmd == "settings":
             if given and sandbox_on() and os.environ.get("COTEAM_MEMBER"):  # a clear error; team.json is locked in the sandbox anyway
@@ -149,7 +152,7 @@ def main():
         elif a.cmd == "usage":
             print_usage()
         elif a.cmd == "hire":
-            hire(a.name, a.role, a.repo, [g.strip() for g in a.groups.split(",") if g.strip()], a.cli, a.model, a.effort, a.permanent, a.icon)
+            hire(a.name, a.role, a.repo, split_groups(a.groups), a.cli, a.model, a.effort, a.permanent, a.icon)
             print(f"hired {a.name}")
         elif a.cmd == "fire":
             note = fire(a.name, force=a.force)
@@ -178,6 +181,10 @@ def main():
         elif a.cmd == "effort":
             set_effort(a.name, a.effort)
             print(f"{a.name} uses effort {a.effort} from the next turn")
+        elif a.cmd == "groups":
+            groups = split_groups(a.groups)
+            set_groups(a.name, groups)
+            print(f"{a.name} is in {', '.join(groups) or 'no group'} from the next turn")
         elif a.cmd == "permanent":
             set_permanent(a.name, a.on == "on")
             print(f"{a.name} is {'now' if a.on == 'on' else 'no longer'} permanent")

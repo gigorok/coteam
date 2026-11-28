@@ -1,4 +1,4 @@
-"""The roster: locks, hire/fire and the per-member settings (model, effort, icon, permanent)."""
+"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent)."""
 import fcntl
 import json
 import os
@@ -115,6 +115,16 @@ def icon_of(name, m, role):
     return next((i for k, i in ICONS if re.search(r"\b" + k, role)), "👤")
 
 
+def split_groups(text):
+    """"a, b" as typed -> ["a", "b"]."""
+    return list(dict.fromkeys(g.strip() for g in text.split(",") if g.strip()))
+
+
+def check_groups(groups):
+    for g in groups:
+        check_name(g)
+
+
 def check_hire(role, groups, cli, model, effort, icon=None):
     """Validate a member's fields; returns the effort to store."""
     check_icon(icon)
@@ -125,8 +135,7 @@ def check_hire(role, groups, cli, model, effort, icon=None):
         raise Err(f"bad model {model!r}")
     if cli in CLIS:
         effort = check_effort(cli, effort)
-    for g in groups:
-        check_name(g)
+    check_groups(groups)
     if not role.strip():
         raise Err("a role is required")
     if cli not in CLIS:
@@ -218,6 +227,14 @@ def set_effort(name, effort):
         effort = check_effort(member(name, r)["cli"], effort)
         member(name, r)["effort"] = effort
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
+
+
+def set_groups(name, groups):
+    """Replace a member's groups; it applies from their next turn."""
+    check_groups(groups)
+    with edit_roster() as r:
+        member(name, r)["groups"] = groups
+    log(name, "coteam", f"groups set to {', '.join(groups) or 'none'} by {who()}", "event")
 
 
 def set_permanent(name, on):

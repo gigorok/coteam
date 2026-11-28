@@ -2281,6 +2281,36 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse([a for a in self.calls_list()[4]["argv"] if str(a).startswith("model_reasoning_effort")])
         self.assertIn("effort set to max", (self.home / "logs" / "bob.jsonl").read_text())
 
+    def test_groups(self):
+        self.coteam("hire", "bob", "--role", "x", "--groups", "web")
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        (self.home / "groups" / "db.md").write_text("We use Postgres.")
+        self.coteam("groups", "Bob", " db, web,db,")  # display name; spaces, repeats and empty parts dropped
+        self.assertEqual(roster()["bob"]["groups"], ["db", "web"])
+        for bad in ("db,A/b", "../x"):
+            self.assertIn("bad name", self.coteam("groups", "bob", bad, ok=False).stderr)
+        self.coteam("groups", "nobody", "db", ok=False)
+        self.assertEqual(roster()["bob"]["groups"], ["db", "web"])
+        system = lambda i: self.calls_list()[i]["argv"][self.calls_list()[i]["argv"].index("--append-system-prompt") + 1]  # noqa: E731
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "turn in db")
+        self.assertIn("Context for group db:\nWe use Postgres.", system(0))
+        self.assertNotIn("Member groups:", system(0))  # the rule is the lead's
+        self.wait_idle("bob")
+        self.coteam("groups", "bob", "")
+        self.assertEqual(roster()["bob"]["groups"], [])
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "turn in no group")
+        self.assertNotIn("Context for group", system(1))
+        self.assertIn("groups set to none", (self.home / "logs" / "bob.jsonl").read_text())
+        # a lead hired before the rule keeps its old copy of lead.md and still gets it, once
+        (self.home / "roles" / "lead.md").write_text("Team lead, old copy.\n")
+        self.coteam("say", "lead", "hi")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "lead's turn")
+        self.assertEqual(system(2).count("Member groups:"), 1)
+        self.assertIn("coteam groups <member> a,b", system(2))
+        self.assertNotIn("coteam groups", (ROOT / "lead.md").read_text())  # or a new lead would read it twice
+
     def test_icon(self):
         roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
         self.coteam("hire", "tess", "--role", "QA: tests the pages", "--icon", "🧪")
@@ -3353,6 +3383,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         # only the coteam commands that must write the roster or start a receiver; settings stays sandboxed
         self.assertEqual(box["excludedCommands"][:2], ["docker *", "coteam say *"])
         self.assertIn("coteam hire *", box["excludedCommands"])
+        self.assertIn("coteam groups *", box["excludedCommands"])
         self.assertFalse([c for c in box["excludedCommands"] if c.startswith(("coteam *", "coteam settings"))])
         # no localhost (the coteam server's API), and unlisted hosts refused outright
         self.assertEqual(box["network"], {"allowedDomains": ["example.com", "*.github.com"], "allowLocalBinding": False, "strictAllowlist": True})
