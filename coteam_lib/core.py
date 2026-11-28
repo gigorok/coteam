@@ -116,7 +116,7 @@ def open_safe(p, mode="w"):
         raise Err(f"{p} is not a plain file (a hard link?); coteam won't {'read' if read else 'write to'} it")
     if "w" in mode:
         os.ftruncate(fd, 0)
-    return os.fdopen(fd, mode)
+    return os.fdopen(fd, mode, encoding=None if "b" in mode else "utf-8")  # not the locale's: read() decodes UTF-8
 
 
 def write_safe(p, text):

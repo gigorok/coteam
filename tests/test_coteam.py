@@ -2329,6 +2329,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("We use Postgres.", system)
         self.assertNotIn("SECRET", system)
 
+    def test_team_files_are_utf8_whatever_the_locale(self):
+        code = """if True:
+            import locale, sys
+            from pathlib import Path
+            sys.path.insert(0, sys.argv[1])
+            from coteam_lib import core
+            assert "utf" not in locale.getpreferredencoding(False).lower(), locale.getpreferredencoding(False)
+            core.HOME = Path(sys.argv[2]).resolve()
+            core.write_safe(core.path("shared.md"), "caf\\u00e9")
+            with core.open_safe(core.path("shared.md"), "a") as f:
+                f.write(" \\u2713")
+            assert core.read("shared.md") == "caf\\u00e9 \\u2713", ascii(core.read("shared.md"))
+        """
+        env = {**self.env, "LC_ALL": "en_US.ISO8859-1", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # without that locale it's ASCII
+        r = subprocess.run([sys.executable, "-c", code, str(ROOT), str(self.home)], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.home / "shared.md").read_bytes(), "caf\u00e9 \u2713".encode())
+
     def test_planted_team_files_are_not_followed(self):
         for name in ("bob", "cat", "dan"):
             self.coteam("hire", name, "--role", "x")
