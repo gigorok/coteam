@@ -3070,6 +3070,53 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         saved = {m["name"]: m.get("icon") for m in json.loads((self.root / "templates" / "withicons.json").read_text())["members"]}
         self.assertEqual((saved["tess"], saved["dee"]), ("🧪", None))
 
+    def test_hue(self):
+        file = self.home / "roster.json"
+        hues = lambda: {n: m.get("hue") for n, m in json.loads(file.read_text()).items()}  # noqa: E731
+        for n in ("ann", "bob", "cat"):
+            self.coteam("hire", n, "--role", "x")
+        first = hues()
+        self.assertEqual(first, {"lead": 0, "ann": 1, "bob": 2, "cat": 3})
+        self.coteam("fire", "bob")
+        self.assertEqual(hues(), first)  # firing moves no one
+        self.coteam("hire", "dan", "--role", "x")
+        self.assertEqual(hues(), {**first, "dan": 2})  # the freed slot
+        self.coteam("hire", "bob", "--role", "x")
+        self.assertEqual(hues()["bob"], 2)  # a re-hire keeps its own, shared or not
+        for n in ("eve", "fay", "gus", "hal"):  # past 7, the least used, lowest first
+            self.coteam("hire", n, "--role", "x")
+        self.assertEqual([hues()[n] for n in ("eve", "fay", "gus", "hal")], [4, 5, 6, 0])
+
+        def legacy():
+            r = json.loads(file.read_text())
+            for m in r.values():
+                del m["hue"]
+            file.write_text(json.dumps(r))
+
+        self.coteam("fire", "ann")
+        # roster order lead, ann (fired), bob, ...: a fired member gets a slot but doesn't use it up
+        want = {"lead": 0, "ann": 1, "bob": 1, "cat": 2, "dan": 3, "eve": 4, "fay": 5, "gus": 6, "hal": 0}
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        get = lambda url: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{url}").read())  # noqa: E731
+        for url, rows in (("/api/members?team=main", lambda d: d),
+                          ("/api/overview", lambda d: next(t for t in d["teams"] if t["id"] == "main")["members"])):
+            legacy()
+            for _ in range(2):  # the first read stores them, the next serves the same
+                got = {m["name"]: m["hue"] for m in rows(get(url))}
+                self.assertEqual(got, {n: want[n] for n in got})
+                self.assertEqual(hues(), want)
+        legacy()  # a hire fills them too, before it picks its own
+        self.coteam("hire", "ivy", "--role", "x")
+        self.assertEqual(hues(), {**want, "ivy": 1})
+        self.coteam("archive", "main")
+        legacy()
+        self.assertTrue(all(isinstance(m["hue"], int) for m in get("/api/members?team=main")))
+
     def test_models(self):
         self.coteam("hire", "bob", "--role", "x", "--model", "sonnet")
         self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--model", "gpt-5-codex")
