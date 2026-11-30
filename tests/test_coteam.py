@@ -971,11 +971,20 @@ console.log(JSON.stringify(out));"""
         self.assertIn("scrollHeight <= body.clientHeight + line", fold)  # short ones lose the fold and get no button
         self.assertNotIn("innerHTML", fold)
 
-    def test_page_pins_row_never_hands_false_to_replaceChildren(self):
-        # unlike h(), replaceChildren turns false into the text "false": the folded row must spread a list
-        page = page_text()
-        self.assertNotIn("pinsOpen && h(", page)
-        self.assertIn("...(pinsOpen ? [h(", page)
+    def test_page_pins_live_in_the_chat_header_and_open_over_the_log(self):
+        page, css = page_text(), (ROOT / "app.css").read_text()
+        self.assertRegex(page, r'id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>\s*<button class="small" id="stop"')
+        self.assertIn('<div id="logbox"><div id="pins"', page)
+        self.assertIn("#pins { position: absolute;", css)  # takes no row of its own
+        fn = page[page.index("function drawPins"):page.index("async function loadPins")]
+        self.assertIn("btn.hidden = !pins.length;", fn)
+        self.assertIn("box.hidden = !pinsOpen;", fn)
+        self.assertIn("(at === btn && !pins.length)", fn)  # the last pin removed under a focused button
+        switch = page[page.index("function switchTeam"):]
+        self.assertIn("pins = []; drawPins();", switch[:switch.index("\n}")])  # the old team's pins go at once
+        self.assertIn("pin(true);", switch[:switch.index("\n}")])  # and its jump-down button
+        self.assertIn('e.key !== "Escape" || !pinsOpen', fn)
+        self.assertRegex(page[page.index("async function jumpPin"):], r"if \(!b\) return;.*\n  closePins\(\);")
 
     def test_page_toasts_only_other_teams_leads_after_the_first_poll(self):
         page = page_text()
@@ -1220,7 +1229,7 @@ const els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Ob
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];

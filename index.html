@@ -71,13 +71,13 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
         <div class="conv">
           <div id="conv-head">
             <div class="grow"><h2 id="title"></h2><div id="where"></div></div>
+            <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
             <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
             <button class="small danger" id="fire" type="button">Fire</button>
           </div>
           <div id="bg" hidden></div>
           <div id="status" class="status" hidden></div>
-          <div id="pins" hidden></div>
-          <div id="logbox"><div id="log" role="log" aria-live="off"></div><button id="newmsg" type="button" hidden>↓</button><button id="askbar" type="button" hidden><span></span></button></div>
+          <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="log" role="log" aria-live="off"></div><button id="newmsg" type="button" hidden>↓</button><button id="askbar" type="button" hidden><span></span></button></div>
           <div id="queue" hidden></div>
           <form id="say">
             <ul id="cmds" role="listbox" aria-label="Skills, commands and members" hidden></ul>

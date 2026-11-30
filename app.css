@@ -333,8 +333,9 @@
   .entry .reply-btn, .entry .pin-btn { all: unset; margin-left: 8px; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   .entry .reply-btn:hover, .entry .pin-btn:hover { color: var(--text); }
   .entry .reply-btn:focus-visible, .entry .pin-btn:focus-visible { outline: 2px solid var(--focus); }
-  #pins { flex: none; max-height: 25vh; overflow: auto; padding: 8px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--focus); overflow-wrap: anywhere; }
-  #pins ul { margin: 6px 0 0; padding: 0; list-style: none; }
+  #pinbtn { line-height: 1.2; height: 24px; padding-block: 0; }  /* the emoji must not make the header taller */
+  #pins { position: absolute; top: 0; left: 0; right: 0; z-index: 2; max-height: 25vh; overflow: auto; padding: 4px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--focus); box-shadow: 0 2px 8px rgba(0,0,0,.25); overflow-wrap: anywhere; }  /* over the top of the log and its question bar */
+  #pins ul { margin: 0; padding: 0; list-style: none; }
   #pins li { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; }
   #pins .jump { all: unset; flex: 1 1 0; min-width: 0; cursor: pointer; }
   #pins .jump:focus-visible { outline: 2px solid var(--focus); }
