@@ -543,6 +543,7 @@ function drawPins() {
   }
   if (!pins.length) pinsOpen = false;  // the next first pin must not pop the panel open
   const box = $("pins"), btn = $("pinbtn"), k = JSON.stringify([pins, pinGone]);
+  const at = document.activeElement, had = $("pins").contains(at) || (at === btn && !pins.length);  // focus this redraw would lose
   btn.hidden = !pins.length;
   btn.textContent = `📌 ${pins.length}`;
   btn.setAttribute("aria-label", `Pinned messages (${pins.length})`); btn.title = "Pinned messages";
@@ -550,7 +551,6 @@ function drawPins() {
   box.hidden = !pinsOpen;
   if (box.dataset.k === k) return;
   box.dataset.k = k;
-  const had = box.contains(document.activeElement);
   box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
     h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
       el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),

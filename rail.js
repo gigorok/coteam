@@ -271,6 +271,7 @@ function switchTeam(t) {
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); asks = []; $("askbar").hidden = true;
+  pins = []; drawPins();  // nor its pins
   $("journal").replaceChildren(); $("a-who").replaceChildren(); $("a-mode").value = "by"; $("a-mode").disabled = true;  // the filter resets with the team
   render();
   guard(loadMembers)();
