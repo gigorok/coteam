@@ -932,6 +932,7 @@ console.log(JSON.stringify(out));"""
         self.assertIn('tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`)', fn)  # from Activity too
         journal = page[page.index("function drawJournal"):]
         self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
+        self.assertIn("journal.lines.filter(l => journalLine(l).by?.name === who)", journal)  # the filter is by author, not by any mention
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
