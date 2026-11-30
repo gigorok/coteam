@@ -76,15 +76,22 @@ def free_hue(r, count_fired=False):
 
 
 def hued_roster():
-    """roster(), after storing the slots a roster from before them lacks."""
+    """roster() with every colour slot filled, storing the ones a roster from before them lacks when that is free to do:
+    never for an archived team (read-only; the same roster gets the same slots), nor while someone holds the roster lock
+    (hire does for a whole git checkout, and the server is single-threaded): a later read stores them."""
     r = roster()
     if all("hue" in m for m in r.values()):
         return r
-    try:
-        with edit_roster() as r:
-            give_hues(r)
-    except (OSError, Err):  # a sandboxed member's `coteam ls` can't write the roster; the page's next read stores them
-        give_hues(r)
+    if not archived(core.HOME):
+        try:
+            with locked("roster", block=False) as got:
+                if got:
+                    r = roster()
+                    give_hues(r)
+                    write_json(path("roster.json"), r, indent=2)
+        except (OSError, Err):  # a sandboxed member's `coteam ls` can't write the roster
+            pass
+    give_hues(r)  # a no-op on a stored roster
     return r
 
 
