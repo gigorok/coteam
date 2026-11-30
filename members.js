@@ -131,9 +131,43 @@ $("hire").onreset = () => setTimeout(() => { showModels(); showEfforts(); });  /
 guard(async () => { modelList = await api("/api/models"); showModels(); effortList = await api("/api/efforts"); showEfforts(); })();
 
 // ---------- activity tab ----------
+let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from
+let journalSeq = 0;
+const journalMembers = () => JSON.stringify(members.map(m => [m.name, m.display, m.state]));
 async function loadJournal() {
-  const { text } = await api("/api/journal");
-  const lines = text.split("\n").filter(l => l.trim() && !l.startsWith("# ")).reverse();
-  $("journal").replaceChildren(...(lines.length ? paged("journal", team, lines, l => el("li", "", l.replace(/^[-*] /, "")), loadJournal, "li")
-    : [el("li", "muted", "The lead hasn't written anything yet.")]));
+  const t = team, seq = ++journalSeq, { text } = await api("/api/journal");
+  if (t !== team || seq !== journalSeq) return;  // switched team, or a newer load started (A, B, back to A)
+  journal = { team: t, lines: text.split("\n").filter(l => l.trim() && !l.startsWith("# ")).reverse() };
+  drawJournal();
+}
+$("a-who").onchange = () => drawJournal();
+function dayLabel(day) {
+  const d = new Date(day + "T12:00"), y = new Date(); y.setDate(y.getDate() - 1);
+  return d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday"
+    : d.toLocaleDateString([], { weekday: "short", year: "numeric", month: "short", day: "numeric" });
+}
+function drawJournal() {
+  if (journal.team !== team) return;
+  journalFor = journalMembers();
+  const prev = $("a-who").value;
+  $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"), ...[...members].sort((a, b) => (a.state === "fired") - (b.state === "fired"))
+    .map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
+  const who = $("a-who").value, m = members.find(x => x.name === who);
+  // a whole word: "front" is not named by "front-chatfont" (names are letters, digits, spaces, "-" and "_", so nothing to escape)
+  const named = m && new RegExp(`(?<![\\w-])(${m.name}|${m.display})(?![\\w-])`, "i");
+  const lines = named ? journal.lines.filter(l => named.test(l)) : journal.lines;
+  let last;  // the day of the heading above
+  const draw = l => {
+    const [, day, text = l.replace(/^[-*] /, "")] = /^(?:[-*] )?(\d{4}-\d\d-\d\d) (.*)/.exec(l) || [];
+    // the author: the longest id or display name ("Build QA") that starts the line and is followed by ":" or a space
+    const [by, len] = !day ? [] : members.flatMap(x => [x.name, x.display].map(n => [x, n.length, n]))
+      .filter(([, len, n]) => text.slice(0, len).toLowerCase() === n.toLowerCase() && /[: ]/.test(text.charAt(len)))
+      .sort((a, b) => b[1] - a[1])[0] || [];
+    const head = day && day !== last && h("li", { class: "day" }, el("h3", "", dayLabel(day)));
+    last = day || last;
+    return [head, h("li", null, by ? [mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text))].filter(Boolean);
+  };
+  const rows = paged("journal", team + "|" + who, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  $("journal").replaceChildren(...(lines.length ? rows
+    : [el("li", "muted", who ? "No lines name this member." : "The lead hasn't written anything yet.")]));
 }

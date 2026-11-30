@@ -375,9 +375,11 @@ class CoteamTest(unittest.TestCase):
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
-        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team,'):
+        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team + "|" + who, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
+        self.assertIn("if (t !== team || seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
+        self.assertIn('const rows = paged("journal"', page)  # drawn even for no lines, so the count resets
 
     def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
         page = page_text()
@@ -395,7 +397,7 @@ class CoteamTest(unittest.TestCase):
 const h = (tag, props, ...kids) => ({ tag, props, kids: kids.flat(Infinity) });
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
 const members = [{ name: "lead" }], select = () => {};
-""" + src[src.index("function mentions("):b] + r"""
+""" + src[src.index("const mention = "):b] + r"""
 const out = s => inline(s).map(n => typeof n === "string" ? n : n.tag === "a" ? "<" + n.props.href + "|" + n.kids.join("") + ">" : n.tag === "button" ? "@" + n.kids[0] : n.tag + ":" + n.kids.join("")).join("");
 const eq = (s, want) => { const got = out(s); if (got !== want) throw new Error(s + " -> " + got); };
 eq("https://h/api is the endpoint, ask @lead", "<https://h/api|https://h/api> is the endpoint, ask @@lead");
@@ -922,11 +924,14 @@ console.log(JSON.stringify(out));"""
 
     def test_page_turns_member_names_into_mention_chips(self):
         page = page_text()
-        fn = page[page.index("function mentions"):page.index("function inline")]
+        fn = page[page.index("const mention = "):page.index("function inline")]
         self.assertIn("members.find(x => x.name === t.slice(1))", fn)  # only real members
         self.assertIn("(?<=\\W)", fn)  # word start only: a@qa.com stays text
         self.assertIn('class: "mention"', fn)
-        self.assertIn("select(m.name)", fn)
+        self.assertIn("mention(m.name, t)", fn)
+        self.assertIn('tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`)', fn)  # from Activity too
+        journal = page[page.index("function drawJournal"):]
+        self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))

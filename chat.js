@@ -9,6 +9,7 @@ async function loadMembers() {
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   render();
   if (tab === "members" && teamOf(team)) drawMembersTab(teamOf(team));
+  if (tab === "activity" && journalFor !== journalMembers()) drawJournal();  // only on a change: polls must not close the open filter
   loadTails();
 }
 // Opened background commands (by [team, member, task id]) show their output's last lines, fetched with each members poll.
@@ -592,10 +593,12 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
 // Links: [text](http(s) url) and bare http(s) URLs; anything else stays text.
 // shortcut: no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
 // @name of a team member (only at a word start, whole names) becomes a chip that opens their chat.
+// The chip itself; off the chat tab (Activity) selecting alone would show nothing, so it goes to the chat.
+const mention = (name, text) => h("button", { type: "button", class: "mention", onclick: () => tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`) }, text);
 function mentions(p) {
   return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
     const m = t[0] === "@" && members.find(x => x.name === t.slice(1));
-    return m ? h("button", { type: "button", class: "mention", onclick: () => select(m.name) }, t) : t;
+    return m ? mention(m.name, t) : t;
   });
 }
 function link(href, text) { return h("a", { class: "ext", href, target: "_blank", rel: "noopener noreferrer" }, text); }
