@@ -982,6 +982,7 @@ console.log(JSON.stringify(out));"""
         self.assertIn("(at === btn && !pins.length)", fn)  # the last pin removed under a focused button
         switch = page[page.index("function switchTeam"):]
         self.assertIn("pins = []; drawPins();", switch[:switch.index("\n}")])  # the old team's pins go at once
+        self.assertIn("pin(true);", switch[:switch.index("\n}")])  # and its jump-down button
         self.assertIn('e.key !== "Escape" || !pinsOpen', fn)
         self.assertRegex(page[page.index("async function jumpPin"):], r"if \(!b\) return;.*\n  closePins\(\);")
 
