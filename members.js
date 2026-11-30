@@ -147,6 +147,7 @@ function dayLabel(day) {
     : d.toLocaleDateString([], { weekday: "short", year: "numeric", month: "short", day: "numeric" });
 }
 // A line's day, the text after it, and for a dated line its author: the longest id or display name ("Build QA") that starts the text and is followed by ":" or a space.
+// shortcut: a space ends an author too (prose like "human spotted ..."), so "QA team: x" counts as QA's; require ":" if log.md ever gets one format
 function journalLine(l) {
   const [, day, text = l.replace(/^[-*] /, "")] = /^(?:[-*] )?(\d{4}-\d\d-\d\d) (.*)/.exec(l) || [];
   const [by, len] = !day ? [] : members.flatMap(x => [x.name, x.display].map(n => [x, n.length, n]))

@@ -933,6 +933,7 @@ console.log(JSON.stringify(out));"""
         journal = page[page.index("function drawJournal"):]
         self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
         self.assertIn("named ? named.test(l) : journalLine(l).by?.name === who", journal)  # by author, unless "mentioning" is picked
+        self.assertIn('$("a-mode").disabled = true;', page)  # a team switch disables Lines before the new journal loads
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
