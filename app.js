@@ -62,8 +62,10 @@ const poll = fn => async () => {
 const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
 const usd = (n, est) => `${est ? "~" : ""}$${(n || 0).toFixed(2)}`;  // est: includes guessed Codex turns
 const ESTIMATE = "includes estimates for older Codex turns";
-// A round emoji avatar; its colour comes from a hash of the name, so two members with one emoji still differ. Muted, translucent: fine on light and dark.
-const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${[210, 265, 330, 15, 45, 150, 185][([...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % 7]} 55% 55% / .28)` }, m.icon || "👤");
+// A member's colour: the fixed index /api/members gives them, else (none there) a hash of the name.
+const hueOf = m => [210, 265, 330, 15, 45, 150, 185][(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % 7];
+// A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
+const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
 const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });

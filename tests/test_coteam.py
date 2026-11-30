@@ -372,6 +372,17 @@ class CoteamTest(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
                 self.assertEqual(r.status, 200)
 
+    def test_page_colors_a_member_by_the_given_hue(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        a = page.index("const hueOf")
+        js = page[a:page.index("\n", a)] + '\nconsole.log(JSON.stringify([hueOf({name: "qa", hue: 0}), hueOf({name: "qa", hue: 6}), hueOf({name: "qa"}), hueOf({name: "docs"})]))'
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [210, 185, 330, 330])  # the given index, else the name hash
+        self.assertIn("style: author && `--hue: ${hueOf(author)}`", page)
+        self.assertIn(".entry:not(.you, .error) .who[style]", (ROOT / "app.css").read_text())
+
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
@@ -1196,7 +1207,7 @@ let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next =
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
-const quoteParts = s => [s], md = s => s, nameOf = s => s, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
