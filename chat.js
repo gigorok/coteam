@@ -395,7 +395,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
     const author = members.find(m => m.name === e.from);  // none for you and coteam
     const box = h("div", { class: `entry ${e.kind}${from}` },
-      h("div", { class: "meta" }, h("span", { class: "who", style: author && `--hue: ${hueOf(author)}` }, nameOf(e.from)), time(e.ts),
+      h("div", { class: "meta" }, h("span", { class: "who", style: author && nameColor(hueOf(author)) }, nameOf(e.from)), time(e.ts),
         ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
         ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...(e.from === "you" ? quoteParts(e.text) : [e.text]).map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k) : k), thumbs);

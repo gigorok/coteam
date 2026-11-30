@@ -63,7 +63,11 @@ const tok = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.roun
 const usd = (n, est) => `${est ? "~" : ""}$${(n || 0).toFixed(2)}`;  // est: includes guessed Codex turns
 const ESTIMATE = "includes estimates for older Codex turns";
 // A member's colour: the fixed index /api/members gives them, else (none there) a hash of the name.
-const hueOf = m => [210, 265, 330, 15, 45, 150, 185][(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % 7];
+// 12 hues, closer together where the eye tells them apart better; listed 5 steps round the wheel at a time, so slots 0, 1, 2... look far apart.
+const HUES = [212, 25, 165, 320, 95, 245, 45, 188, 0, 135, 280, 62];
+const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % HUES.length];
+// Yellow to cyan are bright at a given lightness, so on the light theme their names need darker text.
+const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
 const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));

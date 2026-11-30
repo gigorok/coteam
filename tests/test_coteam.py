@@ -1,4 +1,5 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+import colorsys
 import contextlib
 import json
 import os
@@ -375,13 +376,24 @@ class CoteamTest(unittest.TestCase):
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        page = page_text()
-        a = page.index("const hueOf")
-        js = page[a:page.index("\n", a)] + '\nconsole.log(JSON.stringify([hueOf({name: "qa", hue: 0}), hueOf({name: "qa", hue: 6}), hueOf({name: "qa"}), hueOf({name: "docs"})]))'
-        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
-        self.assertEqual(json.loads(out), [210, 185, 330, 330])  # the given index, else the name hash
-        self.assertIn("style: author && `--hue: ${hueOf(author)}`", page)
-        self.assertIn(".entry:not(.you, .error) .who[style]", (ROOT / "app.css").read_text())
+        page, css = page_text(), (ROOT / "app.css").read_text()
+        js = page[page.index("const HUES"):page.index("// Yellow to cyan")] + page[page.index("const nameColor"):page.index("// A round emoji avatar")] + """
+const hues = [...HUES.keys()].map(i => hueOf({name: "qa", hue: i}));
+console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.map(nameColor)]));"""
+        hues, hashed, styles = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual((len(set(hues)), hashed), (12, True))  # the given slot, else the name hash, over the same 12
+        self.assertIn("style: author && nameColor(hueOf(author))", page)
+        # every name passes 4.5:1 on the chat bubble (--raise) in both themes
+        def lum(rgb):
+            r, g, b = (c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in rgb)
+            return .2126 * r + .7152 * g + .0722 * b
+        raised = re.findall(r"--raise: #(\w{6})", css)  # dark, light
+        sat, dark = re.search(r"\.who\[style\] \{ color: hsl\(var\(--hue\) (\d+)% (\d+)%", css).groups()
+        light_sat = re.search(r"hsl\(var\(--hue\) (\d+)% var\(--light\)", css)[1]
+        for hue, style in zip(hues, styles):
+            for bg, s, lit in ((raised[0], sat, dark), (raised[1], light_sat, re.search(r"--light: (\d+)%", style)[1])):
+                a, b = sorted((lum(colorsys.hls_to_rgb(hue / 360, int(lit) / 100, int(s) / 100)), lum([int(bg[i:i + 2], 16) / 255 for i in (0, 2, 4)])))
+                self.assertGreaterEqual((b + .05) / (a + .05), 4.5, (hue, bg))
 
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
@@ -1207,7 +1219,7 @@ let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next =
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, drawJump = () => {}, poll = () => () => {};
-const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
