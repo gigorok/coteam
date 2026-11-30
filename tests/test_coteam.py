@@ -378,6 +378,8 @@ class CoteamTest(unittest.TestCase):
         for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team + "|" + who, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
+        self.assertIn("if (t !== team || seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
+        self.assertIn('const rows = paged("journal"', page)  # drawn even for no lines, so the count resets
 
     def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
         page = page_text()
@@ -929,7 +931,7 @@ console.log(JSON.stringify(out));"""
         self.assertIn("mention(m.name, t)", fn)
         self.assertIn('tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`)', fn)  # from Activity too
         journal = page[page.index("function drawJournal"):]
-        self.assertIn("[mention(by, by), mentions(rest)] : mentions(text)", journal)  # Activity lines use the same chips
+        self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))

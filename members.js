@@ -132,10 +132,11 @@ guard(async () => { modelList = await api("/api/models"); showModels(); effortLi
 
 // ---------- activity tab ----------
 let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from
+let journalSeq = 0;
 const journalMembers = () => JSON.stringify(members.map(m => [m.name, m.display, m.state]));
 async function loadJournal() {
-  const t = team, { text } = await api("/api/journal");
-  if (t !== team) return;  // switched team while this was loading
+  const t = team, seq = ++journalSeq, { text } = await api("/api/journal");
+  if (t !== team || seq !== journalSeq) return;  // switched team, or a newer load started (A, B, back to A)
   journal = { team: t, lines: text.split("\n").filter(l => l.trim() && !l.startsWith("# ")).reverse() };
   drawJournal();
 }
@@ -158,11 +159,15 @@ function drawJournal() {
   let last;  // the day of the heading above
   const draw = l => {
     const [, day, text = l.replace(/^[-*] /, "")] = /^(?:[-*] )?(\d{4}-\d\d-\d\d) (.*)/.exec(l) || [];
-    const [, by, rest] = (day && /^([\w-]+)(?=[: ])(.*)/.exec(text)) || [];
+    // the author: the longest id or display name ("Build QA") that starts the line and is followed by ":" or a space
+    const [by, len] = !day ? [] : members.flatMap(x => [x.name, x.display].map(n => [x, n.length, n]))
+      .filter(([, len, n]) => text.slice(0, len).toLowerCase() === n.toLowerCase() && /[: ]/.test(text.charAt(len)))
+      .sort((a, b) => b[1] - a[1])[0] || [];
     const head = day && day !== last && h("li", { class: "day" }, el("h3", "", dayLabel(day)));
     last = day || last;
-    return [head, h("li", null, members.some(x => x.name === by) ? [mention(by, by), mentions(rest)] : mentions(text))].filter(Boolean);
+    return [head, h("li", null, by ? [mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text))].filter(Boolean);
   };
-  $("journal").replaceChildren(...(lines.length ? paged("journal", team + "|" + who, lines, draw, drawJournal, "li").flat()
+  const rows = paged("journal", team + "|" + who, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  $("journal").replaceChildren(...(lines.length ? rows
     : [el("li", "muted", who ? "No lines name this member." : "The lead hasn't written anything yet.")]));
 }
