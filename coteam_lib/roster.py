@@ -59,7 +59,7 @@ def edit_roster():
         write_json(path("roster.json"), r, indent=2)
 
 
-HUES = 7  # as many avatar colours as the page's list
+HUES = 12  # as many avatar colours as the page's list
 
 
 def give_hues(r):

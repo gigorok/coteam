@@ -3083,9 +3083,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(hues(), {**first, "dan": 2})  # the freed slot
         self.coteam("hire", "bob", "--role", "x")
         self.assertEqual(hues()["bob"], 2)  # a re-hire keeps its own, shared or not
-        for n in ("eve", "fay", "gus", "hal"):  # past 7, the least used, lowest first
+        more = ("eve", "fay", "gus", "hal", "jo", "kim", "lee", "max", "ned")
+        for n in more:  # past 12, the least used, lowest first
             self.coteam("hire", n, "--role", "x")
-        self.assertEqual([hues()[n] for n in ("eve", "fay", "gus", "hal")], [4, 5, 6, 0])
+        self.assertEqual([hues()[n] for n in more], [*range(4, 12), 0])
 
         def legacy():
             r = json.loads(file.read_text())
@@ -3095,7 +3096,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
         self.coteam("fire", "ann")
         # roster order lead, ann (fired), bob, ...: a fired member gets a slot but doesn't use it up
-        want = {"lead": 0, "ann": 1, "bob": 1, "cat": 2, "dan": 3, "eve": 4, "fay": 5, "gus": 6, "hal": 0}
+        want = {"lead": 0, "ann": 1, "bob": 1, "cat": 2, "dan": 3, **dict(zip(more, [*range(4, 12), 0]))}
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0))
             port = sk.getsockname()[1]
