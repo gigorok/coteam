@@ -541,17 +541,33 @@ function drawPins() {
     const on = pins.some(p => p.key === b.parentNode.parentNode._key);
     b.textContent = on ? "Unpin" : "Pin";
   }
-  const box = $("pins"), k = JSON.stringify([pins, pinsOpen, pinGone]);
-  box.hidden = !pins.length;
+  if (!pins.length) pinsOpen = false;  // the next first pin must not pop the panel open
+  const box = $("pins"), btn = $("pinbtn"), k = JSON.stringify([pins, pinGone]);
+  btn.hidden = !pins.length;
+  btn.textContent = `📌 ${pins.length}`;
+  btn.setAttribute("aria-label", `Pinned messages (${pins.length})`); btn.title = "Pinned messages";
+  btn.setAttribute("aria-expanded", String(pinsOpen));
+  box.hidden = !pinsOpen;
   if (box.dataset.k === k) return;
   box.dataset.k = k;
-  box.replaceChildren(h("button", { class: "sfold", type: "button", "aria-expanded": String(pinsOpen), onclick: () => { pinsOpen = !pinsOpen; drawPins(); } },
-    el("span", "chev", pinsOpen ? "▾" : "▸"), `Pinned (${pins.length})`),
-    ...(pinsOpen ? [h("ul", null, ...pins.map(p => h("li", null,
-      h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
-        el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
-      h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin"))))] : []));
+  const had = box.contains(document.activeElement);
+  box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
+    h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
+      el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
+    h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin")))));
+  if (had) (pins.length ? btn : $("msg")).focus({ preventScroll: true });  // the focused button was redrawn away
 }
+function closePins() {
+  const at = document.activeElement, back = !at || at === document.body || $("pins").contains(at);  // never out of another field
+  pinsOpen = false; drawPins();
+  if (back && pins.length) $("pinbtn").focus({ preventScroll: true });
+}
+$("pinbtn").onclick = () => { pinsOpen = !pinsOpen; drawPins(); };
+// A dialog, or a field that took the key (the composer's command list), keeps its Escape.
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !pinsOpen || !$("pins").offsetParent || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+  e.preventDefault(); closePins();
+});
 async function loadPins() {
   const name = current, t = team, d = await api(`/api/pins/${name}`);
   if (name === current && t === team) { pins = d; drawPins(); }
@@ -571,7 +587,8 @@ async function jumpPin(p) {
   }
   const b = find();
   pinGone = b ? "" : p.key; drawPins();
-  if (!b) return;
+  if (!b) return;  // the panel stays open to say so
+  closePins();
   l.scrollTop = b.offsetTop - l.offsetTop - 6; askbar();
   if (!$("askbar").hidden) { l.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
   lastTop = l.scrollTop; pin(false);
