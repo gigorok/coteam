@@ -324,8 +324,10 @@
   .entry.msg, .entry.reply, .entry.error { font-size: 15px; line-height: 1.55; }  /* message text reads larger than the rest of the page */
   .entry .meta { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
   .entry .who { margin-right: 8px; font-weight: 600; color: var(--text); }
-  .entry:not(.you, .error) .who[style] { color: hsl(var(--hue) 75% 76%); }  /* a member's name in their colour, at least 4.5:1 on the bubble for all 12 hues in both themes */
-  :root[data-theme=light] .entry:not(.you, .error) .who[style] { color: hsl(var(--hue) 65% var(--light)); }
+  /* a member's colour (their entries carry --hue and --light): the name, at least 4.5:1 on the bubble for all 12 hues in both themes, and a peer message's left border */
+  .entry[style] { --who: hsl(var(--hue) 75% 76%); }
+  :root[data-theme=light] .entry[style] { --who: hsl(var(--hue) 65% var(--light)); }
+  .entry[style]:not(.you, .error) .who { color: var(--who); }
   .entry.msg, .entry.reply, .entry.error { align-self: flex-start; padding: 10px 14px; background: var(--raise); border: 1px solid var(--line); border-radius: 12px 12px 12px 4px; }
   .entry.you { align-self: flex-end; background: color-mix(in srgb, var(--focus) 14%, var(--panel)); border-color: color-mix(in srgb, var(--focus) 35%, var(--line)); border-radius: 12px 12px 4px 12px; }
   .entry .reply-btn, .entry .pin-btn { all: unset; margin-left: 8px; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
@@ -365,6 +367,7 @@
   .entry .copy { position: absolute; top: 4px; right: 6px; padding: 1px 8px; font: 11px/1.5 var(--mono); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
   .entry ul, .entry ol { margin: 4px 0; padding-left: 22px; white-space: normal; }
   .entry.peer { border-left: 3px solid var(--queue); }
+  .entry.peer[style]:not(.error) { border-left-color: var(--who); }  /* --queue stays for non-members, e.g. coteam */
   .entry.peer .body.fold { max-height: 5.3em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 calc(100% - 1em), transparent); }  /* 3 lines and a faded bit of the 4th */
   .entry.peer .more { margin-top: 4px; }
   .entry.error { color: var(--block); border-color: var(--block); }

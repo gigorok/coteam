@@ -382,13 +382,14 @@ const hues = [...HUES.keys()].map(i => hueOf({name: "qa", hue: i}));
 console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.map(nameColor)]));"""
         hues, hashed, styles = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual((len(set(hues)), hashed), (12, True))  # the given slot, else the name hash, over the same 12
-        self.assertIn("style: author && nameColor(hueOf(author))", page)
+        self.assertIn("`entry ${e.kind}${from}`, style: author && nameColor(hueOf(author))", page)
+        self.assertIn(".entry.peer[style]:not(.error) { border-left-color: var(--who); }", css)
         # every name passes 4.5:1 on the chat bubble (--raise) in both themes
         def lum(rgb):
             r, g, b = (c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in rgb)
             return .2126 * r + .7152 * g + .0722 * b
         raised = re.findall(r"--raise: #(\w{6})", css)  # dark, light
-        sat, dark = re.search(r"\.who\[style\] \{ color: hsl\(var\(--hue\) (\d+)% (\d+)%", css).groups()
+        sat, dark = re.search(r"--who: hsl\(var\(--hue\) (\d+)% (\d+)%", css).groups()
         light_sat = re.search(r"hsl\(var\(--hue\) (\d+)% var\(--light\)", css)[1]
         for hue, style in zip(hues, styles):
             for bg, s, lit in ((raised[0], sat, dark), (raised[1], light_sat, re.search(r"--light: (\d+)%", style)[1])):
