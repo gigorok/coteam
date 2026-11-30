@@ -382,6 +382,7 @@ const hues = [...HUES.keys()].map(i => hueOf({name: "qa", hue: i}));
 console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.map(nameColor)]));"""
         hues, hashed, styles = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual((len(set(hues)), hashed), (12, True))  # the given slot, else the name hash, over the same 12
+        self.assertIn('const author = e.from !== "coteam" && members.find(', page)  # system entries stay uncoloured
         self.assertIn("`entry ${e.kind}${from}`, style: author && nameColor(hueOf(author))", page)
         self.assertIn(".entry.peer[style]:not(.error) { border-left-color: var(--who); }", css)
         # every name passes 4.5:1 on the chat bubble (--raise) in both themes

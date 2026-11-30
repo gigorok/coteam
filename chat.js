@@ -393,7 +393,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const thumbs = el("div", "thumbs");
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
     if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
-    const author = members.find(m => m.name === e.from);  // none for you and coteam
+    const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && nameColor(hueOf(author)) },
       h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts),
         ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
