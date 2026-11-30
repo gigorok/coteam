@@ -12,7 +12,7 @@ function drawMembersTab(t) {
     const u = t.by_member[m.name], live = !m.fired && !t.archived;
     const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
     return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
-      h("td", null, h("b", null, avatar(members.find(x => x.name === m.name) || m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it; the hue is only there too
+      h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
       h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set, modelList, m.model), picker(m, "effort", m.effort, effortList)) : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
         : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
