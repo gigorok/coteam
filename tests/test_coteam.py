@@ -375,7 +375,7 @@ class CoteamTest(unittest.TestCase):
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
-        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team + "|" + who, lines'):
+        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team + "|" + who + "|" + mode, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
         self.assertIn("if (t !== team || seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
@@ -932,6 +932,8 @@ console.log(JSON.stringify(out));"""
         self.assertIn('tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`)', fn)  # from Activity too
         journal = page[page.index("function drawJournal"):]
         self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
+        self.assertIn("named ? named.test(l) : journalLine(l).by?.name === who", journal)  # by author, unless "mentioning" is picked
+        self.assertIn('$("a-mode").disabled = true;', page)  # a team switch disables Lines before the new journal loads
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))

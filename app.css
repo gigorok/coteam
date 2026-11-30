@@ -406,7 +406,8 @@
   td .role { font-size: 12px; color: var(--muted); }
   td .state { display: inline-flex; align-items: center; gap: 8px; }
   .pager { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
-  #f-who, #f-kind, #a-who { width: auto; margin: 0 0 8px 8px; }
+  #f-who, #f-kind, #a-who, #a-mode { width: auto; margin: 0 0 8px 8px; }
+  #a-who { margin-right: 12px; }
   .file { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
   .file img { display: block; width: 96px; height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
   .file .mono { overflow-wrap: anywhere; }
