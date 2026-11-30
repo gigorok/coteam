@@ -3095,7 +3095,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             file.write_text(json.dumps(r))
 
         self.coteam("fire", "ann")
-        # roster order lead, ann (fired), bob, ...: a fired member gets a slot but doesn't use it up
+        # ann (fired) is filled after the active ones, with the slot the fewest of all members use
         want = {"lead": 0, "ann": 1, "bob": 1, "cat": 2, "dan": 3, **dict(zip(more, [*range(4, 12), 0]))}
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0))
@@ -3116,7 +3116,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(hues(), {**want, "ivy": 1})
         self.coteam("archive", "main")
         legacy()
-        self.assertTrue(all(isinstance(m["hue"], int) for m in get("/api/members?team=main")))
+        got = [m["hue"] for m in get("/api/members?team=main")]  # all fired: still spread over the palette
+        self.assertEqual((len(got), len(set(got))), (15, 12))
 
     def test_models(self):
         self.coteam("hire", "bob", "--role", "x", "--model", "sonnet")

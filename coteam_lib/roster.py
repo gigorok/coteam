@@ -63,15 +63,15 @@ HUES = 12  # as many avatar colours as the page's list
 
 
 def give_hues(r):
-    """Give every member without a colour slot, in roster order, the one the fewest active members use (ties: the lowest).
+    """Give every member without a colour slot one: first the active ones, in roster order, each the slot the fewest active
+    members use (ties: the lowest); then the fired ones, counting everyone, so an archived team isn't all one colour.
     A stored slot never changes."""
-    for m in r.values():
-        if "hue" not in m:
-            m["hue"] = free_hue(r)
+    for m in sorted((m for m in r.values() if "hue" not in m), key=lambda m: m["state"] != "active"):
+        m["hue"] = free_hue(r, m["state"] != "active")
 
 
-def free_hue(r):
-    used = [m.get("hue") for m in r.values() if m["state"] == "active"]
+def free_hue(r, count_fired=False):
+    used = [m.get("hue") for m in r.values() if count_fired or m["state"] == "active"]
     return min(range(HUES), key=used.count)
 
 
