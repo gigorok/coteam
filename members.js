@@ -140,7 +140,7 @@ async function loadJournal() {
   journal = { team: t, lines: text.split("\n").filter(l => l.trim() && !l.startsWith("# ")).reverse() };
   drawJournal();
 }
-$("a-who").onchange = () => drawJournal();
+$("a-who").onchange = $("a-mode").onchange = () => drawJournal();
 function dayLabel(day) {
   const d = new Date(day + "T12:00"), y = new Date(); y.setDate(y.getDate() - 1);
   return d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday"
@@ -160,8 +160,11 @@ function drawJournal() {
   const prev = $("a-who").value;
   $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"), ...[...members].sort((a, b) => (a.state === "fired") - (b.state === "fired"))
     .map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
-  const who = $("a-who").value;
-  const lines = who ? journal.lines.filter(l => journalLine(l).by?.name === who) : journal.lines;
+  const who = $("a-who").value, m = members.find(x => x.name === who), mode = $("a-mode").value;
+  $("a-mode").disabled = !who;
+  // mentioning: a whole word, so "front" is not named by "front-chatfont" (names are letters, digits, spaces, "-" and "_", so nothing to escape)
+  const named = m && mode === "named" && new RegExp(`(?<![\\w-])(${m.name}|${m.display})(?![\\w-])`, "i");
+  const lines = who ? journal.lines.filter(l => named ? named.test(l) : journalLine(l).by?.name === who) : journal.lines;
   let last;  // the day of the heading above
   const draw = l => {
     const { day, text, by, len } = journalLine(l);
@@ -169,7 +172,7 @@ function drawJournal() {
     last = day || last;
     return [head, h("li", null, by ? [mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text))].filter(Boolean);
   };
-  const rows = paged("journal", team + "|" + who, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  const rows = paged("journal", team + "|" + who + "|" + mode, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
   $("journal").replaceChildren(...(lines.length ? rows
-    : [el("li", "muted", who ? "No lines by this member." : "The lead hasn't written anything yet.")]));
+    : [el("li", "muted", who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "The lead hasn't written anything yet.")]));
 }
