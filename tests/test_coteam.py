@@ -3070,6 +3070,69 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         saved = {m["name"]: m.get("icon") for m in json.loads((self.root / "templates" / "withicons.json").read_text())["members"]}
         self.assertEqual((saved["tess"], saved["dee"]), ("🧪", None))
 
+    def test_hue(self):
+        file = self.home / "roster.json"
+        hues = lambda: {n: m.get("hue") for n, m in json.loads(file.read_text()).items()}  # noqa: E731
+        for n in ("ann", "bob", "cat"):
+            self.coteam("hire", n, "--role", "x")
+        first = hues()
+        self.assertEqual(first, {"lead": 0, "ann": 1, "bob": 2, "cat": 3})
+        self.coteam("fire", "bob")
+        self.assertEqual(hues(), first)  # firing moves no one
+        self.coteam("hire", "dan", "--role", "x")
+        self.assertEqual(hues(), {**first, "dan": 2})  # the freed slot
+        self.coteam("hire", "bob", "--role", "x")
+        self.assertEqual(hues()["bob"], 2)  # a re-hire keeps its own, shared or not
+        more = ("eve", "fay", "gus", "hal", "jo", "kim", "lee", "max", "ned")
+        for n in more:  # past 12, the least used, lowest first
+            self.coteam("hire", n, "--role", "x")
+        self.assertEqual([hues()[n] for n in more], [*range(4, 12), 0])
+
+        def legacy():
+            r = json.loads(file.read_text())
+            for m in r.values():
+                m.pop("hue", None)
+            file.write_text(json.dumps(r))
+
+        self.coteam("fire", "ann")
+        # ann (fired) is filled after the active ones, with the slot the fewest of all members use
+        want = {"lead": 0, "ann": 1, "bob": 1, "cat": 2, "dan": 3, **dict(zip(more, [*range(4, 12), 0]))}
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        get = lambda url: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{url}").read())  # noqa: E731
+        for url, rows in (("/api/members?team=main", lambda d: d),
+                          ("/api/overview", lambda d: next(t for t in d["teams"] if t["id"] == "main")["members"])):
+            legacy()
+            for _ in range(2):  # the first read stores them, the next serves the same
+                got = {m["name"]: m["hue"] for m in rows(get(url))}
+                self.assertEqual(got, {n: want[n] for n in got})
+                self.assertEqual(hues(), want)
+        import fcntl
+        legacy()  # someone holds the roster lock (hire, through its git checkout): served from memory at once, nothing written
+        with open(self.home / "locks" / "roster", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            before = file.read_bytes()
+            for url, rows in (("/api/members?team=main", lambda d: d),
+                              ("/api/overview", lambda d: next(t for t in d["teams"] if t["id"] == "main")["members"])):
+                got = {m["name"]: m["hue"] for m in rows(json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{url}", timeout=10).read()))}
+                self.assertEqual(got, {n: want[n] for n in got})
+            self.assertEqual(file.read_bytes(), before)
+        legacy()  # a hire fills them too, before it picks its own
+        self.coteam("hire", "ivy", "--role", "x")
+        self.assertEqual(hues(), {**want, "ivy": 1})
+        self.coteam("archive", "main")
+        legacy()
+        before = file.read_bytes()
+        got = [m["hue"] for m in get("/api/members?team=main")]  # all fired: still spread over the palette
+        self.assertEqual((len(got), len(set(got))), (15, 12))
+        self.assertEqual([m["hue"] for m in get("/api/members?team=main")], got)
+        get("/api/overview")
+        self.assertEqual(file.read_bytes(), before)  # read-only: never written
+
     def test_models(self):
         self.coteam("hire", "bob", "--role", "x", "--model", "sonnet")
         self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--model", "gpt-5-codex")

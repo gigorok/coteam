@@ -130,10 +130,10 @@ def last_worked(name, entries):
 
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
-    r, gone = roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
+    r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -344,7 +344,7 @@ def member_view(name, m, now):
     bg = background(name)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "model_set": m.get("model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-            "icon": icon_of(name, m, read("roles", f"{name}.md")), "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
+            "icon": icon_of(name, m, read("roles", f"{name}.md")), "hue": m["hue"], "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
             "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg),
@@ -369,7 +369,7 @@ def overview():
         use_team(t["id"], archived_ok=True)
         try:  # one team with unreadable files must not blank the others; read it all before touching the totals
             info, use = team_info(core.HOME), usage()
-            mem = [member_view(n, m, now) for n, m in roster().items() if m["state"] == "active"]
+            mem = [member_view(n, m, now) for n, m in hued_roster().items() if m["state"] == "active"]
             rows = list(usage_rows())
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
             out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "cap_usd": None, "cap_tokens": None,

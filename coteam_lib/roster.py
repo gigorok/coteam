@@ -1,4 +1,4 @@
-"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent)."""
+"""The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent, hue)."""
 import fcntl
 import json
 import os
@@ -57,6 +57,42 @@ def edit_roster():
         r = roster()
         yield r
         write_json(path("roster.json"), r, indent=2)
+
+
+HUES = 12  # as many avatar colours as the page's list
+
+
+def give_hues(r):
+    """Give every member without a colour slot one: first the active ones, in roster order, each the slot the fewest active
+    members use (ties: the lowest); then the fired ones, counting everyone, so an archived team isn't all one colour.
+    A stored slot never changes."""
+    for m in sorted((m for m in r.values() if "hue" not in m), key=lambda m: m["state"] != "active"):
+        m["hue"] = free_hue(r, m["state"] != "active")
+
+
+def free_hue(r, count_fired=False):
+    used = [m.get("hue") for m in r.values() if count_fired or m["state"] == "active"]
+    return min(range(HUES), key=used.count)
+
+
+def hued_roster():
+    """roster() with every colour slot filled, storing the ones a roster from before them lacks when that is free to do:
+    never for an archived team (read-only; the same roster gets the same slots), nor while someone holds the roster lock
+    (hire does for a whole git checkout, and the server is single-threaded): a later read stores them."""
+    r = roster()
+    if all("hue" in m for m in r.values()):
+        return r
+    if not archived(core.HOME):
+        try:
+            with locked("roster", block=False) as got:
+                if got:
+                    r = roster()
+                    give_hues(r)
+                    write_json(path("roster.json"), r, indent=2)
+        except (OSError, Err):  # a sandboxed member's `coteam ls` can't write the roster
+            pass
+    give_hues(r)  # a no-op on a stored roster
+    return r
 
 
 def member(name, r=None):
@@ -191,9 +227,11 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
             res = subprocess.run([*g, "worktree", "repair", str(workdir)], capture_output=True, text=True)
             if res.returncode:
                 raise Err(f"git worktree repair failed: {res.stderr.strip()}")
+        give_hues(r)  # before the new member counts
+        hue = r[name]["hue"] if name in r else free_hue(r)  # a re-hire keeps its colour
         write_safe(path("roles", f"{name}.md"), role.strip() + "\n")
         write_safe(path("status", f"{name}.md"), "new: just hired\n")
-        r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "permanent": bool(permanent) or None, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
+        r[name] = {"display": display, "cli": cli, "model": model or None, "effort": effort or None, "icon": check_icon(icon), "hue": hue, "permanent": bool(permanent) or None, "repo": str(repo) if repo else None, "workdir": str(workdir), "groups": list(groups),
                    "branch": branch if repo else None,
                    # codex picks its own thread id; we learn it from the first turn
                    "session_id": str(uuid.uuid4()) if cli == "claude" else None, "started": False, "state": "active",
