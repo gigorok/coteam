@@ -447,7 +447,10 @@
   form.grid label.check.hint { align-items: flex-start; }
   form.grid label.check.hint input { margin-top: 3px; }
   form.grid label.check.hint small { display: block; margin-top: 6px; }
-  form.grid label small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  form.grid .field { display: grid; gap: 6px; font-weight: 500; }
+  .mcp { display: grid; gap: 10px; } .mcp-list { display: grid; gap: 6px; padding-left: 4px; } .mcp-list label.check { font-weight: 400; }
+  .mcp-list label.check small::before { content: "· "; } .mcp:not(:has(input[type=radio][value=only]:checked)) .mcp-list { display: none; }
+  form.grid label small, form.grid .field small { font-size: 13px; font-weight: 400; color: var(--muted); }
   /* folded settings groups: a card per group, its summary line hidden on a phone */
   #tab-settings { display: grid; gap: 16px; max-width: 680px; }
   .dzone { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 14px 18px; border: 1px solid var(--block); border-radius: 10px; background: var(--panel); }
@@ -482,7 +485,7 @@
   .two > label > :is(input, select) { grid-row: 3; }
   form.grid input, form.grid textarea, form.grid select { font-weight: 400; }
   .ferr { color: var(--block); font-size: 13px; } .ferr:empty { display: none; }
-  .seg { display: flex; gap: 16px; } .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
+  .seg { display: flex; gap: 16px; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
 
   @media (max-width: 1000px) {
     body { grid-template-columns: 1fr; align-content: start; } /* else a short page stretches the nav row */

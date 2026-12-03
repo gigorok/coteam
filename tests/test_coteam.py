@@ -469,6 +469,84 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
+    def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        js = r"""
+const made = [], mk = tag => made[made.push({ tag, attrs: {}, kids: [], _c: false, disabled: false, value: "",
+  get checked() { return this._c; }, set checked(v) { if (v && this.attrs.type === "radio") made.forEach(r => { if (r.attrs.name === this.attrs.name) r._c = false; }); this._c = v; },
+  setAttribute(k, v) { this.attrs[k] = v; if (k === "checked") this.checked = true; if (k === "disabled") this.disabled = true; if (k === "value") this.value = v; },
+  append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; },
+  querySelectorAll(sel) { return all(this).filter(e => e.tag === "input" && match(e, sel)); }, querySelector(sel) { return this.querySelectorAll(sel)[0] || null; } }) - 1];
+const all = (e, out = []) => { for (const k of e.kids || []) if (k && typeof k !== "string") { out.push(k); all(k, out); } return out; };
+const match = (e, sel) => sel.replace(":not(:disabled)", "[enabled]").split(/(?=\[|:)/).slice(1).every(p => p === ":checked" ? e.checked : p === "[enabled]" ? !e.disabled
+  : p.startsWith("[type=") ? e.attrs.type === p.slice(6, -1) : p.startsWith("[value=") ? e.value === p.slice(7, -1) : true);
+const document = { createElement: mk }, text = e => typeof e === "string" ? e : (e.kids || []).filter(Boolean).map(text).join(" ");
+""" + page[page.index("function h("):page.index("\n}\n", page.index("function h(")) + 3] + page[page.index("const el = "):page.index("\n", page.index("const el = ")) + 1] \
+    + page[page.index("const nLines"):page.index("\n", page.index("const nLines")) + 1] \
+    + page[page.index("let mcpList = [];"):page.index("const setField = ")] + r"""
+const GROUPS = [""" + re.search(r'^  (\["MCP servers".*\]),$', page, re.M).group(1) + r"""], sum = GROUPS[0][3];
+mcpList = [{ name: "alpha", source: "user" }, { name: "beta", source: "project" }, { name: "claude.ai Docs", source: "claude.ai" }];
+const f = mcpField("s-mcp", "Servers", "help"), w = f.kids[2], radio = v => w.querySelector(`input[value=${v}]`);
+const rows = () => all(w).filter(e => e.attrs.type === "checkbox").map(e => [e.value, e.checked, e.disabled]);
+const out = { start: [w.value, sum({ mcp: w.value })] };
+w.value = "alpha\ngone"; out.only = [w.value, rows(), sum({ mcp: w.value }), text(w).includes("not found"), text(w).includes("only with All servers")];
+w.value = "none"; out.none = [w.value, radio("none").checked, rows().filter(r => r[1]).length, sum({ mcp: w.value })];
+radio("none").checked = false; radio("only").checked = true; radio("only").oninput(); out.picked = [w.value, sum({ mcp: w.value })];
+w.querySelectorAll("input:checked").forEach(i => { if (i.attrs.type === "checkbox") i.checked = false; }); out.empty = w.value;
+w.value = ""; out.all = [w.value, radio("all").checked];
+// a stored order reads back unchanged after /api/mcp lists them the other way round, new picks go after
+w.value = "beta\nalpha"; mcpList = [...mcpList].reverse(); w.value = w.value; out.order = w.value;
+mcpList.push({ name: " ", source: "user" }, { name: "x-y", source: "local" }); w.value = w.value;
+w.querySelectorAll("input").forEach(i => { if (i.value === "x-y") i.checked = true; }); out.added = w.value;
+// a name the server would refuse (" " trims to "" = every server) is greyed out and never auto-checked
+w.value = ""; radio("all").checked = false; radio("only").checked = true; radio("only").oninput(); out.bad = [w.value, rows().find(r => r[0] === " ")];
+mcpList = []; const n = mcpField("n-mcp", "Servers", "help").kids[2]; n.value = "x"; out.newTeam = all(n).filter(e => e.attrs.type === "checkbox").map(e => e.value);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["start"], ["", "all servers"])
+        # a stored name /api/mcp no longer lists stays checked; claude.ai connectors can't be picked
+        self.assertEqual(out["only"], ["alpha\ngone", [["alpha", True, False], ["gone", True, False], ["beta", False, False], ["claude.ai Docs", False, True]], "2 servers", True, True])
+        self.assertEqual(out["none"], ["none", True, 0, "no servers"])
+        self.assertEqual(out["picked"], ["alpha\nbeta", "2 servers"])  # Only these starts from every server it can pick
+        self.assertEqual(out["empty"], "none")  # nothing checked must not read as "" (every server)
+        self.assertEqual(out["all"], ["", True])
+        self.assertEqual(out["newTeam"], ["x"])
+        self.assertEqual(out["order"], "beta\nalpha")
+        self.assertEqual(out["added"], "beta\nalpha\nx-y")
+        self.assertEqual(out["bad"], ["beta\nalpha\nx-y", [" ", False, True]])
+        self.assertIn('api("/api/mcp", undefined, t)', page)
+
+    def test_page_new_team_create_waits_for_a_pending_template(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("let tplSeq = 0;"):page.index("});", page.index("let tplSeq = 0;")) + 3]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", hidden: false, button: { disabled: false }, querySelector() { return this.button; }, selectedOptions: [{ hasAttribute: () => false }] };
+const FIELDS = [["mcp"]], setField = (id, v) => { $(id).value = v ?? ""; }, refresh = () => {}, drawTplMembers = () => {}, disarm = () => {}, guard = f => f, held = [];
+const lock = (on, ...ids) => ids.forEach(id => { $(id).querySelector(".primary").disabled = on; });
+let tplMembers = null;
+const api = url => new Promise(ok => held.push({ url, ok }));
+""" + code + """
+const tick = () => new Promise(r => setTimeout(r));
+(async () => {
+  const out = {};
+  $("n-template").value = "a"; const a = $("n-template").onchange(); out.pending = $("new-form").button.disabled;
+  $("n-template").value = "b"; const b = $("n-template").onchange();
+  held[1].ok({ settings: { mcp: "none" }, members: null }); await b; out.b = [$("n-mcp").value, $("new-form").button.disabled];
+  held[0].ok({ settings: { mcp: "" }, members: null }); await a; out.lateA = [$("n-mcp").value, $("new-form").button.disabled];
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # Create can't send the fields from before the pick; an older pick answering late changes nothing
+        self.assertEqual(out, {"pending": True, "b": ["none", False], "lateA": ["none", False]})
+
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]
@@ -498,7 +576,7 @@ for (const [f, ids] of Object.entries(resets)) $(f).reset = () => ids.forEach(i 
 const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
 const refresh = () => {}, tplLabel = () => {}, schSum = {}, mgSum = {}, members = [], h = (tag, p, ...k) => k, el = h, permTag = () => "", guard = f => f, poll = f => f, loadOverview = () => {};
 const mgForm = g => "new " + g.name, mgMembers = () => "", mgCount = () => {}, held = [];
-let team = "a", tplNames = [];
+let team = "a", tplNames = [], mcpList = [];
 const api = (url, body, t) => new Promise((ok, no) => held.push({ url, t, ok, no }));
 """ + groups + schedules + """
 const tick = () => new Promise(r => setTimeout(r));
@@ -509,13 +587,13 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
   const out = {};
   held.length = 0; fillSettings(); await tick(); await load("a1");
   out.beforeTemplates = state();
-  await answer("/api/templates", []); await answer("/api/members", [{ name: "dev", display: "Dev", state: "active" }]);
+  await answer("/api/templates", []); await answer("/api/members", [{ name: "dev", display: "Dev", state: "active" }]); await answer("/api/mcp", [{ name: "a-server" }]);
   out.filled = [...state(), $("tpl-members").kids.length];
   // same team again: an edited field stays, an untouched one is refilled
   $("s-context").value = "typed"; held.length = 0; fillSettings(); await tick(); await load("a2");
   out.edited = [$("s-context").value, $("s-name").value];
   // a -> b: b's form is empty and locked, a late a reply changes nothing
-  held.length = 0; team = "b"; fillSettings(); await tick(); out.loading = state();
+  held.length = 0; team = "b"; fillSettings(); await tick(); out.loading = [...state(), mcpList.length];
   const oldB = held.splice(0);
   // b -> a -> b: the older b load answers after the newer one filled and the user typed
   team = "a"; fillSettings(); await tick(); held.length = 0;
@@ -539,7 +617,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, {"beforeTemplates": ["a1", False, True], "filled": ["a1", False, False, 1], "edited": ["typed", "N"],
-                               "loading": ["", True, True], "older": ["b typed", False], "noTemplates": ["c", False, True],
+                               "loading": ["", True, True, 0], "older": ["b typed", False], "noTemplates": ["c", False, True],
                                "draft": ["for d", 0], "groups": ["kept", "new other"]})
 
     def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
