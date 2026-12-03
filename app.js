@@ -86,6 +86,13 @@ function ago(ts) {
   const s = (Date.now() - new Date(ts)) / 1000;
   return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
 }
+// A poll skips its draws when its answer and what it draws from are the same as last time. The clock still moves them:
+// every poll while something runs (seconds show), else once a minute ("5 min ago", the tape's now).
+const lastDraw = Object.create(null);
+function unchanged(k, live, ...v) {
+  const s = JSON.stringify([v, live ? Date.now() : Math.floor(Date.now() / 60000)]);
+  return lastDraw[k] === s || (lastDraw[k] = s, false);
+}
 function span(ts) {  // how long since ts, for things happening now: "8 s", "12 min", "1 h 5 min"
   const s = Math.max(0, Math.round((Date.now() - new Date(ts)) / 1000));
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
