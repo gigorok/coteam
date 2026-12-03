@@ -37,6 +37,7 @@ function fields(prefix, name) {
   });
 }
 let mcpList = [];  // /api/mcp for the team in the settings tab: [{name, source}]
+const MCP_NAME = /^[A-Za-z0-9_-]{1,100}$/;  // the server's rule; other names (claude.ai connectors, spaces) can't be picked one by one
 // The mcp setting as a field: its value ("" every server, "none", or names one per line) lives in the radios and checkboxes,
 // so values(), setField() and a form reset treat it like any input.
 function mcpField(id, label, help) {
@@ -46,13 +47,15 @@ function mcpField(id, label, help) {
   const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box);
   const mode = () => w.querySelector("input[type=radio]:checked")?.value || "all";
   const draw = v => {
-    const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [], listed = known.map(m => m.name);  // a new team has no list yet
-    w.querySelector(`input[value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
-    const rows = [...known, ...names.filter(n => !listed.includes(n)).map(name => ({ name, source: "not found" }))];  // kept, so a save doesn't drop it
-    box.replaceChildren(...rows.map(m => h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: names.includes(m.name), disabled: m.source === "claude.ai" }),
+    const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [];  // a new team has no list yet
+    w.querySelector(`input[type=radio][value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
+    // stored names first, in their stored order (a name the list lost is kept, so a save doesn't drop it), so the value reads back unchanged
+    const rows = [...names.map(n => known.find(m => m.name === n) || { name: n, source: "not found" }), ...known.filter(m => !names.includes(m.name))];
+    const off = m => m.source === "claude.ai" || !MCP_NAME.test(m.name);
+    box.replaceChildren(...rows.map(m => h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: names.includes(m.name), disabled: off(m) }),
       m.name, el("small", "", m.source))),
       ...rows.length ? [] : [el("small", "", "No servers found for this team.")],
-      ...rows.some(m => m.source === "claude.ai") ? [el("small", "", "claude.ai connectors can't be picked one by one: they come only with All servers.")] : []);
+      ...rows.some(off) ? [el("small", "", "Greyed out: claude.ai connectors and names with other characters than letters, digits, - and _ can't be picked one by one; they come only with All servers.")] : []);
   };
   Object.defineProperty(w, "value", { get: () => mode() === "all" ? "" : mode() === "none" ? "none" : [...box.querySelectorAll("input:checked")].map(i => i.value).join("\n") || "none", set: draw });
   draw("");
@@ -186,6 +189,7 @@ async function drawSettings(t, stale) {
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
     setFor = t; lock(true, "settings-form", "sch-form", "tpl-form");
     for (const id of ["settings-form", "sch-form", "tpl-form", "mg-new"]) $(id).reset();
+    mcpList = []; setField("s-mcp", "");  // not the last team's servers while this team's load
     refresh($("settings-form"));
     for (const id of ["sch-list", "sch-to", "tpl-members", "mg-list"]) $(id).replaceChildren();
     schSum.textContent = mgSum.textContent = ""; tplNames = []; tplLabel();
@@ -250,13 +254,18 @@ async function drawNewTeam() {
   setTimeout(() => $("n-name").focus());
   await poll(loadTemplates)();
 }
+let tplSeq = 0;  // Create waits for the newest template pick: it would send the fields from before it
 $("n-template").onchange = guard(async () => {
-  const name = $("n-template").value;
+  const name = $("n-template").value, n = ++tplSeq;
   $("tpl-del").hidden = !name || $("n-template").selectedOptions[0].hasAttribute("data-starter"); disarm("tpl-del");
-  const t = name ? await api("/api/template?name=" + encodeURIComponent(name)) : { settings: {}, members: null };
-  for (const [k] of FIELDS) setField("n-" + k, t.settings[k]);
-  refresh($("new-form"));
-  tplMembers = t.members; drawTplMembers();
+  lock(true, "new-form");
+  try {
+    const t = name ? await api("/api/template?name=" + encodeURIComponent(name)) : { settings: {}, members: null };
+    if (n !== tplSeq) return;
+    for (const [k] of FIELDS) setField("n-" + k, t.settings[k]);
+    refresh($("new-form"));
+    tplMembers = t.members; drawTplMembers();
+  } finally { if (n === tplSeq) lock(false, "new-form"); }
 });
 $("tpl-del").onclick = guard(async () => {
   if (!arm("tpl-del", "Delete? (click again)")) return;
