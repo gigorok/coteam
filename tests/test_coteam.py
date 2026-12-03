@@ -4425,9 +4425,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                        "deniedMcpServers": [{"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}],
                                        "disableClaudeAiConnectors": True})
         self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
-        self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off
-        self.assertEqual(last("three"), {"allowedMcpServers": [], "disableClaudeAiConnectors": True, "deniedMcpServers": [
-            {"serverName": "mattermost"}, {"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}]})
+        self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off: nothing to deny
+        self.assertEqual(last("three"), {"allowedMcpServers": [], "disableClaudeAiConnectors": True})
         self.assertIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
         self.coteam("settings", "--sandbox", "on")  # one --settings carries both
         cfg = last("four")
@@ -4448,6 +4447,53 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
         self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
         self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
+
+    def test_mcp_config_files_and_managed(self):
+        mod, _ = self.in_process()
+        clis = sys.modules["coteam_lib.clis"]
+        self.coteam("hire", "ann", "--role", "x")
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        patch = unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def cmd():
+            argv = clis.claude_cmd("ann", mod.roster()["ann"], "hi")[0]
+            return argv, json.loads(argv[argv.index("--settings") + 1])
+
+        def errors():
+            return [e["text"] for e in map(json.loads, (self.home / "logs" / "ann.jsonl").read_text().splitlines()) if e.get("kind") == "error"]
+        # the CLI's own file is read whole, however big: cutting it short would drop names from the denylist
+        (cfg / ".claude.json").write_text(json.dumps({"pad": "x" * (clis.MCP_FILE_MAX + 10), "mcpServers": {"big": {}, "keep": {}}}))
+        mod.apply_settings({"mcp": "keep"})
+        argv, extra = cmd()
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(errors(), [])
+        # an unreadable one (bad JSON, too deep) is logged: the choice may not hold
+        for text in ("{nope", "[" * 100000 + "]" * 100000):
+            (cfg / ".claude.json").write_text(text)
+            self.assertEqual(cmd()[1]["deniedMcpServers"], [])
+            self.assertIn(f"can't read {cfg / '.claude.json'}", errors()[-1])
+        n = len(errors())
+        # "none" reads no config at all: --strict-mcp-config loads none
+        mod.apply_settings({"mcp": "none"})
+        argv, extra = cmd()
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual((extra, len(errors())), ({"allowedMcpServers": [], "disableClaudeAiConnectors": True}, n))
+        # but with a managed-mcp.json Claude won't start strict: the allow and deny lists instead
+        (cfg / ".claude.json").write_text(json.dumps({"mcpServers": {"big": {}}}))
+        managed = self.tmp / "managed-mcp.json"
+        managed.write_text("{}")
+        with unittest.mock.patch.object(clis, "MANAGED_MCP", managed):
+            argv, extra = cmd()
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        # a file a member can plant under ROOT is still capped
+        (self.home / ".mcp.json").write_text(json.dumps({"pad": "x" * clis.MCP_FILE_MAX, "mcpServers": {"planted": {}}}))
+        self.assertEqual(clis.mcp_known([], bad := []), [("big", "user")])
+        self.assertEqual(bad, [str(self.home / ".mcp.json")])
 
     def test_mcp_listing_has_names_only(self):
         cfg = self.tmp / "claude"

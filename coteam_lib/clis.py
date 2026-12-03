@@ -5,11 +5,13 @@ import os
 import re
 import secrets
 import stat
+import sys
 from pathlib import Path
 
 from . import core
 from .core import *
 from .settings import *
+from .messages import log_quiet
 
 
 def brief(inp):
@@ -63,26 +65,38 @@ def system_prompt(name, m):
     return "\n\n".join(parts)
 
 
-# shortcut: a bigger Claude config file lists no MCP servers (~/.claude.json grows with project history); raise this if one gets there
-MCP_FILE_MAX = 16 * 1024 * 1024  # bytes
+# A member can plant a huge .mcp.json in its team folder; the CLI's own files outside ROOT are read whole (cutting one
+# short would drop names from the denylist).
+MCP_FILE_MAX = 1024 * 1024  # bytes
+# Claude refuses to start with --strict-mcp-config while a readable managed-mcp.json exists (docs: managed-mcp)
+MANAGED_MCP = Path("/Library/Application Support/ClaudeCode/managed-mcp.json" if sys.platform == "darwin" else "/etc/claude-code/managed-mcp.json")
 
 
-def json_file(p):
-    """A config file's JSON object, or {} when it's missing, bad or not a plain file (a fifo would hang the server), or too big."""
+def json_file(p, bad=None):
+    """A config file's JSON object, or {} when it's missing or unusable: bad JSON, not a plain file (a fifo would hang the
+    server), or over MCP_FILE_MAX under ROOT. An unusable one (not a missing one) is added to the list bad."""
     try:
-        if Path(p).is_relative_to(core.ROOT):  # a member can plant a symlink there
-            f = open_safe(p, "rb")
-        else:
-            f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK), "rb")
+        under = Path(p).is_relative_to(core.ROOT)
+        f = open_safe(p, "rb") if under else os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK), "rb")  # a member can plant a symlink under ROOT
         with f:
-            data = f.read(MCP_FILE_MAX + 1) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
-        d = json.loads(data) if 0 < len(data) <= MCP_FILE_MAX else {}
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError, Err):
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("not a plain file")
+            data = f.read(MCP_FILE_MAX + 1) if under else f.read()
+        if len(data) > MCP_FILE_MAX and under:
+            raise ValueError("too big")
+        d = json.loads(data)
+        if isinstance(d, dict):
+            return d
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, RecursionError, Err):
+        pass
+    if bad is not None:
+        bad.append(str(p))
+    return {}
 
 
-def mcp_known(dirs):
+def mcp_known(dirs, bad=None):
     """[(name, source)] of the MCP servers a Claude turn working in one of dirs could load, read from the files the CLI reads,
     nothing started. Names only: definitions hold secrets (env, headers). source, in the CLI's order of precedence: local
     (~/.claude.json's entry for the team folder or a path under it), project (.mcp.json in the team's repo, folder or dirs),
@@ -90,13 +104,13 @@ def mcp_known(dirs):
     shortcut: servers from plugins or managed settings aren't seen; read those files too if a team needs them kept out."""
     def keys(d):
         return [n for n in d if isinstance(n, str)] if isinstance(d, (dict, list)) else []
-    cfg = json_file(core.CLAUDE_DIR / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json")
+    cfg = json_file(core.CLAUDE_DIR / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json", bad)
     home, repo = str(core.HOME), team_info(core.HOME).get("repo")
     projects = cfg.get("projects") if isinstance(cfg.get("projects"), dict) else {}
     found = [*((n, "local") for p, v in projects.items() if p == home or p.startswith(home + "/") for n in keys(isinstance(v, dict) and v.get("mcpServers"))),
-             *((n, "project") for d in dict.fromkeys([*([repo] if repo else []), home, *map(str, dirs)]) for n in keys(json_file(Path(d) / ".mcp.json").get("mcpServers"))),
+             *((n, "project") for d in dict.fromkeys([*([repo] if repo else []), home, *map(str, dirs)]) for n in keys(json_file(Path(d) / ".mcp.json", bad).get("mcpServers"))),
              *((n, "user") for n in keys(cfg.get("mcpServers"))),
-             *((n, "claude.ai") for n in [*keys(cfg.get("claudeAiMcpEverConnected")), *keys(json_file(core.CLAUDE_DIR / "mcp-needs-auth-cache.json"))]
+             *((n, "claude.ai") for n in [*keys(cfg.get("claudeAiMcpEverConnected")), *keys(json_file(core.CLAUDE_DIR / "mcp-needs-auth-cache.json", bad))]
                if n.startswith("claude.ai "))]
     seen = {}
     for n, source in found:
@@ -129,15 +143,25 @@ def claude_cmd(name, m, prompt):
             "permissions": {"blockWritesOutsideWorkingDirectories": True,
                             "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}}
     chosen = mcp_servers()
+    strict = chosen == [] and not MANAGED_MCP.exists()  # "none": no MCP config loads at all, so nothing to deny
     if chosen is not None:  # unchosen servers aren't started: faster turns, fewer tool tokens
         # Claude merges allowlists over every settings scope (a server the user's own settings allow stays on), but a denied
         # name always loses: so every known server not chosen is denied too, and claude.ai connectors are off (their names
-        # have spaces, which an allowlist can't name). "none" also loads no MCP config at all. Names only, no secrets on the command line.
+        # have spaces, which an allowlist can't name). Names only, no secrets on the command line.
+        # shortcut: a URL or command allow rule in the user's settings makes Claude skip name rules for that server type, so a
+        # chosen server can stay blocked; send matching serverUrl/serverCommand entries if a team needs that
+        # shortcut: the denylist goes inline, so thousands of known names could pass the OS's argv limit (E2BIG); write it to
+        # a settings file under teams/.run-<team>/ if one gets there
         extra["allowedMcpServers"] = [{"serverName": n} for n in chosen]
-        extra["deniedMcpServers"] = [{"serverName": n} for n, _ in mcp_known([m["workdir"]]) if n not in chosen and n.strip() == n != ""]
+        bad = []
+        if not strict:
+            extra["deniedMcpServers"] = [{"serverName": n} for n, _ in mcp_known([m["workdir"]], bad) if n not in chosen and n.strip() == n != ""]
+        # shortcut: a server only an unreadable config names isn't denied; we log it rather than refuse the turn, make the turn strict if that bites
+        for p in bad:
+            log_quiet(name, f"MCP choice may not hold: can't read {p}, so its servers aren't denied")
         extra["disableClaudeAiConnectors"] = True
     box = ["--settings", json.dumps(extra)] if extra else []
-    box += ["--strict-mcp-config"] if chosen == [] else []
+    box += ["--strict-mcp-config"] if strict else []
     return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
             "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
             f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it
