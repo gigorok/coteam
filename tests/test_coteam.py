@@ -1102,14 +1102,15 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('if (bar()) { l.scrollTop -= bar(); askbar(); }', page)  # tall message and divider stop below the bar
         self.assertEqual(page.count('$("askbar").hidden = true'), 2)  # select and switchTeam clear it
 
-    def test_page_theme_button_cycles_and_is_applied_before_first_paint(self):
+    def test_page_theme_lives_in_settings_and_is_applied_before_first_paint(self):
         page = page_text()
-        self.assertIn('<button id="theme" type="button">', page)
+        self.assertNotIn('id="theme"', page)  # no button in the rail header: the theme is only on the Settings page
+        self.assertNotIn("#theme", page)
+        self.assertIn('h("input", { type: "radio", name: "theme"', page)
         self.assertNotIn("@media (prefers-color-scheme", page)  # one light palette, under data-theme
         self.assertIn(":root[data-theme=light] { color-scheme: light;", page)
         self.assertLess(page.index('localStorage.getItem("coteam.theme")'), page.index("</head>"))  # no flash on reload
         self.assertIn('matchMedia("(prefers-color-scheme: light)").addEventListener("change"', page)  # Auto follows the OS live
-        self.assertIn('{ auto: "light", light: "dark" }', page)  # Auto -> Light -> Dark -> Auto
         self.assertIn('localStorage.setItem("coteam.theme"', page)
 
     def test_page_fields_are_16px_on_a_phone_so_ios_does_not_zoom_in(self):
@@ -1127,10 +1128,42 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         for rule in ("body { padding-top: env(safe-area-inset-top); }", "height: env(safe-area-inset-top); z-index: 10; background: var(--panel);", "env(safe-area-inset-bottom)"):
             self.assertIn(rule, phone)
 
-    def test_page_theme_button_scrolls_away_on_a_phone(self):
-        # fixed, it sat on top of Disband, member rows and fields once the page scrolled
-        page = page_text()
-        self.assertIn("#theme, .folded #theme { position: absolute;", page)
+    def test_page_app_settings_and_hire_form_follow_the_cli_config(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
+        part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
+        dom = """const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}});
+const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
+const els = {}, $ = id => els[id] || (els[id] = mk(id)), text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
+const all = (e, f, out = []) => { if (typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
+const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, saveCfg = () => {};
+let modelList = {claude: ["opus", "sonnet"], codex: ["gpt-a"]}, effortList = {claude: ["low", "high"], codex: ["high"]};
+let cfg = {claude: {on: false, installed: true, path: ""}, codex: {on: true, installed: false, path: "/x/codex", model: "gpt-a", effort: "high"}};
+$("h-cli").value = "claude";
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "function hireClis()") + part(members, "function hireDefaults()", "\n") + part(settings, "function drawAppSettings()") + """
+hireClis();
+const opts = $("h-cli").kids.map(o => o.attrs.value), hire = [$("h-cli").value, $("h-model").value, $("h-effort").value];
+cfg.claude.on = true; hireClis(); const both = $("h-cli").kids.map(o => o.attrs.value);
+cfg.claude.on = false; drawAppSettings();
+const f = $("app-form"), sums = f.kids.map(g => text(g.kids[0])), warn = all(f, e => /warn/.test(e.attrs.class || e.className || "")).map(text);
+const sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
+console.log(JSON.stringify({opts, hire, both, sums, warn, sel, radios: all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs])}));"""
+        out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["opts"], ["codex"])  # only the CLIs that are on
+        self.assertEqual(out["hire"], ["codex", "gpt-a", "high"])  # the configured defaults are preselected
+        self.assertEqual(out["both"], ["claude", "codex"])
+        self.assertEqual(out["sums"], ["Appearance theme for this browser", "Claude Code off", "Codex on, not found"])
+        self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
+        self.assertEqual(out["sel"], [["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+                                      ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
+        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
+        self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
+        self.assertIn('page === "settings" ? "settings"', page_text())
+        self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
+        self.assertIn('api("/api/config", null, null)', members)  # the Hire form knows the config from the start
 
     def test_page_composer_grows_to_show_its_whole_placeholder(self):
         # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy

@@ -126,9 +126,17 @@ $("hire").onsubmit = guard(async ev => {
 function showModels() { $("models").replaceChildren(...options(modelList[$("h-cli").value] || [])); }
 let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
-$("h-cli").onchange = () => { $("h-model").value = ""; showModels(); showEfforts(); };  // a Claude model makes no sense for Codex
-$("hire").onreset = () => setTimeout(() => { showModels(); showEfforts(); });  // reset puts "Runs on" back to Claude
-guard(async () => { modelList = await api("/api/models"); showModels(); effortList = await api("/api/efforts"); showEfforts(); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
+let cfg = {};  // /api/config: per CLI {on, path, installed, model, effort}
+function hireClis() {  // only the CLIs that are on, keeping the choice while it still is
+  const s = $("h-cli"), was = s.value, on = [["claude", "Claude Code"], ["codex", "Codex"]].filter(([k]) => cfg[k]?.on !== false);
+  s.replaceChildren(...on.map(([k, n]) => h("option", { value: k }, n)));
+  if (on.some(([k]) => k === was)) s.value = was;
+  hireDefaults();
+}
+function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(); showEfforts(); $("h-model").value = c.model || ""; $("h-effort").value = c.effort || ""; }
+$("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
+$("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
+guard(async () => { [modelList, effortList, cfg] = await Promise.all([api("/api/models"), api("/api/efforts"), api("/api/config", null, null)]); hireClis(); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
 
 // ---------- activity tab ----------
 let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from
