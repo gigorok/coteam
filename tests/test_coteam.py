@@ -2476,6 +2476,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
         self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False)})
+        # off because it isn't installed, nothing saved: hire says so, the way /api/config does
+        self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
+        res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
+        self.assertIn("claude CLI not found: install Claude Code or set its path in the app settings", res.stderr)
         self.assertEqual(self.post("/api/config", {"codex": {"on": True}})[1]["codex"], want(True, False))  # a saved choice wins
         self.assertEqual(self.post("/api/config", {"claude": {"on": False}})[1]["claude"], want(False, True))
         self.assertEqual(json.loads((self.root / "config.json").read_text()), {"codex": {"on": True}, "claude": {"on": False}})
@@ -2517,17 +2521,21 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "rita", "--role", "x")
         self.post("/api/hire", {"name": "lou", "role": "x", "model": "", "effort": ""})
         self.coteam("hire", "max", "--role", "x", "--model", "opus", "--effort", "high")  # explicit ones win
+        self.coteam("hire", "dee", "--role", "x", "--model", "default", "--effort", "default")  # the CLI's own defaults win too
+        self.post("/api/hire", {"name": "eve", "role": "x", "model": "default"})
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # another CLI's defaults
         r = json.loads((self.home / "roster.json").read_text())
-        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx")],
-                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None)])
+        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx", "dee", "eve")],
+                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None), (None, None), (None, "low")])
 
     def test_app_config_post_checks(self):
         self.background_api()
         self.post("/api/config", {"claude": {"model": "opus", "path": "/x/claude"}})
         before = (self.root / "config.json").read_text()
-        for bad in ({"gemini": {"on": True}}, {"claude": {"on": "yes"}}, {"claude": {"path": 3}}, {"claude": {"model": "gpt-5"}},
-                    {"codex": {"model": "nope"}}, {"claude": {"effort": "huge"}}, {"claude": {"colour": "red"}}, {"claude": True},
+        for bad in ({"gemini": {"on": True}}, {"claude": {"on": "yes"}}, {"claude": {"path": 3}}, {"claude": {"model": "no such model"}},
+                    {"claude": {"path": "/x/cl\u0000aude"}}, {"claude": {"path": "/x/claude\n"}},  # control characters
+                    {"claude": {"path": "./tests/fake_claude.py"}}, {"codex": {"path": "bin/codex"}},  # relative: the member's workdir
+                    {"codex": {"model": "a b"}}, {"claude": {"effort": "huge"}}, {"claude": {"colour": "red"}}, {"claude": True},
                     {"claude": {"on": False}, "codex": {"effort": "huge"}}):  # checked whole: nothing of a bad request is saved
             code, body = self.post("/api/config", bad)
             self.assertEqual(code, 400, bad)
@@ -2537,9 +2545,38 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((code, body["claude"]["model"], body["claude"]["effort"], body["claude"]["path"]), (200, "", "max", "/x/claude"))
         self.assertEqual(json.loads((self.root / "config.json").read_text()),
                          {"claude": {"model": "", "path": "/x/claude", "effort": "max"}, "codex": {"effort": ""}})
-        self.assertEqual([p.name for p in self.root.glob("config.json*")], ["config.json"])  # staged in a tmp file, renamed over
+        self.assertEqual(sorted(p.name for p in self.root.glob("config.json*")), ["config.json", "config.json.lock"])  # staged in a tmp file, renamed over
+        # a full model id, as hire takes it; Codex's too, though its models cache is empty here
+        body = self.post("/api/config", {"claude": {"model": "claude-opus-5-5"}, "codex": {"model": "gpt-5.1-codex", "path": "codex"}})[1]
+        self.assertEqual((body["claude"]["model"], body["codex"]["model"], body["codex"]["path"]), ("claude-opus-5-5", "gpt-5.1-codex", "codex"))
         (self.root / "config.json").write_text("not json")  # a broken file reads as defaults
         self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+        # values of the wrong type, and paths a turn would resolve in the member's workdir, read as unset
+        (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
+                                                           "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
+        want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want})
+        from coteam_lib import core
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
+            self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
+        (self.root / "config.json").write_text(json.dumps({"claude": {"path": "/x/cl\u0000aude"}}))
+        self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+
+    def test_app_config_saves_under_a_lock(self):
+        import fcntl
+        self.background_api()
+        self.post("/api/config", {"claude": {"model": "opus"}})
+        with open(self.root / "config.json.lock", "a") as f:  # another server saving: this one waits its turn
+            fcntl.flock(f, fcntl.LOCK_EX)
+            res = []
+            t = threading.Thread(target=lambda: res.append(self.post("/api/config", {"codex": {"effort": "low"}})))
+            t.start()
+            time.sleep(0.3)
+            self.assertEqual(res, [])
+            (self.root / "config.json").write_text(json.dumps({"claude": {"model": "haiku"}}))  # what the other one saved
+        t.join(10)
+        self.assertEqual(res[0][0], 200)
+        self.assertEqual(json.loads((self.root / "config.json").read_text()), {"claude": {"model": "haiku"}, "codex": {"effort": "low"}})
 
     def test_hire_codex_found_in_checkout(self):
         # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed
@@ -4651,7 +4688,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
-        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp"]
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))

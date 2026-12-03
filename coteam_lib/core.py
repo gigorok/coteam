@@ -210,7 +210,17 @@ def config():
         c = json.loads((ROOT / "config.json").read_text())
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in c.items() if k in CLIS and isinstance(v, dict)} if isinstance(c, dict) else {}
+    if not isinstance(c, dict):
+        return {}
+    # a value of the wrong type (or a path a turn would resolve in the member's workdir) reads as unset
+    ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
+    return {cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)}
+
+
+def good_path(x):
+    """A CLI binary path: absolute or a bare name looked up on PATH. A relative one would resolve in the member's workdir,
+    where a member could plant the binary that runs before its sandbox applies."""
+    return isinstance(x, str) and len(x) < 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in x) and (x.startswith("/") or "/" not in x)
 
 
 def cli_bin(cli):

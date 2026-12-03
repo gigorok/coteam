@@ -16,9 +16,9 @@ from .settings import *
 
 
 @contextmanager
-def locked(name, block=True, wait=0, shared=False):
-    """flock on locks/<name>. Yields False when block=False and someone else still holds it after `wait` seconds."""
-    with open_safe(path("locks", name), "a") as f:
+def locked(name, block=True, wait=0, shared=False, at=None):
+    """flock on locks/<name> (or the file at). Yields False when block=False and someone else still holds it after `wait` seconds."""
+    with open_safe(at or path("locks", name), "a") as f:
         deadline = time.monotonic() + wait
         while True:
             try:
@@ -176,11 +176,14 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False):
         raise Err("a role is required")
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
-    if not lead and config().get(cli, {}).get("on") is False:  # members already on it keep running
-        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli")
+    missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
+               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
+    if not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
+        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
+                  if config().get(cli, {}).get("on") is False else missing)
     # shortcut: a relative COTEAM_CODEX is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
     if cli == "codex" and not cli_installed("codex"):
-        raise Err("codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude")
+        raise Err(missing)
     return effort
 
 
@@ -188,6 +191,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
     display, name = name.strip(), to_id(name)
     if cli in CLIS:  # the app's defaults for a hire that names none
         model, effort = model or config().get(cli, {}).get("model") or None, effort or config().get(cli, {}).get("effort") or None
+    model = None if model == "default" else model  # the CLI's own default, as set_model takes it; it beats the app's
     effort = check_hire(role, groups, cli, model, effort, icon, lead=name == "lead")
     if name == "you":  # its messages would read as the human's
         raise Err("a member can't be named 'you': that is you, the human")

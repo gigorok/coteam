@@ -41,23 +41,25 @@ def save_config(changes):
     """POST /api/config: {cli: {on?, path?, model?, effort?}}, any subset; checked whole, then only the given keys are saved."""
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}}} with cli one of {', '.join(CLIS)}")
-    known = models()
     for cli, v in changes.items():
         for k, x in v.items():
             if k == "on" and not isinstance(x, bool):
                 raise Err(f"{cli} on must be true or false")
-            if k == "path" and not (isinstance(x, str) and "\n" not in x and len(x) < 1024):
-                raise Err(f"bad {cli} path")
-            if k == "model" and x != "" and x not in known[cli]:
+            if k == "path" and not good_path(x):
+                raise Err(f"bad {cli} path: give an absolute path or a bare name")
+            if k == "model" and x != "" and not (isinstance(x, str) and MODEL.fullmatch(x)):  # what hire takes
                 raise Err(f"unknown {cli} model {x!r}")
             if k == "effort" and x != "" and x not in EFFORTS[cli]:
                 raise Err(f"unknown {cli} effort {x!r}")
             if k not in ("on", "path", "model", "effort"):
                 raise Err(f"unknown setting {cli}.{k}")
-    c = config()
-    for cli, v in changes.items():
-        c[cli] = {**c.get(cli, {}), **v}
-    write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename
+    with locked(None, block=False, wait=5, at=core.ROOT / "config.json.lock") as ok:  # two servers can share a root
+        if not ok:
+            raise Err("the app settings are being saved elsewhere; try again")
+        c = config()
+        for cli, v in changes.items():
+            c[cli] = {**c.get(cli, {}), **v}
+        write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
 
