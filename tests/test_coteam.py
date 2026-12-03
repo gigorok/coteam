@@ -2174,8 +2174,17 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
 })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [[1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8], 11])  # toasts are checked on every poll
         chat = (ROOT / "chat.js").read_text()
-        self.assertIn('if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone)) {', chat)  # the members poll skips the same way
-        self.assertLess(chat.index("unchanged(\"members\""), chat.index("  loadTails();\n}"))  # tails are fetched on every poll
+        i = chat.index("let memSeq")
+        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [];
+const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {}, journalMembers = () => "", drawJournal = () => {};
+const render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
+""" + chat[i:chat.index("\n}\n", i) + 3] + """
+(async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
+                         ["render", "tab", "tails", "tails", "render", "tab", "tails"])  # the same answer: tails only; a reset key (models arriving) draws
+        self.assertIn("delete lastDraw.members; loadMembers(); })();", (ROOT / "members.js").read_text())
+        self.assertLess(src.index("drawLimits();"), src.index('if (unchanged("over"'))  # a reset passing mid-minute shows
+        self.assertGreater(src.index('$("folders").replaceChildren'), src.index('if (unchanged("over"'))
 
     def test_page_overview_marks_the_chat_read_only_while_it_shows(self):
         import shutil

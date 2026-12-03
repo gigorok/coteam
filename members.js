@@ -128,7 +128,7 @@ let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 $("h-cli").onchange = () => { $("h-model").value = ""; showModels(); showEfforts(); };  // a Claude model makes no sense for Codex
 $("hire").onreset = () => setTimeout(() => { showModels(); showEfforts(); });  // reset puts "Runs on" back to Claude
-guard(async () => { modelList = await api("/api/models"); showModels(); effortList = await api("/api/efforts"); showEfforts(); })();
+guard(async () => { modelList = await api("/api/models"); showModels(); effortList = await api("/api/efforts"); showEfforts(); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
 
 // ---------- activity tab ----------
 let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from

@@ -5,8 +5,6 @@ async function loadOverview() {
   if (n !== overSeq) return;  // a newer load started meanwhile (a poll, the refresh on return): its data wins
   over = d;
   for (const t of over.teams) if (t.archived) dropTeamDrafts(t.id);  // however it was archived: this page, another, the CLI
-  $("ver").replaceChildren(h("span", {}, d.version || ""));
-  $("folders").replaceChildren(...[...new Set(over.teams.filter(t => !t.archived && t.folder).map(t => t.folder))].sort((a, b) => a.localeCompare(b)).map(f => h("option", { value: f })));  // suggestions for the Folder fields
   if (!seen) {  // first visit: start with nothing unread
     seen = {};
     for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
@@ -14,10 +12,12 @@ async function loadOverview() {
   }
   if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
   toastLeads();
+  drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show
   if (unchanged("over", d.teams.some(t => t.members.some(m => m.state === "working")), { ...d, now: 0 }, view, tab, team, current, seen, blkGone)) return;  // now: the server clock, every answer has a new one; route, member, read marks and dismissed blocks are in the key
+  $("ver").replaceChildren(h("span", {}, d.version || ""));
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
+  $("folders").replaceChildren(...[...new Set(over.teams.filter(t => !t.archived && t.folder).map(t => t.folder))].sort((a, b) => a.localeCompare(b)).map(f => h("option", { value: f })));  // suggestions for the Folder fields
   drawRail();
-  drawLimits();
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
   if (view === "team") drawTeamHead();
