@@ -37,7 +37,7 @@ def main():
         p.add_argument("--sandbox", help="on or off (default off): sandbox members' commands (Claude: its own sandbox; Codex: workspace-write profile)")
         p.add_argument("--allow-domains", dest="allow_domains", help="with the sandbox on: domains commands may reach, comma-separated (default: none)")
         p.add_argument("--unsandboxed", help="with the sandbox on: commands that run outside it, comma-separated; `coteam *` always does (Claude only)")
-        p.add_argument("--mcp", help="MCP servers Claude members may use, comma-separated; 'none' for none ('' for all, the default; claude.ai connectors only with all)")
+        p.add_argument("--mcp", help="MCP servers Claude members may use, comma-separated (letters, digits, - and _); 'none' for none ('' for all, the default; claude.ai connectors only with all)")
         if with_name:
             p.add_argument("--name", help="the team's display name (its id and folders don't change)")
         p.add_argument("--folder", help="folder the team is listed under in the page's side list (short text; '' clears it)")

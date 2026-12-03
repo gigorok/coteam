@@ -30,38 +30,9 @@ def models():
 
 
 def mcp_available():
-    """GET /api/mcp: the MCP servers the team's Claude turns could load, [{name, source}], read from the files the CLI reads,
-    nothing started. Names only: definitions hold secrets (env, headers). source: user (~/.claude.json), local (its entry for
-    the team folder or a path under it), project (.mcp.json in the team's repo or folder), claude.ai (connectors the CLI has
-    met; they can't be picked one by one, so they load only when the team picks no list)."""
-    def load(text):
-        try:
-            d = json.loads(text)
-            return d if isinstance(d, dict) else {}
-        except ValueError:
-            return {}
-
-    def file(p):
-        try:
-            return p.read_text()
-        except (OSError, ValueError):
-            return ""
-
-    def keys(d):
-        return [n for n in d if isinstance(n, str)] if isinstance(d, (dict, list)) else []
-    cfg = load(file(core.CLAUDE_DIR / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json"))
-    home, repo = str(core.HOME), team_info(core.HOME).get("repo")
-    projects = cfg.get("projects") if isinstance(cfg.get("projects"), dict) else {}
-    found = [*((n, "user") for n in keys(cfg.get("mcpServers"))),
-             *((n, "local") for p, v in projects.items() if p == home or p.startswith(home + "/") for n in keys(isinstance(v, dict) and v.get("mcpServers"))),
-             *((n, "project") for n in keys(load(file(Path(repo) / ".mcp.json") if repo else "").get("mcpServers"))),
-             *((n, "project") for n in keys(load(read(".mcp.json")).get("mcpServers"))),
-             *((n, "claude.ai") for n in [*keys(cfg.get("claudeAiMcpEverConnected")), *keys(load(file(core.CLAUDE_DIR / "mcp-needs-auth-cache.json")))]
-               if n.startswith("claude.ai "))]
-    seen = {}
-    for n, source in found:  # a name in two places is listed once
-        seen.setdefault(n, source)
-    return [{"name": n, "source": source} for n, source in seen.items()]
+    """GET /api/mcp: mcp_known for the team's folder, repo and members' workdirs, as [{name, source}]. claude.ai connectors can't
+    be picked one by one (their names have spaces), so they load only when the team picks no list."""
+    return [{"name": n, "source": s} for n, s in mcp_known([m["workdir"] for m in roster().values() if isinstance(m, dict) and m.get("workdir")])]
 
 
 def commands(name):

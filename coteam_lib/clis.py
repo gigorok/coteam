@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from pathlib import Path
 
 from . import core
@@ -62,6 +63,47 @@ def system_prompt(name, m):
     return "\n\n".join(parts)
 
 
+# shortcut: a bigger Claude config file lists no MCP servers (~/.claude.json grows with project history); raise this if one gets there
+MCP_FILE_MAX = 16 * 1024 * 1024  # bytes
+
+
+def json_file(p):
+    """A config file's JSON object, or {} when it's missing, bad or not a plain file (a fifo would hang the server), or too big."""
+    try:
+        if Path(p).is_relative_to(core.ROOT):  # a member can plant a symlink there
+            f = open_safe(p, "rb")
+        else:
+            f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK), "rb")
+        with f:
+            data = f.read(MCP_FILE_MAX + 1) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
+        d = json.loads(data) if 0 < len(data) <= MCP_FILE_MAX else {}
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, Err):
+        return {}
+
+
+def mcp_known(dirs):
+    """[(name, source)] of the MCP servers a Claude turn working in one of dirs could load, read from the files the CLI reads,
+    nothing started. Names only: definitions hold secrets (env, headers). source, in the CLI's order of precedence: local
+    (~/.claude.json's entry for the team folder or a path under it), project (.mcp.json in the team's repo, folder or dirs),
+    user (~/.claude.json), claude.ai (connectors the CLI has met). A name in two places is listed once, as the one that wins.
+    shortcut: servers from plugins or managed settings aren't seen; read those files too if a team needs them kept out."""
+    def keys(d):
+        return [n for n in d if isinstance(n, str)] if isinstance(d, (dict, list)) else []
+    cfg = json_file(core.CLAUDE_DIR / ".claude.json" if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude.json")
+    home, repo = str(core.HOME), team_info(core.HOME).get("repo")
+    projects = cfg.get("projects") if isinstance(cfg.get("projects"), dict) else {}
+    found = [*((n, "local") for p, v in projects.items() if p == home or p.startswith(home + "/") for n in keys(isinstance(v, dict) and v.get("mcpServers"))),
+             *((n, "project") for d in dict.fromkeys([*([repo] if repo else []), home, *map(str, dirs)]) for n in keys(json_file(Path(d) / ".mcp.json").get("mcpServers"))),
+             *((n, "user") for n in keys(cfg.get("mcpServers"))),
+             *((n, "claude.ai") for n in [*keys(cfg.get("claudeAiMcpEverConnected")), *keys(json_file(core.CLAUDE_DIR / "mcp-needs-auth-cache.json"))]
+               if n.startswith("claude.ai "))]
+    seen = {}
+    for n, source in found:
+        seen.setdefault(n, source)
+    return list(seen.items())
+
+
 def claude_cmd(name, m, prompt):
     # a first turn that died after the CLI made the session but before we saw it leaves started False; --session-id would fail "already in use"
     sid = ["--resume", m["session_id"]] if m["started"] or session_file(m) else ["--session-id", m["session_id"]]
@@ -86,11 +128,16 @@ def claude_cmd(name, m, prompt):
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},
             "permissions": {"blockWritesOutsideWorkingDirectories": True,
                             "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}}
-    if mcp_servers() is not None:
-        # an allowlist (no definitions passed, so no secrets on the command line); claude.ai connectors never match a name
-        # in it, so any list turns them all off. Unlisted servers aren't started: faster turns, fewer tool tokens.
-        extra["allowedMcpServers"] = [{"serverName": n} for n in mcp_servers()]
+    chosen = mcp_servers()
+    if chosen is not None:  # unchosen servers aren't started: faster turns, fewer tool tokens
+        # Claude merges allowlists over every settings scope (a server the user's own settings allow stays on), but a denied
+        # name always loses: so every known server not chosen is denied too, and claude.ai connectors are off (their names
+        # have spaces, which an allowlist can't name). "none" also loads no MCP config at all. Names only, no secrets on the command line.
+        extra["allowedMcpServers"] = [{"serverName": n} for n in chosen]
+        extra["deniedMcpServers"] = [{"serverName": n} for n, _ in mcp_known([m["workdir"]]) if n not in chosen and n.strip() == n != ""]
+        extra["disableClaudeAiConnectors"] = True
     box = ["--settings", json.dumps(extra)] if extra else []
+    box += ["--strict-mcp-config"] if chosen == [] else []
     return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
             "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
             f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it

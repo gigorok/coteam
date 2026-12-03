@@ -4415,20 +4415,37 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "ann", "--role", "x")
         self.assertIn("mcp: -", self.coteam("settings").stdout)
         self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
+        # servers the user's settings know: an allowlist alone wouldn't hold (Claude merges them), so the unchosen are denied
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"mattermost": {}, "zeplin": {}, " pad": {}},
+                                                                      "claudeAiMcpEverConnected": ["claude.ai Docs"]}))
         self.coteam("settings", "--mcp", "didww-errtrack, mattermost\ndidww-errtrack")
         self.assertIn("mcp: didww-errtrack, mattermost", self.coteam("settings").stdout)
-        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}]})
-        self.coteam("settings", "--mcp", "none")
-        self.assertEqual(last("three"), {"allowedMcpServers": []})
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}],
+                                       "deniedMcpServers": [{"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}],
+                                       "disableClaudeAiConnectors": True})
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off
+        self.assertEqual(last("three"), {"allowedMcpServers": [], "disableClaudeAiConnectors": True, "deniedMcpServers": [
+            {"serverName": "mattermost"}, {"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}]})
+        self.assertIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
         self.coteam("settings", "--sandbox", "on")  # one --settings carries both
         cfg = last("four")
-        self.assertEqual((cfg["allowedMcpServers"], cfg["sandbox"]["enabled"]), ([], True))
+        self.assertEqual((cfg["allowedMcpServers"], cfg["disableClaudeAiConnectors"], cfg["sandbox"]["enabled"]), ([], True, True))
         self.coteam("settings", "--sandbox", "off", "--mcp", "")
         self.assertIsNone(last("five"))
-        for bad in ("a;rm -rf", "x\x01", "y" * 101):
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        # only what Claude takes as a serverName: no spaces, dots or connector names
+        for bad in ("a;rm -rf", "x\x01", "y" * 101, "my server", "a.b", "claude.ai Docs"):
             self.assertIn("MCP server name", self.coteam("settings", "--mcp", bad, ok=False).stderr)
-        self.assertIn("mcp: -", self.coteam("settings").stdout)
+        self.assertIn("no MCP server names", self.coteam("settings", "--mcp", ",", ok=False).stderr)
+        self.coteam("settings", "--mcp", "Zep_lin-2")
         self.background_api()
+        for bad in (False, None, 0, [], ",", " \n, "):  # nothing that isn't a list of names lifts the restriction
+            code, res = self.post("/api/settings", {"mcp": bad})
+            self.assertEqual(code, 400, bad)
+            self.assertIn("mcp", res["error"].lower())
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
         self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
         self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
 
@@ -4445,15 +4462,29 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"proj": {"env": {"K": "sekret4"}}}}))
         (self.home / ".mcp.json").write_text("not json")  # a broken file lists nothing
         self.coteam("settings", "--repo", str(self.repo))
+        self.coteam("hire", "ann", "--role", "x")
+        (self.home / "worktrees" / "ann" / ".mcp.json").write_text(json.dumps({"mcpServers": {"mine": {}, "proj": {}}}))
         self.background_api()
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/mcp?team=main") as r:
             raw = r.read().decode()
         self.assertNotIn("sekret", raw)
-        self.assertEqual(json.loads(raw), [{"name": "errtrack", "source": "user"}, {"name": "zeplin", "source": "local"},
+        # local wins over user for errtrack, as in the CLI; a member's own worktree .mcp.json counts
+        self.assertEqual(json.loads(raw), [{"name": "zeplin", "source": "local"}, {"name": "errtrack", "source": "local"},
                                            {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
+                                           {"name": "mine", "source": "project"},
                                            {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
         (cfg / ".claude.json").write_text("[]")
-        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "proj", "source": "project"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "proj", "source": "project"}, {"name": "mine", "source": "project"},
+                                                               {"name": "claude.ai Staging", "source": "claude.ai"}])
+        # a fifo (in the repo, or the CLI's own files) reads as nothing instead of hanging the server; a symlink in the team too
+        (self.repo / ".mcp.json").unlink()
+        os.mkfifo(self.repo / ".mcp.json")
+        (cfg / ".claude.json").unlink()
+        os.mkfifo(cfg / ".claude.json")
+        (self.home / "worktrees" / "ann" / ".mcp.json").unlink()
+        (self.home / "worktrees" / "ann" / ".mcp.json").symlink_to(self.repo / "x.json")
+        (self.repo / "x.json").write_text(json.dumps({"mcpServers": {"linked": {}}}))
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "claude.ai Staging", "source": "claude.ai"}])
 
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call

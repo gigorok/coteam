@@ -10,7 +10,7 @@ from .core import *
 
 
 SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "name")
-MCP_NAME = re.compile(r"[\w .:@/()+-]{1,100}")  # what MCP server names look like, without the list separators
+MCP_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # what Claude takes as an allowlist serverName
 
 
 def clean_settings(changes, stored_repo=None):
@@ -42,7 +42,9 @@ def clean_settings(changes, stored_repo=None):
             names = list(dict.fromkeys(x.strip() for x in re.split(r"[\n,]", v) if x.strip()))
             bad = [n for n in names if not MCP_NAME.fullmatch(n)]
             if bad or len(names) > 100:
-                raise Err(f"bad MCP server name {bad[0]!r}" if bad else "at most 100 MCP servers")
+                raise Err(f"bad MCP server name {bad[0]!r}: letters, digits, - and _ only" if bad else "at most 100 MCP servers")
+            if v and not names:  # "," must not read as "" (every server)
+                raise Err("no MCP server names given: name some, none for none, or leave it empty for every server")
             # shortcut: a server literally named "none" can't be picked alone; pick it with another or rename it
             v = "\n".join(names)
         if k == "allow_domains":  # through the proxy these reach the coteam server, which can switch the sandbox off
