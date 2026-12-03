@@ -1134,36 +1134,72 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
             self.skipTest("node not installed")
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
-        dom = """const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}});
+        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {},
+  get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
-const els = {}, $ = id => els[id] || (els[id] = mk(id)), text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
-const all = (e, f, out = []) => { if (typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
-const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, saveCfg = () => {};
-let modelList = {claude: ["opus", "sonnet"], codex: ["gpt-a"]}, effortList = {claude: ["low", "high"], codex: ["high"]};
-let cfg = {claude: {on: false, installed: true, path: ""}, codex: {on: true, installed: false, path: "/x/codex", model: "gpt-a", effort: "high"}};
+const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
+const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
+const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
+const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
+let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
+const calls = [];  // every api call waits until the test settles it
+const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
+const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
+const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
-""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "function hireClis()") + part(members, "function hireDefaults()", "\n") + part(settings, "function drawAppSettings()") + """
-hireClis();
-const opts = $("h-cli").kids.map(o => o.attrs.value), hire = [$("h-cli").value, $("h-model").value, $("h-effort").value];
-cfg.claude.on = true; hireClis(); const both = $("h-cli").kids.map(o => o.attrs.value);
-cfg.claude.on = false; drawAppSettings();
-const f = $("app-form"), sums = f.kids.map(g => text(g.kids[0])), warn = all(f, e => /warn/.test(e.attrs.class || e.className || "")).map(text);
-const sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
-console.log(JSON.stringify({opts, hire, both, sums, warn, sel, radios: all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs])}));"""
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings()", "\n") \
+    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+(async () => {
+  const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
+  // a failed config: Appearance still draws, the lists that did load are kept
+  let open = openAppSettings();
+  answer("/api/models", {claude: ["opus", "sonnet"], codex: ["gpt-a"]}); answer("/api/efforts", {claude: ["low", "high"], codex: ["high"]});
+  answer("/api/config", "server down", true); await open;
+  o.failed = [$("app-form").kids.map(text), modelList.codex];
+  // loaded: only CLIs that are on, defaults preselected on first load
+  const first = loadCfg(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await first;
+  hireClis(true); o.hire = hireNow();
+  $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
+  cfg.claude.on = false; hireClis();
+  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open;
+  const f = $("app-form"), form = f.kids;
+  o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
+  o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
+  o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
+  // two saves, the older answer last: it is ignored
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[2], e => e.className === "ferr")[0];
+  path.value = "/new/codex"; path.onchange({target: path});
+  on.checked = false; on.onchange({target: on});
+  $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
+  calls.pop().ok(conf(false, "/new/codex")); await tick();  // the newer save (Codex off) answers first
+  calls.pop().ok(conf(true, "/new/codex")); await tick();  // the path's answer, from before Codex went off
+  o.order = [cfg.codex.on, text($("cfg-codex-sum")), hireNow()[0], $("cfg-claude-path").value, f.kids === form];
+  // a refusal: the error next to the field, the field back to the saved value
+  path.value = "rel/codex"; path.onkeydown({key: "Enter", target: path});
+  answer("/api/config", "a CLI path must be absolute", true); await tick();
+  o.refused = [text(err), path.value, calls.length];
+  // no CLI on: Hire can't be sent
+  cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
+  console.log(JSON.stringify(o));
+})();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["opts"], ["codex"])  # only the CLIs that are on
-        self.assertEqual(out["hire"], ["codex", "gpt-a", "high"])  # the configured defaults are preselected
-        self.assertEqual(out["both"], ["claude", "codex"])
+        self.assertEqual(out["failed"], [["Appearance theme for this browser  Auto  Light  Dark", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
+        self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance theme for this browser", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["sel"], [["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
+        self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
+        self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
+        self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
-        self.assertIn('api("/api/config", null, null)', members)  # the Hire form knows the config from the start
+        self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
 
     def test_page_composer_grows_to_show_its_whole_placeholder(self):
         # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy

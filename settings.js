@@ -249,35 +249,45 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-const openAppSettings = guard(async () => {  // on opening only: nothing here changes behind the page's back
-  [cfg, modelList, effortList] = await Promise.all([api("/api/config", null, null), api("/api/models", null, null), api("/api/efforts", null, null)]);
-  drawAppSettings(); hireClis();
-});
-async function saveCfg(k, patch, err) {  // redraw from the answer; a refusal stays next to the field
-  try { cfg = await api("/api/config", { [k]: patch }, null); } catch (e) { err.textContent = e.message; return; }
-  drawAppSettings(); hireClis();
+async function openAppSettings() { await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
+let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
+async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
+  const n = ++cfgSent; err.textContent = "";
+  try {
+    const r = await api("/api/config", { [k]: { [what]: v } }, null);
+    if (n < cfgDone) return;
+    cfgDone = n; cfg = r;
+  } catch (e) { err.textContent = e.message; field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : cfg[k]?.[what] || ""; return; }
+  cliState(k); hireClis();
+}
+function cliState(k) {  // the block's summary and installed pill
+  const c = cfg[k] || {};
+  $(`cfg-${k}-sum`).textContent = c.on ? (c.installed ? "on" : "on, not found") : "off";
+  $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
+  $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
 function drawAppSettings() {
-  const foc = document.activeElement?.id, pref = document.documentElement.dataset.pref;
-  const grp = (title, sum, ...body) => h("details", { class: "grp", open: true }, h("summary", null, el("b", "", title), el("span", "muted", sum)), h("div", { class: "body" }, ...body));
+  const pref = document.documentElement.dataset.pref;
+  const grp = (title, sum, k, ...body) => h("details", { class: "grp", open: true }, h("summary", null, el("b", "", title), h("span", { class: "muted", id: k ? `cfg-${k}-sum` : null }, sum)), h("div", { class: "body" }, ...body));
   const theme = h("div", { class: "seg", role: "radiogroup", "aria-label": "Theme" }, [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([p, n]) =>
     h("label", null, h("input", { type: "radio", name: "theme", id: `theme-${p}`, value: p, checked: p === pref, onchange: () => {
       applyTheme(p); try { localStorage.setItem("coteam.theme", p); } catch (e) {} } }), n)));
   const cli = (k, name) => {
-    const c = cfg[k] || {}, err = el("span", "ferr", ""), save = patch => { err.textContent = ""; saveCfg(k, patch, err); };
-    const choose = (what, list, v) => h("select", { id: `cfg-${k}-${what}`, onchange: e => save({ [what]: e.target.value }) },
+    const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
+    const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };
+    const choose = (what, list, v) => h("select", { id: `cfg-${k}-${what}`, onchange: save(what) },
       h("option", { value: "" }, "CLI default"), ...[...new Set([...list || [], ...v ? [v] : []])].map(x => h("option", { value: x, selected: x === v }, x)));
-    return grp(name, c.on ? (c.installed ? "on" : "on, not found") : "off",
-      h("label", { class: "check" }, h("input", { type: "checkbox", id: `cfg-${k}-on`, checked: !!c.on, onchange: e => save({ on: e.target.checked }) }), h("span", null, "On"),
-        h("span", { class: `cli-state${c.installed ? " muted" : c.on ? " warn" : " muted"}` }, c.installed ? "installed" : "not found")),
+    return grp(name, "", k,
+      h("label", { class: "check" }, h("input", { type: "checkbox", id: `cfg-${k}-on`, checked: !!c.on, onchange: save("on") }), h("span", null, "On"),
+        h("span", { id: `cfg-${k}-state` })),
       h("label", null, "Path", el("small", "", `For the Mac app, which doesn't see the shell's PATH. Empty: ${k} from PATH.`),
-        h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: e => save({ path: e.target.value.trim() }) })),
+        h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: path, onkeydown: e => e.key === "Enter" && path(e) })),
       h("div", { class: "two" },
         h("label", null, "Default model", el("small", "", "For new hires."), choose("model", modelList[k], c.model)),
         h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", effortList[k], c.effort))),
       err);
   };
-  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", theme),
-    cli("claude", "Claude Code"), cli("codex", "Codex"));
-  if (foc) $(foc)?.focus();  // a save redraws: keep the keyboard where it was
+  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme),
+    ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
+  if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }

@@ -119,7 +119,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
           <label>Icon <small>Optional; one emoji. Default: guessed from the role.</small><input id="h-icon" placeholder="🧪"></label>
           <label>Git repo <small>Optional; default: the team's repo. The member gets its own worktree.</small><input id="h-repo" placeholder="~/code/myrepos/project"></label>
           <label class="check"><input type="checkbox" id="h-perm"> Permanent <small>Can't be fired without --force.</small></label>
-          <div class="actions"><button class="primary">Hire</button><button type="button" id="hire-cancel">Cancel</button></div>
+          <div class="actions"><button class="primary" id="h-submit">Hire</button><button type="button" id="hire-cancel">Cancel</button><small id="h-off" hidden>Turn on a CLI in <a href="#/settings">Settings</a>.</small></div>
         </form>
       </div>
       <table class="members">
