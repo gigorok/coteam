@@ -1102,14 +1102,15 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('if (bar()) { l.scrollTop -= bar(); askbar(); }', page)  # tall message and divider stop below the bar
         self.assertEqual(page.count('$("askbar").hidden = true'), 2)  # select and switchTeam clear it
 
-    def test_page_theme_button_cycles_and_is_applied_before_first_paint(self):
+    def test_page_theme_lives_in_settings_and_is_applied_before_first_paint(self):
         page = page_text()
-        self.assertIn('<button id="theme" type="button">', page)
+        self.assertNotIn('id="theme"', page)  # no button in the rail header: the theme is only on the Settings page
+        self.assertNotIn("#theme", page)
+        self.assertIn('h("input", { type: "radio", name: "theme"', page)
         self.assertNotIn("@media (prefers-color-scheme", page)  # one light palette, under data-theme
         self.assertIn(":root[data-theme=light] { color-scheme: light;", page)
         self.assertLess(page.index('localStorage.getItem("coteam.theme")'), page.index("</head>"))  # no flash on reload
         self.assertIn('matchMedia("(prefers-color-scheme: light)").addEventListener("change"', page)  # Auto follows the OS live
-        self.assertIn('{ auto: "light", light: "dark" }', page)  # Auto -> Light -> Dark -> Auto
         self.assertIn('localStorage.setItem("coteam.theme"', page)
 
     def test_page_fields_are_16px_on_a_phone_so_ios_does_not_zoom_in(self):
@@ -1127,10 +1128,79 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         for rule in ("body { padding-top: env(safe-area-inset-top); }", "height: env(safe-area-inset-top); z-index: 10; background: var(--panel);", "env(safe-area-inset-bottom)"):
             self.assertIn(rule, phone)
 
-    def test_page_theme_button_scrolls_away_on_a_phone(self):
-        # fixed, it sat on top of Disband, member rows and fields once the page scrolled
-        page = page_text()
-        self.assertIn("#theme, .folded #theme { position: absolute;", page)
+    def test_page_app_settings_and_hire_form_follow_the_cli_config(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
+        part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
+        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {},
+  get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
+const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
+const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
+const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
+const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
+const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
+let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
+const calls = [];  // every api call waits until the test settles it
+const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
+const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
+const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
+$("h-cli").value = "claude";
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings()", "\n") \
+    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+(async () => {
+  const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
+  // a failed config: Appearance still draws, the lists that did load are kept
+  let open = openAppSettings();
+  answer("/api/models", {claude: ["opus", "sonnet"], codex: ["gpt-a"]}); answer("/api/efforts", {claude: ["low", "high"], codex: ["high"]});
+  answer("/api/config", "server down", true); await open;
+  o.failed = [$("app-form").kids.map(text), modelList.codex];
+  // loaded: only CLIs that are on, defaults preselected on first load
+  const first = loadCfg(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await first;
+  hireClis(true); o.hire = hireNow();
+  $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
+  cfg.claude.on = false; hireClis();
+  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open;
+  const f = $("app-form"), form = f.kids;
+  o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
+  o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
+  o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
+  // two saves, the older answer last: it is ignored
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[2], e => e.className === "ferr")[0];
+  path.value = "/new/codex"; path.onchange({target: path});
+  on.checked = false; on.onchange({target: on});
+  $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
+  calls.pop().ok(conf(false, "/new/codex")); await tick();  // the newer save (Codex off) answers first
+  calls.pop().ok(conf(true, "/new/codex")); await tick();  // the path's answer, from before Codex went off
+  o.order = [cfg.codex.on, text($("cfg-codex-sum")), hireNow()[0], $("cfg-claude-path").value, f.kids === form];
+  // a refusal: the error next to the field, the field back to the saved value
+  path.value = "rel/codex"; path.onkeydown({key: "Enter", target: path});
+  answer("/api/config", "a CLI path must be absolute", true); await tick();
+  o.refused = [text(err), path.value, calls.length];
+  // no CLI on: Hire can't be sent
+  cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
+  console.log(JSON.stringify(o));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["failed"], [["Appearance theme for this browser  Auto  Light  Dark", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
+        self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
+        self.assertEqual(out["sums"], ["Appearance theme for this browser", "Claude Code off", "Codex on, not found"])
+        self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
+        self.assertEqual(out["sel"], [["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+                                      ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
+        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
+        self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
+        self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
+        self.assertEqual(out["none"], [True, False])
+        self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
+        self.assertIn('page === "settings" ? "settings"', page_text())
+        self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
+        self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
+        self.assertIn('model: $("h-model").value.trim() || "default"', members)
 
     def test_page_composer_grows_to_show_its_whole_placeholder(self):
         # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy
@@ -2399,6 +2469,115 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn("codex CLI not found", res.stderr)
         self.assertNotIn("cx", self.coteam("ls").stdout)
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+
+    def test_app_config_defaults_and_cli_on(self):
+        self.env["COTEAM_CODEX"] = "/nonexistent/codex"
+        self.background_api()
+        self.assertFalse((self.root / "config.json").exists())
+        want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
+        # no saved choice: on follows installed
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False)})
+        # off because it isn't installed, nothing saved: hire says so, the way /api/config does
+        self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
+        res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
+        self.assertIn("claude CLI not found: install Claude Code or set its path in the app settings", res.stderr)
+        self.assertEqual(self.post("/api/config", {"codex": {"on": True}})[1]["codex"], want(True, False))  # a saved choice wins
+        self.assertEqual(self.post("/api/config", {"claude": {"on": False}})[1]["claude"], want(False, True))
+        self.assertEqual(json.loads((self.root / "config.json").read_text()), {"codex": {"on": True}, "claude": {"on": False}})
+        # off blocks a hire, from the CLI and the API, with a clear error; the lead and members already on it are left alone
+        res = self.coteam("hire", "rita", "--role", "x", ok=False)
+        self.assertIn("claude is turned off in the app settings", res.stderr)
+        code, body = self.post("/api/hire", {"name": "rita", "role": "x"})
+        self.assertEqual((code, body["error"][:37]), (400, "claude is turned off in the app setti"))
+        self.assertNotIn("rita", json.loads((self.home / "roster.json").read_text()))
+        self.coteam("new-team", "other")  # its lead is a Claude member all the same
+        self.coteam("--team", "other", "say", "lead", "hi")
+        self.wait_for(lambda: any(c["prompt"].endswith("hi") for c in self.calls_list()), "the lead's turn")
+        self.assertIn("codex CLI not found", self.coteam("--team", "main", "hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)  # on but missing
+
+    def test_app_config_path_and_env(self):
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for cli in ("claude", "codex"):
+            (bin_dir / f"my{cli}").symlink_to(ROOT / "tests" / f"fake_{cli}.py")
+        path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep)
+                               if not any((Path(d) / c).exists() for c in ("claude", "codex")))  # a fallback to the bare name finds nothing
+        self.env.update(PATH=path, COTEAM_CLAUDE="", COTEAM_CODEX="")
+        self.background_api()
+        self.assertEqual([c["installed"] for c in self.get_json("/api/config").values()], [False, False])
+        cfg = self.post("/api/config", {"claude": {"path": str(bin_dir / "myclaude")}, "codex": {"path": str(bin_dir / "mycodex")}})[1]
+        self.assertEqual([(c["path"], c["installed"], c["on"]) for c in cfg.values()],
+                         [(str(bin_dir / "myclaude"), True, True), (str(bin_dir / "mycodex"), True, True)])  # no restart needed
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # the installed check uses the path
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "hi")  # the turn runs the configured binary
+        self.wait_for(lambda: any(c["prompt"].endswith("hi") for c in self.calls_list()), "rita's turn")
+        self.post("/api/config", {"codex": {"path": "/nonexistent/codex"}})
+        self.assertIn("codex CLI not found", self.coteam("hire", "cy", "--role", "x", "--cli", "codex", ok=False).stderr)
+        self.coteam("hire", "cy", "--role", "x", "--repo", str(self.repo), "--cli", "codex", COTEAM_CODEX=str(bin_dir / "mycodex"))  # env wins
+
+    def test_app_config_default_model_and_effort(self):
+        self.background_api()
+        self.assertEqual(self.post("/api/config", {"claude": {"model": "haiku", "effort": "low"}})[0], 200)
+        self.coteam("hire", "rita", "--role", "x")
+        self.post("/api/hire", {"name": "lou", "role": "x", "model": "", "effort": ""})
+        self.coteam("hire", "max", "--role", "x", "--model", "opus", "--effort", "high")  # explicit ones win
+        self.coteam("hire", "dee", "--role", "x", "--model", "default", "--effort", "default")  # the CLI's own defaults win too
+        self.post("/api/hire", {"name": "eve", "role": "x", "model": "default"})
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # another CLI's defaults
+        r = json.loads((self.home / "roster.json").read_text())
+        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx", "dee", "eve")],
+                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None), (None, None), (None, "low")])
+
+    def test_app_config_post_checks(self):
+        self.background_api()
+        self.post("/api/config", {"claude": {"model": "opus", "path": "/x/claude"}})
+        before = (self.root / "config.json").read_text()
+        for bad in ({"gemini": {"on": True}}, {"claude": {"on": "yes"}}, {"claude": {"path": 3}}, {"claude": {"model": "no such model"}},
+                    {"claude": {"path": "/x/cl\u0000aude"}}, {"claude": {"path": "/x/claude\n"}},  # control characters
+                    {"claude": {"path": "./tests/fake_claude.py"}}, {"codex": {"path": "bin/codex"}},  # relative: the member's workdir
+                    {"codex": {"model": "a b"}}, {"claude": {"effort": "huge"}}, {"claude": {"colour": "red"}}, {"claude": True},
+                    {"claude": {"on": False}, "codex": {"effort": "huge"}}):  # checked whole: nothing of a bad request is saved
+            code, body = self.post("/api/config", bad)
+            self.assertEqual(code, 400, bad)
+            self.assertIn("error", body)
+        self.assertEqual((self.root / "config.json").read_text(), before)
+        code, body = self.post("/api/config", {"claude": {"model": "", "effort": "max"}, "codex": {"effort": ""}})
+        self.assertEqual((code, body["claude"]["model"], body["claude"]["effort"], body["claude"]["path"]), (200, "", "max", "/x/claude"))
+        self.assertEqual(json.loads((self.root / "config.json").read_text()),
+                         {"claude": {"model": "", "path": "/x/claude", "effort": "max"}, "codex": {"effort": ""}})
+        self.assertEqual(sorted(p.name for p in self.root.glob("config.json*")), ["config.json", "config.json.lock"])  # staged in a tmp file, renamed over
+        # a full model id, as hire takes it; Codex's too, though its models cache is empty here
+        body = self.post("/api/config", {"claude": {"model": "claude-opus-5-5"}, "codex": {"model": "gpt-5.1-codex", "path": "codex"}})[1]
+        self.assertEqual((body["claude"]["model"], body["codex"]["model"], body["codex"]["path"]), ("claude-opus-5-5", "gpt-5.1-codex", "codex"))
+        (self.root / "config.json").write_text("not json")  # a broken file reads as defaults
+        self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+        # values of the wrong type, and paths a turn would resolve in the member's workdir, read as unset
+        (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
+                                                           "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
+        want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want})
+        from coteam_lib import core
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
+            self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
+        (self.root / "config.json").write_text(json.dumps({"claude": {"path": "/x/cl\u0000aude"}}))
+        self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+
+    def test_app_config_saves_under_a_lock(self):
+        import fcntl
+        self.background_api()
+        self.post("/api/config", {"claude": {"model": "opus"}})
+        with open(self.root / "config.json.lock", "a") as f:  # another server saving: this one waits its turn
+            fcntl.flock(f, fcntl.LOCK_EX)
+            res = []
+            t = threading.Thread(target=lambda: res.append(self.post("/api/config", {"codex": {"effort": "low"}})))
+            t.start()
+            time.sleep(0.3)
+            self.assertEqual(res, [])
+            (self.root / "config.json").write_text(json.dumps({"claude": {"model": "haiku"}}))  # what the other one saved
+        t.join(10)
+        self.assertEqual(res[0][0], 200)
+        self.assertEqual(json.loads((self.root / "config.json").read_text()), {"claude": {"model": "haiku"}, "codex": {"effort": "low"}})
 
     def test_hire_codex_found_in_checkout(self):
         # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed
@@ -3748,8 +3927,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
-        for m, k, v in ((sys.modules["coteam_lib.clis"], "CLAUDE", self.env["COTEAM_CLAUDE"]), (mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
-            p = unittest.mock.patch.object(m, k, v)  # read at the first import: a turn run here must use the fake
+        # a turn run here must use the fake: the binary is looked up per turn, the config dir was read at the first import
+        for p in (unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=self.env["COTEAM_CLAUDE"]),
+                  unittest.mock.patch.object(mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
             p.start()
             self.addCleanup(p.stop)
         return mod, sys.modules["coteam_lib.turns"]
@@ -4636,7 +4816,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
-        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json"]
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))

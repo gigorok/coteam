@@ -35,6 +35,40 @@ def mcp_available():
     return [{"name": n, "source": s} for n, s in mcp_known([m["workdir"] for m in roster().values() if isinstance(m, dict) and m.get("workdir")])]
 
 
+def app_config():
+    """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
+    for hires that name none ("" = the CLI's default)."""
+    c = config()
+    return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
+                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS}
+
+
+def save_config(changes):
+    """POST /api/config: {cli: {on?, path?, model?, effort?}}, any subset; checked whole, then only the given keys are saved."""
+    if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
+        raise Err(f"expected {{cli: {{on, path, model, effort}}}} with cli one of {', '.join(CLIS)}")
+    for cli, v in changes.items():
+        for k, x in v.items():
+            if k == "on" and not isinstance(x, bool):
+                raise Err(f"{cli} on must be true or false")
+            if k == "path" and not good_path(x):
+                raise Err(f"bad {cli} path: give an absolute path or a bare name")
+            if k == "model" and x != "" and not (isinstance(x, str) and MODEL.fullmatch(x)):  # what hire takes
+                raise Err(f"unknown {cli} model {x!r}")
+            if k == "effort" and x != "" and x not in EFFORTS[cli]:
+                raise Err(f"unknown {cli} effort {x!r}")
+            if k not in ("on", "path", "model", "effort"):
+                raise Err(f"unknown setting {cli}.{k}")
+    with locked(None, block=False, wait=5, at=core.ROOT / "config.json.lock") as ok:  # two servers can share a root
+        if not ok:
+            raise Err("the app settings are being saved elsewhere; try again")
+        c = config()
+        for cli, v in changes.items():
+            c[cli] = {**c.get(cli, {}), **v}
+        write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
+    return app_config()
+
+
 def commands(name):
     """Slash commands (skills included) a Claude member's session can run, as its last turn's init event listed them;
     [] before a first turn, and for Codex. Nothing is started to find out: a CLI run outside a turn would skip the team's sandbox."""

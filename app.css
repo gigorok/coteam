@@ -182,7 +182,7 @@
   #t-spend { text-decoration: underline dotted; text-underline-offset: 3px; }
   #t-spend:hover { text-decoration-style: solid; }
   /* a cap nearly used, or real spend with no cap: the "Needs you" amber, dark text in both themes */
-  .facts .warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
+  .facts .warn, .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
   @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
@@ -481,6 +481,8 @@
   .two > label { grid-row: span 3; grid-template-rows: subgrid; row-gap: 6px; } /* heading, hint and box rows shared across the row, so a label without a hint still lines up */
   .two > label > :is(input, select) { grid-row: 3; }
   form.grid input, form.grid textarea, form.grid select { font-weight: 400; }
+  .ferr { color: var(--block); font-size: 13px; } .ferr:empty { display: none; }
+  .seg { display: flex; gap: 16px; } .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
 
   @media (max-width: 1000px) {
     body { grid-template-columns: 1fr; align-content: start; } /* else a short page stretches the nav row */
@@ -520,13 +522,10 @@
   /* fold: one fixed button, in the rail's corner when open, top left when folded; the class is set in <head> so a reload doesn't flash the rail */
   #fold { position: fixed; top: 18px; left: 196px; z-index: 5; width: 26px; height: 26px; padding: 0; justify-content: center; color: var(--muted); }
   .folded #fold { left: 12px; }
-  #theme { position: fixed; top: 18px; left: 164px; z-index: 5; width: 26px; height: 26px; padding: 0; justify-content: center; color: var(--muted); }
-  .folded #theme { left: 12px; top: 52px; }
-  #theme svg { display: none; } [data-pref=auto] #theme .a, [data-pref=light] #theme .l, [data-pref=dark] #theme .d { display: block; }
   .folded body { grid-template-columns: minmax(0, 1fr); }
   .folded nav { display: none; }
   .folded main { padding-left: 56px; }
-  @media (max-width: 1000px) { #fold { display: none; } #theme, .folded #theme { position: absolute; /* scrolls away with the nav: fixed, it covered what scrolled under it */ top: calc(18px + env(safe-area-inset-top)); left: auto; right: max(12px, env(safe-area-inset-right)); z-index: 11; } nav { padding-right: 48px; } .folded nav { display: flex; } .folded main { padding-left: max(20px, env(safe-area-inset-left)); } } /* the stacked row is short: nothing to gain */
+  @media (max-width: 1000px) { #fold { display: none; } nav { padding-right: 48px; } .folded nav { display: flex; } .folded main { padding-left: max(20px, env(safe-area-inset-left)); } } /* the stacked row is short: nothing to gain */
 
   /* plan limits: one thin strip on top of every page; colour by what's left (limLvl in app.js), a stale window is grey */
   #lims { position: relative; margin: -14px 0 18px; padding: 0 0 8px; font-size: 12px; border-bottom: 1px solid var(--line); }
