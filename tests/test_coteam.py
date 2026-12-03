@@ -1200,6 +1200,7 @@ $("h-cli").value = "claude";
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
         self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
+        self.assertIn('model: $("h-model").value.trim() || "default"', members)
 
     def test_page_composer_grows_to_show_its_whole_placeholder(self):
         # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy

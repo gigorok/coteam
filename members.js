@@ -115,10 +115,10 @@ function showHire(show) {
 }
 $("hire-toggle").onclick = () => showHire($("hire-panel").hidden);
 $("hire-cancel").onclick = () => showHire(false);
-// "default" = the CLI's own, over the app default the form started with. shortcut: an empty model still gets the app default (hire stores "default" as a model name), until hire maps it like set_model
+// "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value, effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
+  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value.trim() || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
   showHire(false);
   wantMember = r.note;  // hire answers with the new member's id
   location.hash = `#/teams/${team}/chat/${r.note}`;
