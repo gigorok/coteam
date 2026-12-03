@@ -115,9 +115,10 @@ function showHire(show) {
 }
 $("hire-toggle").onclick = () => showHire($("hire-panel").hidden);
 $("hire-cancel").onclick = () => showHire(false);
+// "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value, effort: $("h-effort").value, icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
+  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value.trim() || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
   showHire(false);
   wantMember = r.note;  // hire answers with the new member's id
   location.hash = `#/teams/${team}/chat/${r.note}`;
@@ -126,9 +127,26 @@ $("hire").onsubmit = guard(async ev => {
 function showModels() { $("models").replaceChildren(...options(modelList[$("h-cli").value] || [])); }
 let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
-$("h-cli").onchange = () => { $("h-model").value = ""; showModels(); showEfforts(); };  // a Claude model makes no sense for Codex
-$("hire").onreset = () => setTimeout(() => { showModels(); showEfforts(); });  // reset puts "Runs on" back to Claude
-guard(async () => { modelList = await api("/api/models"); showModels(); effortList = await api("/api/efforts"); showEfforts(); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
+let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
+async function loadCfg() {  // each on its own: a failed config keeps the model and effort lists
+  const [c, m, e] = await Promise.allSettled(["/api/config", "/api/models", "/api/efforts"].map(u => api(u, null, null)));
+  if (m.status === "fulfilled") modelList = m.value;
+  if (e.status === "fulfilled") effortList = e.value;
+  cfgErr = c.status === "fulfilled" ? "" : c.reason.message;
+  if (!cfgErr) cfg = c.value;
+}
+function hireClis(first) {  // only the CLIs that are on; the human's picks stay unless their CLI went off
+  const s = $("h-cli"), was = s.value, on = [["claude", "Claude Code"], ["codex", "Codex"]].filter(([k]) => cfg[k]?.on !== false);
+  s.replaceChildren(...on.map(([k, n]) => h("option", { value: k }, n)));
+  const keep = on.some(([k]) => k === was);
+  if (keep) s.value = was;
+  $("h-submit").disabled = !on.length; $("h-off").hidden = !!on.length;
+  if (first || !keep) hireDefaults();
+}
+function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(); showEfforts(); $("h-model").value = c.model || ""; $("h-effort").value = c.effort || ""; }
+$("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
+$("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
+guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
 
 // ---------- activity tab ----------
 let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from

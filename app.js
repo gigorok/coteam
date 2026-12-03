@@ -222,20 +222,6 @@ fold.onclick = () => {
 };
 drawFold();
 
-// Theme button: Auto -> Light -> Dark. The early script in <head> applies it before first paint.
-const theme = document.getElementById("theme");
-function drawTheme() {
-  const p = document.documentElement.dataset.pref, t = `Theme: ${p[0].toUpperCase() + p.slice(1)} (click for ${p === "auto" ? "Light" : p === "light" ? "Dark" : "Auto"})`;
-  theme.setAttribute("aria-label", t); theme.title = t;
-}
-theme.onclick = () => {
-  const p = ({ auto: "light", light: "dark" })[document.documentElement.dataset.pref] || "auto";
-  applyTheme(p);
-  try { localStorage.setItem("coteam.theme", p); } catch (e) {}
-  drawTheme();
-};
-drawTheme();
-
 // Unread answers are remembered in this browser. The first visit counts everything as read.
 const SEEN = "coteam.seen";
 let seen = JSON.parse(localStorage.getItem(SEEN) || "null");

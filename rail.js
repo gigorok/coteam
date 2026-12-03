@@ -235,8 +235,8 @@ function route() {
   const hash = location.hash.slice(1);
   if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(decodeURIComponent);
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : "dash";
-  for (const v of ["dash", "teams", "new", "team"]) $(`v-${v}`).hidden = v !== view;
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -248,6 +248,7 @@ function route() {
     drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view === "new") drawNewTeam();
+  if (view === "settings") openAppSettings();  // loaded when it opens, not polled
   if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);
 }

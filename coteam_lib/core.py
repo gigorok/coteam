@@ -7,6 +7,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import stat
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,8 +37,6 @@ ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().
 # The team in use (use_team sets it): every team lives in ROOT/teams/<id>; ROOT holds only what is global.
 TEAM, HOME = None, None
 AUTOCOMPACT = 400_000  # tokens: where Claude members compact on their own (the page colours ctx against it)
-CLAUDE = os.environ.get("COTEAM_CLAUDE", "claude")
-CODEX = os.environ.get("COTEAM_CODEX", "codex")
 CLIS = ("claude", "codex")
 # shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
 EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max")}
@@ -204,6 +203,41 @@ def to_id(label, team=False):
 
 def home_of(tid):
     return ROOT / "teams" / tid
+
+def config():
+    """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}}, only the keys the human set; {} when missing or bad."""
+    try:
+        c = json.loads((ROOT / "config.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(c, dict):
+        return {}
+    # a value of the wrong type (or a path a turn would resolve in the member's workdir) reads as unset
+    ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
+    return {cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)}
+
+
+def good_path(x):
+    """A CLI binary path: absolute or a bare name looked up on PATH. A relative one would resolve in the member's workdir,
+    where a member could plant the binary that runs before its sandbox applies."""
+    return isinstance(x, str) and len(x) < 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in x) and (x.startswith("/") or "/" not in x)
+
+
+def cli_bin(cli):
+    """The binary a turn runs, looked up per use so a changed path needs no restart: env COTEAM_CLAUDE/COTEAM_CODEX, else the
+    config's path, else the bare name."""
+    return os.environ.get(f"COTEAM_{cli.upper()}") or config().get(cli, {}).get("path") or cli
+
+
+def cli_installed(cli):
+    return bool(shutil.which(cli_bin(cli), path=turn_path()))  # same PATH as the turn
+
+
+def cli_on(cli):
+    """On if the human said so, else if it's installed."""
+    on = config().get(cli, {}).get("on")
+    return on if isinstance(on, bool) else cli_installed(cli)
+
 
 def write_json(p, data, indent=None):
     # the .tmp of team.json and roster.json is locked in the sandbox, or a member could swap it before the rename
