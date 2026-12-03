@@ -373,6 +373,20 @@ class CoteamTest(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
                 self.assertEqual(r.status, 200)
 
+    def test_favicon(self):
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        self.assertIn('<link rel="icon" href="/app/icon.png">', (ROOT / "index.html").read_text())
+        for p in ("/app/icon.png", "/favicon.ico"):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5) as r:
+                self.assertEqual((r.status, r.headers["Content-Type"], r.read()), (200, "image/png", (ROOT / "app" / "icon.png").read_bytes()))
+
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
