@@ -2134,9 +2134,11 @@ const out = {};
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        quiet = app[app.index("const lastDraw"):app.index("\n}\n", app.index("function unchanged")) + 3]
         src = (ROOT / "rail.js").read_text()
         i = src.index("let overSeq")
-        js = """let over = null, seen = {}, view = "", toasts = 0, resolvers = [], document = {hidden: false};
+        js = quiet + """let over = null, seen = {}, blkGone = {}, tab, team, current, view = "", toasts = 0, resolvers = [], document = {hidden: false};
 const api = () => new Promise(r => resolvers.push(r)), $ = () => ({replaceChildren() {}}), h = () => 0;
 const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {};
 """ + src[i:src.index("\n}\n", i) + 3] + """
@@ -2148,13 +2150,42 @@ const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, 
 })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["new", 1])
 
+    def test_page_polls_skip_draws_when_nothing_changed(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        quiet = app[app.index("const lastDraw"):app.index("\n}\n", app.index("function unchanged")) + 3]
+        src = (ROOT / "rail.js").read_text()
+        i = src.index("let overSeq")
+        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "dash", tab = "", team = null, current = null, document = {hidden: false}, now = 0, toasts = 0, draws = 0, data;
+Date.now = () => now;
+const api = async () => ({...JSON.parse(JSON.stringify(data)), now: String(now + Math.random())}), $ = () => ({replaceChildren() {}}), h = () => 0;
+const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => draws++, drawLimits = () => {}, drawDash = () => {}, drawTeams = () => {};
+const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, busy = {teams: [{id: "t", members: [{name: "lead", state: "working"}]}]};
+""" + src[i:src.index("\n}\n", i) + 3] + """
+(async () => {
+  const out = [], go = async () => { await loadOverview(); out.push(draws); };
+  data = idle; await go(); await go();  // the same answer: no draw
+  data = busy; await go(); now += 3000; await go();  // a change draws; while someone works, every poll does (seconds show)
+  data = idle; await go(); now += 30000; await go(); now += 30000; await go();  // idle: once a minute
+  view = "teams"; await go(); seen.x = 1; await go(); blkGone.y = 1; await go(); await go();  // a route, a read mark, a dismissal
+  console.log(JSON.stringify([out, toasts]));
+})();"""
+        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [[1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8], 11])  # toasts are checked on every poll
+        chat = (ROOT / "chat.js").read_text()
+        self.assertIn('if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone)) {', chat)  # the members poll skips the same way
+        self.assertLess(chat.index("unchanged(\"members\""), chat.index("  loadTails();\n}"))  # tails are fetched on every poll
+
     def test_page_overview_marks_the_chat_read_only_while_it_shows(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        quiet = app[app.index("const lastDraw"):app.index("\n}\n", app.index("function unchanged")) + 3]
         src = (ROOT / "rail.js").read_text()
         i = src.index("let overSeq")
-        js = """let over = null, seen = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
+        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
 const api = async () => ({teams: []}), $ = () => ({replaceChildren() {}}), h = () => 0, teamOf = () => ({members: [{name: "lead", answer: {ts: "1"}}]});
 const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {};
 """ + src[i:src.index("\n}\n", i) + 3] + """

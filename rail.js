@@ -14,6 +14,7 @@ async function loadOverview() {
   }
   if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
   toastLeads();
+  if (unchanged("over", d.teams.some(t => t.members.some(m => m.state === "working")), { ...d, now: 0 }, view, tab, team, current, seen, blkGone)) return;  // now: the server clock, every answer has a new one; route, member, read marks and dismissed blocks are in the key
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
   drawRail();
   drawLimits();

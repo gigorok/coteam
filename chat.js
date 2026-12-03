@@ -7,8 +7,11 @@ async function loadMembers() {
   members = list;
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
-  render();
-  if (tab === "members" && teamOf(team)) drawMembersTab(teamOf(team));
+  const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone)) {  // ot: rows show the overview's state too
+    render();
+    if (tab === "members" && ot) drawMembersTab(ot);
+  }
   if (tab === "activity" && journalFor !== journalMembers()) drawJournal();  // only on a change: polls must not close the open filter
   loadTails();
 }
