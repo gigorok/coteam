@@ -70,7 +70,7 @@ def claude_cmd(name, m, prompt):
     # shortcut: every member runs in auto mode with no permission prompts; add per-member modes if that bites
     # Members coordinate through `coteam` (hire, say, fire). Auto mode's safety check can refuse those (a hire
     # with --repo adds a git worktree), so allow exactly that command; everything else still goes through the check.
-    box = []
+    extra = {}
     if sandbox_on():
         # Claude's sandbox covers Bash only; the file tools follow permission rules, so the same paths are denied there too.
         # The coteam commands that write the roster or start a receiver run outside it; settings stay inside (team.json
@@ -78,14 +78,19 @@ def claude_cmd(name, m, prompt):
         # No local binding: it opens every localhost port, the coteam server's API included. strictAllowlist: unlisted hosts
         # are refused, not left to auto mode; the user's own allowedDomains and WebFetch(domain:) allow rules still count (merged). WebFetch would bypass the domain list, so it is off.
         locked = [str(p) for p in sandbox_locked(git_dirs(m))]
-        box = ["--settings", json.dumps({"sandbox": {
+        extra = {"sandbox": {
             "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
             "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "groups", "icon", "permanent"))],
             # a glob locks the name itself, so a locked folder's contents need /** too
             "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)]},
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},
             "permissions": {"blockWritesOutsideWorkingDirectories": True,
-                            "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}})]
+                            "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}}
+    if mcp_servers() is not None:
+        # an allowlist (no definitions passed, so no secrets on the command line); claude.ai connectors never match a name
+        # in it, so any list turns them all off. Unlisted servers aren't started: faster turns, fewer tool tokens.
+        extra["allowedMcpServers"] = [{"serverName": n} for n in mcp_servers()]
+    box = ["--settings", json.dumps(extra)] if extra else []
     return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
             "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
             f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it

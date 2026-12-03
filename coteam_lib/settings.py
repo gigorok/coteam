@@ -9,7 +9,8 @@ from . import core
 from .core import *
 
 
-SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "folder", "name")
+SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "name")
+MCP_NAME = re.compile(r"[\w .:@/()+-]{1,100}")  # what MCP server names look like, without the list separators
 
 
 def clean_settings(changes, stored_repo=None):
@@ -37,6 +38,13 @@ def clean_settings(changes, stored_repo=None):
         if k in ("allow_domains", "unsandboxed"):  # one per line or comma-separated; stored one per line
             # shortcut: a comma always splits, so an excluded command can't contain one; quote it differently if that bites
             v = "\n".join(dict.fromkeys(x.strip() for x in re.split(r"[\n,]", v) if x.strip()))
+        if k == "mcp":  # "" (unset) = every server, as before; "none" = no server; else names, comma-separated or one per line
+            names = list(dict.fromkeys(x.strip() for x in re.split(r"[\n,]", v) if x.strip()))
+            bad = [n for n in names if not MCP_NAME.fullmatch(n)]
+            if bad or len(names) > 100:
+                raise Err(f"bad MCP server name {bad[0]!r}" if bad else "at most 100 MCP servers")
+            # shortcut: a server literally named "none" can't be picked alone; pick it with another or rename it
+            v = "\n".join(names)
         if k == "allow_domains":  # through the proxy these reach the coteam server, which can switch the sandbox off
             # shortcut: a listed name that resolves to 127.0.0.1 (e.g. *.nip.io) still gets through; resolve names here if that matters
             local = [d for d in v.split("\n") if local_host(d)]
@@ -112,6 +120,12 @@ def sandbox_on():
 
 def sandbox_list(k):
     return [x for x in (team_info(core.HOME).get(k) or "").split("\n") if x]
+
+
+def mcp_servers():
+    """The MCP servers the team's Claude turns may use: None for all (no choice made), else a list ([] for none)."""
+    v = team_info(core.HOME).get("mcp")
+    return None if not isinstance(v, str) or not v else [] if v == "none" else v.split("\n")
 
 
 def git_dirs(m):

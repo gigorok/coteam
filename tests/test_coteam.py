@@ -4405,6 +4405,56 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         write("qa", [("result you", "old", "01T12"), ("result you", "one", "15T12"), ("result you", "two", "15T12")])
         self.assertEqual([(e["text"], e["n"]) for e in self.feed()], [("two", 2), ("old", 1)])
 
+    def test_mcp_setting(self):
+        def last(text):
+            n = len(self.calls_list())
+            self.coteam("say", "ann", text)
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, "ann's turn")
+            argv = self.calls_list()[-1]["argv"]
+            return json.loads(argv[argv.index("--settings") + 1]) if "--settings" in argv else None
+        self.coteam("hire", "ann", "--role", "x")
+        self.assertIn("mcp: -", self.coteam("settings").stdout)
+        self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
+        self.coteam("settings", "--mcp", "didww-errtrack, mattermost\ndidww-errtrack")
+        self.assertIn("mcp: didww-errtrack, mattermost", self.coteam("settings").stdout)
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}]})
+        self.coteam("settings", "--mcp", "none")
+        self.assertEqual(last("three"), {"allowedMcpServers": []})
+        self.coteam("settings", "--sandbox", "on")  # one --settings carries both
+        cfg = last("four")
+        self.assertEqual((cfg["allowedMcpServers"], cfg["sandbox"]["enabled"]), ([], True))
+        self.coteam("settings", "--sandbox", "off", "--mcp", "")
+        self.assertIsNone(last("five"))
+        for bad in ("a;rm -rf", "x\x01", "y" * 101):
+            self.assertIn("MCP server name", self.coteam("settings", "--mcp", bad, ok=False).stderr)
+        self.assertIn("mcp: -", self.coteam("settings").stdout)
+        self.background_api()
+        self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
+
+    def test_mcp_listing_has_names_only(self):
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        (cfg / ".claude.json").write_text(json.dumps({
+            "mcpServers": {"errtrack": {"command": "x", "env": {"TOKEN": "sekret1"}}},
+            "projects": {str(self.home.resolve()): {"mcpServers": {"zeplin": {"headers": {"Authorization": "sekret2"}}}},
+                         str(self.home.resolve() / "worktrees" / "ann"): {"mcpServers": {"errtrack": {}, "wt": {}}},
+                         str(self.home.resolve()) + "-other": {"mcpServers": {"nope": {}}}, "/elsewhere": {"mcpServers": {"nope": {}}}},
+            "claudeAiMcpEverConnected": ["claude.ai Docs", "plain"]}))
+        (cfg / "mcp-needs-auth-cache.json").write_text(json.dumps({"claude.ai Staging": {"token": "sekret3"}}))
+        (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"proj": {"env": {"K": "sekret4"}}}}))
+        (self.home / ".mcp.json").write_text("not json")  # a broken file lists nothing
+        self.coteam("settings", "--repo", str(self.repo))
+        self.background_api()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/mcp?team=main") as r:
+            raw = r.read().decode()
+        self.assertNotIn("sekret", raw)
+        self.assertEqual(json.loads(raw), [{"name": "errtrack", "source": "user"}, {"name": "zeplin", "source": "local"},
+                                           {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
+                                           {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
+        (cfg / ".claude.json").write_text("[]")
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "proj", "source": "project"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
+
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
             n = len(self.calls_list())

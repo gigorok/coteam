@@ -112,6 +112,8 @@ def serve(port):
                     return self.reply(200, members())
                 if u.path == "/api/usage":
                     return self.reply(200, usage())
+                if u.path == "/api/mcp":
+                    return self.reply(200, mcp_available())
                 if u.path == "/api/settings":
                     return self.reply(200, settings())
                 if u.path == "/api/groups":
