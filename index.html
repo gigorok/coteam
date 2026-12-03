@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>coteam</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/app/icon.png">
 <script>
 // Theme: choice auto|light|dark in localStorage; <html> gets data-pref (the choice) and data-theme (what shows). Auto follows the OS live.
 var applyTheme = (p) => { var r = document.documentElement; r.dataset.pref = p; r.dataset.theme = p === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : p; };

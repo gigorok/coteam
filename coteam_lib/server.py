@@ -20,7 +20,8 @@ from .teams import *
 from .views import *
 
 
-STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")}}
+STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")},
+          "/app/icon.png": "image/png"}  # the Mac app's icon is the page's favicon too
 
 
 def no_team():
@@ -90,6 +91,8 @@ def serve(port):
             try:
                 if u.path == "/":
                     return self.reply(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if u.path == "/favicon.ico":  # asked for by browsers that skip the page's <link rel="icon">
+                    u = u._replace(path="/app/icon.png")
                 if u.path in STATIC:  # the page's own files, by name only; read per request like the page, so an edit shows on reload
                     return self.reply(200, (APP / u.path[1:]).read_bytes(), STATIC[u.path], [("Cache-Control", "no-store")])
                 if u.path == "/api/teams":
