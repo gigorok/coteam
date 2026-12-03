@@ -10,6 +10,7 @@ const FIELDS = [
   ["sandbox", "Sandbox members' commands", "Off: Claude members as before, Codex members unsandboxed (they can commit). On: writes only in the member's worktree and the team folder (not its settings, roster or git and CLI config), network only to the domains below plus any your own Claude settings allow (sandbox allowedDomains, WebFetch domain rules; coteam can't clear them), never localhost, no WebFetch, and members can't change these settings. MCP tools aren't covered. Applies from each member's next turn.", "checkbox"],
   ["allow_domains", "Allowed domains", "With the sandbox on. One per line, e.g. github.com or *.npmjs.org.", "textarea", "github.com\n*.npmjs.org"],
   ["unsandboxed", "Commands outside the sandbox", "With the sandbox on, Claude only. One per line, e.g. docker *. coteam say, hire and fire always run outside.", "textarea", "docker *"],
+  ["mcp", "Servers", "Which of the MCP servers Claude knows for this team its members get. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from each member's next turn.", "mcp"],
   ["folder", "Folder", "Teams with the same folder are listed together in the side list. Empty: no folder.", "input", "e.g. Work"],
 ];
 // Settings groups, folded unless open; each shows a one-line summary of its values. Every FIELDS key (and name) must be in one.
@@ -20,9 +21,10 @@ const GROUPS = [
   ["Repo & worktrees", false, [["repo", "base"]], v => v.repo ? v.repo + (v.base ? " from " + v.base : "") : "no default repo"],
   ["Limits", false, [["cap_usd", "cap_tokens"], "autocompact"], v => [v.cap_usd ? "$" + v.cap_usd : "no $ cap", v.cap_tokens ? v.cap_tokens + " tokens" : "no token cap", v.autocompact && "compact at " + v.autocompact].filter(Boolean).join(" · ")],
   ["Security", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `sandbox on · ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "sandbox off"],
+  ["MCP servers", false, ["mcp"], v => v.mcp === "" ? "all servers" : v.mcp === "none" ? "no servers" : `${nLines(v.mcp)} server${nLines(v.mcp) === 1 ? "" : "s"}`],
 ];
 function fields(prefix, name) {
-  const f = ([k, label, help, kind, ph]) => kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
+  const f = ([k, label, help, kind, ph]) => kind === "mcp" ? mcpField(prefix + k, label, help) : kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
     kind === "textarea" ? h("textarea", { id: prefix + k, rows: k === "context" ? 6 : 3, placeholder: ph })
       : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: k === "cap_usd" ? "0.01" : "1" } : {}) }));
   const by = Object.fromEntries(FIELDS.map(x => [x[0], f(x)]));
@@ -33,6 +35,28 @@ function fields(prefix, name) {
     d.refresh = () => { span.textContent = sum({ ...values(prefix), name: $(prefix + "name").value }); };
     return d;
   });
+}
+let mcpList = [];  // /api/mcp for the team in the settings tab: [{name, source}]
+// The mcp setting as a field: its value ("" every server, "none", or names one per line) lives in the radios and checkboxes,
+// so values(), setField() and a form reset treat it like any input.
+function mcpField(id, label, help) {
+  const box = h("div", { class: "mcp-list" }), radios = [["all", "All servers"], ["none", "None"], ["only", "Only these"]].map(([v, t]) =>
+    h("label", null, h("input", { type: "radio", name: id, value: v, checked: v === "all", oninput: () => {  // Only these starts from every server it can pick
+      if (v === "only" && !box.querySelector("input:checked")) box.querySelectorAll("input:not(:disabled)").forEach(i => { i.checked = true; }); } }), t));
+  const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box);
+  const mode = () => w.querySelector("input[type=radio]:checked")?.value || "all";
+  const draw = v => {
+    const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [], listed = known.map(m => m.name);  // a new team has no list yet
+    w.querySelector(`input[value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
+    const rows = [...known, ...names.filter(n => !listed.includes(n)).map(name => ({ name, source: "not found" }))];  // kept, so a save doesn't drop it
+    box.replaceChildren(...rows.map(m => h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: names.includes(m.name), disabled: m.source === "claude.ai" }),
+      m.name, el("small", "", m.source))),
+      ...rows.length ? [] : [el("small", "", "No servers found for this team.")],
+      ...rows.some(m => m.source === "claude.ai") ? [el("small", "", "claude.ai connectors can't be picked one by one: they come only with All servers.")] : []);
+  };
+  Object.defineProperty(w, "value", { get: () => mode() === "all" ? "" : mode() === "none" ? "none" : [...box.querySelectorAll("input:checked")].map(i => i.value).join("\n") || "none", set: draw });
+  draw("");
+  return h("div", { class: "field" }, label, el("small", "", help), w);
 }
 const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = v === "true"; else e.value = v ?? ""; };
 const values = prefix => Object.fromEntries(FIELDS.map(([k]) => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
@@ -177,8 +201,9 @@ async function drawSettings(t, stale) {
   refresh($("settings-form"));
   lock(false, "settings-form", "sch-form");
   // its own member list: the page's may not have loaded for this team yet, and a template saved without it has no members
-  const [tpls, list] = await Promise.all([api("/api/templates", undefined, t), api("/api/members", undefined, t)]);
+  const [tpls, list, mcp] = await Promise.all([api("/api/templates", undefined, t), api("/api/members", undefined, t), api("/api/mcp", undefined, t).catch(() => [])]);
   if (stale()) return;
+  mcpList = mcp; $("s-mcp").value = $("s-mcp").value;  // redraw the list, keeping the picks
   tplNames = tpls.map(x => x.name); tplLabel();
   const off = new Set([...$("tpl-members").querySelectorAll("input:not(:checked)")].map(i => i.value));
   $("tpl-members").replaceChildren(...list.filter(m => m.name !== "lead" && m.state === "active").map(m =>

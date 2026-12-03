@@ -469,6 +469,48 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
+    def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        js = r"""
+const made = [], mk = tag => made[made.push({ tag, attrs: {}, kids: [], _c: false, disabled: false, value: "",
+  get checked() { return this._c; }, set checked(v) { if (v && this.attrs.type === "radio") made.forEach(r => { if (r.attrs.name === this.attrs.name) r._c = false; }); this._c = v; },
+  setAttribute(k, v) { this.attrs[k] = v; if (k === "checked") this.checked = true; if (k === "disabled") this.disabled = true; if (k === "value") this.value = v; },
+  append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; },
+  querySelectorAll(sel) { return all(this).filter(e => e.tag === "input" && match(e, sel)); }, querySelector(sel) { return this.querySelectorAll(sel)[0] || null; } }) - 1];
+const all = (e, out = []) => { for (const k of e.kids || []) if (k && typeof k !== "string") { out.push(k); all(k, out); } return out; };
+const match = (e, sel) => sel.replace(":not(:disabled)", "[enabled]").split(/(?=\[|:)/).slice(1).every(p => p === ":checked" ? e.checked : p === "[enabled]" ? !e.disabled
+  : p.startsWith("[type=") ? e.attrs.type === p.slice(6, -1) : p.startsWith("[value=") ? e.value === p.slice(7, -1) : true);
+const document = { createElement: mk }, text = e => typeof e === "string" ? e : (e.kids || []).filter(Boolean).map(text).join(" ");
+""" + page[page.index("function h("):page.index("\n}\n", page.index("function h(")) + 3] + page[page.index("const el = "):page.index("\n", page.index("const el = ")) + 1] \
+    + page[page.index("const nLines"):page.index("\n", page.index("const nLines")) + 1] \
+    + page[page.index("let mcpList = [];"):page.index("const setField = ")] + r"""
+const GROUPS = [""" + re.search(r'^  (\["MCP servers".*\]),$', page, re.M).group(1) + r"""], sum = GROUPS[0][3];
+mcpList = [{ name: "alpha", source: "user" }, { name: "beta", source: "project" }, { name: "claude.ai Docs", source: "claude.ai" }];
+const f = mcpField("s-mcp", "Servers", "help"), w = f.kids[2], radio = v => w.querySelector(`input[value=${v}]`);
+const rows = () => all(w).filter(e => e.attrs.type === "checkbox").map(e => [e.value, e.checked, e.disabled]);
+const out = { start: [w.value, sum({ mcp: w.value })] };
+w.value = "alpha\ngone"; out.only = [w.value, rows(), sum({ mcp: w.value }), text(w).includes("not found"), text(w).includes("only with All servers")];
+w.value = "none"; out.none = [w.value, radio("none").checked, rows().filter(r => r[1]).length, sum({ mcp: w.value })];
+radio("none").checked = false; radio("only").checked = true; radio("only").oninput(); out.picked = [w.value, sum({ mcp: w.value })];
+w.querySelectorAll("input:checked").forEach(i => { if (i.attrs.type === "checkbox") i.checked = false; }); out.empty = w.value;
+w.value = ""; out.all = [w.value, radio("all").checked];
+mcpList = []; const n = mcpField("n-mcp", "Servers", "help").kids[2]; n.value = "x"; out.newTeam = all(n).filter(e => e.attrs.type === "checkbox").map(e => e.value);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["start"], ["", "all servers"])
+        # a stored name /api/mcp no longer lists stays checked; claude.ai connectors can't be picked
+        self.assertEqual(out["only"], ["alpha\ngone", [["alpha", True, False], ["beta", False, False], ["claude.ai Docs", False, True], ["gone", True, False]], "2 servers", True, True])
+        self.assertEqual(out["none"], ["none", True, 0, "no servers"])
+        self.assertEqual(out["picked"], ["alpha\nbeta", "2 servers"])  # Only these starts from every server it can pick
+        self.assertEqual(out["empty"], "none")  # nothing checked must not read as "" (every server)
+        self.assertEqual(out["all"], ["", True])
+        self.assertEqual(out["newTeam"], ["x"])
+        self.assertIn('api("/api/mcp", undefined, t)', page)
+
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]
@@ -509,7 +551,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
   const out = {};
   held.length = 0; fillSettings(); await tick(); await load("a1");
   out.beforeTemplates = state();
-  await answer("/api/templates", []); await answer("/api/members", [{ name: "dev", display: "Dev", state: "active" }]);
+  await answer("/api/templates", []); await answer("/api/members", [{ name: "dev", display: "Dev", state: "active" }]); await answer("/api/mcp", []);
   out.filled = [...state(), $("tpl-members").kids.length];
   // same team again: an edited field stays, an untouched one is refilled
   $("s-context").value = "typed"; held.length = 0; fillSettings(); await tick(); await load("a2");
