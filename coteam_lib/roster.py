@@ -191,6 +191,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
     display, name = name.strip(), to_id(name)
     if cli in CLIS:  # the app's defaults for a hire that names none
         model, effort = model or config().get(cli, {}).get("model") or None, effort or config().get(cli, {}).get("effort") or None
+    model = None if model == "default" else model  # the CLI's own default, as set_model takes it; it beats the app's
     effort = check_hire(role, groups, cli, model, effort, icon, lead=name == "lead")
     if name == "you":  # its messages would read as the human's
         raise Err("a member can't be named 'you': that is you, the human")

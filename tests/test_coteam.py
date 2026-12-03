@@ -2452,10 +2452,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("hire", "rita", "--role", "x")
         self.post("/api/hire", {"name": "lou", "role": "x", "model": "", "effort": ""})
         self.coteam("hire", "max", "--role", "x", "--model", "opus", "--effort", "high")  # explicit ones win
+        self.coteam("hire", "dee", "--role", "x", "--model", "default", "--effort", "default")  # the CLI's own defaults win too
+        self.post("/api/hire", {"name": "eve", "role": "x", "model": "default"})
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # another CLI's defaults
         r = json.loads((self.home / "roster.json").read_text())
-        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx")],
-                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None)])
+        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx", "dee", "eve")],
+                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None), (None, None), (None, "low")])
 
     def test_app_config_post_checks(self):
         self.background_api()
