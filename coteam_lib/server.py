@@ -114,6 +114,8 @@ def serve(port):
                     return self.reply(200, members())
                 if u.path == "/api/usage":
                     return self.reply(200, usage())
+                if u.path == "/api/mcp":
+                    return self.reply(200, mcp_available())
                 if u.path == "/api/settings":
                     return self.reply(200, settings())
                 if u.path == "/api/groups":
@@ -182,6 +184,8 @@ def serve(port):
                     raise Err("expected a JSON object")
                 s = lambda k: str(b.get(k) or "")  # noqa: E731
                 given = {k: s(k) for k in SETTINGS if k in b}
+                if "mcp" in b and not isinstance(b["mcp"], str):  # false or null would read as "" and lift the restriction
+                    raise Err("mcp must be a string: names, none, or empty for every server")
 
                 def need(k):  # for fields where "" means something ("default"), so a missing one mustn't read as it
                     if not isinstance(b.get(k), str):

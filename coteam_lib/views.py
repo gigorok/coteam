@@ -29,6 +29,12 @@ def models():
     return {"claude": CLAUDE_MODELS, "codex": codex}
 
 
+def mcp_available():
+    """GET /api/mcp: mcp_known for the team's folder, repo and members' workdirs, as [{name, source}]. claude.ai connectors can't
+    be picked one by one (their names have spaces), so they load only when the team picks no list."""
+    return [{"name": n, "source": s} for n, s in mcp_known([m["workdir"] for m in roster().values() if isinstance(m, dict) and m.get("workdir")])]
+
+
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
     for hires that name none ("" = the CLI's default)."""

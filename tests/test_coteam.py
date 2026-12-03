@@ -4585,6 +4585,133 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         write("qa", [("result you", "old", "01T12"), ("result you", "one", "15T12"), ("result you", "two", "15T12")])
         self.assertEqual([(e["text"], e["n"]) for e in self.feed()], [("two", 2), ("old", 1)])
 
+    def test_mcp_setting(self):
+        def last(text):
+            n = len(self.calls_list())
+            self.coteam("say", "ann", text)
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, "ann's turn")
+            argv = self.calls_list()[-1]["argv"]
+            return json.loads(argv[argv.index("--settings") + 1]) if "--settings" in argv else None
+        self.coteam("hire", "ann", "--role", "x")
+        self.assertIn("mcp: -", self.coteam("settings").stdout)
+        self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
+        # servers the user's settings know: an allowlist alone wouldn't hold (Claude merges them), so the unchosen are denied
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"mattermost": {}, "zeplin": {}, " pad": {}},
+                                                                      "claudeAiMcpEverConnected": ["claude.ai Docs"]}))
+        self.coteam("settings", "--mcp", "didww-errtrack, mattermost\ndidww-errtrack")
+        self.assertIn("mcp: didww-errtrack, mattermost", self.coteam("settings").stdout)
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}],
+                                       "deniedMcpServers": [{"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}],
+                                       "disableClaudeAiConnectors": True})
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off: nothing to deny
+        self.assertEqual(last("three"), {"allowedMcpServers": [], "disableClaudeAiConnectors": True})
+        self.assertIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        self.coteam("settings", "--sandbox", "on")  # one --settings carries both
+        cfg = last("four")
+        self.assertEqual((cfg["allowedMcpServers"], cfg["disableClaudeAiConnectors"], cfg["sandbox"]["enabled"]), ([], True, True))
+        self.coteam("settings", "--sandbox", "off", "--mcp", "")
+        self.assertIsNone(last("five"))
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        # only what Claude takes as a serverName: no spaces, dots or connector names
+        for bad in ("a;rm -rf", "x\x01", "y" * 101, "my server", "a.b", "claude.ai Docs"):
+            self.assertIn("MCP server name", self.coteam("settings", "--mcp", bad, ok=False).stderr)
+        self.assertIn("no MCP server names", self.coteam("settings", "--mcp", ",", ok=False).stderr)
+        self.coteam("settings", "--mcp", "Zep_lin-2")
+        self.background_api()
+        for bad in (False, None, 0, [], ",", " \n, "):  # nothing that isn't a list of names lifts the restriction
+            code, res = self.post("/api/settings", {"mcp": bad})
+            self.assertEqual(code, 400, bad)
+            self.assertIn("mcp", res["error"].lower())
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
+        self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
+
+    def test_mcp_config_files_and_managed(self):
+        mod, _ = self.in_process()
+        clis = sys.modules["coteam_lib.clis"]
+        self.coteam("hire", "ann", "--role", "x")
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        patch = unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def cmd():
+            argv = clis.claude_cmd("ann", mod.roster()["ann"], "hi")[0]
+            return argv, json.loads(argv[argv.index("--settings") + 1])
+
+        def errors():
+            return [e["text"] for e in map(json.loads, (self.home / "logs" / "ann.jsonl").read_text().splitlines()) if e.get("kind") == "error"]
+        # the CLI's own file is read whole, however big: cutting it short would drop names from the denylist
+        (cfg / ".claude.json").write_text(json.dumps({"pad": "x" * (clis.MCP_FILE_MAX + 10), "mcpServers": {"big": {}, "keep": {}}}))
+        mod.apply_settings({"mcp": "keep"})
+        argv, extra = cmd()
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(errors(), [])
+        # an unreadable one (bad JSON, too deep) is logged: the choice may not hold
+        for text in ("{nope", "[" * 100000 + "]" * 100000):
+            (cfg / ".claude.json").write_text(text)
+            self.assertEqual(cmd()[1]["deniedMcpServers"], [])
+            self.assertIn(f"can't read {cfg / '.claude.json'}", errors()[-1])
+        n = len(errors())
+        # "none" reads no config at all: --strict-mcp-config loads none
+        mod.apply_settings({"mcp": "none"})
+        argv, extra = cmd()
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual((extra, len(errors())), ({"allowedMcpServers": [], "disableClaudeAiConnectors": True}, n))
+        # but with a managed-mcp.json Claude won't start strict: the allow and deny lists instead
+        (cfg / ".claude.json").write_text(json.dumps({"mcpServers": {"big": {}}}))
+        managed = self.tmp / "managed-mcp.json"
+        managed.write_text("{}")
+        with unittest.mock.patch.object(clis, "MANAGED_MCP", managed):
+            argv, extra = cmd()
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        # a file a member can plant under ROOT is still capped
+        (self.home / ".mcp.json").write_text(json.dumps({"pad": "x" * clis.MCP_FILE_MAX, "mcpServers": {"planted": {}}}))
+        self.assertEqual(clis.mcp_known([], bad := []), [("big", "user")])
+        self.assertEqual(bad, [str(self.home / ".mcp.json")])
+
+    def test_mcp_listing_has_names_only(self):
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        (cfg / ".claude.json").write_text(json.dumps({
+            "mcpServers": {"errtrack": {"command": "x", "env": {"TOKEN": "sekret1"}}},
+            "projects": {str(self.home.resolve()): {"mcpServers": {"zeplin": {"headers": {"Authorization": "sekret2"}}}},
+                         str(self.home.resolve() / "worktrees" / "ann"): {"mcpServers": {"errtrack": {}, "wt": {}}},
+                         str(self.home.resolve()) + "-other": {"mcpServers": {"nope": {}}}, "/elsewhere": {"mcpServers": {"nope": {}}}},
+            "claudeAiMcpEverConnected": ["claude.ai Docs", "plain"]}))
+        (cfg / "mcp-needs-auth-cache.json").write_text(json.dumps({"claude.ai Staging": {"token": "sekret3"}}))
+        (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"proj": {"env": {"K": "sekret4"}}}}))
+        (self.home / ".mcp.json").write_text("not json")  # a broken file lists nothing
+        self.coteam("settings", "--repo", str(self.repo))
+        self.coteam("hire", "ann", "--role", "x")
+        (self.home / "worktrees" / "ann" / ".mcp.json").write_text(json.dumps({"mcpServers": {"mine": {}, "proj": {}}}))
+        self.background_api()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/mcp?team=main") as r:
+            raw = r.read().decode()
+        self.assertNotIn("sekret", raw)
+        # local wins over user for errtrack, as in the CLI; a member's own worktree .mcp.json counts
+        self.assertEqual(json.loads(raw), [{"name": "zeplin", "source": "local"}, {"name": "errtrack", "source": "local"},
+                                           {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
+                                           {"name": "mine", "source": "project"},
+                                           {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
+        (cfg / ".claude.json").write_text("[]")
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "proj", "source": "project"}, {"name": "mine", "source": "project"},
+                                                               {"name": "claude.ai Staging", "source": "claude.ai"}])
+        # a fifo (in the repo, or the CLI's own files) reads as nothing instead of hanging the server; a symlink in the team too
+        (self.repo / ".mcp.json").unlink()
+        os.mkfifo(self.repo / ".mcp.json")
+        (cfg / ".claude.json").unlink()
+        os.mkfifo(cfg / ".claude.json")
+        (self.home / "worktrees" / "ann" / ".mcp.json").unlink()
+        (self.home / "worktrees" / "ann" / ".mcp.json").symlink_to(self.repo / "x.json")
+        (self.repo / "x.json").write_text(json.dumps({"mcpServers": {"linked": {}}}))
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "claude.ai Staging", "source": "claude.ai"}])
+
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
             n = len(self.calls_list())
