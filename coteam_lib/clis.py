@@ -86,7 +86,7 @@ def claude_cmd(name, m, prompt):
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},
             "permissions": {"blockWritesOutsideWorkingDirectories": True,
                             "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}})]
-    return [CLAUDE, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
+    return [cli_bin("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
             "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
             f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it
             "--add-dir", str(core.HOME), "--add-dir", str(core.SELF.parent / "skills"), "--append-system-prompt", system_prompt(name, m), *sid], prompt, None
@@ -202,7 +202,7 @@ def codex_cmd(name, m, prompt):
                "-c", f"permissions.coteam.network={toml_inline(net)}", "-c", "features.network_proxy=true"]
     else:  # no sandbox: members can commit and reach the network, like Claude members
         box = ["--dangerously-bypass-approvals-and-sandbox"]
-    cmd = [CODEX, "exec", *(["resume", m["session_id"]] if m["started"] else []), "-", "--json",
+    cmd = [cli_bin("codex"), "exec", *(["resume", m["session_id"]] if m["started"] else []), "-", "--json",
            "--skip-git-repo-check", *box, *(["-m", m["model"]] if m.get("model") else []),
            *(["-c", f"model_reasoning_effort={m['effort']}"] if m.get("effort") else [])]
     return cmd, prompt, digest

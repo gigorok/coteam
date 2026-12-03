@@ -161,8 +161,8 @@ def check_groups(groups):
         check_name(g)
 
 
-def check_hire(role, groups, cli, model, effort, icon=None):
-    """Validate a member's fields; returns the effort to store."""
+def check_hire(role, groups, cli, model, effort, icon=None, lead=False):
+    """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it."""
     check_icon(icon)
     if not isinstance(role, str) or not isinstance(model or "", str) or not isinstance(effort or "", str) \
             or not isinstance(groups, (list, tuple)):
@@ -176,15 +176,19 @@ def check_hire(role, groups, cli, model, effort, icon=None):
         raise Err("a role is required")
     if cli not in CLIS:
         raise Err(f"cli must be one of {', '.join(CLIS)}")
+    if not lead and config().get(cli, {}).get("on") is False:  # members already on it keep running
+        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli")
     # shortcut: a relative COTEAM_CODEX is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
-    if cli == "codex" and not shutil.which(CODEX, path=turn_path()):  # same PATH as the turn
+    if cli == "codex" and not cli_installed("codex"):
         raise Err("codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude")
     return effort
 
 
 def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
     display, name = name.strip(), to_id(name)
-    effort = check_hire(role, groups, cli, model, effort, icon)
+    if cli in CLIS:  # the app's defaults for a hire that names none
+        model, effort = model or config().get(cli, {}).get("model") or None, effort or config().get(cli, {}).get("effort") or None
+    effort = check_hire(role, groups, cli, model, effort, icon, lead=name == "lead")
     if name == "you":  # its messages would read as the human's
         raise Err("a member can't be named 'you': that is you, the human")
     with edit_roster() as r:

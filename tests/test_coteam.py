@@ -2400,6 +2400,78 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertNotIn("cx", self.coteam("ls").stdout)
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
 
+    def test_app_config_defaults_and_cli_on(self):
+        self.env["COTEAM_CODEX"] = "/nonexistent/codex"
+        self.background_api()
+        self.assertFalse((self.root / "config.json").exists())
+        want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
+        # no saved choice: on follows installed
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False)})
+        self.assertEqual(self.post("/api/config", {"codex": {"on": True}})[1]["codex"], want(True, False))  # a saved choice wins
+        self.assertEqual(self.post("/api/config", {"claude": {"on": False}})[1]["claude"], want(False, True))
+        self.assertEqual(json.loads((self.root / "config.json").read_text()), {"codex": {"on": True}, "claude": {"on": False}})
+        # off blocks a hire, from the CLI and the API, with a clear error; the lead and members already on it are left alone
+        res = self.coteam("hire", "rita", "--role", "x", ok=False)
+        self.assertIn("claude is turned off in the app settings", res.stderr)
+        code, body = self.post("/api/hire", {"name": "rita", "role": "x"})
+        self.assertEqual((code, body["error"][:37]), (400, "claude is turned off in the app setti"))
+        self.assertNotIn("rita", json.loads((self.home / "roster.json").read_text()))
+        self.coteam("new-team", "other")  # its lead is a Claude member all the same
+        self.coteam("--team", "other", "say", "lead", "hi")
+        self.wait_for(lambda: any(c["prompt"].endswith("hi") for c in self.calls_list()), "the lead's turn")
+        self.assertIn("codex CLI not found", self.coteam("--team", "main", "hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)  # on but missing
+
+    def test_app_config_path_and_env(self):
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for cli in ("claude", "codex"):
+            (bin_dir / f"my{cli}").symlink_to(ROOT / "tests" / f"fake_{cli}.py")
+        path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep)
+                               if not any((Path(d) / c).exists() for c in ("claude", "codex")))  # a fallback to the bare name finds nothing
+        self.env.update(PATH=path, COTEAM_CLAUDE="", COTEAM_CODEX="")
+        self.background_api()
+        self.assertEqual([c["installed"] for c in self.get_json("/api/config").values()], [False, False])
+        cfg = self.post("/api/config", {"claude": {"path": str(bin_dir / "myclaude")}, "codex": {"path": str(bin_dir / "mycodex")}})[1]
+        self.assertEqual([(c["path"], c["installed"], c["on"]) for c in cfg.values()],
+                         [(str(bin_dir / "myclaude"), True, True), (str(bin_dir / "mycodex"), True, True)])  # no restart needed
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # the installed check uses the path
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("say", "rita", "hi")  # the turn runs the configured binary
+        self.wait_for(lambda: any(c["prompt"].endswith("hi") for c in self.calls_list()), "rita's turn")
+        self.post("/api/config", {"codex": {"path": "/nonexistent/codex"}})
+        self.assertIn("codex CLI not found", self.coteam("hire", "cy", "--role", "x", "--cli", "codex", ok=False).stderr)
+        self.coteam("hire", "cy", "--role", "x", "--repo", str(self.repo), "--cli", "codex", COTEAM_CODEX=str(bin_dir / "mycodex"))  # env wins
+
+    def test_app_config_default_model_and_effort(self):
+        self.background_api()
+        self.assertEqual(self.post("/api/config", {"claude": {"model": "haiku", "effort": "low"}})[0], 200)
+        self.coteam("hire", "rita", "--role", "x")
+        self.post("/api/hire", {"name": "lou", "role": "x", "model": "", "effort": ""})
+        self.coteam("hire", "max", "--role", "x", "--model", "opus", "--effort", "high")  # explicit ones win
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # another CLI's defaults
+        r = json.loads((self.home / "roster.json").read_text())
+        self.assertEqual([(r[n]["model"], r[n]["effort"]) for n in ("rita", "lou", "max", "cx")],
+                         [("haiku", "low"), ("haiku", "low"), ("opus", "high"), (None, None)])
+
+    def test_app_config_post_checks(self):
+        self.background_api()
+        self.post("/api/config", {"claude": {"model": "opus", "path": "/x/claude"}})
+        before = (self.root / "config.json").read_text()
+        for bad in ({"gemini": {"on": True}}, {"claude": {"on": "yes"}}, {"claude": {"path": 3}}, {"claude": {"model": "gpt-5"}},
+                    {"codex": {"model": "nope"}}, {"claude": {"effort": "huge"}}, {"claude": {"colour": "red"}}, {"claude": True},
+                    {"claude": {"on": False}, "codex": {"effort": "huge"}}):  # checked whole: nothing of a bad request is saved
+            code, body = self.post("/api/config", bad)
+            self.assertEqual(code, 400, bad)
+            self.assertIn("error", body)
+        self.assertEqual((self.root / "config.json").read_text(), before)
+        code, body = self.post("/api/config", {"claude": {"model": "", "effort": "max"}, "codex": {"effort": ""}})
+        self.assertEqual((code, body["claude"]["model"], body["claude"]["effort"], body["claude"]["path"]), (200, "", "max", "/x/claude"))
+        self.assertEqual(json.loads((self.root / "config.json").read_text()),
+                         {"claude": {"model": "", "path": "/x/claude", "effort": "max"}, "codex": {"effort": ""}})
+        self.assertEqual([p.name for p in self.root.glob("config.json*")], ["config.json"])  # staged in a tmp file, renamed over
+        (self.root / "config.json").write_text("not json")  # a broken file reads as defaults
+        self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+
     def test_hire_codex_found_in_checkout(self):
         # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed
         codex = ROOT / "codex"
@@ -3748,8 +3820,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
-        for m, k, v in ((sys.modules["coteam_lib.clis"], "CLAUDE", self.env["COTEAM_CLAUDE"]), (mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
-            p = unittest.mock.patch.object(m, k, v)  # read at the first import: a turn run here must use the fake
+        # a turn run here must use the fake: the binary is looked up per turn, the config dir was read at the first import
+        for p in (unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=self.env["COTEAM_CLAUDE"]),
+                  unittest.mock.patch.object(mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
             p.start()
             self.addCleanup(p.stop)
         return mod, sys.modules["coteam_lib.turns"]
@@ -4509,7 +4582,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
-        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json"]
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))

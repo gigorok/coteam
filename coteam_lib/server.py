@@ -107,6 +107,8 @@ def serve(port):
                     return self.reply(200, models())
                 if u.path == "/api/efforts":
                     return self.reply(200, EFFORTS)
+                if u.path == "/api/config":  # app-wide, so before the team switch
+                    return self.reply(200, app_config())
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
                 if u.path == "/api/members":
                     return self.reply(200, members())
@@ -187,6 +189,8 @@ def serve(port):
                     return b[k]
                 if self.path == "/api/teams":
                     return self.reply(200, {"ok": True, "id": new_team(s("name"), given, s("template") or None, b.get("members"))})
+                if self.path == "/api/config":
+                    return self.reply(200, save_config({k: v for k, v in b.items() if k != "team"}))  # the page names a team in every POST
                 if self.path == "/api/template-delete":
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
                 if self.path == "/api/restore":
