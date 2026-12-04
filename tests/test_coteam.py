@@ -7,6 +7,7 @@ import re
 import shutil
 import errno
 import fcntl
+import importlib.util
 import signal
 import socket
 import subprocess
@@ -19,6 +20,7 @@ import unittest.mock
 import urllib.error
 import urllib.parse
 import urllib.request
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +41,20 @@ def as_main(url, body=None):
     if body is None:
         return url if "team=" in url else url + ("&" if "?" in url else "?") + "team=main", None
     return url, {"team": "main", **body} if isinstance(body, dict) else body
+
+
+def load_coteam(name):
+    """The coteam script as a module (it has no .py, so no plain import); load_module() is gone in Python 3.15."""
+    loader = SourceFileLoader(name, str(COTEAM))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    sys.modules[name] = mod  # as load_module() did
+    loader.exec_module(mod)
+    return mod
+
+
+def has_locale(name):
+    r = subprocess.run([sys.executable, "-c", "import locale, sys; locale.setlocale(locale.LC_ALL, sys.argv[1])", name], capture_output=True)
+    return r.returncode == 0
 
 
 def page_text():
@@ -221,14 +237,12 @@ class CoteamTest(unittest.TestCase):
         self.assertFalse((trap / "ran").exists())
         out = subprocess.run([sys.executable, str(COTEAM), "--version"], env=env, capture_output=True, text=True).stdout
         self.assertEqual(out.strip(), "vtrap")
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_modv", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_modv")
         mod.core.ROOT = self.root
         self.assertTrue(mod.overview()["version"])
 
     def test_overview_lists_a_team_with_corrupt_files_as_unreadable(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod3", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod3")
         mod.core.ROOT = self.root
         self.coteam("new-team", "bad")
         bad = self.root / "teams" / "bad"
@@ -1747,8 +1761,7 @@ const out = {};
         self.assertEqual(get("/api/queue/nobody?team=main")[0], 400)
 
     def test_queue_drop(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_drop", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_drop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q = self.home / "queue" / "lead.jsonl"
@@ -1773,8 +1786,7 @@ const out = {};
         self.assertEqual(q.read_text(), "")
 
     def test_queue_drop_by_id_and_fired(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_drop2", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_drop2")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
@@ -1800,8 +1812,7 @@ const out = {};
 
     def test_fire_cleanup_spares_a_quick_rehire(self):
         from contextlib import contextmanager
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_refire", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_refire")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
@@ -1837,8 +1848,7 @@ const out = {};
         self.assertFalse((self.home / "queue" / "rita.jsonl").exists())
 
     def test_fire_git_timeout_keeps_the_worktree(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_gitto", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_gitto")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
@@ -1864,8 +1874,7 @@ const out = {};
         errors = [e["text"] for e in self.log("lead") if e["kind"] == "error"]
         self.assertEqual(errors, ['dropped a damaged queue line: {"broken', "dropped a damaged queue line: [1, 2]",
                                   'dropped a damaged queue line: {"from": "you", "text": "no kind"}'])
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_qcrash", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_qcrash")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q.write_text("[1, 2]\n" + good + "\n")
@@ -1897,8 +1906,7 @@ const out = {};
 
     def test_schedule_queue_error_retries(self):
         from datetime import datetime
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_sched3", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_sched3")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainer it starts needs the fake CLIs
@@ -2046,8 +2054,7 @@ const out = {};
 
 
     def test_fire_holds_the_run_lock_and_saves_once(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_firerun", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_firerun")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         self.coteam("hire", "rita", "--role", "x")
@@ -2077,8 +2084,7 @@ const out = {};
 
     def test_send_never_reopens_the_queue(self):
         import threading
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_fifo", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_fifo")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         q = self.home / "queue" / "lead.jsonl"
@@ -2256,18 +2262,16 @@ const out = {};
 
     def test_toml_inline(self):
         # codex parses -c values as TOML: emoji must not become JSON's surrogate pairs, DEL must be escaped
-        from importlib.machinery import SourceFileLoader
         try:
             import tomllib
         except ImportError:
             self.skipTest("tomllib needs Python 3.11")
-        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        m = load_coteam("coteam_mod")
         v = {"/tmp/😀 ü\x7f\"\\x": "write", "net": {"on": True, "off": False, "d": {"é.example": "allow"}}}
         self.assertEqual(tomllib.loads("v = " + m.toml_inline(v))["v"], v)
 
     def test_links(self):
-        from importlib.machinery import SourceFileLoader
-        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        m = load_coteam("coteam_mod")
         text = ("See https://a.example/x. And (https://b.example/y), [doc](https://c.example/z) `https://d.example/q` "
                 "**https://e.example/w**; https://en.wikipedia.org/wiki/Foo_(bar). http://localhost:3000/a http://127.0.0.1/b "
                 "ftp://f.example/c javascript:alert(1) https://a.example/x \"https://g.example/h\"?")
@@ -2306,8 +2310,7 @@ const out = {};
     def test_mutable_globals_are_read_only_through_core(self):
         # a star-imported TEAM would go stale after use_team, so core exports none of the mutable names
         import coteam_lib
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_globals", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_globals")
         for n in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF"):
             self.assertFalse(hasattr(coteam_lib, n), n)
             self.assertFalse(hasattr(mod, n), n)
@@ -2322,7 +2325,8 @@ const out = {};
 
     def test_files_recorded_at_once(self):
         self.coteam("ls")
-        script = ("import sys; from importlib.machinery import SourceFileLoader as L; m = L('c', sys.argv[1]).load_module(); "
+        script = ("import sys, importlib.util as u; from importlib.machinery import SourceFileLoader as L; l = L('c', sys.argv[1]); "
+                  "m = u.module_from_spec(u.spec_from_loader('c', l)); l.exec_module(m); "
                   "m.use_team('main'); [m.record_files(sys.argv[2], '/', [sys.argv[3] + str(i)], '') for i in range(15)]")
         files = []
         for who in ("a", "b", "c"):
@@ -2414,8 +2418,7 @@ const out = {};
         self.assertEqual(git("branch", "--show-current"), "coteam-main/rita")
 
     def test_members_view_skips_the_costly_reads_for_fired_members(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_fired", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_fired")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         self.coteam("hire", "rita", "--role", "x")
         self.coteam("fire", "rita")
@@ -2660,8 +2663,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn('document.addEventListener("visibilitychange"', page_text())
 
     def test_context_use_after_compact(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod = load_coteam("coteam_mod2")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.CLAUDE_DIR = self.tmp / "claude2"
         d = mod.core.CLAUDE_DIR / "projects" / "p"
@@ -2848,8 +2850,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(got["claude"]["seven_day"]["used"], 6.0)
         self.assertEqual((got["claude"]["seven_day"]["label"], got["claude"]["seven_day"]["resets"]), ("week", 1793905200))
         self.assertEqual([(w["label"], w["used"], w["resets"]) for w in got["codex"].values()], [("5h", 6.0, 1793906980), ("week", 2.0, 1794400000)])
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod3", str(ROOT / "coteam")).load_module()
+        mod = load_coteam("coteam_mod3")
         mod.core.ROOT = self.root
         old = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 5, "rateLimitType": "five_hour"}}
         (kind, (tool, wins, merge)), = mod.claude_events(old)  # no unifiedWindows: status and reset only
@@ -2873,8 +2874,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "bob", "again")
         self.wait_for(lambda: any(e["text"] == "codex: again" for e in self.log("bob")), "turn 2")
         self.wait_idle("bob")  # the usage row comes after the answer
-        from importlib.machinery import SourceFileLoader  # codex context use: size and window both come from the rollout file
-        mod = SourceFileLoader("coteam_mod", str(ROOT / "coteam")).load_module()
+        # codex context use: size and window both come from the rollout file
+        mod = load_coteam("coteam_mod")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.CODEX_DIR = self.tmp / "codex"
         self.assertEqual(mod.context_use({"cli": "codex", "session_id": "thread-1"}), {"tokens": 2500, "window": 10000, "limit": 10000})
@@ -3038,8 +3039,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_schedules(self):
         from datetime import datetime
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_sched", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_sched")
         mod.core.ROOT = self.root
         mod.use_team("main")
         patch = unittest.mock.patch.dict(os.environ, self.env)  # the drainers it starts need the fake CLIs
@@ -3097,8 +3097,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_schedule_claims_and_shared_lock(self):
         import threading
         from datetime import datetime
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_sched2", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_sched2")
         mod.core.ROOT = self.root
         mod.use_team("main")
         mon = datetime(2026, 11, 9, 10, 0)
@@ -3143,8 +3142,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.coteam("settings", "--name", bad, ok=False)
         self.coteam("settings", "--folder", "Other")  # no --name: the name stays
         self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_rn", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_rn")
         self.assertEqual(mod.clean_settings({"name": " N "}), {"name": "N"})
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.apply_settings({"name": None})  # never wipes it
@@ -3250,6 +3248,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((self.home / "shared.md").read_bytes(), "caf\u00e9 \u2713".encode())
 
     def test_prompt_reaches_the_cli_as_utf8_whatever_the_locale(self):
+        # macOS encodes argv as UTF-8 whatever the locale; Linux uses the locale's charset, where a ✓ can't go at all
+        if sys.platform != "darwin" or not has_locale("en_US.ISO8859-1"):
+            self.skipTest("needs macOS with the en_US.ISO8859-1 locale: elsewhere argv takes the locale's charset")
         latin1 = {"LC_ALL": "en_US.ISO8859-1", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # the drainer inherits it
         self.coteam("hire", "bob", "--role", "caf\u00e9 \u2713")
         self.coteam("say", "bob", "caf\u00e9 \u2713", **latin1)
@@ -3317,8 +3318,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_idle("bob")
 
     def test_files_json_written_by_a_member_cant_break_turns_or_the_page(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod = load_coteam("coteam_mod2")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         f = mod.run_file("files.json")
         good = {"by": "lead", "ts": "2026-01-01T00:00:00+00:00"}
@@ -3868,8 +3868,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(last_step("rita", [{"kind": "tool", "from": "rita", "text": text}]), "NotebookEdit: a.ipynb")
 
     def test_subagent_step_events(self):
-        from importlib.machinery import SourceFileLoader
-        SourceFileLoader("coteam_mod_se", str(ROOT / "coteam")).load_module()
+        load_coteam("coteam_mod_se")
         ev = lambda e: list(sys.modules["coteam_lib.clis"].claude_events(e))  # noqa: E731
         self.assertEqual(ev({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "tu1", "task_type": "local_agent"}), [("task_tool", ("a1", "tu1"))])
         e = {"type": "assistant", "parent_tool_use_id": "tu1", "message": {"content": [{"type": "text", "text": "hm"},
@@ -3994,8 +3993,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: len(self.rita_replies()) == 3, "the turn's end and the queued message")
 
     def test_task_procs_signals_what_it_checked(self):
-        from importlib.machinery import SourceFileLoader
-        SourceFileLoader("coteam_mod_tp", str(ROOT / "coteam")).load_module()
+        load_coteam("coteam_mod_tp")
         turns = sys.modules["coteam_lib.turns"]
         f = "/x/tasks/a.output"
         res = {"ps": "".join(f" {p} {pp} Tue Nov 24 10:00:0{p % 10} 2026   \n" for p, pp in ((1, 0), (10, 1), (11, 10), (12, 10), (13, 10), (14, 10))) + "\n junk\n",  # 10 is the CLI; a blank and an odd row
@@ -4138,8 +4136,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(config.read_text(), kept)
 
     def in_process(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_stop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         # a turn run here must use the fake: the binary is looked up per turn, the config dir was read at the first import
@@ -4305,8 +4302,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: not pidfile.exists(), "lead's pid file to go")
 
     def test_stop_drops_nothing_when_the_term_misses(self):
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_stop", str(COTEAM)).load_module()
+        mod = load_coteam("coteam_mod_stop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
         turns = sys.modules["coteam_lib.turns"]
@@ -4410,8 +4406,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_usage_codex_estimates(self):
         # the first cached figure after rows without one may hold their cached tokens too: it stays an estimate, the next row is exact
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod2", str(ROOT / "coteam")).load_module()
+        mod = load_coteam("coteam_mod2")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         row = lambda i, c, **k: json.dumps({"member": "a", "cli": "codex", "session": "s", "model": "gpt-6.1-sol", "tokens_in": i,  # noqa: E731
                                             **({"tokens_cached": c} if c is not None else {}), "tokens_out": 0, "cost_usd": None, **k}) + "\n"
@@ -5216,8 +5211,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIn(f'{json.dumps(str(home))}="write"', fs)
 
     def test_local_host(self):
-        from importlib.machinery import SourceFileLoader
-        m = SourceFileLoader("coteam_mod", str(COTEAM)).load_module()
+        m = load_coteam("coteam_mod")
         for d in ("example.com", "example.com:443", "*.npmjs.org", "1.2.3.4:80", "[2001:db8::1]:443", "x.localhost.example.com"):
             self.assertFalse(m.local_host(d), d)
         for d in ("[::]:80", "*.0.0.1", "*.1:7777", "*.0.1."):
@@ -5386,8 +5380,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_log_tail_and_before(self):
         # limit = the last N lines, limit + before = the N lines before a line; `start` says where the slice begins, `next` stays the line count
-        from importlib.machinery import SourceFileLoader
-        mod = SourceFileLoader("coteam_mod_log", str(ROOT / "coteam")).load_module()
+        mod = load_coteam("coteam_mod_log")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.core.TEAM = "main"
         log = self.home / "logs" / "lead.jsonl"
