@@ -227,8 +227,8 @@ async function drawSettings(t, stale) {
 }
 $("tpl-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const names = [...$("tpl-members").querySelectorAll("input:checked")].map(i => i.value);
-  const r = await tplWrite(() => api("/api/template-save", { name: $("tpl-name").value, members: names }));
+  const t = team, body = { name: $("tpl-name").value, members: [...$("tpl-members").querySelectorAll("input:checked")].map(i => i.value) };  // as clicked: the queue may start it after a team switch
+  const r = await tplWrite(() => api("/api/template-save", body, t));
   tplNames = [...new Set([...tplNames, r.name])];
   const b = $("tpl-save"); b.textContent = "Saved"; setTimeout(tplLabel, 1500);
 });
@@ -245,13 +245,14 @@ $("settings-form").onsubmit = guard(async ev => {
   const b = $("settings-form").querySelector(".primary");
   b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save settings"; }, 1500);
 });
+const cliOk = c => cfg[c]?.on !== false && cfg[c]?.installed !== false;  // as new_team: on and installed (unknown until the config loads)
 let tplMembers = null;  // members of the picked template that are still in; sent as the override
 function drawTplMembers() {
   const box = $("n-members");
   box.hidden = !tplMembers;
   box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
     h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
-    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ") + (m.cli === "codex" && cfg.codex?.on === false && cfg.claude?.on !== false ? " → Claude (Codex is off)" : "")),  // the server hires it on Claude
+    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ") + (m.cli in cfg && m.cli !== "claude" && !cliOk(m.cli) && cliOk("claude") ? ` → Claude (${cfg[m.cli].on ? "not installed" : "off"})` : "")),  // new_team's rule: it hires it on Claude
     h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
   if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
 }
