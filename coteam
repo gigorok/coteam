@@ -113,7 +113,7 @@ def main():
             return
         if a.cmd == "templates":
             for t in templates():
-                print(f"{t['name']:20} {t['members']} members{' (starter)' if t.get('starter') else ''}")
+                print(f"{t['name']:20} {t['members']} members")
             return
         if a.cmd == "template-rm":
             delete_template(a.name)

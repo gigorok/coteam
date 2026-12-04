@@ -178,8 +178,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### Templates
 
-- A template is the team's settings without repo and base, plus its members (role, cli, model, effort, groups,
-  permanent, icon). It is saved as `templates/<name>.json` in the root and shared by all teams.
+- A template is the team's settings plus its members (role, cli, model, effort, groups,
+  permanent, icon). Saving from a team leaves out repo and base; a template written by hand (or kept
+  through the page's editor) can carry them. It is saved as `templates/<name>.json` in the root and shared by all teams.
 - `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
   name.
 - `new-team --template` creates the team with those settings and hires those members (the lead always comes with the
@@ -187,11 +188,11 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
   Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
   ("Overwrite template" when the name exists).
-- Starter templates ship in the repo's `templates/` and are marked `(starter)` in `coteam templates`:
-  `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa, reviewer), `review-and-audit` (auditor,
-  reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper), `dependency-upkeep` (deps, reviewer).
-- A saved template of the same name wins over a starter. Starters can't be deleted (`template-rm` refuses, the page
-  hides Delete); deleting your saved copy brings the starter back.
+- Starter templates ship in the repo's `templates/`: `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa,
+  reviewer), `review-and-audit` (auditor, reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper),
+  `dependency-upkeep` (deps, reviewer). Each is copied into `$COTEAM_HOME/templates` once (names recorded in
+  `templates/.shipped`), then it is a template like your own: edit, rename or delete it, and it doesn't come back.
+  A template of yours with the same name is kept.
 
 ### Schedules
 
