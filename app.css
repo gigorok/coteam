@@ -213,7 +213,7 @@
   .tabs a { margin-bottom: -1px; padding: 9px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
   .tabs a:hover { color: var(--text); }
   .tabs a[aria-selected="true"] { color: var(--text); font-weight: 500; border-bottom-color: var(--focus); }
-  .set-tabs { border-bottom: 1px solid var(--line); margin-bottom: 20px; } #tpl-edhead h2 { margin: 8px 0 16px; }
+  .set-tabs { border-bottom: 1px solid var(--line); margin-bottom: 20px; } #tpl-edhead h2 { margin: 8px 0 16px; font-size: 20px; }
 
   /* the chat tab fills the window under the rows above it, so nothing has to know how tall those are; 52px is main's vertical padding */
   #v-team[data-tab="chat"] { display: flex; flex-direction: column; height: calc(100vh - 52px - var(--limh, 0px)); min-height: 520px; }

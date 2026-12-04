@@ -1407,6 +1407,7 @@ $("h-cli").value = "claude";
         # two tabs, General and Templates; the editor has a route of its own and a way back to the list
         self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a>', html)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
+        self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)
         self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
         self.assertIn('model: $("h-model").value.trim() || "default"', members)

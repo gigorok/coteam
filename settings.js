@@ -301,7 +301,7 @@ $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its ow
 async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
   const tpls = sub === "templates", editing = tpls && name != null;
   $("set-tabs").querySelectorAll("a").forEach((a, i) => a.setAttribute("aria-selected", String(i === +tpls)));
-  $("app-form").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
+  $("app-form").hidden = tpls; $("set-auto").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
   if (!editing) tplClose();
   if (!tpls) { await loadCfg(); drawAppSettings(); hireClis(); }
   else if (!editing) poll(drawTplList)();
