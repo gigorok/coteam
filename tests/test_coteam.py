@@ -618,7 +618,7 @@ team = "b"; $("tpl-name").value = "other"; job(); done.then(() => console.log(JS
 const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" }, replaceChildren(...k) { this.children = k; }, append() {} };
 const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
 const h = () => ({}), el = h, held = [], lists = [];
-const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1);
+const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1), history = { replaceState: (_, __, u) => held.url = u };
 """ + code + """
 const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
@@ -636,7 +636,7 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
   out.inFlight = held.length;
   held.shift().ok({ name: "web-app-2" }); await tick();
   out.second = [held.length, held[0].body.settings.context, held[0].body.old_name];
-  held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent];
+  held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent, $("tpl-title").textContent, held.url];
   // a new one: no old_name; a refused save shows the server's error
   ed = { old: null, settings: {}, busy: false, next: null }; save(); await tick(); out.fresh = "old_name" in held[0].body;
   held.shift().no(new Error("a template named web-app already exists")); await tick(); out.err = $("tpl-err").textContent;
@@ -658,7 +658,7 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
                                        "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
         self.assertEqual(out["inFlight"], 1)
         self.assertEqual(out["second"], [1, "v3", "web-app-2"])
-        self.assertEqual(out["done"], [0, False, 2, "Saved"])
+        self.assertEqual(out["done"], [0, False, 2, "Saved", "web-app-2", "#/settings/templates/web-app-2"])  # the header and the route follow a rename
         self.assertEqual([out["fresh"], out["err"]], [False, "a template named web-app already exists"])
         self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
         self.assertEqual(out["reopen"], [1, 1, "new"])
@@ -1338,13 +1338,13 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
         dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {},
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; },
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
-const poll = () => () => {}, drawTplList = null;  // the templates list loads on its own
+const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 let tplMembers = null;
 const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
@@ -1354,7 +1354,7 @@ const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
-    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings()", "\n") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings(") \
     + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
@@ -1403,7 +1403,11 @@ $("h-cli").value = "claude";
         self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
-        self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
+        self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
+        # two tabs, General and Templates; the editor has a route of its own and a way back to the list
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
+        self.assertIn('"#/settings/templates/+new"', settings)
         self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
         self.assertIn('model: $("h-model").value.trim() || "default"', members)
 

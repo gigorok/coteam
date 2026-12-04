@@ -248,7 +248,7 @@ function route() {
     drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view === "new") drawNewTeam();
-  if (view === "settings") openAppSettings();  // loaded when it opens, not polled
+  if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
   if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);
 }

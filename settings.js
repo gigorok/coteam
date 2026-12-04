@@ -297,7 +297,16 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-async function openAppSettings() { poll(drawTplList)(); await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
+// #/settings: General; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
+async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
+  const tpls = sub === "templates", editing = tpls && name != null;
+  $("set-tabs").querySelectorAll("a").forEach((a, i) => a.setAttribute("aria-selected", String(i === +tpls)));
+  $("app-form").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
+  if (!editing) tplClose();
+  if (!tpls) { await loadCfg(); drawAppSettings(); hireClis(); }
+  else if (!editing) poll(drawTplList)();
+  else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);  // not after its own save renamed it
+}
 let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
@@ -378,6 +387,7 @@ async function tplSave(e) {  // queued by tplWrite; Saves of e meanwhile only up
       catch (x) { if (e === ed && !e.next) $("tpl-err").textContent = x.message; continue; }
       poll(drawTplList)();  // whichever editor is open now
       if (e === ed && !e.next) { const b = $("tpl-ed").querySelector(".primary"); $("tpl-ed-del").hidden = false;
+        $("tpl-title").textContent = e.old; history.replaceState(null, "", "#/settings/templates/" + encodeURIComponent(e.old));  // no hashchange: the editor stays as it is
         b.textContent = "Saved"; clearTimeout(tplTimer); tplTimer = setTimeout(() => { b.textContent = "Save template"; }, 1500); }
     }
   } finally { e.busy = false; }
@@ -388,7 +398,7 @@ async function drawTplList() {
   if (n < tplDrawn) return;  // an older load answering late would bring back a renamed or deleted one
   tplDrawn = n; tplList = l;
   $("tpl-list").replaceChildren(...tplList.map(t => h("li", null, h("span", null, h("b", null, t.name)), el("span", "muted", `${t.members} member${t.members === 1 ? "" : "s"}`),
-    h("button", { type: "button", class: "small", "aria-label": `Edit ${t.name}`, onclick: () => guard(openTpl)(t.name) }, "Edit"))));
+    h("a", { class: "btn small", "aria-label": `Edit ${t.name}`, href: "#/settings/templates/" + encodeURIComponent(t.name) }, "Edit"))));
   if (!tplList.length) $("tpl-list").append(el("li", "muted", "No templates yet."));
 }
 async function openTpl(name) {  // name null: a new, empty one
@@ -402,20 +412,21 @@ async function openTpl(name) {  // name null: a new, empty one
   for (const [k] of FIELDS) setField("e-" + k, t.settings[k]);
   $("e-name").value = name || "";
   $("e-mems").replaceChildren(...t.members.map(memRow));
+  $("tpl-title").textContent = name || "New template";
   $("tpl-ed-del").hidden = !name; $("tpl-ed").hidden = false; refresh($("tpl-ed"));
   $("e-name").focus();
 }
-$("v-settings").append(h("form", { class: "grid", onsubmit: e => e.preventDefault() }, h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Templates"), el("span", "muted", "new teams can start from one")),
-  h("div", { class: "body" }, h("ul", { id: "tpl-list", class: "tpl-members" }),
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => guard(openTpl)(null) }, "New template"))))),
+$("set-tpl").append(h("form", { class: "grid", id: "tpl-lists", onsubmit: e => e.preventDefault() }, h("p", { class: "lede" }, "New teams can start from one."), h("ul", { id: "tpl-list", class: "tpl-members" }),
+    h("div", { class: "actions" }, h("a", { class: "btn", href: "#/settings/templates/+new" }, "New template"))),
   h("form", { class: "grid", id: "tpl-ed", hidden: true }));
 $("tpl-ed").append(...fields("e-", h("label", null, "Template name", el("small", "", "Letters, digits, spaces, - and _."),
     h("input", { id: "e-name", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. Web feature team" }))),
   h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Members"), el("span", "muted", "besides the lead")),
     h("div", { class: "body" }, h("div", { id: "e-mems", class: "grid" }), h("div", { class: "actions" }, h("button", { type: "button", onclick: () => $("e-mems").append(memRow()) }, "Add member")))),
   h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save template"), h("button", { type: "button", class: "danger", id: "tpl-ed-del" }, "Delete template"),
-    h("button", { type: "button", onclick: tplClose }, "Close"), el("span", "ferr", "")));
+    h("a", { class: "btn", href: "#/settings/templates" }, "Close"), el("span", "ferr", "")));
 $("tpl-ed").querySelector(".ferr").id = "tpl-err";
+$("tpl-ed").querySelector(".grp summary b").textContent = "Name & folder";  // "General" would read as the app's General tab
 $("e-repo").closest(".grp").hidden = true;  // a template has no repo or base; kept in the DOM so values() reads it
 $("tpl-ed").oninput = () => refresh($("tpl-ed"));
 $("tpl-ed").onsubmit = ev => { ev.preventDefault(); $("tpl-err").textContent = ""; ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };
@@ -425,6 +436,6 @@ $("tpl-ed-del").onclick = () => {
   tplWrite(async () => {  // after the saves before it, so e.old is the name they left
     try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
     poll(drawTplList)();
-    if (e === ed) tplClose();
+    if (e === ed) location.hash = "#/settings/templates";
   });
 };
