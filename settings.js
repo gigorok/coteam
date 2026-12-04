@@ -43,25 +43,36 @@ const MCP_NAME = /^[A-Za-z0-9_-]{1,100}$/;  // the server's rule; other names (c
 function mcpField(id, label, help) {
   const box = h("div", { class: "mcp-list" }), radios = [["all", "All servers"], ["none", "None"], ["only", "Only these"]].map(([v, t]) =>
     h("label", null, h("input", { type: "radio", name: id, value: v, checked: v === "all", oninput: () => {  // Only these starts from every server it can pick
+      if (v !== "only") { add.value = ""; check(); }
       if (v === "only" && !box.querySelector("input:checked")) box.querySelectorAll("input:not(:disabled)").forEach(i => { i.checked = true; }); } }), t));
-  const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box);
+  const add = h("textarea", { class: "mcp-add", rows: 2, "aria-label": "Add servers by name", placeholder: "Add servers by name: one per line or comma-separated (letters, digits, - and _)", onchange: () => {
+    const typed = add.value.split(/[\n,]/).map(n => n.trim()).filter(Boolean), cur = w.value;
+    draw([...new Set([...cur && cur !== "none" ? cur.split("\n") : [], ...typed.filter(n => MCP_NAME.test(n))])].join("\n") || "none");
+    add.value = typed.filter(n => !MCP_NAME.test(n)).join("\n"); check();  // refused names stay in sight and block the form's submit
+    w.dispatchEvent(new Event("input", { bubbles: true }));  // the group summary
+  } });
+  const err = el("small", "ferr", ""), check = () => {  // the box holds only refused names (onchange moves the rest out)
+    const no = add.value.split(/[\n,]/).map(n => n.trim()).filter(Boolean), m = no.length ? `Not a server name: ${no.join(", ")}. Use letters, digits, - and _ only.` : "";
+    err.textContent = m; add.setCustomValidity(m); };
+  const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box, add, err);
   const mode = () => w.querySelector("input[type=radio]:checked")?.value || "all";
   const draw = v => {
+    check();  // a redraw (setField, the /api/mcp list arriving) keeps the error while refused text is left
     const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [];  // a new team has no list yet
     w.querySelector(`input[type=radio][value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
     // stored names first, in their stored order (a name the list lost is kept, so a save doesn't drop it), so the value reads back unchanged
-    const rows = [...names.map(n => known.find(m => m.name === n) || { name: n, source: "not found" }), ...known.filter(m => !names.includes(m.name))];
+    const rows = [...names.map(n => known.find(m => m.name === n) || { name: n, source: id === "s-mcp" ? "not found" : "by name" }), ...known.filter(m => !names.includes(m.name))];
     const off = m => m.source === "claude.ai" || !MCP_NAME.test(m.name);
     box.replaceChildren(...rows.map(m => h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: names.includes(m.name), disabled: off(m) }),
       m.name, el("small", "", m.source))),
-      ...rows.length ? [] : [el("small", "", "No servers found for this team.")],
+      ...rows.length ? [] : [el("small", "", id === "s-mcp" ? "No servers found for this team." : "No servers named yet.")],
       ...rows.some(off) ? [el("small", "", "Greyed out: claude.ai connectors and names with other characters than letters, digits, - and _ can't be picked one by one; they come only with All servers.")] : []);
   };
   Object.defineProperty(w, "value", { get: () => mode() === "all" ? "" : mode() === "none" ? "none" : [...box.querySelectorAll("input:checked")].map(i => i.value).join("\n") || "none", set: draw });
   draw("");
   return h("div", { class: "field" }, label, el("small", "", help), w);
 }
-const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = v === "true"; else e.value = v ?? ""; };
+const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = /^(on|true|yes|1)$/i.test(v ?? ""); else e.value = v ?? ""; };
 const values = prefix => Object.fromEntries(FIELDS.map(([k]) => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
 const refresh = form => form.querySelectorAll(".grp").forEach(d => d.refresh?.());
 const foldForm = (form, title, sum) => { const span = el("span", "muted", sum);  // a group around a separate form (templates, schedules)
@@ -217,7 +228,7 @@ async function drawSettings(t, stale) {
 $("tpl-form").onsubmit = guard(async ev => {
   ev.preventDefault();
   const names = [...$("tpl-members").querySelectorAll("input:checked")].map(i => i.value);
-  const r = await api("/api/template-save", { name: $("tpl-name").value, members: names });
+  const r = await tplWrite(() => api("/api/template-save", { name: $("tpl-name").value, members: names }));
   tplNames = [...new Set([...tplNames, r.name])];
   const b = $("tpl-save"); b.textContent = "Saved"; setTimeout(tplLabel, 1500);
 });
@@ -246,18 +257,19 @@ function drawTplMembers() {
 }
 async function loadTemplates() {
   const list = await api("/api/templates"), sel = $("n-template");
-  sel.replaceChildren(h("option", { value: "" }, "No template"), ...list.map(t => h("option", { value: t.name, "data-starter": t.starter }, `${t.name} (${t.members} member${t.members === 1 ? "" : "s"}${t.starter ? ", starter" : ""})`)));
+  sel.replaceChildren(h("option", { value: "" }, "No template"), ...list.map(t => h("option", { value: t.name }, `${t.name} (${t.members} member${t.members === 1 ? "" : "s"})`)));
   return list;
 }
 async function drawNewTeam() {
-  $("new-form").reset(); refresh($("new-form")); tplMembers = null; drawTplMembers(); disarm("tpl-del"); $("tpl-del").hidden = true;
+  $("new-form").reset(); setField("n-mcp", "");  // reset() would bring back the MCP list's checks and leave its error
+  refresh($("new-form")); tplMembers = null; drawTplMembers(); disarm("tpl-del"); $("tpl-del").hidden = true;
   setTimeout(() => $("n-name").focus());
   await Promise.all([poll(loadTemplates)(), poll(loadCfg)()]);  // the config may have changed since: the marks need it fresh
 }
 let tplSeq = 0;  // Create waits for the newest template pick: it would send the fields from before it
 $("n-template").onchange = guard(async () => {
   const name = $("n-template").value, n = ++tplSeq;
-  $("tpl-del").hidden = !name || $("n-template").selectedOptions[0].hasAttribute("data-starter"); disarm("tpl-del");
+  $("tpl-del").hidden = !name; disarm("tpl-del");
   lock(true, "new-form");
   try {
     const t = name ? await api("/api/template?name=" + encodeURIComponent(name)) : { settings: {}, members: null };
@@ -269,7 +281,8 @@ $("n-template").onchange = guard(async () => {
 });
 $("tpl-del").onclick = guard(async () => {
   if (!arm("tpl-del", "Delete? (click again)")) return;
-  try { await api("/api/template-delete", { name: $("n-template").value }); }
+  const name = $("n-template").value;
+  try { await tplWrite(() => api("/api/template-delete", { name })); }
   finally { await drawNewTeam(); }  // also when it was already gone: refresh the list
 });
 $("new-form").onsubmit = guard(async ev => {
@@ -283,7 +296,7 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-async function openAppSettings() { await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
+async function openAppSettings() { poll(drawTplList)(); await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
 let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
@@ -325,3 +338,92 @@ function drawAppSettings() {
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }
+
+// ---------- templates (#/settings): the list, and an editor for one; a save writes the whole template (/api/template-put) ----------
+let tplList = [], tplOpen = 0, ed = null, tplQ = Promise.resolve(), tplLoads = 0, tplDrawn = 0, tplTimer;  // ed: the open editor {old: its saved name (null: new), settings: as loaded, busy, next}
+const tplWrite = job => (tplQ = tplQ.then(() => job(), () => job()));  // every template write on the page, one after another: a reopened editor can't overtake an older save
+function memRow(m = {}) {  // one editable member; read back by tplMem
+  const role = h("textarea", { "data-k": "role", rows: 3, required: true, placeholder: "What this member does" });
+  role.value = m.role || "";
+  const r = h("div", { class: "tpl-row" },
+    h("div", { class: "two" },
+      h("label", null, "Name", h("input", { "data-k": "name", value: m.name || "", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. dev" })),
+      h("label", null, "CLI", h("select", { "data-k": "cli" }, ["claude", "codex"].map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))))),
+    h("label", null, "Role", role),
+    h("div", { class: "two" },
+      h("label", null, "Model", h("input", { "data-k": "model", value: m.model || "", placeholder: "CLI default" })),
+      h("label", null, "Effort", h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }))),
+    h("div", { class: "two" },
+      h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
+      h("label", null, "Icon", el("small", "", "One emoji, optional."), h("input", { "data-k": "icon", value: m.icon || "" }))),
+    h("div", { class: "actions" },
+      h("label", { class: "check hint" }, h("input", { "data-k": "permanent", type: "checkbox", checked: !!m.permanent }), h("span", null, "Permanent", el("small", "", "The lead can't fire it."))),
+      h("button", { type: "button", class: "small", onclick: () => r.remove() }, "Remove member")));
+  return r;
+}
+const tplMem = r => { const v = k => r.querySelector(`[data-k=${k}]`);
+  return { name: v("name").value.trim(), role: v("role").value, cli: v("cli").value, model: v("model").value.trim(), effort: v("effort").value.trim(),
+    groups: v("groups").value.split(",").map(g => g.trim()).filter(Boolean), permanent: v("permanent").checked, icon: v("icon").value.trim() }; };
+function tplBody(e) {  // the editor as it stands; settings it doesn't edit (repo, base, any other) go back as loaded
+  const { repo, base, ...edited } = values("e-");
+  return { name: $("e-name").value.trim(), settings: { ...e.settings, ...edited }, members: [...$("e-mems").children].map(tplMem) };
+}
+async function tplSave(e) {  // queued by tplWrite; Saves of e meanwhile only update e.next, so the latest one goes; answers touch only e's editor
+  try {
+    while (e.next) {
+      const body = { ...e.next, ...e.old ? { old_name: e.old } : {} };  // old_name renames (the same name just overwrites)
+      e.next = null;
+      try { e.old = (await api("/api/template-put", body, null)).name; }
+      catch (x) { if (e === ed && !e.next) $("tpl-err").textContent = x.message; continue; }
+      poll(drawTplList)();  // whichever editor is open now
+      if (e === ed && !e.next) { const b = $("tpl-ed").querySelector(".primary"); $("tpl-ed-del").hidden = false;
+        b.textContent = "Saved"; clearTimeout(tplTimer); tplTimer = setTimeout(() => { b.textContent = "Save template"; }, 1500); }
+    }
+  } finally { e.busy = false; }
+}
+function tplClose() { ++tplOpen; ed = null; $("tpl-ed").hidden = true; }
+async function drawTplList() {
+  const n = ++tplLoads, l = await api("/api/templates", undefined, null);
+  if (n < tplDrawn) return;  // an older load answering late would bring back a renamed or deleted one
+  tplDrawn = n; tplList = l;
+  $("tpl-list").replaceChildren(...tplList.map(t => h("li", null, h("span", null, h("b", null, t.name)), el("span", "muted", `${t.members} member${t.members === 1 ? "" : "s"}`),
+    h("button", { type: "button", class: "small", "aria-label": `Edit ${t.name}`, onclick: () => guard(openTpl)(t.name) }, "Edit"))));
+  if (!tplList.length) $("tpl-list").append(el("li", "muted", "No templates yet."));
+}
+async function openTpl(name) {  // name null: a new, empty one
+  const n = ++tplOpen;
+  await tplQ.catch(() => {});  // load what the writes before it leave
+  if (n !== tplOpen) return;
+  const t = name ? await api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] };
+  if (n !== tplOpen) return;
+  ed = { old: name, settings: t.settings, busy: false, next: null };
+  $("tpl-ed").reset(); $("tpl-err").textContent = ""; clearTimeout(tplTimer); $("tpl-ed").querySelector(".primary").textContent = "Save template"; disarm("tpl-ed-del");
+  for (const [k] of FIELDS) setField("e-" + k, t.settings[k]);
+  $("e-name").value = name || "";
+  $("e-mems").replaceChildren(...t.members.map(memRow));
+  $("tpl-ed-del").hidden = !name; $("tpl-ed").hidden = false; refresh($("tpl-ed"));
+  $("e-name").focus();
+}
+$("v-settings").append(h("form", { class: "grid", onsubmit: e => e.preventDefault() }, h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Templates"), el("span", "muted", "new teams can start from one")),
+  h("div", { class: "body" }, h("ul", { id: "tpl-list", class: "tpl-members" }),
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => guard(openTpl)(null) }, "New template"))))),
+  h("form", { class: "grid", id: "tpl-ed", hidden: true }));
+$("tpl-ed").append(...fields("e-", h("label", null, "Template name", el("small", "", "Letters, digits, spaces, - and _."),
+    h("input", { id: "e-name", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. Web feature team" }))),
+  h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Members"), el("span", "muted", "besides the lead")),
+    h("div", { class: "body" }, h("div", { id: "e-mems", class: "grid" }), h("div", { class: "actions" }, h("button", { type: "button", onclick: () => $("e-mems").append(memRow()) }, "Add member")))),
+  h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save template"), h("button", { type: "button", class: "danger", id: "tpl-ed-del" }, "Delete template"),
+    h("button", { type: "button", onclick: tplClose }, "Close"), el("span", "ferr", "")));
+$("tpl-ed").querySelector(".ferr").id = "tpl-err";
+$("e-repo").closest(".grp").hidden = true;  // a template has no repo or base; kept in the DOM so values() reads it
+$("tpl-ed").oninput = () => refresh($("tpl-ed"));
+$("tpl-ed").onsubmit = ev => { ev.preventDefault(); $("tpl-err").textContent = ""; ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };
+$("tpl-ed-del").onclick = () => {
+  const e = ed;
+  if (!arm("tpl-ed-del", "Delete? (click again)")) return;
+  tplWrite(async () => {  // after the saves before it, so e.old is the name they left
+    try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
+    poll(drawTplList)();
+    if (e === ed) tplClose();
+  });
+};
