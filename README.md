@@ -99,7 +99,7 @@ changes apply to existing members from their next turn.
 
 ### App settings
 
-Settings in the side list (`#/settings`) applies to every team and saves as you change it:
+Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds:
 
 - **Theme:** auto, light or dark, for this browser.
 - **Claude Code and Codex:** each can be turned on or off, given a path (absolute, or a bare name looked up on
@@ -191,7 +191,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
   Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
   ("Overwrite template" when the name exists).
-- App Settings (`#/settings`) lists the templates and has an editor: create, edit, rename or delete one, with its
+- App Settings has a Templates tab (`#/settings/templates`): the list and New template. A template opens in an editor
+  (`#/settings/templates/<name>`, a new one at `+new`; "← Templates" goes back, Close and Delete return to the list,
+  a rename updates the URL): create, edit, rename or delete one, with its
   settings and members (name, role, cli, model, effort, groups, permanent, icon). Settings it doesn't show (repo,
   base) are kept. A member may use a CLI that is off on this machine.
 - Some templates ship in the repo's `templates/`: `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa,

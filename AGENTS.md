@@ -17,7 +17,8 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   in load order: `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list,
   rail, team header, routing), `chat.js`, `members.js` (members, files & links, activity),
   `settings.js` (team settings tab, new team page, app Settings page with the theme); the server serves them from its `STATIC` route.
-  No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings`,
+  No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General),
+  `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one),
   `#/teams/<id>/<chat|members|files-links|activity|settings>[/<member>]`. The dashboard, teams list, rail and
   team header all draw from one poll of `/api/overview`; the chat keeps its own `/api/members`
   and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number). Unread answers are remembered in the browser's localStorage.
