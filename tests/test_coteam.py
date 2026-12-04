@@ -482,7 +482,7 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
 const made = [], mk = tag => made[made.push({ tag, attrs: {}, kids: [], _c: false, disabled: false, value: "",
   get checked() { return this._c; }, set checked(v) { if (v && this.attrs.type === "radio") made.forEach(r => { if (r.attrs.name === this.attrs.name) r._c = false; }); this._c = v; },
   setAttribute(k, v) { this.attrs[k] = v; if (k === "checked") this.checked = true; if (k === "disabled") this.disabled = true; if (k === "value") this.value = v; },
-  append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; },
+  append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; }, setCustomValidity(m) { this.invalid = m; }, dispatchEvent(e) { this.sent = e.type; },
   querySelectorAll(sel) { return all(this).filter(e => e.tag === "input" && match(e, sel)); }, querySelector(sel) { return this.querySelectorAll(sel)[0] || null; } }) - 1];
 const all = (e, out = []) => { for (const k of e.kids || []) if (k && typeof k !== "string") { out.push(k); all(k, out); } return out; };
 const match = (e, sel) => sel.replace(":not(:disabled)", "[enabled]").split(/(?=\[|:)/).slice(1).every(p => p === ":checked" ? e.checked : p === "[enabled]" ? !e.disabled
@@ -508,7 +508,8 @@ w.querySelectorAll("input").forEach(i => { if (i.value === "x-y") i.checked = tr
 // a name the server would refuse (" " trims to "" = every server) is greyed out and never auto-checked
 w.value = ""; radio("all").checked = false; radio("only").checked = true; radio("only").oninput(); out.bad = [w.value, rows().find(r => r[0] === " ")];
 mcpList = []; const n = mcpField("n-mcp", "Servers", "help").kids[2]; n.value = "x"; out.newTeam = all(n).filter(e => e.attrs.type === "checkbox").map(e => e.value);
-const add = n.kids[2]; add.value = "y, bad name\nz,x"; add.onchange(); out.typed = [n.value, add.value];
+const add = n.kids[2]; add.value = "y, bad name\nz,x"; add.onchange(); out.typed = [n.value, add.value, n.kids[3].textContent, add.invalid, n.sent];
+add.value = "github"; add.onchange(); out.fixed = [n.value, add.invalid, n.kids[3].textContent];
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -520,7 +521,10 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["empty"], "none")  # nothing checked must not read as "" (every server)
         self.assertEqual(out["all"], ["", True])
         self.assertEqual(out["newTeam"], ["x"])
-        self.assertEqual(out["typed"], ["x\ny\nz", "bad name"])  # typed names join the picks; what the rule refuses stays in the box
+        # typed names join the picks and the summary hears of it; what the rule refuses stays in the box, named, and blocks the form
+        bad = "Not a server name: bad name. Use letters, digits, - and _ only."
+        self.assertEqual(out["typed"], ["x\ny\nz", "bad name", bad, bad, "input"])
+        self.assertEqual(out["fixed"], ["x\ny\nz\ngithub", "", ""])
         self.assertEqual(out["order"], "beta\nalpha")
         self.assertEqual(out["added"], "beta\nalpha\nx-y")
         self.assertEqual(out["bad"], ["beta\nalpha\nx-y", [" ", False, True]])
@@ -588,17 +592,17 @@ cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() 
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page = page_text()
-        code = page[page.index("let tplList = []"):page.index("async function drawTplList")]
+        code = page[page.index("let tplList = []"):page.index("async function openTpl")]
         js = """
-const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" } };
+const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" }, replaceChildren(...k) { this.children = k; }, append() {} };
 const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
 const h = () => ({}), el = h, held = [], lists = [];
-const api = (u, body) => new Promise((ok, no) => held.push({ body, ok, no })), poll = f => () => lists.push(1), drawTplList = null;
+const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1);
 """ + code + """
 const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
   for (const [k, v] of Object.entries(m)) r.f[k] = k === "permanent" ? { checked: v } : { value: v }; return r; };
-const save = () => { ed.next = tplBody(ed); if (!ed.busy) tplSave(ed); };
+const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };  // as the editor's onsubmit
 (async () => {
   const out = {};
   $("e-context").value = "ctx"; $("e-repo").value = ""; $("e-base").value = ""; $("e-cap_usd").value = "5"; $("e-sandbox").value = "on"; $("e-name").value = " Web app ";
@@ -607,17 +611,24 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) tplSave(ed); };
   ed = { old: "web-app", settings: { repo: "~/r", base: "main", extra: "x", sandbox: "true" }, busy: false, next: null };
   out.body = tplBody(ed);
   // three Saves while the first is in flight: two puts, the second with the latest state and the name the first gave
-  save(); $("e-context").value = "v2"; save(); $("e-context").value = "v3"; save();
+  save(); await tick(); $("e-context").value = "v2"; save(); $("e-context").value = "v3"; save(); await tick();
   out.inFlight = held.length;
   held.shift().ok({ name: "web-app-2" }); await tick();
   out.second = [held.length, held[0].body.settings.context, held[0].body.old_name];
   held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent];
   // a new one: no old_name; a refused save shows the server's error
-  ed = { old: null, settings: {}, busy: false, next: null }; save(); out.fresh = "old_name" in held[0].body;
+  ed = { old: null, settings: {}, busy: false, next: null }; save(); await tick(); out.fresh = "old_name" in held[0].body;
   held.shift().no(new Error("a template named web-app already exists")); await tick(); out.err = $("tpl-err").textContent;
   // switching editors while a write runs: the answer touches only its own editor, the list still refreshes
-  const a = ed; save(); $("tpl-err").textContent = ""; ed = { old: "bravo", settings: {}, busy: false, next: null }; els.btn.textContent = "";
+  const a = ed; save(); await tick(); $("tpl-err").textContent = ""; ed = { old: "bravo", settings: {}, busy: false, next: null }; els.btn.textContent = "";
   held.shift().ok({ name: "alpha" }); await tick(); out.switched = [a.old, ed.old, els.btn.textContent, $("tpl-err").textContent, lists.length];
+  // reopened while an old save is in flight: the new editor's save waits for it, so the newer text lands last
+  ed = { old: "bravo", settings: {}, busy: false, next: null }; $("e-context").value = "old"; save();
+  ed = { old: "bravo", settings: {}, busy: false, next: null }; $("e-context").value = "new"; save(); await tick();
+  out.reopen = [held.length]; held.shift().ok({ name: "bravo" }); await tick(); out.reopen.push(held.length, held[0].body.settings.context); held.shift().ok({ name: "bravo" }); await tick();
+  // a list load answering after a newer one is dropped
+  drawTplList(); drawTplList(); const [l1, l2] = held.splice(0); l2.ok([{ name: "new", members: 0 }]); await tick(); l1.ok([{ name: "old", members: 0 }]); await tick();
+  out.list = tplList.map(t => t.name);
   console.log(JSON.stringify(out));
 })();
 """
@@ -629,6 +640,8 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) tplSave(ed); };
         self.assertEqual(out["done"], [0, False, 2, "Saved"])
         self.assertEqual([out["fresh"], out["err"]], [False, "a template named web-app already exists"])
         self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
+        self.assertEqual(out["reopen"], [1, 1, "new"])
+        self.assertEqual(out["list"], ["new"])
         # templates are all alike now: no starter flag, Delete for every one
         self.assertNotIn("starter", page)
         self.assertIn('$("tpl-del").hidden = !name;', page)

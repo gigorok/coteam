@@ -43,15 +43,20 @@ const MCP_NAME = /^[A-Za-z0-9_-]{1,100}$/;  // the server's rule; other names (c
 function mcpField(id, label, help) {
   const box = h("div", { class: "mcp-list" }), radios = [["all", "All servers"], ["none", "None"], ["only", "Only these"]].map(([v, t]) =>
     h("label", null, h("input", { type: "radio", name: id, value: v, checked: v === "all", oninput: () => {  // Only these starts from every server it can pick
+      if (v !== "only") { add.value = ""; bad(""); }
       if (v === "only" && !box.querySelector("input:checked")) box.querySelectorAll("input:not(:disabled)").forEach(i => { i.checked = true; }); } }), t));
   const add = h("textarea", { class: "mcp-add", rows: 2, "aria-label": "Add servers by name", placeholder: "Add servers by name: one per line or comma-separated (letters, digits, - and _)", onchange: () => {
     const typed = add.value.split(/[\n,]/).map(n => n.trim()).filter(Boolean), cur = w.value;
     draw([...new Set([...cur && cur !== "none" ? cur.split("\n") : [], ...typed.filter(n => MCP_NAME.test(n))])].join("\n") || "none");
-    add.value = typed.filter(n => !MCP_NAME.test(n)).join("\n");  // what the rule refuses stays here, in sight
+    const no = typed.filter(n => !MCP_NAME.test(n));
+    add.value = no.join("\n"); bad(no.length ? `Not a server name: ${no.join(", ")}. Use letters, digits, - and _ only.` : "");  // refused names stay in sight and block the form's submit
+    w.dispatchEvent(new Event("input", { bubbles: true }));  // the group summary
   } });
-  const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box, add);
+  const err = el("small", "ferr", ""), bad = m => { err.textContent = m; add.setCustomValidity(m); };
+  const w = h("div", { id, class: "mcp" }, h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...radios), box, add, err);
   const mode = () => w.querySelector("input[type=radio]:checked")?.value || "all";
   const draw = v => {
+    bad("");
     const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [];  // a new team has no list yet
     w.querySelector(`input[type=radio][value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
     // stored names first, in their stored order (a name the list lost is kept, so a save doesn't drop it), so the value reads back unchanged
@@ -332,7 +337,8 @@ function drawAppSettings() {
 }
 
 // ---------- templates (#/settings): the list, and an editor for one; a save writes the whole template (/api/template-put) ----------
-let tplList = [], tplOpen = 0, ed = null;  // ed: the open editor {old: its saved name (null: new), settings: as loaded, busy, next}
+let tplList = [], tplOpen = 0, ed = null, tplQ = Promise.resolve(), tplLoads = 0, tplDrawn = 0, tplTimer;  // ed: the open editor {old: its saved name (null: new), settings: as loaded, busy, next}
+const tplWrite = job => { tplQ = tplQ.then(job, job); };  // every template write on the page, one after another: a reopened editor can't overtake an older save
 function memRow(m = {}) {  // one editable member; read back by tplMem
   const role = h("textarea", { "data-k": "role", rows: 3, required: true, placeholder: "What this member does" });
   role.value = m.role || "";
@@ -359,8 +365,7 @@ function tplBody(e) {  // the editor as it stands; settings it doesn't edit (rep
   const { repo, base, ...edited } = values("e-");
   return { name: $("e-name").value.trim(), settings: { ...e.settings, ...edited }, members: [...$("e-mems").children].map(tplMem) };
 }
-async function tplSave(e) {  // one put in flight per editor: a Save meanwhile waits, and only the latest one goes; answers touch only e's editor
-  e.busy = true;
+async function tplSave(e) {  // queued by tplWrite; Saves of e meanwhile only update e.next, so the latest one goes; answers touch only e's editor
   try {
     while (e.next) {
       const body = { ...e.next, ...e.old ? { old_name: e.old } : {} };  // old_name renames (the same name just overwrites)
@@ -369,13 +374,15 @@ async function tplSave(e) {  // one put in flight per editor: a Save meanwhile w
       catch (x) { if (e === ed && !e.next) $("tpl-err").textContent = x.message; continue; }
       poll(drawTplList)();  // whichever editor is open now
       if (e === ed && !e.next) { const b = $("tpl-ed").querySelector(".primary"); $("tpl-ed-del").hidden = false;
-        b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save template"; }, 1500); }
+        b.textContent = "Saved"; clearTimeout(tplTimer); tplTimer = setTimeout(() => { b.textContent = "Save template"; }, 1500); }
     }
   } finally { e.busy = false; }
 }
 function tplClose() { ++tplOpen; ed = null; $("tpl-ed").hidden = true; }
 async function drawTplList() {
-  tplList = await api("/api/templates", undefined, null);
+  const n = ++tplLoads, l = await api("/api/templates", undefined, null);
+  if (n < tplDrawn) return;  // an older load answering late would bring back a renamed or deleted one
+  tplDrawn = n; tplList = l;
   $("tpl-list").replaceChildren(...tplList.map(t => h("li", null, h("span", null, h("b", null, t.name)), el("span", "muted", `${t.members} member${t.members === 1 ? "" : "s"}`),
     h("button", { type: "button", class: "small", "aria-label": `Edit ${t.name}`, onclick: () => guard(openTpl)(t.name) }, "Edit"))));
   if (!tplList.length) $("tpl-list").append(el("li", "muted", "No templates yet."));
@@ -384,7 +391,7 @@ async function openTpl(name) {  // name null: a new, empty one
   const n = ++tplOpen, t = name ? await api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] };
   if (n !== tplOpen) return;
   ed = { old: name, settings: t.settings, busy: false, next: null };
-  $("tpl-ed").reset(); $("tpl-err").textContent = ""; disarm("tpl-ed-del");
+  $("tpl-ed").reset(); $("tpl-err").textContent = ""; clearTimeout(tplTimer); $("tpl-ed").querySelector(".primary").textContent = "Save template"; disarm("tpl-ed-del");
   for (const [k] of FIELDS) setField("e-" + k, t.settings[k]);
   $("e-name").value = name || "";
   $("e-mems").replaceChildren(...t.members.map(memRow));
@@ -404,12 +411,13 @@ $("tpl-ed").append(...fields("e-", h("label", null, "Template name", el("small",
 $("tpl-ed").querySelector(".ferr").id = "tpl-err";
 $("e-repo").closest(".grp").hidden = true;  // a template has no repo or base; kept in the DOM so values() reads it
 $("tpl-ed").oninput = () => refresh($("tpl-ed"));
-$("tpl-ed").onsubmit = ev => { ev.preventDefault(); $("tpl-err").textContent = ""; ed.next = tplBody(ed); if (!ed.busy) tplSave(ed); };
-$("tpl-ed-del").onclick = async () => {
+$("tpl-ed").onsubmit = ev => { ev.preventDefault(); $("tpl-err").textContent = ""; ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy = true; tplWrite(() => tplSave(e)); } };
+$("tpl-ed-del").onclick = () => {
   const e = ed;
   if (!arm("tpl-ed-del", "Delete? (click again)")) return;
-  // shortcut: a Delete while a rename is still in flight deletes the old name; the button could wait for e.busy if that bites
-  try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
-  poll(drawTplList)();
-  if (e === ed) tplClose();
+  tplWrite(async () => {  // after the saves before it, so e.old is the name they left
+    try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
+    poll(drawTplList)();
+    if (e === ed) tplClose();
+  });
 };
