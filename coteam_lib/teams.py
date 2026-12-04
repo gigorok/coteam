@@ -66,20 +66,43 @@ def template_path(name):
     return core.ROOT / "templates" / (to_id(name, True) + ".json")
 
 
-def load_template(name):
-    # a user template wins over the starter shipped in the repo
-    for d in (core.ROOT / "templates", APP / "templates"):
+def ship_templates():
+    """Copy each template shipped in the repo into ROOT/templates once, so it is a plain template like the user's own: the
+    names copied are kept in .shipped, so a deleted or renamed one never comes back and a later coteam's new one still
+    arrives once. A template already there under that name is kept."""
+    d = core.ROOT / "templates"
+    ship = sorted(p.stem for p in (APP / "templates").glob("*.json"))
+
+    def done():
         try:
-            return json.loads((d / (to_id(name, True) + ".json")).read_text())
+            v = json.loads((d / ".shipped").read_text())
+            return [n for n in v if isinstance(n, str)] if isinstance(v, list) else []
         except (OSError, ValueError):
-            pass
-    raise Err(f"no template named {name}")
+            return []
+    if set(ship) <= set(done()):
+        return
+    os.close(dir_fd(d, make=True))
+    with locked(None, at=d / ".shipped.lock"):  # two servers can share a root
+        have = done()
+        for n in ship:
+            if n not in have:
+                if not (d / f"{n}.json").exists():
+                    replace_safe(d / f"{n}.json", (APP / "templates" / f"{n}.json").read_text())
+                have.append(n)
+        write_json(d / ".shipped", have)
+
+
+def load_template(name):
+    ship_templates()
+    try:
+        return json.loads(template_path(name).read_text())
+    except (OSError, ValueError):
+        raise Err(f"no template named {name}") from None
 
 
 def templates():
-    user = {p.stem for p in (core.ROOT / "templates").glob("*.json")}
-    names = user | {p.stem for p in (APP / "templates").glob("*.json")}
-    return [{"name": n, "members": len(load_template(n)["members"]), **({} if n in user else {"starter": True})} for n in sorted(names)]
+    ship_templates()
+    return [{"name": p.stem, "members": len(load_template(p.stem)["members"])} for p in sorted((core.ROOT / "templates").glob("*.json"))]
 
 
 def save_template(name, names=None):
@@ -105,10 +128,40 @@ def save_template(name, names=None):
     return p.stem
 
 
+def put_template(name, st, members, old_name=None):
+    """Write a template whole from the page's editor (not from a team): settings as team settings minus repo/base/name, members
+    checked as new_team checks them, except that a CLI off here is fine (new_team moves it). old_name: rename it."""
+    p = template_path(name)
+    if not isinstance(st, dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) or v is None for v in st.values()):
+        raise Err("settings must be an object of text or numbers")
+    if {"repo", "base", "name"} & set(st):
+        raise Err("a template has no repo, base or name setting")
+    st = {k: v for k, v in clean_settings({k: str(v) for k, v in st.items() if v is not None}).items() if v is not None}
+    if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
+        raise Err("members must be a list of {name, role, ...}")
+    mems = []
+    for m in members:
+        cli = m.get("cli") or "claude"
+        effort = check_hire(m.get("role"), m.get("groups") or [], cli, m.get("model"), m.get("effort"), m.get("icon"), here=False)
+        mems.append({"name": m["name"].strip(), "role": m["role"].strip(), "cli": cli, "model": m.get("model") or None, "effort": effort or None,
+                     "groups": list(m.get("groups") or []), "permanent": m.get("permanent") is True, **({"icon": m["icon"]} if m.get("icon") else {})})
+    ids = [to_id(m["name"]) for m in mems]
+    if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
+        raise Err("member names must be unique and not 'lead' or 'you'")
+    old = template_path(old_name) if old_name else p
+    if old != p:
+        load_template(old_name)  # a clear error when it's missing
+        if p.exists():
+            raise Err(f"a template named {p.stem} already exists")
+    os.close(dir_fd(p.parent, make=True))
+    write_json(p, {"settings": st, "members": mems}, indent=2)
+    if old != p:
+        unlink_safe(old)
+    return p.stem
+
+
 def delete_template(name):
-    if not template_path(name).exists():
-        load_template(name)  # a clear error when it's missing
-        raise Err("starter templates can't be deleted; save one with the same name to replace it")
+    load_template(name)  # a clear error when it's missing
     unlink_safe(template_path(name))
 def archive():
     """Fire every member of the team in use, lead included, and mark the team archived (read-only). Its files stay."""

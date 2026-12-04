@@ -161,8 +161,9 @@ def check_groups(groups):
         check_name(g)
 
 
-def check_hire(role, groups, cli, model, effort, icon=None, lead=False):
-    """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it."""
+def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True):
+    """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it.
+    here=False: for a template, which may be used on another machine, so the CLI needn't be on or installed here."""
     check_icon(icon)
     if not isinstance(role, str) or not isinstance(model or "", str) or not isinstance(effort or "", str) \
             or not isinstance(groups, (list, tuple)):
@@ -178,11 +179,11 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False):
         raise Err(f"cli must be one of {', '.join(CLIS)}")
     missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
                "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
-    if not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
+    if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
         raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
                   if config().get(cli, {}).get("on") is False else missing)
     # shortcut: a relative COTEAM_CODEX is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
-    if cli == "codex" and not cli_installed("codex"):
+    if here and cli == "codex" and not cli_installed("codex"):
         raise Err(missing)
     return effort
 
