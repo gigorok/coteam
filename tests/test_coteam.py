@@ -618,7 +618,7 @@ team = "b"; $("tpl-name").value = "other"; job(); done.then(() => console.log(JS
 const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" }, replaceChildren(...k) { this.children = k; }, append() {} };
 const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
 const h = () => ({}), el = h, held = [], lists = [];
-const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1), history = { replaceState: (_, __, u) => held.url = u };
+const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1), location = { hash: "#/settings/templates/web-app" }, history = { replaceState: (_, __, u) => held.url = location.hash = u };
 """ + code + """
 const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
@@ -634,7 +634,7 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
   // three Saves while the first is in flight: two puts, the second with the latest state and the name the first gave
   save(); await tick(); $("e-context").value = "v2"; save(); $("e-context").value = "v3"; save(); await tick();
   out.inFlight = held.length;
-  held.shift().ok({ name: "web-app-2" }); await tick();
+  held.shift().ok({ name: "web-app-2" }); await tick(); out.midUrl = held.url;  // the rename shows at once, while the next save waits
   out.second = [held.length, held[0].body.settings.context, held[0].body.old_name];
   held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent, $("tpl-title").textContent, held.url];
   // a new one: no old_name; a refused save shows the server's error
@@ -650,6 +650,9 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
   // a list load answering after a newer one is dropped
   drawTplList(); drawTplList(); const [l1, l2] = held.splice(0); l2.ok([{ name: "new", members: 0 }]); await tick(); l1.ok([{ name: "old", members: 0 }]); await tick();
   out.list = tplList.map(t => t.name);
+  // a save answering after the human left that editor's URL leaves the URL and heading alone
+  ed = { old: "carol", settings: {}, busy: false, next: null }; location.hash = "#/settings/templates/carol"; $("tpl-title").textContent = "carol"; save(); await tick();
+  location.hash = "#/"; held.shift().ok({ name: "carol-2" }); await tick(); out.left = [location.hash, $("tpl-title").textContent, ed.old];
   console.log(JSON.stringify(out));
 })();
 """
@@ -658,7 +661,9 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
                                        "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
         self.assertEqual(out["inFlight"], 1)
         self.assertEqual(out["second"], [1, "v3", "web-app-2"])
-        self.assertEqual(out["done"], [0, False, 2, "Saved", "web-app-2", "#/settings/templates/web-app-2"])  # the header and the route follow a rename
+        self.assertEqual(out["done"], [0, False, 2, "Saved", "web-app-2", "#/settings/templates/web-app-2"])
+        self.assertEqual(out["midUrl"], "#/settings/templates/web-app-2")
+        self.assertEqual(out["left"], ["#/", "carol", "carol-2"])  # the header and the route follow a rename
         self.assertEqual([out["fresh"], out["err"]], [False, "a template named web-app already exists"])
         self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
         self.assertEqual(out["reopen"], [1, 1, "new"])

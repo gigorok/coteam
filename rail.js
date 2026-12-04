@@ -234,7 +234,7 @@ function drawTeamHead() {
 function route() {
   const hash = location.hash.slice(1);
   if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
-  const [, page = "", id, tb = "chat", member] = hash.split("/").map(decodeURIComponent);
+  const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : "dash";
   for (const v of ["dash", "teams", "new", "settings", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";

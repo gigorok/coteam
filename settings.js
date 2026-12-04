@@ -305,7 +305,8 @@ async function openAppSettings(sub, name) {  // on opening only: nothing here ch
   if (!editing) tplClose();
   if (!tpls) { await loadCfg(); drawAppSettings(); hireClis(); }
   else if (!editing) poll(drawTplList)();
-  else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);  // not after its own save renamed it
+  else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);
+  else ++tplOpen;  // already open (its own save renamed it, or Back to it): keep it, but a load still on its way must not replace it
 }
 let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
@@ -381,28 +382,30 @@ function tplBody(e) {  // the editor as it stands; settings it doesn't edit (rep
 async function tplSave(e) {  // queued by tplWrite; Saves of e meanwhile only update e.next, so the latest one goes; answers touch only e's editor
   try {
     while (e.next) {
-      const body = { ...e.next, ...e.old ? { old_name: e.old } : {} };  // old_name renames (the same name just overwrites)
+      const body = { ...e.next, ...e.old ? { old_name: e.old } : {} }, at = tplHash(e.old);  // old_name renames (the same name just overwrites)
       e.next = null;
       try { e.old = (await api("/api/template-put", body, null)).name; }
       catch (x) { if (e === ed && !e.next) $("tpl-err").textContent = x.message; continue; }
       poll(drawTplList)();  // whichever editor is open now
+      if (e === ed && location.hash === at) { $("tpl-title").textContent = e.old; history.replaceState(null, "", tplHash(e.old)); }  // no hashchange: the editor stays as it is
       if (e === ed && !e.next) { const b = $("tpl-ed").querySelector(".primary"); $("tpl-ed-del").hidden = false;
-        $("tpl-title").textContent = e.old; history.replaceState(null, "", "#/settings/templates/" + encodeURIComponent(e.old));  // no hashchange: the editor stays as it is
         b.textContent = "Saved"; clearTimeout(tplTimer); tplTimer = setTimeout(() => { b.textContent = "Save template"; }, 1500); }
     }
   } finally { e.busy = false; }
 }
+const tplHash = name => "#/settings/templates/" + (name == null ? "+new" : encodeURIComponent(name));
 function tplClose() { ++tplOpen; ed = null; $("tpl-ed").hidden = true; }
 async function drawTplList() {
   const n = ++tplLoads, l = await api("/api/templates", undefined, null);
   if (n < tplDrawn) return;  // an older load answering late would bring back a renamed or deleted one
   tplDrawn = n; tplList = l;
   $("tpl-list").replaceChildren(...tplList.map(t => h("li", null, h("span", null, h("b", null, t.name)), el("span", "muted", `${t.members} member${t.members === 1 ? "" : "s"}`),
-    h("a", { class: "btn small", "aria-label": `Edit ${t.name}`, href: "#/settings/templates/" + encodeURIComponent(t.name) }, "Edit"))));
+    h("a", { class: "btn small", "aria-label": `Edit ${t.name}`, href: tplHash(t.name) }, "Edit"))));
   if (!tplList.length) $("tpl-list").append(el("li", "muted", "No templates yet."));
 }
 async function openTpl(name) {  // name null: a new, empty one
-  const n = ++tplOpen;
+  tplClose(); const n = tplOpen;  // the one open before isn't editable under this URL, even if this load fails
+  $("tpl-title").textContent = name || "New template";
   await tplQ.catch(() => {});  // load what the writes before it leave
   if (n !== tplOpen) return;
   const t = name ? await api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] };
