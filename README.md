@@ -64,8 +64,8 @@ the lead in its chat what you want done.
 ### Teams
 
 - No team exists until you create one. Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder).
-- Every team lives in `teams/<id>` there; the root keeps only what is global (templates, plan limits, the shutdown
-  marker).
+- Every team lives in `teams/<id>` there; the root keeps only what is global (templates, app settings, plan limits,
+  the shutdown marker).
 - `--team` (or `$COTEAM_TEAM`; with neither, the only team there is) picks a team. Members run with `COTEAM_TEAM` set,
   so they stay in their team, and see only their own team's folder.
 - Teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id derived from it (`Web team` →
@@ -88,7 +88,22 @@ changes apply to existing members from their next turn.
 - **Autocompact** (50000 to 1000000 tokens, default 400000): where Claude members summarize their session. Lower is
   cheaper per turn but summarizes more often. Codex members aren't affected.
 - **Sandbox**, allowed domains, unsandboxed commands: see [Sandbox](#sandbox).
+- **MCP servers** (`--mcp`): which of your MCP servers Claude members get: all (the default), none, or only the ones
+  you name. Fewer servers start faster and cost fewer tokens. claude.ai connectors come only with all. The Settings
+  tab lists the servers it finds; servers from plugins or managed settings aren't listed, and a URL or command allow
+  rule in your own Claude settings can keep a chosen server blocked. Codex members aren't affected.
 - **Folder** (`--folder`): the folder the team is listed under in the page's side list.
+
+### App settings
+
+Settings in the side list (`#/settings`) applies to every team and saves as you change it:
+
+- **Theme:** auto, light or dark, for this browser.
+- **Claude Code and Codex:** each can be turned on or off, given a path (for the Mac app, which doesn't see your
+  shell's `PATH`), and a default model and effort for new hires ("CLI default": the CLI's own).
+- Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off; members
+  already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
+- Stored in `config.json` in the data folder.
 
 ### Sandbox
 
@@ -201,6 +216,7 @@ while `coteam ui` runs: if the server was down, the message goes late, at most o
                                    # all settings are optional
 ./coteam --team shop-team settings                 # show them
 ./coteam --team shop-team settings --cap-usd 50    # change one; '' clears it
+./coteam --team shop-team settings --mcp github,linear   # MCP servers for Claude members; none, or '' for all
 ./coteam --team shop-team hire "Jane Doe" --role "Frontend work" --model sonnet --groups frontend
 ./coteam --team shop-team say "Jane Doe" "fix the login form"
 ./coteam --team shop-team template-save shop       # save the team's settings and members as a template
