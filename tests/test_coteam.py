@@ -4572,6 +4572,17 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(json.loads((self.root / "teams" / "from-rb" / "team.json").read_text())["repo"], str(self.repo.resolve()))
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
 
+    def test_template_put_takes_a_cli_hire_refuses(self):
+        self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
+        conf = self.root / "config.json"
+        conf.write_text(json.dumps({"codex": {"on": True}}))
+        self.background_api()
+        mem = [{"name": "rev", "role": "reviews", "cli": "codex"}]
+        for on, err in ((True, "codex CLI not found"), (False, "codex is turned off")):
+            conf.write_text(json.dumps({"codex": {"on": on}}))
+            self.assertEqual(self.post("/api/template-put", {"name": f"t-{on}", "settings": {}, "members": mem})[0], 200)
+            self.assertIn(err, self.coteam("--team", "main", "hire", "rev", "--role", "x", "--cli", "codex", ok=False).stderr)
+
     def test_template_writes_and_reads_are_safe(self):
         self.background_api()
         tdir = self.root / "templates"
