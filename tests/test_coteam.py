@@ -4484,7 +4484,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
         self.assertEqual(self.post("/api/template-put", {**body, "name": "feature-team", "old_name": "kit-2"})[0], 400)
         self.assertTrue((tdir / "kit-2.json").exists())
-        self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "members": []})[0], 200)  # same name: overwrite
+        # without old_name a save only creates: an existing id, or a long name to_id cuts onto one, is refused
+        code, res = self.post("/api/template-put", {**body, "name": "Kit 2", "members": []})
+        self.assertEqual((code, res.get("error")), (400, "a template named kit-2 already exists"))
+        long = "x" * 30 + "-y"  # cut to 30 x's, the trailing hyphen trimmed
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "x" * 30})[0], 200)
+        self.assertEqual(self.post("/api/template-put", {**body, "name": long})[0], 400)
+        self.assertEqual(len(self.get_json(f"/api/template?name={'x' * 30}")["members"]), 2)
+        self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "old_name": "kit-2", "members": []})[0], 200)  # an update
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
 
     def test_template_writes_and_reads_are_safe(self):

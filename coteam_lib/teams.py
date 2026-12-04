@@ -159,7 +159,7 @@ def save_template(name, names=None):
 
 def put_template(name, st, members, old_name=None):
     """Write a template whole from the page's editor (not from a team): settings as team settings minus repo/base/name, members
-    checked as new_team checks them, except that a CLI off here is fine (new_team moves it). old_name: rename it."""
+    checked as new_team checks them, except that a CLI off here is fine (new_team moves it). old_name: the template edited (renamed when it differs); without it, create only."""
     p = template_path(name)
     if not isinstance(st, dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) or v is None for v in st.values()):
         raise Err("settings must be an object of text or numbers")
@@ -182,10 +182,10 @@ def put_template(name, st, members, old_name=None):
     old = template_path(old_name) if old_name else p
     ship_templates()
     with templates_lock():  # the checks, the write and the unlink at once: two renames onto one name can't both win
-        if old != p:
+        if old_name:
             read_template(old)  # a clear error when it's missing
-            if p.exists():
-                raise Err(f"a template named {p.stem} already exists")
+        if p.exists() and (old != p or not old_name):  # no old_name: create only, so a name to_id cuts onto another isn't lost
+            raise Err(f"a template named {p.stem} already exists")
         write_json(p, {"settings": st, "members": mems}, indent=2)
         if old != p:
             unlink_safe(old)
