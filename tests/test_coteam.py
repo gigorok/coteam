@@ -564,21 +564,23 @@ const tick = () => new Promise(r => setTimeout(r));
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page = page_text()
-        code = page[page.index("function drawTplMembers"):page.index("async function loadTemplates")]
+        code = page[page.index("const cliOk = "):page.index("async function loadTemplates")] + 'tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude" }];\n'
         js = """
 const box = { kids: [], replaceChildren(...k) { this.kids = k; }, append(...k) { this.kids.push(...k); } }, $ = () => box;
 const h = (tag, p, ...k) => k.flat().filter(x => x != null && x !== false).map(x => typeof x === "string" ? x : x.join ? x.join("") : x).join(""), el = (t, c, x) => x;
 const permTag = () => "", first = r => r || "";
-let cfg, tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude" }];
+let cfg;
 """ + code + """
 const out = [];
-for (const c of [{ codex: { on: false }, claude: { on: true } }, { codex: { on: true } }, { codex: { on: false }, claude: { on: false } }, {}]) { cfg = c; drawTplMembers(); out.push(box.kids); }
+for (const c of [{ codex: { on: false }, claude: { on: true } }, { codex: { on: true, installed: false }, claude: { on: true, installed: true } }, { codex: { on: true } },
+  { codex: { on: false }, claude: { on: false } }, { codex: { on: false }, claude: { on: true, installed: false } }, {}]) { cfg = c; drawTplMembers(); out.push(box.kids); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        mark = "codex → Claude (Codex is off)"
+        mark = "codex → Claude (off)"
         self.assertIn(mark, out[0][0]); self.assertNotIn("→", out[0][1])  # only the codex member
-        for o in out[1:]:  # codex on, both off (creation refused), config not loaded: no mark
+        self.assertIn("codex → Claude (not installed)", out[1][0])  # on but its binary missing: new_team moves it too
+        for o in out[2:]:  # codex on, both off or claude not installed (creation refused), config not loaded: no mark
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
         load = page[page.index("async function loadCfg"):page.index("function hireClis")]
@@ -588,6 +590,23 @@ cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() 
         before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
         self.assertNotIn("→", before); self.assertIn(mark, after)
         self.assertIn("poll(loadCfg)()", page[page.index("async function drawNewTeam"):page.index("let tplSeq")])
+
+    def test_page_save_as_template_keeps_the_team_and_name_it_was_clicked_with(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index('$("tpl-form").onsubmit'):page.index('$("settings-form").onsubmit')]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", textContent: "", querySelectorAll: () => [{ value: "ann" }] };
+let team = "a", tplNames = [], job, sent; const guard = f => f, tplLabel = () => {};
+const tplWrite = j => new Promise(r => { job = () => r(j()); }), api = (u, body, t) => (sent = [u, body, t], Promise.resolve({ name: body.name }));
+""" + code + """
+$("tpl-name").value = "kit"; const done = $("tpl-form").onsubmit({ preventDefault() {} });
+team = "b"; $("tpl-name").value = "other"; job(); done.then(() => console.log(JSON.stringify(sent)));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["/api/template-save", {"name": "kit", "members": ["ann"]}, "a"])
 
     def test_page_template_editor_builds_the_put_body_and_saves_one_at_a_time(self):
         import shutil
@@ -599,7 +618,7 @@ cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() 
 const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" }, replaceChildren(...k) { this.children = k; }, append() {} };
 const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
 const h = () => ({}), el = h, held = [], lists = [];
-const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1);
+const api = (u, body) => new Promise((ok, no) => held.push({ u, body, ok, no })), poll = f => () => lists.push(1), location = { hash: "#/settings/templates/web-app" }, history = { replaceState: (_, __, u) => held.url = location.hash = u };
 """ + code + """
 const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
@@ -615,9 +634,9 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
   // three Saves while the first is in flight: two puts, the second with the latest state and the name the first gave
   save(); await tick(); $("e-context").value = "v2"; save(); $("e-context").value = "v3"; save(); await tick();
   out.inFlight = held.length;
-  held.shift().ok({ name: "web-app-2" }); await tick();
+  held.shift().ok({ name: "web-app-2" }); await tick(); out.midUrl = held.url;  // the rename shows at once, while the next save waits
   out.second = [held.length, held[0].body.settings.context, held[0].body.old_name];
-  held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent];
+  held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent, $("tpl-title").textContent, held.url];
   // a new one: no old_name; a refused save shows the server's error
   ed = { old: null, settings: {}, busy: false, next: null }; save(); await tick(); out.fresh = "old_name" in held[0].body;
   held.shift().no(new Error("a template named web-app already exists")); await tick(); out.err = $("tpl-err").textContent;
@@ -631,6 +650,9 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
   // a list load answering after a newer one is dropped
   drawTplList(); drawTplList(); const [l1, l2] = held.splice(0); l2.ok([{ name: "new", members: 0 }]); await tick(); l1.ok([{ name: "old", members: 0 }]); await tick();
   out.list = tplList.map(t => t.name);
+  // a save answering after the human left that editor's URL leaves the URL and heading alone
+  ed = { old: "carol", settings: {}, busy: false, next: null }; location.hash = "#/settings/templates/carol"; $("tpl-title").textContent = "carol"; save(); await tick();
+  location.hash = "#/"; held.shift().ok({ name: "carol-2" }); await tick(); out.left = [location.hash, $("tpl-title").textContent, ed.old];
   console.log(JSON.stringify(out));
 })();
 """
@@ -639,7 +661,9 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
                                        "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
         self.assertEqual(out["inFlight"], 1)
         self.assertEqual(out["second"], [1, "v3", "web-app-2"])
-        self.assertEqual(out["done"], [0, False, 2, "Saved"])
+        self.assertEqual(out["done"], [0, False, 2, "Saved", "web-app-2", "#/settings/templates/web-app-2"])
+        self.assertEqual(out["midUrl"], "#/settings/templates/web-app-2")
+        self.assertEqual(out["left"], ["#/", "carol", "carol-2"])  # the header and the route follow a rename
         self.assertEqual([out["fresh"], out["err"]], [False, "a template named web-app already exists"])
         self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
         self.assertEqual(out["reopen"], [1, 1, "new"])
@@ -1319,13 +1343,13 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
         dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {},
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; },
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
-const poll = () => () => {}, drawTplList = null;  // the templates list loads on its own
+const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 let tplMembers = null;
 const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
@@ -1335,7 +1359,7 @@ const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
-    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings()", "\n") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings(") \
     + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
@@ -1384,7 +1408,12 @@ $("h-cli").value = "claude";
         self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
-        self.assertIn('if (view === "settings") openAppSettings();  // loaded when it opens, not polled', page_text())
+        self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
+        # two tabs, General and Templates; the editor has a route of its own and a way back to the list
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
+        self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
+        self.assertIn('"#/settings/templates/+new"', settings)
         self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
         self.assertIn('model: $("h-model").value.trim() || "default"', members)
 
