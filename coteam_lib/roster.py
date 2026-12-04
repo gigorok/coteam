@@ -181,17 +181,22 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False):
     if not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
         raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
                   if config().get(cli, {}).get("on") is False else missing)
-    # shortcut: a relative COTEAM_CODEX is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
-    if cli == "codex" and not cli_installed("codex"):
+    # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
+    if not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
         raise Err(missing)
     return effort
 
 
+def app_defaults(cli, model, effort):
+    """The model and effort a hire gets: the app's defaults fill what it names none of; "default" is the CLI's own."""
+    if cli in CLIS:
+        model, effort = model or config().get(cli, {}).get("model") or None, effort or config().get(cli, {}).get("effort") or None
+    return None if model == "default" else model, effort  # "default" as set_model takes it; it beats the app's
+
+
 def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
     display, name = name.strip(), to_id(name)
-    if cli in CLIS:  # the app's defaults for a hire that names none
-        model, effort = model or config().get(cli, {}).get("model") or None, effort or config().get(cli, {}).get("effort") or None
-    model = None if model == "default" else model  # the CLI's own default, as set_model takes it; it beats the app's
+    model, effort = app_defaults(cli, model, effort)
     effort = check_hire(role, groups, cli, model, effort, icon, lead=name == "lead")
     if name == "you":  # its messages would read as the human's
         raise Err("a member can't be named 'you': that is you, the human")

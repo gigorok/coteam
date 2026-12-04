@@ -4403,6 +4403,17 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": False}}))
         self.assertIn("codex is turned off", self.coteam("new-team", "t4", "--template", "mix", ok=False).stderr)
         self.assertFalse((self.root / "teams" / "t4").exists())
+        # claude on but its binary gone: no move, refused; a plain claude hire too; the lead alone still goes
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": True}}))
+        gone = str(self.root / "no-claude")
+        self.assertIn("codex is turned off", self.coteam("new-team", "t5", "--template", "mix", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.assertFalse((self.root / "teams" / "t5").exists())
+        self.assertIn("claude CLI not found", self.coteam("--team", "t1", "hire", "ann", "--role", "x", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.coteam("new-team", "t6", COTEAM_CLAUDE=gone)
+        # a bad default in config.json (hand-edited) fails the moved member before the team exists
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"effort": "zzz"}}))
+        self.assertIn("effort", self.coteam("new-team", "t7", "--template", "mix", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "t7").exists())
 
     def test_templates_api_without_main_team(self):
         (self.home / "roster.json").unlink()

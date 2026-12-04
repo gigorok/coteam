@@ -44,11 +44,12 @@ def new_team(label, changes=None, template=None, members=None):
                                                 and str(m.get("role") or "").strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
     # a member on a CLI that is off moves to claude with its defaults (model, effort); with claude off too, check_hire refuses
-    off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not cli_on(m["cli"]) and cli_on("claude") for m in members]
+    off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not cli_on(m["cli"]) and cli_on("claude") and cli_installed("claude") for m in members]
     moved = [{"name": m["name"], "from": m["cli"], "to": "claude"} for m, o in zip(members, off) if o]
     members = [{**m, "cli": "claude", "model": None, "effort": None} if o else m for m, o in zip(members, off)]
-    for m in members:
-        check_hire(m["role"], m.get("groups") or [], m.get("cli") or "claude", m.get("model"), m.get("effort"), m.get("icon"))
+    for m in members:  # with the defaults hire() will fill, so a bad one in config.json fails before the team exists
+        cli = m.get("cli") or "claude"
+        check_hire(m["role"], m.get("groups") or [], cli, *app_defaults(cli, m.get("model"), m.get("effort")), m.get("icon"))
     ids = [to_id(m["name"]) for m in members]
     if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
         raise Err("member names must be unique and not 'lead' or 'you'")
@@ -61,7 +62,7 @@ def new_team(label, changes=None, template=None, members=None):
     use_team(label, create=True)
     if clean:
         apply_settings(clean)
-    for m in members:  # shortcut: a hire() failing midway leaves the team with some members; roll back if that bites
+    for m in members:  # shortcut: a hire() failing midway (or a CLI turned off since the check above) leaves the team with some members, maybe only the lead; roll back if that bites
         hire(m["name"], m["role"], None, m.get("groups") or (), m.get("cli") or "claude", m.get("model"), m.get("effort"), bool(m.get("permanent")), m.get("icon"))
     return core.TEAM, moved
 
