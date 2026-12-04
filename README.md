@@ -179,13 +179,15 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Templates
 
 - A template is the team's settings plus its members (role, cli, model, effort, groups,
-  permanent, icon). Saving from a team leaves out repo and base; a template written by hand (or kept
-  through the page's editor) can carry them. It is saved as `templates/<name>.json` in the root and shared by all teams.
+  permanent, icon). Saving from a team leaves out repo, base, folder and name; a template written by hand (or kept
+  through the page's editor) can carry repo and base. A base without a repo is kept unchecked; the branch is checked
+  when a team is made from it with a repo. It is saved as `templates/<name>.json` in the root and shared by all teams.
 - `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
   name.
 - `new-team --template` creates the team with those settings and hires those members (the lead always comes with the
   team). Flags you pass win. A member whose CLI is off or not installed is hired on Claude with Claude's defaults
-  instead (if Claude is on), and `new-team` prints a line for each; the New team page marks them "→ Claude (Codex is off)".
+  instead (if Claude is on and installed), and `new-team` prints a line for each. The New team page previews this:
+  such a member is marked "→ Claude" with the reason (off or not installed).
 - On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
   Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
   ("Overwrite template" when the name exists).
