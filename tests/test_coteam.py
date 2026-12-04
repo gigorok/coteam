@@ -4493,6 +4493,16 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(len(self.get_json(f"/api/template?name={'x' * 30}")["members"]), 2)
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
         self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "old_name": "kit-2", "members": []})[0], 200)  # an update
+        # a hand-written repo/base is kept as given, checked as new_team checks it; name stays refused
+        branch = subprocess.run(["git", "-C", str(self.repo), "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+        rb = {"repo": str(self.repo) + "/", "base": branch}
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "settings": rb, "members": []})[0], 200)
+        self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
+        for bad in ({**rb, "base": "no-such-branch"}, {"base": branch}, {**rb, "repo": str(self.tmp)}, {"name": "x"}):
+            self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "old_name": "rb", "settings": bad})[0], 400, bad)
+        self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
+        self.coteam("new-team", "from rb", "--template", "rb")
+        self.assertEqual(json.loads((self.root / "teams" / "from-rb" / "team.json").read_text())["repo"], str(self.repo.resolve()))
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
 
     def test_template_writes_and_reads_are_safe(self):

@@ -158,14 +158,16 @@ def save_template(name, names=None):
 
 
 def put_template(name, st, members, old_name=None):
-    """Write a template whole from the page's editor (not from a team): settings as team settings minus repo/base/name, members
+    """Write a template whole from the page's editor (not from a team): settings as team settings minus name, members
     checked as new_team checks them, except that a CLI off here is fine (new_team moves it). old_name: the template edited (renamed when it differs); without it, create only."""
     p = template_path(name)
     if not isinstance(st, dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) or v is None for v in st.values()):
         raise Err("settings must be an object of text or numbers")
-    if {"repo", "base", "name"} & set(st):
-        raise Err("a template has no repo, base or name setting")
-    st = {k: v for k, v in clean_settings({k: str(v) for k, v in st.items() if v is not None}).items() if v is not None}
+    if "name" in st:
+        raise Err("a template has no name setting")
+    given = {k: str(v) for k, v in st.items() if v is not None}
+    # repo/base (hand-written ones the editor keeps) are checked as new_team checks them, then stored as given, not resolved
+    st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None}
     if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
     mems = []
