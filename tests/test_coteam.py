@@ -547,6 +547,28 @@ const tick = () => new Promise(r => setTimeout(r));
         # Create can't send the fields from before the pick; an older pick answering late changes nothing
         self.assertEqual(out, {"pending": True, "b": ["none", False], "lateA": ["none", False]})
 
+    def test_page_new_team_marks_template_members_whose_cli_is_off(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function drawTplMembers"):page.index("async function loadTemplates")]
+        js = """
+const box = { kids: [], replaceChildren(...k) { this.kids = k; }, append(...k) { this.kids.push(...k); } }, $ = () => box;
+const h = (tag, p, ...k) => k.flat().filter(x => x != null && x !== false).map(x => typeof x === "string" ? x : x.join ? x.join("") : x).join(""), el = (t, c, x) => x;
+const permTag = () => "", first = r => r || "";
+let cfg, tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude" }];
+""" + code + """
+const out = [];
+for (const c of [{ codex: { on: false }, claude: { on: true } }, { codex: { on: true } }, { codex: { on: false }, claude: { on: false } }, {}]) { cfg = c; drawTplMembers(); out.push(box.kids); }
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        mark = "codex → Claude (Codex is off)"
+        self.assertIn(mark, out[0][0]); self.assertNotIn("→", out[0][1])  # only the codex member
+        for o in out[1:]:  # codex on, both off (creation refused), config not loaded: no mark
+            self.assertNotIn("→", "".join(o))
+
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]

@@ -240,7 +240,7 @@ function drawTplMembers() {
   box.hidden = !tplMembers;
   box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
     h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
-    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ")),
+    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ") + (m.cli === "codex" && cfg.codex?.on === false && cfg.claude?.on !== false ? " → Claude (Codex is off)" : "")),  // the server hires it on Claude
     h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
   if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
 }
