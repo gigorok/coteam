@@ -4454,6 +4454,38 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             server.terminate()
             server.wait()
 
+    def test_template_put(self):
+        (self.root / "config.json").write_text(json.dumps({"codex": {"on": False}}))  # off here: still fine in a template
+        self.background_api()
+        tdir = self.root / "templates"
+        rev = {"name": " Rev ", "role": "reviews", "cli": "codex", "model": "gpt-5", "effort": "high", "groups": ["g"], "permanent": True, "icon": "🦉"}
+        body = {"name": "kit", "settings": {"context": "Ctx", "cap_usd": 3, "mcp": "a, b", "sandbox": "on"},
+                "members": [rev, {"name": "dev", "role": "codes"}]}
+        self.assertEqual(self.post("/api/template-put", body), (200, {"ok": True, "name": "kit"}))
+        got = self.get_json("/api/template?name=kit")
+        self.assertEqual(got["settings"], {"context": "Ctx", "cap_usd": 3.0, "mcp": "a\nb", "sandbox": "true"})
+        self.assertEqual(got["members"], [{**rev, "name": "Rev"}, {"name": "dev", "role": "codes", "cli": "claude", "model": None,
+                                                                   "effort": None, "groups": [], "permanent": False}])
+        before = sorted(os.listdir(tdir))
+        kit = (tdir / "kit.json").read_text()
+        ok = {"name": "q", "role": "r"}
+        for bad in ({"members": [{**ok, "cli": "bad"}]}, {"members": [{**ok, "effort": "zzz"}]}, {"members": [{**ok, "model": 5}]},
+                    {"members": [{**ok, "groups": "g"}]}, {"members": [{"name": "q"}]}, {"members": [ok, {**ok, "name": "Q"}]},
+                    {"members": [{**ok, "name": "lead"}]}, {"members": "x"}, {"settings": {"cap_usd": "lots"}},
+                    {"settings": {"repo": "/tmp"}}, {"settings": {"nope": "1"}}, {"settings": {"mcp": False}}, {"settings": []},
+                    {"name": "../x"}, {"name": "kit2", "old_name": "missing"}):
+            code, res = self.post("/api/template-put", {"name": "kit", "settings": {}, "members": [], **bad})
+            self.assertEqual(code, 400, bad)
+        self.assertEqual((sorted(os.listdir(tdir)), (tdir / "kit.json").read_text()), (before, kit))  # nothing written
+        # rename: the file moves; an existing name is refused
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "Kit 2", "old_name": "kit"})[1]["name"], "kit-2")
+        self.assertFalse((tdir / "kit.json").exists())
+        self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "feature-team", "old_name": "kit-2"})[0], 400)
+        self.assertTrue((tdir / "kit-2.json").exists())
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "members": []})[0], 200)  # same name: overwrite
+        self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
+
     def test_starter_templates(self):
         starters = {"bugfix-sprint": 2, "dependency-upkeep": 2, "feature-team": 4, "research-spike": 3, "review-and-audit": 4}
         out = self.coteam("templates").stdout

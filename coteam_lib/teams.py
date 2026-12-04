@@ -128,6 +128,38 @@ def save_template(name, names=None):
     return p.stem
 
 
+def put_template(name, st, members, old_name=None):
+    """Write a template whole from the page's editor (not from a team): settings as team settings minus repo/base/name, members
+    checked as new_team checks them, except that a CLI off here is fine (new_team moves it). old_name: rename it."""
+    p = template_path(name)
+    if not isinstance(st, dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) or v is None for v in st.values()):
+        raise Err("settings must be an object of text or numbers")
+    if {"repo", "base", "name"} & set(st):
+        raise Err("a template has no repo, base or name setting")
+    st = {k: v for k, v in clean_settings({k: str(v) for k, v in st.items() if v is not None}).items() if v is not None}
+    if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
+        raise Err("members must be a list of {name, role, ...}")
+    mems = []
+    for m in members:
+        cli = m.get("cli") or "claude"
+        effort = check_hire(m.get("role"), m.get("groups") or [], cli, m.get("model"), m.get("effort"), m.get("icon"), here=False)
+        mems.append({"name": m["name"].strip(), "role": m["role"].strip(), "cli": cli, "model": m.get("model") or None, "effort": effort or None,
+                     "groups": list(m.get("groups") or []), "permanent": m.get("permanent") is True, **({"icon": m["icon"]} if m.get("icon") else {})})
+    ids = [to_id(m["name"]) for m in mems]
+    if len(set(ids)) < len(ids) or {"lead", "you"} & set(ids):
+        raise Err("member names must be unique and not 'lead' or 'you'")
+    old = template_path(old_name) if old_name else p
+    if old != p:
+        load_template(old_name)  # a clear error when it's missing
+        if p.exists():
+            raise Err(f"a template named {p.stem} already exists")
+    os.close(dir_fd(p.parent, make=True))
+    write_json(p, {"settings": st, "members": mems}, indent=2)
+    if old != p:
+        unlink_safe(old)
+    return p.stem
+
+
 def delete_template(name):
     load_template(name)  # a clear error when it's missing
     unlink_safe(template_path(name))

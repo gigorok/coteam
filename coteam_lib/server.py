@@ -195,6 +195,8 @@ def serve(port):
                     return self.reply(200, {"ok": True, "id": new_team(s("name"), given, s("template") or None, b.get("members"))})
                 if self.path == "/api/config":
                     return self.reply(200, save_config({k: v for k, v in b.items() if k != "team"}))  # the page names a team in every POST
+                if self.path == "/api/template-put":
+                    return self.reply(200, {"ok": True, "name": put_template(s("name"), b.get("settings", {}), b.get("members", []), s("old_name") or None)})
                 if self.path == "/api/template-delete":
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
                 if self.path == "/api/restore":
