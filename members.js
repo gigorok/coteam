@@ -133,7 +133,7 @@ async function loadCfg() {  // each on its own: a failed config keeps the model 
   if (m.status === "fulfilled") modelList = m.value;
   if (e.status === "fulfilled") effortList = e.value;
   cfgErr = c.status === "fulfilled" ? "" : c.reason.message;
-  if (!cfgErr) cfg = c.value;
+  if (!cfgErr) { cfg = c.value; if (tplMembers) drawTplMembers(); }  // the New team form's "→ Claude" marks follow it
 }
 function hireClis(first) {  // only the CLIs that are on; the human's picks stay unless their CLI went off
   const s = $("h-cli"), was = s.value, on = [["claude", "Claude Code"], ["codex", "Codex"]].filter(([k]) => cfg[k]?.on !== false);

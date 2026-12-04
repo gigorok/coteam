@@ -252,7 +252,7 @@ async function loadTemplates() {
 async function drawNewTeam() {
   $("new-form").reset(); refresh($("new-form")); tplMembers = null; drawTplMembers(); disarm("tpl-del"); $("tpl-del").hidden = true;
   setTimeout(() => $("n-name").focus());
-  await poll(loadTemplates)();
+  await Promise.all([poll(loadTemplates)(), poll(loadCfg)()]);  // the config may have changed since: the marks need it fresh
 }
 let tplSeq = 0;  // Create waits for the newest template pick: it would send the fields from before it
 $("n-template").onchange = guard(async () => {
