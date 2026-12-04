@@ -485,6 +485,8 @@
   .two > label > :is(input, select) { grid-row: 3; }
   form.grid input, form.grid textarea, form.grid select { font-weight: 400; }
   .ferr { color: var(--block); font-size: 13px; } .ferr:empty { display: none; }
+  .tpl-row { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; } .tpl-row .actions { justify-content: space-between; align-items: center; } #e-mems { display: grid; gap: 10px; }
+  #tpl-ed { margin-top: 16px; }
   .seg { display: flex; gap: 16px; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
 
   @media (max-width: 1000px) {

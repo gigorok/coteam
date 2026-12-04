@@ -246,7 +246,7 @@ function drawTplMembers() {
 }
 async function loadTemplates() {
   const list = await api("/api/templates"), sel = $("n-template");
-  sel.replaceChildren(h("option", { value: "" }, "No template"), ...list.map(t => h("option", { value: t.name, "data-starter": t.starter }, `${t.name} (${t.members} member${t.members === 1 ? "" : "s"}${t.starter ? ", starter" : ""})`)));
+  sel.replaceChildren(h("option", { value: "" }, "No template"), ...list.map(t => h("option", { value: t.name }, `${t.name} (${t.members} member${t.members === 1 ? "" : "s"})`)));
   return list;
 }
 async function drawNewTeam() {
@@ -257,7 +257,7 @@ async function drawNewTeam() {
 let tplSeq = 0;  // Create waits for the newest template pick: it would send the fields from before it
 $("n-template").onchange = guard(async () => {
   const name = $("n-template").value, n = ++tplSeq;
-  $("tpl-del").hidden = !name || $("n-template").selectedOptions[0].hasAttribute("data-starter"); disarm("tpl-del");
+  $("tpl-del").hidden = !name; disarm("tpl-del");
   lock(true, "new-form");
   try {
     const t = name ? await api("/api/template?name=" + encodeURIComponent(name)) : { settings: {}, members: null };
@@ -283,7 +283,7 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-async function openAppSettings() { await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
+async function openAppSettings() { poll(drawTplList)(); await loadCfg(); drawAppSettings(); hireClis(); }  // on opening only: nothing here changes behind the page's back
 let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
@@ -325,3 +325,81 @@ function drawAppSettings() {
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }
+
+// ---------- templates (#/settings): the list, and an editor for one; a save writes the whole template (/api/template-put) ----------
+const tplId = n => n.trim().toLowerCase().replace(/[ _-]+/g, "-");  // the server's to_id for valid names
+let tplList = [], tplOld = null, tplOpen = 0, tplSent = 0, tplDone = 0;  // tplOld: the open template's saved name (null: new)
+function memRow(m = {}) {  // one editable member; read back by tplMem
+  const role = h("textarea", { "data-k": "role", rows: 3, required: true, placeholder: "What this member does" });
+  role.value = m.role || "";
+  const r = h("div", { class: "tpl-row" },
+    h("div", { class: "two" },
+      h("label", null, "Name", h("input", { "data-k": "name", value: m.name || "", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. dev" })),
+      h("label", null, "CLI", h("select", { "data-k": "cli" }, ["claude", "codex"].map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))))),
+    h("label", null, "Role", role),
+    h("div", { class: "two" },
+      h("label", null, "Model", h("input", { "data-k": "model", value: m.model || "", placeholder: "CLI default" })),
+      h("label", null, "Effort", h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }))),
+    h("div", { class: "two" },
+      h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
+      h("label", null, "Icon", el("small", "", "One emoji, optional."), h("input", { "data-k": "icon", value: m.icon || "" }))),
+    h("div", { class: "actions" },
+      h("label", { class: "check hint" }, h("input", { "data-k": "permanent", type: "checkbox", checked: !!m.permanent }), h("span", null, "Permanent", el("small", "", "The lead can't fire it."))),
+      h("button", { type: "button", class: "small", onclick: () => r.remove() }, "Remove member")));
+  return r;
+}
+const tplMem = r => { const v = k => r.querySelector(`[data-k=${k}]`);
+  return { name: v("name").value.trim(), role: v("role").value, cli: v("cli").value, model: v("model").value.trim(), effort: v("effort").value.trim(),
+    groups: v("groups").value.split(",").map(g => g.trim()).filter(Boolean), permanent: v("permanent").checked, icon: v("icon").value.trim() }; };
+function tplBody() {  // the put body: the editor as it stands; old_name renames (the same name just overwrites)
+  const { repo, base, ...settings } = values("e-");
+  return { name: $("e-name").value.trim(), settings, members: [...$("e-mems").children].map(tplMem), ...tplOld ? { old_name: tplOld } : {} };
+}
+async function drawTplList() {
+  tplList = await api("/api/templates", undefined, null);
+  $("tpl-list").replaceChildren(...tplList.map(t => h("li", null, h("span", null, h("b", null, t.name)), el("span", "muted", `${t.members} member${t.members === 1 ? "" : "s"}`),
+    h("button", { type: "button", class: "small", "aria-label": `Edit ${t.name}`, onclick: () => guard(openTpl)(t.name) }, "Edit"))));
+  if (!tplList.length) $("tpl-list").append(el("li", "muted", "No templates yet."));
+}
+async function openTpl(name) {  // name null: a new, empty one
+  const n = ++tplOpen, t = name ? await api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] };
+  if (n !== tplOpen) return;
+  tplDone = ++tplSent;  // a save of the template open before answers late: it mustn't rename or mark this one
+  $("tpl-ed").reset(); $("tpl-err").textContent = ""; disarm("tpl-ed-del");
+  for (const [k] of FIELDS) setField("e-" + k, t.settings[k]);
+  $("e-name").value = name || ""; tplOld = name;
+  $("e-mems").replaceChildren(...t.members.map(memRow));
+  $("tpl-ed-del").hidden = !name; $("tpl-ed").hidden = false; refresh($("tpl-ed"));
+  $("e-name").focus();
+}
+$("v-settings").append(h("form", { class: "grid", onsubmit: e => e.preventDefault() }, h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Templates"), el("span", "muted", "new teams can start from one")),
+  h("div", { class: "body" }, h("ul", { id: "tpl-list", class: "tpl-members" }),
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => guard(openTpl)(null) }, "New template"))))),
+  h("form", { class: "grid", id: "tpl-ed", hidden: true }));
+$("tpl-ed").append(...fields("e-", h("label", null, "Template name", el("small", "", "Letters, digits, spaces, - and _."),
+    h("input", { id: "e-name", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. Web feature team" }))),
+  h("details", { class: "grp", open: true }, h("summary", null, el("b", "", "Members"), el("span", "muted", "besides the lead")),
+    h("div", { class: "body" }, h("div", { id: "e-mems", class: "grid" }), h("div", { class: "actions" }, h("button", { type: "button", onclick: () => $("e-mems").append(memRow()) }, "Add member")))),
+  h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save template"), h("button", { type: "button", class: "danger", id: "tpl-ed-del" }, "Delete template"),
+    h("button", { type: "button", onclick: () => { ++tplOpen; $("tpl-ed").hidden = true; } }, "Close"), el("span", "ferr", "")));
+$("tpl-ed").querySelector(".ferr").id = "tpl-err";
+$("e-repo").closest(".grp").hidden = true;  // a template has no repo or base; kept in the DOM so values() reads it
+$("tpl-ed").oninput = () => refresh($("tpl-ed"));
+$("tpl-ed").onsubmit = async ev => {
+  ev.preventDefault();
+  const n = ++tplSent, body = tplBody(), err = $("tpl-err"), b = $("tpl-ed").querySelector(".primary");
+  err.textContent = "";
+  if (tplId(body.name) !== tplOld && tplList.some(t => t.name === tplId(body.name))) { err.textContent = `A template named ${tplId(body.name)} already exists.`; return; }
+  try {
+    const r = await api("/api/template-put", body, null);
+    if (n < tplDone) return;
+    tplDone = n; tplOld = r.name; $("tpl-ed-del").hidden = false;
+    b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save template"; }, 1500);
+  } catch (e) { if (n >= tplDone) err.textContent = e.message; return; }
+  poll(drawTplList)();
+};
+$("tpl-ed-del").onclick = async () => {
+  if (!arm("tpl-ed-del", "Delete? (click again)")) return;
+  try { await api("/api/template-delete", { name: tplOld }, null); } catch (e) { $("tpl-err").textContent = e.message; return; }
+  ++tplOpen; $("tpl-ed").hidden = true; poll(drawTplList)();
+};

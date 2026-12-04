@@ -572,6 +572,35 @@ console.log(JSON.stringify(out));
         for o in out[1:]:  # codex on, both off (creation refused), config not loaded: no mark
             self.assertNotIn("→", "".join(o))
 
+    def test_page_template_editor_builds_the_put_body(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("let tplList = []"):page.index("async function drawTplList")]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "", children: [] };
+const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
+const h = () => ({}), el = h;
+""" + code + """
+const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
+  for (const [k, v] of Object.entries(m)) r.f[k] = k === "permanent" ? { checked: v } : { value: v }; return r; };
+$("e-context").value = "ctx"; $("e-repo").value = "~/r"; $("e-base").value = "main"; $("e-cap_usd").value = "5"; $("e-name").value = " Web app ";
+$("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", permanent: true, icon: "" })];
+const out = { new: tplBody() };
+tplOld = "web-app"; out.same = tplBody().old_name; tplOld = "old-one"; out.rename = tplBody().old_name;
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # no repo/base; members as the server takes them; old_name only for a saved template (the same id just overwrites)
+        self.assertEqual(out["new"], {"name": "Web app", "settings": {"context": "ctx", "cap_usd": "5"}, "members": [
+            {"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
+        self.assertEqual([out["same"], out["rename"]], ["web-app", "old-one"])
+        # templates are all alike now: no starter flag, Delete for every one
+        self.assertNotIn("starter", page)
+        self.assertIn('$("tpl-del").hidden = !name;', page)
+        self.assertIn('api("/api/template-put", body, null)', page)
+
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]
@@ -1244,6 +1273,7 @@ const document = {createElement: mk, activeElement: null, documentElement: {data
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
+const poll = () => () => {}, drawTplList = null;  // the templates list loads on its own
 const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
