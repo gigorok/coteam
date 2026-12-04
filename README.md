@@ -99,12 +99,12 @@ changes apply to existing members from their next turn.
 
 ### App settings
 
-Settings in the side list (`#/settings`) applies to every team and saves as you change it:
+Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds:
 
 - **Theme:** auto, light or dark, for this browser.
 - **Claude Code and Codex:** each can be turned on or off, given a path (absolute, or a bare name looked up on
   `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
-- Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off; members
+- Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
 - The CLI settings are stored in `config.json` in the data folder; the theme in the browser.
 
@@ -179,16 +179,24 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Templates
 
 - A template is the team's settings plus its members (role, cli, model, effort, groups,
-  permanent, icon). Saving from a team leaves out repo and base; a template written by hand (or kept
-  through the page's editor) can carry them. It is saved as `templates/<name>.json` in the root and shared by all teams.
+  permanent, icon). Saving from a team leaves out repo, base, folder and name; a template written by hand (or kept
+  through the page's editor) can carry repo and base. A base without a repo is kept unchecked; the branch is checked
+  when a team is made from it with a repo. It is saved as `templates/<name>.json` in the root and shared by all teams.
 - `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
   name.
 - `new-team --template` creates the team with those settings and hires those members (the lead always comes with the
-  team). Flags you pass win.
+  team). Flags you pass win. A member whose CLI is off or not installed is hired on Claude with Claude's defaults
+  instead (if Claude is on and installed), and `new-team` prints a line for each. The New team page previews this:
+  such a member is marked "→ Claude" with the reason (off or not installed).
 - On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
   Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
   ("Overwrite template" when the name exists).
-- Starter templates ship in the repo's `templates/`: `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa,
+- App Settings has a Templates tab (`#/settings/templates`): the list and New template. A template opens in an editor
+  (`#/settings/templates/<name>`, a new one at `+new`; "← Templates" goes back, Close and Delete return to the list,
+  a rename updates the URL): create, edit, rename or delete one, with its
+  settings and members (name, role, cli, model, effort, groups, permanent, icon). Settings it doesn't show (repo,
+  base) are kept. A member may use a CLI that is off on this machine.
+- Some templates ship in the repo's `templates/`: `feature-team` (qa, reviewer, docs, advisor), `bugfix-sprint` (qa,
   reviewer), `review-and-audit` (auditor, reviewer, security, perf), `research-spike` (advisor, reviewer, prototyper),
   `dependency-upkeep` (deps, reviewer). Each is copied into `$COTEAM_HOME/templates` once (names recorded in
   `templates/.shipped`), then it is a template like your own: edit, rename or delete it, and it doesn't come back.
