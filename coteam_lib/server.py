@@ -192,7 +192,8 @@ def serve(port):
                         raise Err(f"no {k} given")
                     return b[k]
                 if self.path == "/api/teams":
-                    return self.reply(200, {"ok": True, "id": new_team(s("name"), given, s("template") or None, b.get("members"))})
+                    tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
+                    return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/config":
                     return self.reply(200, save_config({k: v for k, v in b.items() if k != "team"}))  # the page names a team in every POST
                 if self.path == "/api/template-delete":

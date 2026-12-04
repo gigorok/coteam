@@ -35,7 +35,7 @@ def only_team():
 
 def new_team(label, changes=None, template=None, members=None):
     """Create a team. template: settings and members come from it; explicit changes win; members (a list of
-    hire() dicts) replaces the template's list."""
+    hire() dicts) replaces the template's list. Returns (team id, [{name, from, to}] of members moved off a CLI that is off)."""
     tpl = load_template(template) if template is not None else {"settings": {}, "members": []}
     changes = {**{k: str(v) for k, v in tpl["settings"].items() if v is not None}, **(changes or {})}
     changes.pop("name", None)  # the label is the name; a rename is a settings change
@@ -43,6 +43,10 @@ def new_team(label, changes=None, template=None, members=None):
     if not isinstance(members, list) or not all(isinstance(m, dict) and str(m.get("name") or "").strip()
                                                 and str(m.get("role") or "").strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
+    # a member on a CLI that is off moves to claude with its defaults (model, effort); with claude off too, check_hire refuses
+    off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not cli_on(m["cli"]) and cli_on("claude") for m in members]
+    moved = [{"name": m["name"], "from": m["cli"], "to": "claude"} for m, o in zip(members, off) if o]
+    members = [{**m, "cli": "claude", "model": None, "effort": None} if o else m for m, o in zip(members, off)]
     for m in members:
         check_hire(m["role"], m.get("groups") or [], m.get("cli") or "claude", m.get("model"), m.get("effort"), m.get("icon"))
     ids = [to_id(m["name"]) for m in members]
@@ -59,7 +63,7 @@ def new_team(label, changes=None, template=None, members=None):
         apply_settings(clean)
     for m in members:  # shortcut: a hire() failing midway leaves the team with some members; roll back if that bites
         hire(m["name"], m["role"], None, m.get("groups") or (), m.get("cli") or "claude", m.get("model"), m.get("effort"), bool(m.get("permanent")), m.get("icon"))
-    return core.TEAM
+    return core.TEAM, moved
 
 
 def template_path(name):
