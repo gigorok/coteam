@@ -178,8 +178,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### Templates
 
-- A template is the team's settings without repo and base, plus its members (role, cli, model, effort, groups,
-  permanent, icon). It is saved as `templates/<name>.json` in the root and shared by all teams.
+- A template is the team's settings plus its members (role, cli, model, effort, groups,
+  permanent, icon). Saving from a team leaves out repo and base; a template written by hand (or kept
+  through the page's editor) can carry them. It is saved as `templates/<name>.json` in the root and shared by all teams.
 - `template-save` takes `--members a,b` (default: all but the lead; `''`: none) and overwrites a template of the same
   name.
 - `new-team --template` creates the team with those settings and hires those members (the lead always comes with the

@@ -4438,6 +4438,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": False}}))
         self.assertIn("codex is turned off", self.coteam("new-team", "t4", "--template", "mix", ok=False).stderr)
         self.assertFalse((self.root / "teams" / "t4").exists())
+        # codex on but its binary gone: moved like an off one
+        conf.write_text(json.dumps({"codex": {"on": True}}))
+        out = self.coteam("new-team", "t8", "--template", "mix", COTEAM_CODEX=str(self.root / "no-codex")).stdout
+        self.assertIn("Rev: codex is off, hired on claude", out)
         # claude on but its binary gone: no move, refused; a plain claude hire too; the lead alone still goes
         conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": True}}))
         gone = str(self.root / "no-claude")
@@ -4565,7 +4569,13 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         rb = {"repo": str(self.repo) + "/", "base": branch}
         self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "settings": rb, "members": []})[0], 200)
         self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
-        for bad in ({**rb, "base": "no-such-branch"}, {"base": branch}, {**rb, "repo": str(self.tmp)}, {"name": "x"}):
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "base-only", "settings": {"base": branch}, "members": []})[0], 200)
+        self.assertEqual(self.get_json("/api/template?name=base-only")["settings"], {"base": branch})  # checked by new-team --repo
+        self.coteam("new-team", "from base", "--template", "base-only", "--repo", str(self.repo))
+        (self.root / "templates" / "dangling.json").symlink_to(self.tmp / "nowhere.json")
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "dangling", "members": []})[0], 400)
+        self.assertTrue((self.root / "templates" / "dangling.json").is_symlink())
+        for bad in ({**rb, "base": "no-such-branch"}, {**rb, "repo": str(self.tmp)}, {"name": "x"}):
             self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "old_name": "rb", "settings": bad})[0], 400, bad)
         self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
         self.coteam("new-team", "from rb", "--template", "rb")

@@ -43,8 +43,8 @@ def new_team(label, changes=None, template=None, members=None):
     if not isinstance(members, list) or not all(isinstance(m, dict) and str(m.get("name") or "").strip()
                                                 and str(m.get("role") or "").strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
-    # a member on a CLI that is off moves to claude with its defaults (model, effort); with claude off too, check_hire refuses
-    off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not cli_on(m["cli"]) and cli_on("claude") and cli_installed("claude") for m in members]
+    # a member on a CLI that is off or not installed moves to claude with its defaults (model, effort); with claude off too, check_hire refuses
+    off = [isinstance(m.get("cli"), str) and m["cli"] in CLIS and m["cli"] != "claude" and not (cli_on(m["cli"]) and cli_installed(m["cli"])) and cli_on("claude") and cli_installed("claude") for m in members]
     moved = [{"name": m["name"], "from": m["cli"], "to": "claude"} for m, o in zip(members, off) if o]
     members = [{**m, "cli": "claude", "model": None, "effort": None} if o else m for m, o in zip(members, off)]
     for m in members:  # with the defaults hire() will fill, so a bad one in config.json fails before the team exists
@@ -172,7 +172,10 @@ def put_template(name, st, members, old_name=None):
         raise Err("a template has no name setting")
     given = {k: str(v) for k, v in st.items() if v is not None}
     # repo/base (hand-written ones the editor keeps) are checked as new_team checks them, then stored as given, not resolved
+    # a base alone is kept unchecked: new_team checks it against the repo given then (`new-team --repo X`)
+    base_only = {"base": given.pop("base").strip()} if "base" in given and not given.get("repo", "").strip() else {}
     st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None}
+    st.update({k: v for k, v in base_only.items() if v})
     if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
     mems = []
@@ -191,7 +194,7 @@ def put_template(name, st, members, old_name=None):
     with templates_lock():  # the checks, the write and the unlink at once: two renames onto one name can't both win
         if old_name:
             read_template(old)  # a clear error when it's missing
-        if p.exists() and (old != p or not old_name):  # no old_name: create only, so a name to_id cuts onto another isn't lost
+        if os.path.lexists(p) and (old != p or not old_name):  # no old_name: create only, so a name to_id cuts onto another isn't lost
             raise Err(f"a template named {p.stem} already exists")
         write_json(p, {"settings": st, "members": mems}, indent=2)
         if old != p:
