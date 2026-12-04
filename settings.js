@@ -240,7 +240,7 @@ function drawTplMembers() {
   box.hidden = !tplMembers;
   box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
     h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
-    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ")),
+    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ") + (m.cli === "codex" && cfg.codex?.on === false && cfg.claude?.on !== false ? " → Claude (Codex is off)" : "")),  // the server hires it on Claude
     h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
   if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
 }
@@ -252,7 +252,7 @@ async function loadTemplates() {
 async function drawNewTeam() {
   $("new-form").reset(); refresh($("new-form")); tplMembers = null; drawTplMembers(); disarm("tpl-del"); $("tpl-del").hidden = true;
   setTimeout(() => $("n-name").focus());
-  await poll(loadTemplates)();
+  await Promise.all([poll(loadTemplates)(), poll(loadCfg)()]);  // the config may have changed since: the marks need it fresh
 }
 let tplSeq = 0;  // Create waits for the newest template pick: it would send the fields from before it
 $("n-template").onchange = guard(async () => {

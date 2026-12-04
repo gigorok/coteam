@@ -551,6 +551,36 @@ const tick = () => new Promise(r => setTimeout(r));
         # Create can't send the fields from before the pick; an older pick answering late changes nothing
         self.assertEqual(out, {"pending": True, "b": ["none", False], "lateA": ["none", False]})
 
+    def test_page_new_team_marks_template_members_whose_cli_is_off(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function drawTplMembers"):page.index("async function loadTemplates")]
+        js = """
+const box = { kids: [], replaceChildren(...k) { this.kids = k; }, append(...k) { this.kids.push(...k); } }, $ = () => box;
+const h = (tag, p, ...k) => k.flat().filter(x => x != null && x !== false).map(x => typeof x === "string" ? x : x.join ? x.join("") : x).join(""), el = (t, c, x) => x;
+const permTag = () => "", first = r => r || "";
+let cfg, tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude" }];
+""" + code + """
+const out = [];
+for (const c of [{ codex: { on: false }, claude: { on: true } }, { codex: { on: true } }, { codex: { on: false }, claude: { on: false } }, {}]) { cfg = c; drawTplMembers(); out.push(box.kids); }
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        mark = "codex → Claude (Codex is off)"
+        self.assertIn(mark, out[0][0]); self.assertNotIn("→", out[0][1])  # only the codex member
+        for o in out[1:]:  # codex on, both off (creation refused), config not loaded: no mark
+            self.assertNotIn("→", "".join(o))
+        # a config arriving after the template pick redraws the members; opening New team reloads it
+        load = page[page.index("async function loadCfg"):page.index("function hireClis")]
+        js2 = js.split("const out = [];")[0] + "let modelList, effortList;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
+cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
+"""
+        before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
+        self.assertNotIn("→", before); self.assertIn(mark, after)
+        self.assertIn("poll(loadCfg)()", page[page.index("async function drawNewTeam"):page.index("let tplSeq")])
+
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]
@@ -1223,6 +1253,7 @@ const document = {createElement: mk, activeElement: null, documentElement: {data
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
+let tplMembers = null;
 const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
@@ -4382,6 +4413,42 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("template-rm", "kit")
         self.coteam("template-rm", "kit", ok=False)
         self.assertEqual(self.user_templates(), "")
+
+    def test_template_member_on_cli_that_is_off(self):
+        tpl = self.root / "templates"
+        tpl.mkdir(exist_ok=True)
+        (tpl / "mix.json").write_text(json.dumps({"settings": {}, "members": [
+            {"name": "Rev", "role": "reviews", "cli": "codex", "model": "gpt-5", "effort": "high", "groups": ["g"], "permanent": True, "icon": "🦉"},
+            {"name": "dev", "role": "codes", "cli": "claude", "model": "opus"}]}))
+        conf = self.root / "config.json"
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"model": "haiku"}}))
+        out = self.coteam("new-team", "t1", "--template", "mix").stdout
+        self.assertIn("Rev: codex is off, hired on claude", out)
+        r = json.loads((self.root / "teams" / "t1" / "roster.json").read_text())
+        rev = r["rev"]  # moved with the app's claude defaults; the rest stays
+        self.assertEqual((rev["cli"], rev["model"], rev["effort"], rev["groups"], rev["permanent"], rev["icon"]),
+                         ("claude", "haiku", None, ["g"], True, "🦉"))
+        self.assertEqual((r["dev"]["cli"], r["dev"]["model"]), ("claude", "opus"))
+        self.assertEqual((self.root / "teams" / "t1" / "roles" / "rev.md").read_text().strip(), "reviews")
+        self.background_api()
+        code, res = self.post("/api/teams", {"name": "t2", "template": "mix"})
+        self.assertEqual((code, res["moved"]), (200, [{"name": "Rev", "from": "codex", "to": "claude"}]))
+        self.assertEqual(self.post("/api/teams", {"name": "t3"})[1]["moved"], [])
+        # claude off too: refused as before, no team made
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": False}}))
+        self.assertIn("codex is turned off", self.coteam("new-team", "t4", "--template", "mix", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "t4").exists())
+        # claude on but its binary gone: no move, refused; a plain claude hire too; the lead alone still goes
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": True}}))
+        gone = str(self.root / "no-claude")
+        self.assertIn("codex is turned off", self.coteam("new-team", "t5", "--template", "mix", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.assertFalse((self.root / "teams" / "t5").exists())
+        self.assertIn("claude CLI not found", self.coteam("--team", "t1", "hire", "ann", "--role", "x", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.coteam("new-team", "t6", COTEAM_CLAUDE=gone)
+        # a bad default in config.json (hand-edited) fails the moved member before the team exists
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"effort": "zzz"}}))
+        self.assertIn("effort", self.coteam("new-team", "t7", "--template", "mix", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "t7").exists())
 
     def test_templates_api_without_main_team(self):
         (self.home / "roster.json").unlink()
