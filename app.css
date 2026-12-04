@@ -449,7 +449,7 @@
   form.grid label.check.hint small { display: block; margin-top: 6px; }
   form.grid .field { display: grid; gap: 6px; font-weight: 500; }
   .mcp { display: grid; gap: 10px; } .mcp-list { display: grid; gap: 6px; padding-left: 4px; } .mcp-list label.check { font-weight: 400; }
-  .mcp-list label.check small::before { content: "· "; } .mcp:not(:has(input[type=radio][value=only]:checked)) .mcp-list { display: none; }
+  .mcp-list label.check small::before { content: "· "; } .mcp:not(:has(input[type=radio][value=only]:checked)) :is(.mcp-list, .mcp-add) { display: none; }
   form.grid label small, form.grid .field small { font-size: 13px; font-weight: 400; color: var(--muted); }
   /* folded settings groups: a card per group, its summary line hidden on a phone */
   #tab-settings { display: grid; gap: 16px; max-width: 680px; }

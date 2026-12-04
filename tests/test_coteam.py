@@ -507,6 +507,7 @@ w.querySelectorAll("input").forEach(i => { if (i.value === "x-y") i.checked = tr
 // a name the server would refuse (" " trims to "" = every server) is greyed out and never auto-checked
 w.value = ""; radio("all").checked = false; radio("only").checked = true; radio("only").oninput(); out.bad = [w.value, rows().find(r => r[0] === " ")];
 mcpList = []; const n = mcpField("n-mcp", "Servers", "help").kids[2]; n.value = "x"; out.newTeam = all(n).filter(e => e.attrs.type === "checkbox").map(e => e.value);
+const add = n.kids[2]; add.value = "y, bad name\nz,x"; add.onchange(); out.typed = [n.value, add.value];
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -518,6 +519,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["empty"], "none")  # nothing checked must not read as "" (every server)
         self.assertEqual(out["all"], ["", True])
         self.assertEqual(out["newTeam"], ["x"])
+        self.assertEqual(out["typed"], ["x\ny\nz", "bad name"])  # typed names join the picks; what the rule refuses stays in the box
         self.assertEqual(out["order"], "beta\nalpha")
         self.assertEqual(out["added"], "beta\nalpha\nx-y")
         self.assertEqual(out["bad"], ["beta\nalpha\nx-y", [" ", False, True]])
@@ -580,34 +582,55 @@ cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() 
         self.assertNotIn("→", before); self.assertIn(mark, after)
         self.assertIn("poll(loadCfg)()", page[page.index("async function drawNewTeam"):page.index("let tplSeq")])
 
-    def test_page_template_editor_builds_the_put_body(self):
+    def test_page_template_editor_builds_the_put_body_and_saves_one_at_a_time(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page = page_text()
         code = page[page.index("let tplList = []"):page.index("async function drawTplList")]
         js = """
-const els = {}, $ = id => els[id] ??= { value: "", children: [] };
-const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
-const h = () => ({}), el = h;
+const els = {}, $ = id => els[id] ??= { value: "", hidden: true, textContent: "", children: [], querySelector: () => els.btn ??= { textContent: "" } };
+const FIELDS = [["context"], ["repo"], ["base"], ["cap_usd"], ["sandbox"]], values = p => Object.fromEntries(FIELDS.map(([k]) => [k, $(p + k).value]));
+const h = () => ({}), el = h, held = [], lists = [];
+const api = (u, body) => new Promise((ok, no) => held.push({ body, ok, no })), poll = f => () => lists.push(1), drawTplList = null;
 """ + code + """
+const tick = () => new Promise(r => setTimeout(r));
 const row = m => { const r = { querySelector: s => r.f[s.slice(8, -1)], f: {} };
   for (const [k, v] of Object.entries(m)) r.f[k] = k === "permanent" ? { checked: v } : { value: v }; return r; };
-$("e-context").value = "ctx"; $("e-repo").value = "~/r"; $("e-base").value = "main"; $("e-cap_usd").value = "5"; $("e-name").value = " Web app ";
-$("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", permanent: true, icon: "" })];
-const out = { new: tplBody() };
-tplOld = "web-app"; out.same = tplBody().old_name; tplOld = "old-one"; out.rename = tplBody().old_name;
-console.log(JSON.stringify(out));
+const save = () => { ed.next = tplBody(ed); if (!ed.busy) tplSave(ed); };
+(async () => {
+  const out = {};
+  $("e-context").value = "ctx"; $("e-repo").value = ""; $("e-base").value = ""; $("e-cap_usd").value = "5"; $("e-sandbox").value = "on"; $("e-name").value = " Web app ";
+  $("e-mems").children = [row({ name: " dev ", role: "codes", cli: "codex", model: " o3 ", effort: "", groups: "a, b,,", permanent: true, icon: "" })];
+  // settings the editor doesn't edit go back as loaded
+  ed = { old: "web-app", settings: { repo: "~/r", base: "main", extra: "x", sandbox: "true" }, busy: false, next: null };
+  out.body = tplBody(ed);
+  // three Saves while the first is in flight: two puts, the second with the latest state and the name the first gave
+  save(); $("e-context").value = "v2"; save(); $("e-context").value = "v3"; save();
+  out.inFlight = held.length;
+  held.shift().ok({ name: "web-app-2" }); await tick();
+  out.second = [held.length, held[0].body.settings.context, held[0].body.old_name];
+  held.shift().ok({ name: "web-app-2" }); await tick(); out.done = [held.length, ed.busy, lists.length, els.btn.textContent];
+  // a new one: no old_name; a refused save shows the server's error
+  ed = { old: null, settings: {}, busy: false, next: null }; save(); out.fresh = "old_name" in held[0].body;
+  held.shift().no(new Error("a template named web-app already exists")); await tick(); out.err = $("tpl-err").textContent;
+  // switching editors while a write runs: the answer touches only its own editor, the list still refreshes
+  const a = ed; save(); $("tpl-err").textContent = ""; ed = { old: "bravo", settings: {}, busy: false, next: null }; els.btn.textContent = "";
+  held.shift().ok({ name: "alpha" }); await tick(); out.switched = [a.old, ed.old, els.btn.textContent, $("tpl-err").textContent, lists.length];
+  console.log(JSON.stringify(out));
+})();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        # no repo/base; members as the server takes them; old_name only for a saved template (the same id just overwrites)
-        self.assertEqual(out["new"], {"name": "Web app", "settings": {"context": "ctx", "cap_usd": "5"}, "members": [
-            {"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
-        self.assertEqual([out["same"], out["rename"]], ["web-app", "old-one"])
+        self.assertEqual(out["body"], {"name": "Web app", "settings": {"repo": "~/r", "base": "main", "extra": "x", "sandbox": "on", "context": "ctx", "cap_usd": "5"},
+                                       "members": [{"name": "dev", "role": "codes", "cli": "codex", "model": "o3", "effort": "", "groups": ["a", "b"], "permanent": True, "icon": ""}]})
+        self.assertEqual(out["inFlight"], 1)
+        self.assertEqual(out["second"], [1, "v3", "web-app-2"])
+        self.assertEqual(out["done"], [0, False, 2, "Saved"])
+        self.assertEqual([out["fresh"], out["err"]], [False, "a template named web-app already exists"])
+        self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
         # templates are all alike now: no starter flag, Delete for every one
         self.assertNotIn("starter", page)
         self.assertIn('$("tpl-del").hidden = !name;', page)
-        self.assertIn('api("/api/template-put", body, null)', page)
 
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
