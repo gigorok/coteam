@@ -24,7 +24,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
 - `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
   keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.
-- `templates/`: starter team templates (same JSON as saved ones in `$COTEAM_HOME/templates`; a saved one with the same name wins). A test loads every file, so keep them valid.
+- `templates/`: starter team templates (same JSON as saved ones). `ship_templates` copies each into `$COTEAM_HOME/templates` once (names in `templates/.shipped`; one already there is kept), after which it is a plain template: editable, renamable, deletable, never brought back. A test loads every file, so keep them valid.
 - `app/`: the Mac app. `main.swift` starts `coteam ui`, shows the page in a WKWebView (with a Cmd+F find bar of its own, since WKWebView has none) and runs `coteam shutdown` on quit; `build.sh` builds `Coteam.app` from it, `Info.plist` and `icon.png`. Try it with `COTEAM_HOME` and `COTEAM_APP_PORT` set: it replaces any `coteam ui` already on its port.
 - `tests/`: end-to-end tests with fake CLIs. `fake_claude.py` and `fake_codex.py` record each call
   and print the same event shapes and session files as the real CLIs.
