@@ -121,8 +121,8 @@ def main():
             return
         given = {k: getattr(a, k) for k in SETTINGS if getattr(a, k, None) is not None}
         if a.cmd == "new-team":
-            tid = new_team(a.name, given, a.template)
-            print(f"created team {a.name}; use --team {tid}")
+            tid, moved = new_team(a.name, given, a.template)
+            print("\n".join([f"created team {a.name}; use --team {tid}", *(f"{x['name']}: {x['from']} is off, hired on claude" for x in moved)]))
             return
         if a.cmd == "archive":
             use_team(a.name)
