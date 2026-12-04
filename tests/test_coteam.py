@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import errno
+import fcntl
 import signal
 import socket
 import subprocess
@@ -4466,6 +4467,42 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("template-rm", "kit", ok=False)
         self.assertEqual(self.user_templates(), "")
 
+    def test_template_member_on_cli_that_is_off(self):
+        tpl = self.root / "templates"
+        tpl.mkdir(exist_ok=True)
+        (tpl / "mix.json").write_text(json.dumps({"settings": {}, "members": [
+            {"name": "Rev", "role": "reviews", "cli": "codex", "model": "gpt-5", "effort": "high", "groups": ["g"], "permanent": True, "icon": "🦉"},
+            {"name": "dev", "role": "codes", "cli": "claude", "model": "opus"}]}))
+        conf = self.root / "config.json"
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"model": "haiku"}}))
+        out = self.coteam("new-team", "t1", "--template", "mix").stdout
+        self.assertIn("Rev: codex is off, hired on claude", out)
+        r = json.loads((self.root / "teams" / "t1" / "roster.json").read_text())
+        rev = r["rev"]  # moved with the app's claude defaults; the rest stays
+        self.assertEqual((rev["cli"], rev["model"], rev["effort"], rev["groups"], rev["permanent"], rev["icon"]),
+                         ("claude", "haiku", None, ["g"], True, "🦉"))
+        self.assertEqual((r["dev"]["cli"], r["dev"]["model"]), ("claude", "opus"))
+        self.assertEqual((self.root / "teams" / "t1" / "roles" / "rev.md").read_text().strip(), "reviews")
+        self.background_api()
+        code, res = self.post("/api/teams", {"name": "t2", "template": "mix"})
+        self.assertEqual((code, res["moved"]), (200, [{"name": "Rev", "from": "codex", "to": "claude"}]))
+        self.assertEqual(self.post("/api/teams", {"name": "t3"})[1]["moved"], [])
+        # claude off too: refused as before, no team made
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": False}}))
+        self.assertIn("codex is turned off", self.coteam("new-team", "t4", "--template", "mix", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "t4").exists())
+        # claude on but its binary gone: no move, refused; a plain claude hire too; the lead alone still goes
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"on": True}}))
+        gone = str(self.root / "no-claude")
+        self.assertIn("codex is turned off", self.coteam("new-team", "t5", "--template", "mix", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.assertFalse((self.root / "teams" / "t5").exists())
+        self.assertIn("claude CLI not found", self.coteam("--team", "t1", "hire", "ann", "--role", "x", ok=False, COTEAM_CLAUDE=gone).stderr)
+        self.coteam("new-team", "t6", COTEAM_CLAUDE=gone)
+        # a bad default in config.json (hand-edited) fails the moved member before the team exists
+        conf.write_text(json.dumps({"codex": {"on": False}, "claude": {"effort": "zzz"}}))
+        self.assertIn("effort", self.coteam("new-team", "t7", "--template", "mix", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "t7").exists())
+
     def test_templates_api_without_main_team(self):
         (self.home / "roster.json").unlink()
         self.assertEqual(self.user_templates(), "")
@@ -4567,8 +4604,80 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
         self.assertEqual(self.post("/api/template-put", {**body, "name": "feature-team", "old_name": "kit-2"})[0], 400)
         self.assertTrue((tdir / "kit-2.json").exists())
-        self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "members": []})[0], 200)  # same name: overwrite
+        # without old_name a save only creates: an existing id, or a long name to_id cuts onto one, is refused
+        code, res = self.post("/api/template-put", {**body, "name": "Kit 2", "members": []})
+        self.assertEqual((code, res.get("error")), (400, "a template named kit-2 already exists"))
+        long = "x" * 30 + "-y"  # cut to 30 x's, the trailing hyphen trimmed
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "x" * 30})[0], 200)
+        self.assertEqual(self.post("/api/template-put", {**body, "name": long})[0], 400)
+        self.assertEqual(len(self.get_json(f"/api/template?name={'x' * 30}")["members"]), 2)
+        self.assertEqual(self.get_json("/api/template?name=kit-2")["members"][0]["name"], "Rev")
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "old_name": "kit-2", "members": []})[0], 200)  # an update
+        # a hand-written repo/base is kept as given, checked as new_team checks it; name stays refused
+        branch = subprocess.run(["git", "-C", str(self.repo), "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+        rb = {"repo": str(self.repo) + "/", "base": branch}
+        self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "settings": rb, "members": []})[0], 200)
+        self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
+        for bad in ({**rb, "base": "no-such-branch"}, {"base": branch}, {**rb, "repo": str(self.tmp)}, {"name": "x"}):
+            self.assertEqual(self.post("/api/template-put", {**body, "name": "rb", "old_name": "rb", "settings": bad})[0], 400, bad)
+        self.assertEqual(self.get_json("/api/template?name=rb")["settings"], rb)
+        self.coteam("new-team", "from rb", "--template", "rb")
+        self.assertEqual(json.loads((self.root / "teams" / "from-rb" / "team.json").read_text())["repo"], str(self.repo.resolve()))
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
+
+    def test_template_writes_and_reads_are_safe(self):
+        self.background_api()
+        tdir = self.root / "templates"
+        put = lambda name, **kw: self.post("/api/template-put", {"name": name, "settings": {}, "members": [], **kw})  # noqa: E731
+        self.assertEqual(put("a")[0], 200)
+        self.assertEqual(put("b", members=[{"name": "x", "role": "r"}])[0], 200)
+        # every template write waits for the one lock, so a rename's check, write and unlink happen at once
+        with open(tdir / ".lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            res = []
+            t = threading.Thread(target=lambda: res.append(put("c", old_name="a")))
+            t.start()
+            saver = subprocess.Popen([sys.executable, str(COTEAM), "template-save", "d"], env=self.env, stdout=subprocess.DEVNULL)
+            time.sleep(0.3)
+            self.assertEqual((res, saver.poll(), [(tdir / n).exists() for n in ("a.json", "c.json", "d.json")]), ([], None, [True, False, False]))
+        t.join(10)
+        self.assertEqual((res[0][0], saver.wait(10)), (200, 0))
+        self.assertEqual(put("c", old_name="b")[0], 400)  # the second rename onto c loses; b stays
+        self.assertEqual((self.get_json("/api/template?name=c")["members"], len(self.get_json("/api/template?name=b")["members"])), ([], 1))
+        # effort "default" stays (the CLI's own beats the app's default when a team is made from it)
+        (self.root / "config.json").write_text(json.dumps({"claude": {"effort": "high"}}))
+        self.assertEqual(put("e", members=[{"name": "x", "role": "r", "model": "default", "effort": "default"}])[0], 200)
+        self.assertEqual({k: self.get_json("/api/template?name=e")["members"][0][k] for k in ("model", "effort")}, {"model": "default", "effort": "default"})
+        self.coteam("new-team", "te", "--template", "e")
+        x = json.loads((self.root / "teams" / "te" / "roster.json").read_text())["x"]
+        self.assertEqual((x.get("model"), x.get("effort")), (None, None))
+        # non-finite numbers are refused, in templates and team settings alike
+        for v in ("nan", "inf", "-inf"):
+            self.assertEqual(put("f", settings={"cap_usd": v})[0], 400)
+            self.assertIn("must be a number", self.coteam("--team", "main", "settings", f"--cap-usd={v}", ok=False).stderr)
+        # a symlinked or fifo template is not followed or waited on, and the list leaves it out
+        secret = self.tmp / "secret.json"
+        secret.write_text(json.dumps({"settings": {"context": "secret"}, "members": []}))
+        (tdir / "link.json").symlink_to(secret)
+        os.mkfifo(tdir / "fifo.json")
+        for n in ("link", "fifo"):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.get_json(f"/api/template?name={n}")
+        names = [t["name"] for t in self.get_json("/api/templates")]
+        self.assertIn("c", names)
+        self.assertFalse({"link", "fifo"} & set(names))
+
+    def test_bad_shipped_record_seeds_nothing(self):
+        tdir = self.root / "templates"
+        tdir.mkdir(exist_ok=True)
+        for bad in ("{not json", json.dumps({"a": 1})):
+            (tdir / ".shipped").write_text(bad)
+            self.assertNotIn("feature-team", self.coteam("templates").stdout)  # bad: taken as all shipped, deleted ones stay gone
+        (tdir / ".shipped").unlink()
+        os.mkfifo(tdir / ".shipped")  # not waited on
+        self.assertNotIn("feature-team", self.coteam("templates").stdout)
+        (tdir / ".shipped").unlink()
+        self.assertIn("feature-team", self.coteam("templates").stdout)  # missing: nothing shipped yet
 
     def test_starter_templates(self):
         starters = {"bugfix-sprint": 2, "dependency-upkeep": 2, "feature-team": 4, "research-spike": 3, "review-and-audit": 4}
