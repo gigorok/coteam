@@ -90,8 +90,11 @@ changes apply to existing members from their next turn.
 - **Sandbox**, allowed domains, unsandboxed commands: see [Sandbox](#sandbox).
 - **MCP servers** (`--mcp`): which of your MCP servers Claude members get: all (the default), none, or only the ones
   you name. Fewer servers start faster and cost fewer tokens. claude.ai connectors come only with all. The Settings
-  tab lists the servers it finds; servers from plugins or managed settings aren't listed, and a URL or command allow
-  rule in your own Claude settings can keep a chosen server blocked. Codex members aren't affected.
+  tab lists the servers it finds. coteam can only turn off servers it finds in the config files it reads; servers
+  from plugins or managed settings aren't found and may stay on. A config file it can't read gets a warning in the
+  member's log and the turn still runs. With a `managed-mcp.json`, None can't use Claude's strict mode, so managed
+  servers may stay on. A URL or command allow rule in your own Claude settings can keep a chosen server blocked.
+  Codex members aren't affected.
 - **Folder** (`--folder`): the folder the team is listed under in the page's side list.
 
 ### App settings
@@ -99,11 +102,11 @@ changes apply to existing members from their next turn.
 Settings in the side list (`#/settings`) applies to every team and saves as you change it:
 
 - **Theme:** auto, light or dark, for this browser.
-- **Claude Code and Codex:** each can be turned on or off, given a path (for the Mac app, which doesn't see your
-  shell's `PATH`), and a default model and effort for new hires ("CLI default": the CLI's own).
+- **Claude Code and Codex:** each can be turned on or off, given a path (absolute, or a bare name looked up on
+  `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
-- Stored in `config.json` in the data folder.
+- The CLI settings are stored in `config.json` in the data folder; the theme in the browser.
 
 ### Sandbox
 
