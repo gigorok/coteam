@@ -1,5 +1,6 @@
 """Team settings (team.json and shared.md) and the sandbox lists built from them."""
 import ipaddress
+import math
 import re
 import socket
 import subprocess
@@ -27,6 +28,8 @@ def clean_settings(changes, stored_repo=None):
                 v = float(v) if k == "cap_usd" else int(v)
             except ValueError:
                 raise Err(f"{k} must be a number") from None
+            if not math.isfinite(v):  # nan/inf would be written as bare NaN/Infinity, not JSON
+                raise Err(f"{k} must be a number")
             if v < 0:
                 raise Err(f"{k} can't be negative")
             if k == "autocompact" and not 50_000 <= v <= 1_000_000:

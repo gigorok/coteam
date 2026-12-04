@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import errno
+import fcntl
 import signal
 import socket
 import subprocess
@@ -4485,6 +4486,60 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertTrue((tdir / "kit-2.json").exists())
         self.assertEqual(self.post("/api/template-put", {**body, "name": "kit-2", "members": []})[0], 200)  # same name: overwrite
         self.assertEqual(self.get_json("/api/template?name=kit-2")["members"], [])
+
+    def test_template_writes_and_reads_are_safe(self):
+        self.background_api()
+        tdir = self.root / "templates"
+        put = lambda name, **kw: self.post("/api/template-put", {"name": name, "settings": {}, "members": [], **kw})  # noqa: E731
+        self.assertEqual(put("a")[0], 200)
+        self.assertEqual(put("b", members=[{"name": "x", "role": "r"}])[0], 200)
+        # every template write waits for the one lock, so a rename's check, write and unlink happen at once
+        with open(tdir / ".lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            res = []
+            t = threading.Thread(target=lambda: res.append(put("c", old_name="a")))
+            t.start()
+            saver = subprocess.Popen([sys.executable, str(COTEAM), "template-save", "d"], env=self.env, stdout=subprocess.DEVNULL)
+            time.sleep(0.3)
+            self.assertEqual((res, saver.poll(), [(tdir / n).exists() for n in ("a.json", "c.json", "d.json")]), ([], None, [True, False, False]))
+        t.join(10)
+        self.assertEqual((res[0][0], saver.wait(10)), (200, 0))
+        self.assertEqual(put("c", old_name="b")[0], 400)  # the second rename onto c loses; b stays
+        self.assertEqual((self.get_json("/api/template?name=c")["members"], len(self.get_json("/api/template?name=b")["members"])), ([], 1))
+        # effort "default" stays (the CLI's own beats the app's default when a team is made from it)
+        (self.root / "config.json").write_text(json.dumps({"claude": {"effort": "high"}}))
+        self.assertEqual(put("e", members=[{"name": "x", "role": "r", "model": "default", "effort": "default"}])[0], 200)
+        self.assertEqual({k: self.get_json("/api/template?name=e")["members"][0][k] for k in ("model", "effort")}, {"model": "default", "effort": "default"})
+        self.coteam("new-team", "te", "--template", "e")
+        x = json.loads((self.root / "teams" / "te" / "roster.json").read_text())["x"]
+        self.assertEqual((x.get("model"), x.get("effort")), (None, None))
+        # non-finite numbers are refused, in templates and team settings alike
+        for v in ("nan", "inf", "-inf"):
+            self.assertEqual(put("f", settings={"cap_usd": v})[0], 400)
+            self.assertIn("must be a number", self.coteam("--team", "main", "settings", f"--cap-usd={v}", ok=False).stderr)
+        # a symlinked or fifo template is not followed or waited on, and the list leaves it out
+        secret = self.tmp / "secret.json"
+        secret.write_text(json.dumps({"settings": {"context": "secret"}, "members": []}))
+        (tdir / "link.json").symlink_to(secret)
+        os.mkfifo(tdir / "fifo.json")
+        for n in ("link", "fifo"):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.get_json(f"/api/template?name={n}")
+        names = [t["name"] for t in self.get_json("/api/templates")]
+        self.assertIn("c", names)
+        self.assertFalse({"link", "fifo"} & set(names))
+
+    def test_bad_shipped_record_seeds_nothing(self):
+        tdir = self.root / "templates"
+        tdir.mkdir(exist_ok=True)
+        for bad in ("{not json", json.dumps({"a": 1})):
+            (tdir / ".shipped").write_text(bad)
+            self.assertNotIn("feature-team", self.coteam("templates").stdout)  # bad: taken as all shipped, deleted ones stay gone
+        (tdir / ".shipped").unlink()
+        os.mkfifo(tdir / ".shipped")  # not waited on
+        self.assertNotIn("feature-team", self.coteam("templates").stdout)
+        (tdir / ".shipped").unlink()
+        self.assertIn("feature-team", self.coteam("templates").stdout)  # missing: nothing shipped yet
 
     def test_starter_templates(self):
         starters = {"bugfix-sprint": 2, "dependency-upkeep": 2, "feature-team": 4, "research-spike": 3, "review-and-audit": 4}
