@@ -45,8 +45,12 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   <section id="v-dash" hidden></section>
   <section id="v-teams" hidden></section>
   <section id="v-settings" hidden>
-    <div class="head"><div><h1>Settings</h1><p class="lede">For every team. Changes save as you make them.</p></div></div>
+    <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
+    <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>
     <form class="grid" id="app-form"></form>
+    <div id="set-tpl" hidden>
+      <div id="tpl-edhead" hidden><a href="#/settings/templates">← Templates</a><h2 id="tpl-title"></h2></div>
+    </div>
   </section>
 
   <section id="v-new" hidden>
