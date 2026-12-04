@@ -509,6 +509,7 @@ w.querySelectorAll("input").forEach(i => { if (i.value === "x-y") i.checked = tr
 w.value = ""; radio("all").checked = false; radio("only").checked = true; radio("only").oninput(); out.bad = [w.value, rows().find(r => r[0] === " ")];
 mcpList = []; const n = mcpField("n-mcp", "Servers", "help").kids[2]; n.value = "x"; out.newTeam = all(n).filter(e => e.attrs.type === "checkbox").map(e => e.value);
 const add = n.kids[2]; add.value = "y, bad name\nz,x"; add.onchange(); out.typed = [n.value, add.value, n.kids[3].textContent, add.invalid, n.sent];
+n.value = n.value; out.redrawn = [add.value, add.invalid];  // the /api/mcp list arriving redraws: refused text left keeps its error
 add.value = "github"; add.onchange(); out.fixed = [n.value, add.invalid, n.kids[3].textContent];
 console.log(JSON.stringify(out));
 """
@@ -524,6 +525,7 @@ console.log(JSON.stringify(out));
         # typed names join the picks and the summary hears of it; what the rule refuses stays in the box, named, and blocks the form
         bad = "Not a server name: bad name. Use letters, digits, - and _ only."
         self.assertEqual(out["typed"], ["x\ny\nz", "bad name", bad, bad, "input"])
+        self.assertEqual(out["redrawn"], ["bad name", bad])
         self.assertEqual(out["fixed"], ["x\ny\nz\ngithub", "", ""])
         self.assertEqual(out["order"], "beta\nalpha")
         self.assertEqual(out["added"], "beta\nalpha\nx-y")
@@ -642,6 +644,11 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
         self.assertEqual(out["switched"], ["alpha", "bravo", "", "", 3])
         self.assertEqual(out["reopen"], [1, 1, "new"])
         self.assertEqual(out["list"], ["new"])
+        # every template write on the page shares the queue, and opening one loads what the queued writes leave
+        self.assertIn('tplWrite(() => api("/api/template-save"', page)
+        self.assertIn('tplWrite(() => api("/api/template-delete"', page)
+        self.assertIn("await tplQ.catch(() => {});", page[page.index("async function openTpl"):])
+        self.assertIn('$("new-form").reset(); setField("n-mcp", "");', page)
         # templates are all alike now: no starter flag, Delete for every one
         self.assertNotIn("starter", page)
         self.assertIn('$("tpl-del").hidden = !name;', page)
