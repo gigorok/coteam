@@ -3337,6 +3337,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(mod.read_files(), {"/a": good})
 
     def test_a_queue_that_cant_be_read_isnt_rewritten(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a chmod 0 file")
         mod, q = self.in_process()[0], self.home / "queue" / "lead.jsonl"
         q.parent.mkdir(exist_ok=True)
         q.write_text('{"id": "a", "ts": "t", "from": "you", "kind": "msg", "text": "pending"}\n')
@@ -3964,6 +3966,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stopped_task_is_killed_even_if_its_notice_cant_be_queued(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a chmod 0 file")
         self.env["FAKE_BG_STUBBORN"] = "1"
         self.gate = self.bg_turn()
         background = self.background_api()
