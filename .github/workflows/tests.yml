@@ -15,6 +15,7 @@ jobs:
         include:
           # ubuntu-latest has no Python 3.9 build (setup-python fails), so that job runs in the official image
           - {os: ubuntu-latest, python: "3.9", container: "python:3.9-slim"}
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
