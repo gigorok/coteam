@@ -455,6 +455,9 @@ def overview():
         limits = json.loads((core.ROOT / "limits.json").read_text())
     except (OSError, ValueError):
         limits = {}
+    for k, w in (limits.get("claude") or {}).items() if isinstance(limits, dict) and isinstance(limits.get("claude"), dict) else ():
+        if k in CLAUDE_LIMIT_LABELS and isinstance(w, dict):
+            w["label"] = CLAUDE_LIMIT_LABELS[k]  # saved labels are from older code
     return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 

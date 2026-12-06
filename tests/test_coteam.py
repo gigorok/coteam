@@ -258,6 +258,18 @@ class CoteamTest(unittest.TestCase):
         (bad / "roster.json").write_text("[]")  # valid JSON of the wrong shape is the same corruption
         self.assertTrue(mod.overview()["teams"][0]["unreadable"])
 
+    def test_overview_relabels_stored_claude_limits(self):
+        mod = load_coteam("coteam_mod3")
+        mod.core.ROOT = self.root
+        f = self.root / "limits.json"
+        f.write_text(json.dumps({"claude": {"seven_day_overage_included": {"label": "seven day overage included", "used": 4, "resets": 9},
+                                            "other": {"label": "kept"}, "bad": 3}}))  # saved before the label existed
+        got = mod.overview()["limits"]["claude"]
+        self.assertEqual((got["seven_day_overage_included"]["label"], got["other"]["label"], got["bad"]), ("Fable week", "kept", 3))
+        for junk in ('{"claude": 5}', "[1]", "{nope"):  # never crashes
+            f.write_text(junk)
+            mod.overview()
+
     def test_resume_and_shutdown_skip_a_team_with_a_corrupt_roster(self):
         self.coteam("new-team", "bad")
         (self.root / "teams" / "bad" / "roster.json").write_text("{nope")
