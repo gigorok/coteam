@@ -1,13 +1,10 @@
 name: tests
-
 on:
   push:
     branches: [main]
   pull_request:
-
 permissions:
   contents: read
-
 jobs:
   tests:
     strategy:
@@ -15,10 +12,18 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.x"]
+        include:
+          # ubuntu-latest has no Python 3.9 build (setup-python fails), so that job runs in the official image
+          - {os: ubuntu-latest, python: "3.9", container: "python:3.9-slim"}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Tools the slim image lacks
+        if: matrix.container
+        run: apt-get update && apt-get install -y --no-install-recommends git lsof procps nodejs
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: ${{ !matrix.container }}
         with:
           python-version: ${{ matrix.python }}
       - name: Tests (fake claude and codex, no tokens)

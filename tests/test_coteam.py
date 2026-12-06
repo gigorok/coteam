@@ -4557,9 +4557,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
         self.addCleanup(server.wait)
         self.addCleanup(server.terminate)
+        server.stdout.readline()  # its first line: listening (a slow runner takes longer than wait_for gives)
         def get():
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/templates", timeout=5) as r:
@@ -4575,8 +4577,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         try:
+            server.stdout.readline()  # its first line: listening (a slow runner takes longer than wait_for gives)
             def call(url, body=None):
                 got = call_raw(url, body)
                 return [t for t in got if t["name"] not in SHIPPED] if url == "/api/templates" and isinstance(got, list) else got
@@ -4622,6 +4625,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         finally:
             server.terminate()
             server.wait()
+            server.stdout.close()
 
     def test_template_put(self):
         (self.root / "config.json").write_text(json.dumps({"codex": {"on": False}}))  # off here: still fine in a template
