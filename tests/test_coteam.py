@@ -2855,6 +2855,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         old = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 5, "rateLimitType": "five_hour"}}
         (kind, (tool, wins, merge)), = mod.claude_events(old)  # no unifiedWindows: status and reset only
         self.assertEqual((kind, tool, merge, wins), ("limits", "claude", True, {"five_hour": {"label": "5h", "used": None, "resets": 5}}))
+        fab = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"seven_day_overage_included": {"utilization": 0.4, "resetsAt": 9}}}}
+        (_, (_, fwins, _)), = mod.claude_events(fab)
+        self.assertEqual(fwins["seven_day_overage_included"]["label"], "Fable week")
         mod.save_limits(tool, wins, merge)  # merges: the week window stays
         self.assertEqual(sorted(json.loads(lim.read_text())["claude"]), ["five_hour", "seven_day"])
         self.assertEqual(list(mod.claude_events({"type": "rate_limit_event", "rate_limit_info": 3})), [])
