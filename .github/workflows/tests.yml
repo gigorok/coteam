@@ -13,8 +13,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.x"]
         include:
-          # ubuntu-latest has no Python 3.9 build (setup-python fails), so that job runs in the official image
-          - {os: ubuntu-latest, python: "3.9", container: "python:3.9-slim"}
+          # ubuntu-latest has no Python 3.9 build (setup-python fails), so that job runs in the official image (--init: its PID 1 must reap, or killed processes stay zombies and the tests' alive() sees them)
+          - {os: ubuntu-latest, python: "3.9", container: {image: "python:3.9-slim", options: --init}}
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
