@@ -178,6 +178,9 @@ def blocked_hosts(text):
     return list(dict.fromkeys(h for rx in BLOCKED for h in rx.findall(text) if isinstance(text, str)))
 
 
+CLAUDE_LIMIT_LABELS = {"five_hour": "5h", "seven_day": "week", "seven_day_overage_included": "Fable week"}
+
+
 def claude_events(e):
     r = e.get("tool_use_result") if e.get("type") == "user" else None
     if isinstance(r, dict) and r.get("backgroundTaskId"):  # a Bash command sent to the background (a Monitor's says taskId): stoppable
@@ -215,7 +218,7 @@ def claude_events(e):
     if e.get("type") == "rate_limit_event" and isinstance(e.get("rate_limit_info"), dict):
         i = e["rate_limit_info"]  # older events have no unifiedWindows: the one window, reset only
         wins = i.get("unifiedWindows") or {i.get("rateLimitType"): {"resetsAt": i.get("resetsAt")}}
-        yield "limits", ("claude", {k: {"label": {"five_hour": "5h", "seven_day": "week", "seven_day_overage_included": "Fable week"}.get(k, str(k).replace("_", " ")),
+        yield "limits", ("claude", {k: {"label": CLAUDE_LIMIT_LABELS.get(k, str(k).replace("_", " ")),
                                         "used": round(w["utilization"] * 100, 1) if isinstance(w.get("utilization"), (int, float)) else None,
                                         "resets": w.get("resetsAt")} for k, w in wins.items() if isinstance(w, dict)}, True)
     if e.get("type") == "assistant":
