@@ -5391,12 +5391,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(replies, "the failure reply")
         self.assertIn("turn failed", replies()[0])
         self.wait_idle("rita")  # or its drainer, with the working CLI, takes the next messages
+        # the lead's own turn on that reply too: when it ends, its drainer kicks any member with queued messages, with the lead's
+        # working CLI, so a message sent while it runs could be answered by the working CLI instead of failing to start
+        self.wait_idle("lead")
         # the CLI can't even start: the drainer survives, logs it, tells the sender, and goes on to the next message
         gone = str(self.tmp / "no-such-cli")
         self.coteam("say", "rita", "one", COTEAM_MEMBER="lead", COTEAM_CLAUDE=gone)
         self.coteam("say", "rita", "two", COTEAM_MEMBER="lead", COTEAM_CLAUDE=gone)
         self.wait_for(lambda: len(replies()) == 3, "both start failures")
-        self.assertTrue(all("FileNotFoundError" in r for r in replies()[1:]))
+        self.assertTrue(all("FileNotFoundError" in r for r in replies()[1:]), replies())
         self.assertEqual(sum("FileNotFoundError" in e for e in errs()), 2)
         self.coteam("say", "rita", "FAIL")  # the human's message: logged, nobody is pinged
         self.wait_for(lambda: len(errs()) == 4, "the human's failure")
