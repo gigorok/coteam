@@ -23,15 +23,83 @@ async function loadOverview() {
   if (view === "team") drawTeamHead();
 }
 
-// Teams by folder: no folder first, then folders by name, archived teams last. Folded folders are remembered in this browser.
-const FOLDED = "coteam.folded";
+// Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.
+const FOLDED = "coteam.folded", ORDER = "coteam.order";  // ORDER: {folders: [names], teams: [ids]}
+// shortcut: order is per browser, not shared with other browsers or the Mac app; move to the server if that bites
+let order = { folders: [], teams: [] }; try { const o = JSON.parse(localStorage.getItem(ORDER)); if (Array.isArray(o?.folders) && Array.isArray(o?.teams)) order = o; } catch (e) {}
+const ordAt = (list, k) => { const i = list.indexOf(k); return i < 0 ? list.length : i; };  // not in the order: after the ones that are (sorts are stable: today's order)
 const ARCH = " Archived";  // the server trims folder names, so no real folder starts with a space
 let folded = Object.create(null); try { Object.assign(folded, JSON.parse(localStorage.getItem(FOLDED) || "{}")); } catch (e) {}
 function byFolder(teams) {
   const m = new Map();
-  for (const t of teams) { const k = t.archived ? ARCH : t.folder || ""; m.set(k, [...(m.get(k) || []), t]); }
+  for (const t of [...teams].sort((a, b) => ordAt(order.teams, a.id) - ordAt(order.teams, b.id))) { const k = t.archived ? ARCH : t.folder || ""; m.set(k, [...(m.get(k) || []), t]); }
   const rank = k => k === "" ? 0 : k === ARCH ? 2 : 1;
-  return [...m].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+  return [...m].sort((a, b) => rank(a[0]) - rank(b[0]) || ordAt(order.folders, a[0]) - ordAt(order.folders, b[0]) || a[0].localeCompare(b[0]));
+}
+// Drag and drop in the rail: a team within or into a folder, a folder among the folders. d: {el, pos: before|after|in, folder, id?}, the drop point.
+let drag = null, dragLate = false, dropMark = null, saving = false, drawn = [];  // drawn: the teams the rail last drew, what a drop is resolved against (a poll may have changed `over` since); saving: a drop's folder save is in flight  // drag: {kind: team|folder, id}; a redraw during it waits (it would replace the dragged element)
+function placeOrder(dr, d) {  // the order after the drop (pure)
+  const live = drawn.filter(t => !t.archived), groups = byFolder(live);
+  if (dr.kind === "folder") {
+    const fs = groups.map(g => g[0]).filter(f => f && f !== dr.id);
+    fs.splice(fs.indexOf(d.folder) + (d.pos === "after"), 0, dr.id);
+    return { ...order, folders: fs };
+  }
+  const ids = groups.flatMap(g => g[1].map(t => t.id)).filter(i => i !== dr.id), folderOf = i => live.find(t => t.id === i).folder || "";
+  const first = ids.findIndex(i => folderOf(i) === d.folder);  // "in": the top of that folder
+  ids.splice(d.id ? ids.indexOf(d.id) + (d.pos === "after") : first < 0 ? ids.length : first, 0, dr.id);
+  return { ...order, teams: ids };
+}
+function dropAt(e) {  // where the dragged item would land, or null
+  if (!drag) return null;
+  const half = r => e.clientY < r.top + r.height / 2 ? "before" : "after", on = s => e.target.closest?.(s);
+  if (drag.kind === "folder") {
+    const g = on(".fgroup"), f = g?.querySelector("button.folder").dataset.folder;
+    return g && f !== ARCH && f !== drag.id ? { el: g, pos: half(g.getBoundingClientRect()), folder: f } : null;
+  }
+  if (on("#rail-group")) return { el: $("rail-group"), pos: "in", folder: "" };
+  const a = on("a[data-t]"), t = a && drawn.find(x => x.id === a.dataset.t);
+  if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id } : null;
+  const b = on("button.folder");
+  return b && b.dataset.folder !== ARCH ? { el: b, pos: "in", folder: b.dataset.folder } : null;
+}
+function dragEnd() {
+  dropMark?.classList.remove("drop-before", "drop-after", "drop-in"); dropMark = null;
+  document.querySelector("nav .dragging")?.classList.remove("dragging");
+  drag = null;
+  if (dragLate) { dragLate = false; drawRail(); }
+}
+const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its error and leaves the order as it was
+  const t = drawn.find(x => x.id === dr.id), moved = dr.kind === "team" && (t.folder || "") !== d.folder;
+  saving = true;
+  try {
+    if (moved) await api("/api/settings", { folder: d.folder }, t.id);
+    order = placeOrder(dr, d);
+    try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch (e) {}
+    if (dr.kind === "team" && d.folder && folded[d.folder]) { folded[d.folder] = false; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} }  // the team shows up where it was dropped, and keeps focus
+    delete lastDraw.over;  // every view that uses byFolder (rail, Teams page) redraws, even if a poll already saw the new folder
+    await loadOverview();
+  } finally { saving = false; }
+});
+{
+  const nav = $("rail-group").closest("nav");
+  nav.addEventListener("dragstart", e => {
+    const a = e.target.closest?.("a[data-t]"), b = e.target.closest?.("button.folder"), t = a && drawn.find(x => x.id === a.dataset.t);
+    if (saving) return e.preventDefault();  // the last drop is still saving
+    if (!(t && !t.archived) && !(b && b.dataset.folder !== ARCH)) return;
+    drag = t ? { kind: "team", id: t.id } : { kind: "folder", id: b.dataset.folder };
+    e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", drag.id);  // Firefox starts no drag without data
+    setTimeout(() => (a || b).classList.add("dragging"));
+  });
+  nav.addEventListener("dragover", e => {
+    const d = dropAt(e);
+    dropMark?.classList.remove("drop-before", "drop-after", "drop-in"); dropMark = null;
+    if (!d) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = "move";
+    (dropMark = d.el).classList.add("drop-" + d.pos);
+  });
+  nav.addEventListener("drop", e => { const d = dropAt(e), dr = drag; if (!d || saving) return; e.preventDefault(); dragEnd(); dropTeam(dr, d); });
+  nav.addEventListener("dragend", dragEnd);
 }
 // A team is unread when its lead has an answer not yet seen (archived teams never are); the tab title counts them.
 const leadUnread = t => !t.archived && t.members.some(m => m.name === "lead" && unread(t, m));
@@ -48,12 +116,13 @@ function attn(teams) {
   return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
 }
 function drawRail() {
-  const teams = over?.teams || [];
+  if (drag) { dragLate = true; return; }
+  const teams = drawn = over?.teams || [];
   $("rail-group").hidden = !teams.length;
   const row = t => {
     const working = t.members.filter(m => m.state === "working").length;
     const mark = attn([t]);
-    return h("a", { href: `#/teams/${t.id}`, class: mark ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
+    return h("a", { href: `#/teams/${t.id}`, "data-t": t.id, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
       h("span", "", t.name, sbx(t), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""));
   };
   const out = [];
@@ -62,7 +131,7 @@ function drawRail() {
     const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded
     const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0), mark = shut ? attn(list) : null;
     out.push(h("div", { class: "fgroup" },
-      h("button", { class: mark ? "folder un" : "folder", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
+      h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
         el("span", "chev", shut ? "▸" : "▾"), h("span", "", f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
       list.filter(t => !shut || (view === "team" && team === t.id)).map(t => row(t))));
   }
