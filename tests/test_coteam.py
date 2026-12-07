@@ -914,11 +914,12 @@ console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"),
             self.skipTest("node not installed")
         src = (ROOT / "rail.js").read_text()
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a)) + len(b)]  # noqa: E731
-        js = "let over = null, order = {folders: [], teams: []};\n" + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function placeOrder", "\n}\n") + """
+        js = "let drawn = [], order = {folders: [], teams: []};\n" + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function placeOrder", "\n}\n") + """
 const T = (id, folder, archived) => ({id, folder, archived});
-over = {teams: [T("a", ""), T("b", "Work"), T("c", "Work"), T("d", "Home"), T("e", ""), T("old", "Work", 1), T("f", "Zed")]};
+const over = {teams: [T("a", ""), T("b", "Work"), T("c", "Work"), T("d", "Home"), T("e", ""), T("old", "Work", 1), T("f", "Zed")]};
 const show = () => byFolder(over.teams).map(([f, l]) => f.trim() + ":" + l.map(t => t.id).join(""));
 const out = [show()];
+drawn = over.teams;
 order = {folders: ["Zed", "Gone"], teams: ["c", "nope", "b", "e", "a"]};
 out.push(show());
 over.teams.push(T("n", "Work"), T("m", ""));
@@ -926,6 +927,8 @@ out.push(show());
 const dr = id => ({kind: "team", id}), ids = (id, d) => placeOrder(dr(id), d).teams.join("");
 out.push(ids("a", {id: "e", pos: "after", folder: ""}), ids("m", {pos: "in", folder: "Work"}), ids("b", {pos: "in", folder: ""}));
 out.push(placeOrder({kind: "folder", id: "Work"}, {pos: "before", folder: "Zed"}).folders.join(","), placeOrder({kind: "folder", id: "Zed"}, {pos: "after", folder: "Work"}).folders.join(","));
+const shown = over.teams.map(x => ({...x})); drawn = shown; over.teams.find(x => x.id === "b").folder = "Home";
+out.push(placeOrder(dr("a"), {id: "b", pos: "after", folder: "Work"}).teams.join(""));
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # no order: no folder first, folders by name, archived last
@@ -935,7 +938,8 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out[2], [":eam", "Zed:f", "Home:d", "Work:cbn", "Archived:old"])  # new teams at the end of their folder
         # drops: after a team, onto a folder header (its top), onto "Your teams" (the top of no folder); folders before and after
         self.assertEqual(out[3:6], ["eamfdcbn", "eafdmcbn", "beamfdcn"])
-        self.assertEqual(out[6:], ["Work,Zed,Home", "Home,Work,Zed"])
+        self.assertEqual(out[6:8], ["Work,Zed,Home", "Home,Work,Zed"])
+        self.assertEqual(out[8], "emfdcban")  # a poll moved b to Home, but the rail still shows it under Work: a lands after b there (the drawn teams)
 
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
