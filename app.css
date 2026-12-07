@@ -29,6 +29,8 @@
   nav .group { margin: 18px 10px 6px; font-size: 12px; color: var(--muted); }
   /* a folder: icon, chevron, name, count; its teams hang off a thin guide line */
   nav .fgroup { margin-top: 4px; }
+  nav .dragging { opacity: .45; }
+  nav .drop-before { box-shadow: 0 -2px var(--focus) !important; } nav .drop-after { box-shadow: 0 2px var(--focus) !important; } nav .drop-in { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
   nav button.folder { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 9px; align-items: center; padding: 7px 10px; color: var(--muted); cursor: pointer; border-radius: 6px; }
   nav button.folder:hover { color: var(--text); background: var(--raise); }
   nav button.folder:focus-visible { outline: 2px solid var(--focus); }

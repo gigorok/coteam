@@ -891,7 +891,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s;
 let over = null;
-""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + cut(app, "const noMatch", "\n") + """
+""" + cut(app, "const needsOf", "\n};\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + cut(app, "const noMatch", "\n") + """
 const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
 const empty = switchItems("").length;
 over = {teams: [
@@ -908,6 +908,34 @@ console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"),
         self.assertEqual(web, [["web", ""], ["web/chat/lead", "needs"], ["web/chat/qa", ""], ["ops/chat/webby", ""], ["old", ""]])
         self.assertEqual((ann, qa, none, sub), ([["web/chat/qa", ""]], [["web/chat/qa", ""]], [], "archived team"))
         self.assertEqual(texts, ["No teams yet.", "Nothing matches."])
+
+    def test_page_rail_order_from_drag_and_drop(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "rail.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a)) + len(b)]  # noqa: E731
+        js = "let over = null, order = {folders: [], teams: []};\n" + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function placeOrder", "\n}\n") + """
+const T = (id, folder, archived) => ({id, folder, archived});
+over = {teams: [T("a", ""), T("b", "Work"), T("c", "Work"), T("d", "Home"), T("e", ""), T("old", "Work", 1), T("f", "Zed")]};
+const show = () => byFolder(over.teams).map(([f, l]) => f.trim() + ":" + l.map(t => t.id).join(""));
+const out = [show()];
+order = {folders: ["Zed", "Gone"], teams: ["c", "nope", "b", "e", "a"]};
+out.push(show());
+over.teams.push(T("n", "Work"), T("m", ""));
+out.push(show());
+const dr = id => ({kind: "team", id}), ids = (id, d) => placeOrder(dr(id), d).teams.join("");
+out.push(ids("a", {id: "e", pos: "after", folder: ""}), ids("m", {pos: "in", folder: "Work"}), ids("b", {pos: "in", folder: ""}));
+out.push(placeOrder({kind: "folder", id: "Work"}, {pos: "before", folder: "Zed"}).folders.join(","), placeOrder({kind: "folder", id: "Zed"}, {pos: "after", folder: "Work"}).folders.join(","));
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # no order: no folder first, folders by name, archived last
+        self.assertEqual(out[0], [":ae", "Home:d", "Work:bc", "Zed:f", "Archived:old"])
+        # an order: listed folders first (Gone is ignored), then the rest by name; listed teams first, unknown ids ignored
+        self.assertEqual(out[1], [":ea", "Zed:f", "Home:d", "Work:cb", "Archived:old"])
+        self.assertEqual(out[2], [":eam", "Zed:f", "Home:d", "Work:cbn", "Archived:old"])  # new teams at the end of their folder
+        # drops: after a team, onto a folder header (its top), onto "Your teams" (the top of no folder); folders before and after
+        self.assertEqual(out[3:6], ["eamfdcbn", "eafdmcbn", "beamfdcn"])
+        self.assertEqual(out[6:], ["Work,Zed,Home", "Home,Work,Zed"])
 
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
