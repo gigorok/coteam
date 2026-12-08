@@ -2,10 +2,21 @@
 
 [![tests](https://github.com/gigorok/coteam/actions/workflows/tests.yml/badge.svg)](https://github.com/gigorok/coteam/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/) [![Platform: macOS | Linux | WSL2](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20WSL2-lightgrey.svg)](#platforms) [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#quick-start)
 
-coteam runs a team of coding agents (Claude Code or Codex sessions) on your machine, led by a lead agent. You say
-what you want done; the lead hires members, hands out the work and collects the results, each member on its own git
-branch. It is for developers who want several agents working in parallel and still review everything before it is
-merged.
+coteam runs a standing team of coding agents (Claude Code or Codex sessions) on your machine. You are the manager, not
+the operator: you tell one lead agent in plain language what you want, and it hires members, hands out the work, has it
+reviewed and reports back. You get finished branches and short reports, and you review and merge them.
+
+## Why coteam
+
+- **A team, not throwaway workers:** members (front, back, qa, reviewer, ...) keep their role across tasks, write a status
+  note, and share context by team and by group; the lead keeps a log.
+- **You are not steering each agent:** one chat with the lead, or with any member when you want to.
+- **Guardrails:** spend caps per team, an optional sandbox for members' commands with a list of allowed domains, and
+  coteam never merges or pushes for you.
+- **Small:** one Python process (standard library only) and a local web page. No IDE, no account, no dependencies;
+  agents run on your own Claude or Codex plan.
+- **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
+  human merges.
 
 ![A team's chat page: the lead reports a finished fix, reviewed by a second member](docs/screenshot.png)
 
@@ -15,7 +26,7 @@ You need macOS or Linux (Windows: through [WSL2](#platforms)), git, Python 3.9+ 
 and the `claude` CLI, logged in (`codex` only for Codex members).
 
 ```sh
-git clone REPO_URL coteam && cd coteam   # REPO_URL: where you got this repo
+git clone https://github.com/gigorok/coteam.git && cd coteam
 ./coteam ui                              # then open http://127.0.0.1:7777
 ```
 
