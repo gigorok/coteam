@@ -13,7 +13,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **You are not steering each agent:** one chat with the lead, or with any member when you want to.
 - **Guardrails:** spend caps per team, an optional sandbox for members' commands with a list of allowed domains, and
   coteam never merges or pushes for you.
-- **Small:** one Python process (standard library only) and a local web page. No IDE, no account, no dependencies;
+- **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
   agents run on your own Claude or Codex plan.
 - **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
   human merges.
