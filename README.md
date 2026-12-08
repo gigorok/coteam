@@ -16,7 +16,7 @@ reviewed and reports back. You get finished branches and short reports, and you 
 - **Small:** one Python process (standard library only) and a local web page. No IDE, no sign-up, no dependencies;
   agents run on your own Claude or Codex plan.
 - **Built with itself:** coteam is developed by a coteam team (lead, front, back, qa, docs and a Codex reviewer), and a
-  human merges.
+  human approves every merge.
 
 ![A team's chat page: the lead reports a finished fix, reviewed by a second member](docs/screenshot.png)
 
