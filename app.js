@@ -158,7 +158,7 @@ function awakePanel(a) {
 let awakeQ = Promise.resolve();
 const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).then(() => api("/api/config", { awake: mode }, null))); await loadOverview(); });
 // a member's model or effort (the composer's menu and the Members pickers): one save after another, so the last pick wins
-// Compact now waits in the same line: sent before a pending save lands, it could run with the old settings.
+// Sends (Compact now too) wait in the same line: one that got in before a pending save could run with the old settings.
 let runQ = Promise.resolve();
 const inRunQ = send => runQ = runQ.catch(() => {}).then(send);
 const saveRun = (key, name, value, t) => inRunQ(() => api(`/api/${key}`, { name, [key]: value }, t));

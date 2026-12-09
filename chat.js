@@ -524,7 +524,7 @@ async function sendMessage() {
   if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
-  await api("/api/say", { name, text, files }, t);
+  await inRunQ(() => api("/api/say", { name, text, files }, t));
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };

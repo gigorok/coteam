@@ -1088,7 +1088,7 @@ console.log(JSON.stringify(out));"""
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "";
+const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const api = (url, body, t) => { sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
@@ -1117,13 +1117,14 @@ const show = () => [box.value, pending.map(f => f.name)];
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
+        part = src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun =")) + 1]
+        part += src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
 const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "";
 const loadMembers = async () => {};
-const api = () => new Promise(ok => release = () => ok({}));
+const calls = [], api = u => (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; logKey = n && `${t}/${n}`; };
 const box = $("msg"), show = () => [box.value, pending.map(f => f.name)], file = name => ({ name, size: 1 });
@@ -1146,9 +1147,15 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
   out.push([team, current, logKey, [...saved.keys()], ...show()]); go("t", "ann"); out.push(show());
   await during($("fire").onclick, () => {});
   out.push([current, logKey]);
+  // a message sent while a model or effort save is pending goes after it, so it can't run with the old settings
+  go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t"); box.value = "after the pick";
+  const p = sendMessage(); await new Promise(setImmediate); out.push([...calls]);
+  release(); await new Promise(setImmediate); release(); await p; out.push([...calls, box.value]);
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), ["/api/model", "/api/say", ""])
+        self.assertEqual(out.pop(), ["/api/model"])
         self.assertEqual(out, [["follow-up", ["b"]], ["again", ["c"]], ["", []], ["", []], ["kept", []],
                                ["u", "ann", "u/ann", ["u/ann"], "hi", []], ["", []], [None, None]])
         self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
