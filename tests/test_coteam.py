@@ -3340,6 +3340,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod.schedule_pause(sid, True)
         mod.schedule_pause(sid, False, datetime(2026, 11, 10, 8, 0))
         self.assertTrue(mod.schedule_due(mod.schedules()[0], datetime(2026, 11, 10, 9, 0)))
+        # resuming one that isn't paused changes nothing: a pending late run stays pending
+        mod.edit_schedules(lambda lst: lst[0].update(last=None))
+        mod.schedule_pause(sid, False, datetime(2026, 11, 11, 12, 0))
+        self.assertIsNone(mod.schedules()[0]["last"])
+        mod.schedule_pause(sid, True)
         # API validation (the server stays quiet: it checks schedules only once a minute, and this one is paused)
         self.background_api()
         self.assertEqual(self.post("/api/schedule-pause", {"id": sid, "paused": True}), (200, {"ok": True}))
@@ -3351,6 +3356,27 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("schedule", "resume", sid)
         self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], False)
         mod.schedule_rm(sid)
+
+    def test_schedule_kick_follows_its_member(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_skick")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        patch = unittest.mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for var in ("CODEX_SANDBOX", "COTEAM_MEMBER"):
+            os.environ.pop(var, None)
+        self.coteam("hire", "rita", "--role", "x")
+        sid = mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
+        with unittest.mock.patch.object(mod.messages.subprocess, "Popen", unittest.mock.Mock(side_effect=OSError("fork failed"))):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 1))
+        self.assertEqual(mod.schedules()[0]["kick"], "lead")
+        mod.schedule_edit(sid, to="rita")  # edited before the retry: the retry is still for lead's queued message
+        mod.run_schedules(datetime(2026, 11, 9, 9, 2))
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
+        self.assertNotIn("kick", mod.schedules()[0])
+        self.assertEqual([e["text"] for e in self.log("rita") if e["from"] == "you"], [])
 
     def test_schedule_edit(self):
         from datetime import datetime
@@ -3371,13 +3397,25 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod.schedule_edit(sid, at="07:00", at_time=mon.replace(hour=12))  # new time already past today: no instant fire
         self.assertEqual(mod.schedules()[0]["last"], "2026-11-09")
         self.assertFalse(mod.schedule_due(mod.schedules()[0], mon.replace(hour=13)))
+        mod.edit_schedules(lambda lst: lst[0].update(last=None))
         mod.schedule_edit(sid, at="18:00", days="MON,Tue", at_time=mon.replace(hour=12))  # still ahead today: runs today
         sc = mod.schedules()[0]
         self.assertEqual((sc["days"], sc["last"]), ("mon,tue", None))
         self.assertTrue(mod.schedule_due(sc, mon.replace(hour=18)))
+        # already run today (last = today): moving the time later doesn't clear it, so it can't fire twice
+        mod.schedule_edit(sid, at="09:00", at_time=mon.replace(hour=8))
+        mod.edit_schedules(lambda lst: lst[0].update(last="2026-11-09"))
+        mod.schedule_edit(sid, at="18:00", at_time=mon.replace(hour=12))
+        self.assertEqual(mod.schedules()[0]["last"], "2026-11-09")
+        self.assertFalse(mod.schedule_due(mod.schedules()[0], mon.replace(hour=18)))
+        mod.edit_schedules(lambda lst: lst[0].update(last=None))
+        mod.schedule_edit(sid, at="18:00", days="MON,Tue", at_time=mon.replace(hour=12))
         # API and CLI
         self.background_api()
         self.assertEqual(self.post("/api/schedule-edit", {"id": sid, "text": "api", "at": "23:59"}), (200, {"ok": True}))
+        for body in ({"id": sid, "name": 5}, {"id": sid, "text": False}, {"id": sid, "to": ["lead"]}, {"id": sid, "at": 930}, {"id": sid, "days": 1}):
+            self.assertEqual(self.post("/api/schedule-edit", body)[0], 400)
+        self.assertEqual(self.get_json("/api/schedules?team=main")[0]["text"], "api")
         sc = self.get_json("/api/schedules?team=main")[0]
         self.assertEqual((sc["text"], sc["at"], sc["to"]), ("api", "23:59", "lead"))
         for body in ({"id": "nope", "text": "x"}, {"id": sid, "at": "bad"}, {"id": sid, "to": "ghost"}, {"id": sid, "text": " "}, {"id": sid, "days": "x"}):
@@ -3387,6 +3425,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((sc["at"], sc["days"], sc["text"]), ("23:58", "daily", "cli text"))
         self.coteam("schedule", "edit", sid, "--at", "bad", ok=False)
         self.coteam("schedule", "edit", "nope", "x", ok=False)
+        self.coteam("schedule", "edit", sid, "--", "- Check Sentry")
+        self.assertEqual(mod.schedules()[0]["text"], "- Check Sentry")
+        self.coteam("schedule", "edit", sid, "--at", "23:57", "--", "-x", "y")
+        self.assertEqual((mod.schedules()[0]["at"], mod.schedules()[0]["text"]), ("23:57", "-x y"))
+        self.coteam("schedule", "edit", sid, "-x", ok=False)
+        self.coteam("say", "lead", "--", "hi")
 
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")

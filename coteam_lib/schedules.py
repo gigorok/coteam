@@ -113,7 +113,8 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
                 cur[k] = v
         if at is not None or days is not None:
             due = schedule_due({"at": cur["at"], "days": cur.get("days") or "daily", "last": None}, at_time)
-            cur["last"] = at_time.date().isoformat() if due else None
+            if due:  # a run already done today (last) is never cleared: moving the time must not fire it twice
+                cur["last"] = at_time.date().isoformat()
     edit_schedules(go)
 
 
@@ -139,7 +140,8 @@ def schedule_pause(sid, paused, at_time=None):
         if paused:
             cur["paused"] = True
             return
-        cur.pop("paused", None)
+        if not cur.pop("paused", None):  # not paused: nothing to catch up, and a pending late run stays
+            return
         if schedule_due({"at": cur.get("at"), "days": cur.get("days") or "daily", "last": None}, at_time):
             cur["last"] = at_time.date().isoformat()
     edit_schedules(go)
@@ -169,10 +171,11 @@ def run_schedules(at_time=None):
                 def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
                     cur = next((x for x in lst if x.get("id") == sc["id"]), None)
                     if cur and cur.get("kick"):  # queued on an earlier tick, but no drainer started: retry just the kick
-                        if roster().get(cur["to"], {}).get("state") != "active" or not queued(cur["to"]):
+                        who = cur["kick"] if isinstance(cur["kick"], str) else cur["to"]  # the member it was queued for, even if `to` was edited since
+                        if roster().get(who, {}).get("state") != "active" or not queued(who):
                             del cur["kick"]  # fired, or drained since
-                        elif not busy(cur["to"]):  # busy (a drainer, or fire holding the lock): keep it for the next tick
-                            kick(cur["to"])
+                        elif not busy(who):  # busy (a drainer, or fire holding the lock): keep it for the next tick
+                            kick(who)
                             del cur["kick"]
                     if cur is None or cur.get("paused") is True or not schedule_due(cur, at_time):
                         return
@@ -185,7 +188,7 @@ def run_schedules(at_time=None):
                     # marked if and only if it was queued: a failed queue write leaves team.json as it was and retries next minute
                     # shortcut: if team.json can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
                     if send(cur["to"], "[schedule] " + cur["text"], "you") is False:
-                        cur["kick"] = True
+                        cur["kick"] = cur["to"]
                     cur["last"] = at_time.date().isoformat()
                 edit_schedules(claim)
             except (KeyError, TypeError, AttributeError):  # a broken entry must not stop the others

@@ -108,8 +108,14 @@ def main():
     sub.add_parser("_drain").add_argument("name")
     sub.choices["_drain"].add_argument("kicked", nargs="?")
     a, rest = ap.parse_known_args()
-    if rest and not (a.cmd == "schedule" and a.sub == "edit" and not any(r.startswith("-") for r in rest)):
-        ap.error("unrecognized arguments: " + " ".join(rest))  # `schedule edit` takes its text as the words left after the options
+    edit = a.cmd == "schedule" and a.sub == "edit"  # its text is the words left after the options
+    opts, words = rest, rest
+    if edit and "--" in sys.argv:  # `schedule edit ID -- '- text'`: what follows is text, as add takes it (argparse drops the `--`)
+        tail = len(sys.argv) - sys.argv.index("--") - 1
+        words = [w for w in rest if w != "--"] if rest.count("--") <= 1 else rest  # argparse keeps the `--` only sometimes
+        opts = words[:len(words) - tail]
+    if rest and not (edit and not any(r.startswith("-") for r in opts)):
+        ap.error("unrecognized arguments: " + " ".join(rest))
     try:
         if a.cmd == "ui":
             return serve(a.port)
@@ -179,7 +185,7 @@ def main():
                 schedule_rm(a.id)
                 print(f"removed {a.id}")
             elif a.sub == "edit":
-                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, " ".join(rest) or None, name=a.title)
+                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, " ".join(words) or None, name=a.title)
                 print(f"edited {a.id}")
             elif a.sub in ("pause", "resume"):
                 schedule_pause(a.id, a.sub == "pause")

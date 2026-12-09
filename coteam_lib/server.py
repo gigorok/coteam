@@ -214,7 +214,9 @@ def serve(port):
                 if self.path == "/api/schedule-add":
                     return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"))})
                 if self.path == "/api/schedule-edit":
-                    f = {k: str(b[k]) for k in ("to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
+                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("to", "at", "days", "text", "name")):
+                        raise Err("to, at, days, text and name must be text")
+                    f = {k: b[k] for k in ("to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
                     schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"))
                     return self.reply(200, {"ok": True})
                 if self.path == "/api/schedule-pause":
