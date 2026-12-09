@@ -502,6 +502,7 @@ def ls():
 
 
 OPEN = "/usr/bin/open"
+TERMINAL_WAIT = {"darwin": 2, "linux": 0.5}  # how long a request waits for the launcher; a global so tests on a loaded machine can raise it
 
 
 def open_terminal(name):
@@ -531,7 +532,7 @@ def open_terminal(name):
             errf = tempfile.TemporaryFile()
             proc = subprocess.Popen(cmd, cwd="/", stderr=errf, **quiet)
             try:
-                proc.wait(timeout=2)
+                proc.wait(timeout=TERMINAL_WAIT["darwin"])
             except subprocess.TimeoutExpired:
                 # e.g. macOS's first-time Automation prompt: the server is single-threaded, so the wait goes on in a thread and a failure lands in the member's chat
                 logfile = path("logs", f"{name}.jsonl")
@@ -549,7 +550,7 @@ def open_terminal(name):
     # A terminal that stays up is left running; one that fails fast (no display, bad flags) is reported.
     # shortcut: a launcher that fails after 0.5 s goes unseen, so the request stays quick
     try:
-        proc.wait(timeout=0.5)
+        proc.wait(timeout=TERMINAL_WAIT["linux"])
     except subprocess.TimeoutExpired:
         return
     finish_terminal(proc, errf)
