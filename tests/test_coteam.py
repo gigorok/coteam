@@ -6409,6 +6409,44 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["done", "queue", "queue", "work", "work", "block", "block", "block", "queue", "", "", "", "done"])
 
+    def test_page_turn_ticks_list(self):
+        # the turn ticks of chat.js under node: a turn is an incoming entry (older ones without the mark: anyone else's message)
+        # and the first thing the member said after it; one tick is tabbable; an open popover gets the answer that arrives
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        start = src.index("const startsTurn")
+        code = src[start:src.index("\n", start) + 1] + src[src.index("function turnsOf"):src.index('$("turnmap").onpointerleave')]
+        js = """
+const el = (tag, cls, text) => ({text});
+const h = (tag, props) => ({...props, tabIndex: +props.tabindex, attr: {}, offsetTop: 0, offsetHeight: 10,
+  setAttribute(k, v) { this.attr[k] = v; }, removeAttribute(k) { delete this.attr[k]; }});
+const log = {children: [], offsetTop: 0, offsetWidth: 0, clientWidth: 0, scrollTop: 0, scrollHeight: 1000, clientHeight: 100, offsetParent: {}};
+const map = {style: {}, children: [], offsetTop: 0, offsetWidth: 22, replaceChildren(...k) { this.children = k; }, contains: n => map.children.includes(n)};
+const pop = {style: {}, replaceChildren(...k) { this.shown = k.map(x => x.text); }, offsetHeight: 20};
+const $ = id => ({log, turnmap: map, turnpop: pop, logbox: {clientHeight: 500}})[id];
+const document = {activeElement: null}, nameOf = n => n;
+""" + code + """
+const msg = (top, e, from, ask) => ({offsetTop: top, ...startsTurn(e, from) && {_turn: e}, ...ask && {_ask: {text: ask}}, ...e.from === "me" && !e.incoming && {_said: e.text}});
+const into = (from, text, more) => ({kind: "msg", from, text, ...more});
+log.children = [msg(0, into("me", "before any message"), ""), msg(10, into("you", "> old\\nnew q"), " you", "new q"), msg(20, into("me", " first answer "), ""),
+  msg(30, into("me", "more"), ""), msg(300, into("coteam", "task stopped", {incoming: true}), ""), msg(600, into("me", "note to self", {incoming: true}), ""),
+  msg(900, into("qa", "old log, no mark"), " peer")];
+const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])];
+const tabs = () => map.children.map(b => [b.tabIndex, b.attr["aria-current"] || ""].join());
+drawTurns(); out.push(tabs());
+log.scrollTop = 600; markTurn(); out.push(tabs());
+showTurn(log.children.at(-1)); out.push(pop.shown);
+log.children = [...log.children, msg(950, into("me", "done"), "")]; drawTurns(); out.push(pop.shown);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[0], [["you", "new q", "first answer"], ["coteam", "task stopped", ""], ["me", "note to self", ""], ["qa", "old log, no mark", ""]])
+        self.assertEqual(out[1], ["0,true", "-1,", "-1,", "-1,"])  # at the top
+        self.assertEqual(out[2], ["-1,", "-1,", "0,true", "-1,"])  # scrolled: one tick in view, the one Tab stop
+        self.assertEqual(out[3:], [["old log, no mark"], ["old log, no mark", "done"]])
+
     def test_page_plan_limits_strip(self):
         # limLvl()/limitWins()/limItem() from app.js under node: one colour rule by unrounded % left, stale windows, no data, reset time
         # and usage known independently (no resets: not "reset"; used unknown: the reset still shows), the
