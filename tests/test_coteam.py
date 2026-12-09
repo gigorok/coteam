@@ -2356,9 +2356,9 @@ const out = {};
         for u in ("https://github.com/o/r/pull/9", "https://gitlab.x/g/p/-/merge_requests/7", "https://gitlab.x/g/p/merge_requests/7", "https://github.com/o/r/issues/3",
                   "https://github.com/o/r/commit/abc1234", "https://github.com/o/r/actions/runs/55", "https://gitlab.x/g/p/-/pipelines/8", "https://gitlab.x/g/p/-/jobs/8",
                   "https://github.com/o/r/releases/tag/v1", "https://j.example/browse/ABC-12", "https://x.atlassian.net/jira", "https://docs.google.com/document/d/1",
-                  "https://www.figma.com/file/a", "https://notion.so/p", "https://linear.app/t/issue/A-1"):
+                  "https://www.figma.com/file/a", "https://notion.so/p", "https://linear.app/t/issue/A-1", "https://sentry.io/organizations/x/issues/1/", "https://o1.ingest.sentry.io/a", "https://sentry.self.example/organizations/x/issues/123/"):
             self.assertTrue(m.work_link(u), u)
-        for u in ("https://github.com/o/r", "https://docs.python.org/3/", "https://blog.example/post/12", "https://google.com/search?q=pull/9x", "https://example.com/notfigma.com"):
+        for u in ("https://github.com/o/r", "https://docs.python.org/3/", "https://blog.example/post/12", "https://google.com/search?q=pull/9x", "https://example.com/notfigma.com", "https://notsentry.io/a"):
             self.assertFalse(m.work_link(u), u)
         logs = self.home / "logs"
         ev = lambda ts, frm, kind, text: json.dumps({"ts": ts, "from": frm, "kind": kind, "text": text}) + "\n"  # noqa: E731

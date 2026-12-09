@@ -70,7 +70,7 @@ def joined(name):
 # shortcut: fixed lists (deliverable extensions, work-link shapes and hosts), extend when asked
 DELIVERABLE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".mov", ".webm", ".docx", ".xlsx", ".pptx", ".odt", ".csv", ".zip"}
 WORK_PATH = re.compile(r"/(pull/\d+|(-/)?merge_requests/\d+|(-/)?issues/\d+|commits?/[0-9a-f]{7,40}|actions/runs/\d+|-/pipelines/\d+|-/jobs/\d+|releases(/|$)|browse/[A-Z][A-Z0-9]*-\d+)")
-WORK_HOSTS = ("docs.google.com", "figma.com", "notion.so", "linear.app", "atlassian.net")
+WORK_HOSTS = ("docs.google.com", "figma.com", "notion.so", "linear.app", "atlassian.net", "sentry.io")
 
 
 def work_link(url):
