@@ -22,16 +22,16 @@ function viewImage(e) {
   const a = e.currentTarget, name = (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
   if (!lightbox) {
     lightbox = h("dialog", { id: "lightbox", "aria-label": "Image" });
-    lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "box") lightbox.close(); };
+    // a click on the backdrop closes: not one on the image or the bar
+    lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "stage") lightbox.close(); };
     lightbox.onclose = () => { lightbox.replaceChildren(); if (lightFrom && lightFrom.isConnected) lightFrom.focus({ preventScroll: true }); };
     document.body.append(lightbox);
   }
   const img = h("img", { src: a.href, alt: name });
-  const close = h("button", { type: "button", "aria-label": "Close", onclick: () => lightbox.close() }, "Close");
-  img.onload = () => { img.style.maxWidth = Math.min(img.naturalWidth, img.parentNode.clientWidth) + "px"; };  // never above natural size
+  const close = h("button", { type: "button", "aria-label": "Close", onclick: () => lightbox.close() }, "×");
   img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));
   lightFrom = a;
-  lightbox.replaceChildren(h("div", { class: "box" }, h("div", { class: "bar" }, h("span", null, name), close), img));
+  lightbox.replaceChildren(h("div", { class: "bar" }, h("span", { title: name }, name), close), h("div", { class: "stage" }, img));
   lightbox.showModal();
   close.focus();
 }
