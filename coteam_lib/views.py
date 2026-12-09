@@ -27,15 +27,6 @@ CLAUDE_MODELS = {"opus": ("claude-opus-5-5", "Opus 5.5"), "sonnet": ("claude-son
                  "haiku": ("claude-haiku-5-5", "Haiku 5.5"), "fable": ("claude-fable-5-2", "Fable 5.2")}
 
 
-def claude_env():
-    """What Claude Code resolves aliases with: the "env" of its settings.json wins over the shell's."""
-    try:
-        env = json.loads((core.CLAUDE_DIR / "settings.json").read_text())["env"]
-        return {**os.environ, **{k: v for k, v in env.items() if isinstance(v, str)}}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return os.environ
-
-
 def claude_model(model, env):
     """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three."""
     word, bracket, ctx = model.partition("[")
@@ -54,21 +45,23 @@ def models():
     model set runs (None if unknown), each {id, alias, name}. Codex's come from the list the codex CLI caches."""
     try:
         cache = json.loads((core.CODEX_DIR / "models_cache.json").read_text())["models"]
-        slugs = [m["slug"] for m in sorted(cache, key=lambda m: m.get("priority", 99)) if m.get("visibility") == "list"]
-        names = {m["slug"]: m.get("display_name") or m["slug"] for m in cache}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        slugs, names = [], {}
-    env, mine = claude_env(), config().get("models", {})
+        rows = [m for m in cache if isinstance(m, dict) and isinstance(m.get("slug"), str)]  # a bad row is skipped, not the list
+    except (OSError, ValueError, KeyError, TypeError):
+        rows = []
+    rows.sort(key=lambda m: m["priority"] if isinstance(m.get("priority"), (int, float)) else 99)
+    slugs = [m["slug"] for m in rows if m.get("visibility") == "list"]
+    names = {m["slug"]: m.get("display_name") or m["slug"] for m in rows}
+    env, mine = claude_settings()[1], config().get("models", {})
     resolve = {"claude": lambda m: claude_model(m, env), "codex": lambda m: {"id": m, "alias": None, "name": names.get(m, m)}}
     default = {c: default_model(c) for c in CLIS}
     out = {}
     for cli, built in (("claude", CLAUDE_MODELS), ("codex", slugs)):
         offered = [resolve[cli](m) for m in built]
         for m in mine.get(cli, []):
-            if not any(m in (x["id"], x["alias"]) for x in offered):
+            if m not in [x["alias"] or x["id"] for x in offered]:  # by what a menu submits: an exact id pins, its alias moves
                 offered.append(resolve[cli](m))
         d = default[cli]
-        out[cli] = {"models": offered, "default": resolve[cli](d) if isinstance(d, str) and d != "default" else None}
+        out[cli] = {"models": offered, "default": resolve[cli](d) if d != "default" else None}
     # shortcut: the page still reads the string lists and `default`; drop them once it reads `cli`
     return {**{c: [m["alias"] or m["id"] for m in v["models"]] for c, v in out.items()}, "default": default, "cli": out}
 
@@ -171,9 +164,9 @@ def save_config(changes):
     mine = {}
     if isinstance(changes, dict) and "models" in changes:
         mine = changes["models"]
-        if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) for x in v)
+        if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) and x != "default" for x in v)
                                                for cli, v in mine.items())):
-            raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80")
+            raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80, and not 'default'")
     if isinstance(changes, dict):
         changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models")}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):

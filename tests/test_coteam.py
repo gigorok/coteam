@@ -3081,8 +3081,42 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a refused save is kept
         self.assertEqual(self.post("/api/config", {"claude": {"model": "claude-opus-5-7"}})[1]["models"]["codex"], ["gpt-z", "gpt-a"])  # other saves keep them
         self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"]})
-        (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3], "codex": "x"}}))  # hand-edited
+        # an exact id stays beside the alias that means it today: it pins, the alias moves
+        self.post("/api/config", {"models": {"claude": ["claude-sonnet-5-5"]}})
+        self.assertEqual(self.get_json("/api/models")["claude"], ["opus", "sonnet", "haiku", "fable", "claude-sonnet-5-5"])
+        self.assertEqual(self.post("/api/config", {"models": {"codex": ["default"]}})[0], 400)  # reserved: it clears the model
+        (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3, "default"], "codex": "x"}}))  # hand-edited
         self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": []})
+
+    def test_models_claude_default_order_and_a_bad_codex_row(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env["ANTHROPIC_DEFAULT_MODEL"] = "sonnet"
+        self.background_api()
+        default = lambda cli="claude": (self.get_json("/api/models")["cli"][cli]["default"] or {}).get("id")  # noqa: E731
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        settings = lambda **s: (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))  # noqa: E731
+        self.assertEqual(default(), "claude-sonnet-5-5")  # nothing else chooses
+        settings(env={"ANTHROPIC_DEFAULT_MODEL": "fable"})
+        self.assertEqual(default(), "claude-fable-5-2")
+        settings(model="default", env={"ANTHROPIC_DEFAULT_MODEL": "opus[1m]"})
+        self.assertEqual(default(), "claude-opus-5-5[1m]")
+        for ignored in ("haiku", "opusplan", "inherit", "default"):
+            settings(env={"ANTHROPIC_DEFAULT_MODEL": ignored})
+            self.assertIsNone(default(), ignored)
+        settings(model="opus")  # the settings' model beats ANTHROPIC_DEFAULT_MODEL
+        self.assertEqual(default(), "claude-opus-5-5")
+        settings(model="opus", env={"ANTHROPIC_MODEL": "claude-x-1"})  # and ANTHROPIC_MODEL beats both
+        self.assertEqual(default(), "claude-x-1")
+        self.assertEqual(self.get_json("/api/models")["default"]["claude"], "claude-x-1")  # what the page reads today
+
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"visibility": "hide"}, "junk", {"slug": ["x"]}, {"slug": "gpt-b", "visibility": "list", "priority": "first"},
+            {"slug": "gpt-a", "visibility": "list", "priority": 1}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        got = self.get_json("/api/models")
+        self.assertEqual((got["codex"], got["cli"]["codex"]["default"]["name"]), (["gpt-a", "gpt-b"], "GPT Old"))
 
     def test_app_config_saves_under_a_lock(self):
         import fcntl

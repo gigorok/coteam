@@ -218,7 +218,7 @@ def config():
     # a value of the wrong type (or a path a turn would resolve in the member's workdir) reads as unset
     ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
     own = c.get("models") if isinstance(c.get("models"), dict) else {}  # model ids offered besides the built-in ones
-    own = {cli: ids for cli in CLIS if isinstance(v := own.get(cli), list) and (ids := [x for x in v if isinstance(x, str) and MODEL.fullmatch(x)])}
+    own = {cli: ids for cli in CLIS if isinstance(v := own.get(cli), list) and (ids := [x for x in v if isinstance(x, str) and MODEL.fullmatch(x) and x != "default"])}
     return {**({"models": own} if own else {}),
             **{cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)},
             **({"terminal": c["terminal"]} if c.get("terminal") in TERMINALS else {}),  # the Terminal button's app; unset: Auto
