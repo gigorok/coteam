@@ -4177,9 +4177,14 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((argv[1], argv[3:]), ("-e", ["--", str(folder)]))
         self.assertIn('tell application "Terminal"', argv[2])
         self.assertIn('"cd -- " & quoted form of item 1 of argv', argv[2])
+        self.assertIn('set was to application "Terminal" is running', argv[2])  # a just-launched app's own window is used, not a second one
+        self.assertIn("do script c in window 1", argv[2])
         self.assertNotIn(str(folder), argv[2])  # a path is data: it can't end up as script source
         self.terminal_call("darwin", str(bindir), folder, TERM_PROGRAM="iTerm.app")
-        self.assertIn("create window with default profile", json.loads(rec.read_text())[0][2])
+        script = json.loads(rec.read_text())[0][2]
+        self.assertIn("create window with default profile", script)
+        self.assertIn('set was to application "iTerm" is running', script)
+        self.assertIn("else\nrepeat 50 times", script)  # not running before: wait for its launch window and write into it
         self.stub(bindir, "osascript", 41, "boom: no such app")  # a launcher that fails is reported, with what it said
         with self.assertRaisesRegex(Exception, "can't open a terminal: boom: no such app"):
             self.terminal_call("darwin", str(bindir), folder)

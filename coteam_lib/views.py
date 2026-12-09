@@ -506,9 +506,14 @@ def open_terminal(name):
         if sys.platform == "darwin":
             # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
             iterm = os.environ.get("TERM_PROGRAM") == "iTerm.app"
-            script = ('on run argv\nset c to "cd -- " & quoted form of item 1 of argv\n'
-                      + ('tell application "iTerm"\nset w to (create window with default profile)\ntell current session of w to write text c\nend tell\n' if iterm else
-                         'tell application "Terminal"\nactivate\ndo script c\nend tell\n') + "end run")
+            app = "iTerm" if iterm else "Terminal"
+            # An app that wasn't running opens a window of its own at launch: use it (wait for it a moment), or the click gives two windows.
+            use = 'tell current session of current window to write text c' if iterm else 'do script c in window 1'
+            fresh = ('create window with default profile\ntell current session of current window to write text c' if iterm else 'do script c')
+            script = (f'on run argv\nset c to "cd -- " & quoted form of item 1 of argv\nset was to application "{app}" is running\n'
+                      f'tell application "{app}"\nactivate\n'
+                      'if was then\n' + fresh + '\nelse\nrepeat 50 times\nif (count of windows) > 0 then exit repeat\ndelay 0.1\nend repeat\n'
+                      'if (count of windows) > 0 then\n' + use + '\nelse\n' + fresh + '\nend if\nend if\nend tell\nend run')
             errf = tempfile.TemporaryFile()
             proc = subprocess.Popen([os.path.abspath(shutil.which("osascript") or "/usr/bin/osascript"), "-e", script, "--", wd], cwd="/", stderr=errf, **quiet)
             try:
