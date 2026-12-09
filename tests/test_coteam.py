@@ -779,7 +779,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
             self.skipTest("node not installed")
         page = page_text()
         self.assertIn('href="#/automations"', page)
-        self.assertIn("liveIds() !== autoSig", page)  # no reload on every overview poll
+        self.assertIn("autoStale()) poll(drawAutomations)", page)  # no reload on every overview poll
         self.assertIn("/api/schedule-edit", page)
         self.assertIn("x.name || first(x.text)", page)
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more
@@ -790,12 +790,21 @@ const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && 
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }, { id: "d", name: "D", members: [] }] };
-const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true }] : []; };
+const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true, next: nxt }] : []; };
+let nxt = null, now = 0; Date.now = () => now;
 """ + code + """
-(async () => { await drawAutomations(); console.log(JSON.stringify([asked, txt(drawn)])); })();
+(async () => {
+  await drawAutomations(); const first_ = [asked.slice(), txt(drawn)], stale = [];
+  now = Date.parse("2026-12-09T08:00"); stale.push(autoStale());  // nothing shown has a next run
+  nxt = "2026-12-09T09:00"; await drawAutomations(); stale.push(autoStale());
+  now = Date.parse(nxt); stale.push(autoStale());  // it passed: redraw
+  await drawAutomations(); stale.push(autoStale()); now += 3e4; stale.push(autoStale());  // not sent yet: again in 30 s, not on every poll
+  console.log(JSON.stringify([...first_, stale]));
+})();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(stale, [False, False, True, False, True])
         self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
         self.assertIn("go|A · Lead · daily · 09:00", text)
         self.assertIn("Could not load: boom", text)
@@ -3394,6 +3403,62 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("schedule", "resume", sid)
         self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], False)
         mod.schedule_rm(sid)
+
+    def test_schedule_next_run(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_snext")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        thu = datetime(2026, 11, 12, 12, 0)  # a Thursday
+        nxt = lambda at_time=thu: mod.schedules(at_time)[0]["next"]
+        sid = mod.schedule_add("lead", "15:00", "daily", "go", thu)
+        self.assertEqual(nxt(), "2026-11-12T15:00")  # still ahead today
+        self.assertEqual(nxt(thu.replace(hour=16)), "2026-11-12T15:00")  # due, not sent yet
+        mod.schedule_edit(sid, at="09:00", at_time=thu)  # added/edited past its time: today counts as done
+        self.assertEqual(nxt(), "2026-11-13T09:00")
+        mod.schedule_edit(sid, days="mon,wed", at_time=thu)
+        self.assertEqual(nxt(), "2026-11-16T09:00")  # the next Monday
+        mod.schedule_edit(sid, days="thu", at_time=thu)
+        self.assertEqual(nxt(), "2026-11-19T09:00")  # done today: a week on
+        mod.schedule_pause(sid, True)
+        self.assertIsNone(nxt())
+        self.background_api()
+        self.assertIsNone(self.get_json("/api/schedules?team=main")[0]["next"])
+        self.assertEqual(self.post("/api/schedule-pause", {"id": sid, "paused": False})[0], 200)
+        self.assertRegex(self.get_json("/api/schedules?team=main")[0]["next"], r"^\d{4}-\d\d-\d\dT09:00$")
+
+    def test_schedule_next_is_null_when_it_would_never_be_sent(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_snever")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        thu = datetime(2026, 11, 12, 12, 0)
+        mod.schedule_add("lead", "15:00", "daily", "go", thu)
+        good = mod.schedules(thu)[0]
+        self.assertEqual(good["next"], "2026-11-12T15:00")
+        for k, v in (("to", "ghost"), ("to", 5), ("to", None), ("text", None), ("text", 5), ("at", 5), ("days", "someday")):
+            self.assertIsNone(mod.next_run({**good, k: v}, thu), (k, v))
+        for k in ("id", "to", "text", "at", "days"):
+            self.assertIsNone(mod.next_run({x: y for x, y in good.items() if x != k}, thu), k)
+        self.coteam("hire", "rita", "--role", "x")
+        mod.schedule_edit(good["id"], to="rita")
+        self.assertEqual(mod.schedules(thu)[0]["next"], "2026-11-12T15:00")
+        self.coteam("fire", "rita")
+        self.assertIsNone(mod.schedules(thu)[0]["next"])
+        for bad in ("0\u0662:00", "09:0\u0660", "\uff10\uff19:00"):  # non-ASCII digits: no date the page could read
+            with self.assertRaises(mod.Err):
+                mod.check_at(bad)
+
+    def test_page_automation_next_run_says_today_tomorrow_or_the_date(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function nextRun"):page.index("async function drawAutomations")]
+        js = "const D = Date; Date = class extends D { constructor(...a) { super(...(a.length ? a : ['2026-12-09T12:00'])); } };" + code + """
+console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T18:30"].map(nextRun)));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30"])
 
     def test_schedule_kick_follows_its_member(self):
         from datetime import datetime
