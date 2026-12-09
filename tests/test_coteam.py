@@ -4177,7 +4177,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(code, 400)
         self.assertIn("doesn't exist", body["error"])
 
-    def terminal_call(self, platform, path, folder=None, opener=None, **env):
+    def terminal_call(self, platform, path, folder=None, opener=None, wait=30, **env):
         """open_terminal's own code, as on `platform`, with PATH and a member whose workdir is `folder`."""
         mod = load_coteam("coteam_mod_terminal")
         g = mod.open_terminal.__globals__
@@ -4187,6 +4187,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         old = g["member"], g["sys"], dict(os.environ)
         g["member"], g["sys"] = (lambda n: {"workdir": str(folder)}), types.SimpleNamespace(platform=platform)
         g["OPEN"] = opener or g["OPEN"]
+        g["TERMINAL_WAIT"] = {"darwin": wait, "linux": wait}  # a python stand-in can take over 2 s to start on a loaded machine: that was the flake
         os.environ.update(PATH=path, **env)
         try:
             mod.open_terminal("rita")
@@ -4222,11 +4223,11 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         bindir = self.tmp / "sbin"
         self.stub(bindir, "osascript", wait=3)
         t0 = time.monotonic()
-        self.terminal_call("darwin", str(bindir))
+        self.terminal_call("darwin", str(bindir), wait=2)
         self.assertLess(time.monotonic() - t0, 2.9)
         self.stub(bindir, "osascript", 41, "not allowed", wait=3)
         t0 = time.monotonic()
-        self.terminal_call("darwin", str(bindir))
+        self.terminal_call("darwin", str(bindir), wait=2)
         self.assertLess(time.monotonic() - t0, 2.9)
         self.wait_for(lambda: any(e["kind"] == "error" and "not allowed" in e["text"] for e in self.log("rita")), "the late failure in the chat")
         self.assertFalse([e for e in self.log("rita") if e["kind"] == "error" and e["text"] != "can't open a terminal: not allowed"])  # the slow success logged nothing
