@@ -105,7 +105,7 @@ const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", s
 // The same in a member's row: the current step, which truncates, then the time, which doesn't.
 const rowProgress = o => o?.state === "working" ? [el("span", "step", o.step || workingFor(o)), stalled(o) || o.last && el("span", "", `${span(o.last)} ago`)].filter(Boolean) : null;
 const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
-// Plan limits (over.limits, from the last turns' CLI output) in a strip on top of every page, by % left (and who is working).
+// Plan limits (over.limits, from the last turns' CLI output) in a status bar at the bottom of the window, by % left (and who is working).
 // The one colour rule: low under 20% left, mid under 40%, ok otherwise.
 const limLvl = left => left < 20 ? "low" : left < 40 ? "mid" : "ok";
 // Every window of both CLIs. Reset time and usage are independent: gone = a known reset already passed (the figure is stale),
@@ -124,8 +124,8 @@ function limitWins() {
 const winTitle = w => `${w.tool} ${w.label}: ` + [w.left != null && `${w.left}% left`, w.gone ? `reset at ${time(w.resets * 1000)}, no new figure yet` : w.left == null && "no figure yet",
   w.soon && `resets ${time(w.resets * 1000)}`].filter(Boolean).join(", ") + (w.at ? ` (as of ${time(w.at)})` : "");
 const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
-let limOpen = null, limSig = "", limHeld = false;  // what shows under the strip: a window's key (its exact times) or "working" (who is)
-// At the strip's right end: how many members are working now, in all live teams; a click shows who in a panel under the strip.
+let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: a window's key (its exact times) or "working" (who is)
+// At the bar's right end: how many members are working now, in all live teams; a click shows who in a panel above the bar.
 function workingItem(who) {
   return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"), "aria-controls": limOpen === "working" && "limpanel",
     onclick: () => { limOpen = limOpen === "working" ? null : "working"; drawLimits(); } },
@@ -144,7 +144,7 @@ function drawLimits() {
   const st0 = $("lims").querySelector(".limpanel")?.scrollTop || 0;
   const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
     .flatMap(t => t.members.filter(m => m.state === "working")
-      // steps only while they show: closed, a new step must not rebuild the strip
+      // steps only while they show: closed, a new step must not rebuild the bar
       .map(m => ({ team: t.id, teamName: t.name, name: m.name, display: m.display || m.name, step: limOpen === "working" ? first(m.step) : "" })));
   const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
@@ -172,7 +172,7 @@ function limItem(w) {
       : [h("i", { class: "bar", "aria-hidden": "true" }, h("i", { style: `width:${w.left}%` })), el("b", "", `${w.left}%`)],
     w.soon && h("time", { class: "muted", datetime: new Date(w.resets * 1000).toISOString() }, `resets in ${w.in}`));
 }
-// What is open under the strip floats over the page, so it closes like a popover: on Escape, a click or tap outside, focus
+// What is open above the bar floats over the page, so it closes like a popover: on Escape, a click or tap outside, focus
 // moving out and a change of page.
 function limClose() { if (limOpen) { limOpen = null; drawLimits(); } }
 // A dialog, or a field that took the key (the composer's command list), keeps its Escape.
@@ -184,12 +184,12 @@ function limEscape(e) {
   limClose();
   if (back) limFocus(was);
 }
-// composedPath, as the strip's own buttons are replaced on a redraw
+// composedPath, as the bar's own buttons are replaced on a redraw
 function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); }
 // no relatedTarget: a redraw removing the focused node, or focus going nowhere (a click there is limOutside's)
 function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
-// the chat view fills the window: take the strip's height off it
-new ResizeObserver(() => document.body.style.setProperty("--limh", $("lims").offsetHeight ? `${$("lims").offsetHeight + 4}px` : "0px")).observe($("lims"));
+// the bar covers the bottom of the window: main keeps its height clear (padding, the chat view's height, the settings save bar)
+new ResizeObserver(() => document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`)).observe($("lims"));
 document.addEventListener("keydown", limEscape);
 $("lims").addEventListener("focusout", limLeave);
 window.addEventListener("hashchange", limClose);

@@ -6037,7 +6037,7 @@ const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => 
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
-""" + src[start:src.index("// the chat view fills", start)] + """
+""" + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
 const out = [[19, 20, 39, 40, 100].map(limLvl), limitWins()];
 over = {limits: {}}; out.push(limitWins());
@@ -6158,7 +6158,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out[11], ["<div.limnote>Claude overage: 10% left, resets T", [["claude a", "false"], ["claude b", "true"]]])
         # the opened line floats over the page: a taller strip would change --limh and lay out a long chat again on every click (~70 ms)
         css = (ROOT / "app.css").read_text()
-        self.assertRegex(css, r"#lims \{[^}]*position: relative")
+        self.assertRegex(css, r"#lims \{[^}]*position: fixed")
         self.assertRegex(css, r"\.limnote \{[^}]*position: absolute")
         # the working count has a column of its own (never over a limit button); Tab brings a half-hidden button into the row
         self.assertRegex(css, r"#lims:not\(\[hidden\]\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto")
