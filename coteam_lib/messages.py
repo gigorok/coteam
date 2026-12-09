@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -207,6 +207,8 @@ def drain(name, kicked=None):
                 return
             write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
             unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
+            with suppress(Err, OSError):  # so is a draft a crash left; the page shows one only with a pid file, which this turn writes after its own unlink
+                unlink_safe(path("logs", f"{name}.draft.json"))
             while True:
                 if stale():
                     return  # the message stays queued for `coteam resume`

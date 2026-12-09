@@ -92,6 +92,24 @@ def background(name):
         return []
 
 
+DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
+
+
+def draft(name):
+    """The answer a running turn is writing so far ({text, ts}), or None. Only while the CLI's pid file exists: a draft left by a
+    crash can't show in the moment between a new drainer taking the run lock and its turn clearing it."""
+    if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
+        return None
+    try:
+        with open_safe(path("logs", f"{name}.draft.json"), "rb") as f:
+            raw = f.read(DRAFT_MAX + 1)
+        d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
+        ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok else None
+    except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
+        return None
+
+
 TAIL_BYTES = 16384
 TMP_ROOT = []  # [path, fd] of the CLI's temp root, resolved and opened once: a later swap of that path can't move bg_tail's walk
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]")  # CSI, OSC, other escapes, control chars but \t \n
@@ -173,7 +191,7 @@ def members():
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}

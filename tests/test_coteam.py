@@ -2413,6 +2413,7 @@ const out = {};
         self.assertEqual((c1["prompt"], c2["prompt"]), ("hello", "-v again"))
         self.assertEqual(c1["argv"][c1["argv"].index("--allowedTools") + 1], "Bash(coteam *)")  # members may run coteam
         self.assertEqual(c1["argv"][c1["argv"].index("--prompt-suggestions") + 1], "true")
+        self.assertIn("--include-partial-messages", c1["argv"])
         self.assertIn("--autocompact=400k", c1["argv"])  # one argument; long sessions compact themselves
         skills = Path(__file__).resolve().parent.parent / "skills"  # /hire and /fire load from <this dir>/.claude/skills
         self.assertIn(str(skills), c1["argv"])
@@ -2881,6 +2882,117 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual([e["text"] for e in log if e["kind"] == "error"], [])
             self.assertTrue(any(e["kind"] == "result" for e in log), log)
         self.assertEqual(list(self.root.glob("*.tmp")), [])  # no staged file left behind
+
+    def test_claude_events_turn_text_deltas_into_a_draft(self):
+        mod = load_coteam("coteam_mod3")
+        delta = lambda d, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": d}}  # noqa: E731
+        ev = lambda e: list(mod.claude_events(e))  # noqa: E731
+        self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start", "message": {}}}), [("draft", None)])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "Hel"})), [("draft", "Hel")])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "x"}, "fg1")), [])  # a subagent's
+        self.assertEqual(ev(delta({"type": "thinking_delta", "thinking": "hm"})), [])
+        self.assertEqual(ev(delta({"type": "input_json_delta", "partial_json": "{"})), [])
+        self.assertEqual(ev({"type": "stream_event", "event": 3}), [])
+        self.assertEqual(ev({"type": "stream_event", "event": {"type": "content_block_delta", "delta": 3}}), [])
+        self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_stop"}}), [("draft", None)])  # the message is over
+
+    def test_a_working_member_shows_its_draft_until_the_full_message(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAM", COTEAM_MEMBER="lead")
+        self.background_api()
+        member = self.api_member
+        self.wait_for(lambda: member()["draft"], "the draft")
+        # the subagent's delta is left out, and the one right behind "lo" is throttled; ts says when it was written
+        self.wait_for(lambda: (member()["draft"] or {}).get("text") == "Hello", "the draft with both written deltas")
+        time.sleep(0.5)
+        d = member()["draft"]
+        self.assertEqual((d["text"], isinstance(d["ts"], str)), ("Hello", True))
+        self.assertTrue((self.home / "logs" / "rita.draft.json").exists())
+        gate.write_text("")  # the full message arrives: the draft is gone while the turn goes on
+        self.wait_for(lambda: any(e["kind"] == "msg" and e["text"] == "echo: [from lead]\nSTREAM" for e in self.log("rita")), "the full message")
+        self.assertFalse((self.home / "logs" / "rita.draft.json").exists())
+        self.wait_idle("rita")
+        self.assertIsNone(member()["draft"])
+        # a file left behind (a crash, or a member's own writing) counts for nothing: not working, or not in shape
+        for text in ('{"text": "old", "ts": "t"}', "{nope", '{"text": 3, "ts": "t"}'):
+            (self.home / "logs" / "rita.draft.json").write_text(text)
+            self.assertIsNone(member()["draft"])
+
+    def test_a_bad_draft_file_never_fails_a_turn(self):
+        # a folder where the draft goes (a member can plant one in logs/): no draft, but the turn, its answer and its end are fine
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        (self.home / "logs" / "rita.draft.json").mkdir()
+        (self.home / "logs" / "rita.draft.json" / "x").write_text("")  # not even an empty folder
+        gate = self.tmp / "gate"
+        gate.write_text("")
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAM", COTEAM_MEMBER="lead")
+        self.wait_idle("rita")
+        log = self.log("rita")
+        self.assertTrue(any(e["kind"] == "msg" and e["text"] == "echo: [from lead]\nSTREAM" for e in log))
+        self.assertFalse(any(e["kind"] == "error" for e in log), log)
+        self.assertTrue((self.home / "logs" / "rita.draft.json").is_dir())  # left alone
+
+    def test_a_draft_is_bounded_and_only_shown_for_a_turn_with_a_cli(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAM", COTEAM_MEMBER="lead")
+        self.background_api()
+        member = self.api_member
+        self.wait_for(lambda: (member()["draft"] or {}).get("text") == "Hello", "the draft")
+        time.sleep(0.5)  # the throttled delta is dropped: the turn writes nothing more until the gate opens
+        f = self.home / "logs" / "rita.draft.json"
+        good = json.dumps({"text": "x" * 30000, "ts": "t"})
+        f.write_text(good)
+        self.assertEqual(len(member()["draft"]["text"]), 20000)  # the tail
+        for text in ("Привет " * 3000, "😀" * 20000):  # json.dumps writes 6 and 12 bytes a character: the file is far over 64 KiB, and still a draft
+            f.write_text(json.dumps({"text": text, "ts": "t"}))
+            self.assertEqual(member()["draft"]["text"], text[-20000:])
+        for bad in (json.dumps({"text": "x" * 300000, "ts": "t"}),  # bigger than a turn writes: not read whole
+                    "[" * 100000,  # nested deeper than the parser's stack
+                    json.dumps({"text": "x", "ts": "t" * 100}), json.dumps({"text": "x", "ts": 5})):
+            f.write_text(bad)
+            self.assertIsNone(member()["draft"], bad[:30])
+        f.write_text(good)
+        pid = self.root / "teams" / ".run-main" / "rita.pid"
+        saved = pid.read_text()
+        pid.unlink()  # busy, but no CLI on record: a file left by an earlier crash must not show
+        self.assertTrue(member()["busy"])
+        self.assertIsNone(member()["draft"])
+        pid.write_text(saved)
+        self.assertIsNotNone(member()["draft"])
+        gate.write_text("")
+        self.wait_idle("rita")
+
+    def test_a_draft_ends_with_its_message(self):
+        # message_stop with no full text after it (the turn then fails): the draft is gone while the CLI is still running
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAMERR", COTEAM_MEMBER="lead")
+        self.background_api()
+        f = self.home / "logs" / "rita.draft.json"
+        self.wait_for(lambda: self.api_member()["busy"] and self.log("rita"), "the turn")
+        self.wait_for(lambda: self.api_member()["turn"] and not f.exists(), "no draft after message_stop")
+        self.assertIsNone(self.api_member()["draft"])
+        gate.write_text("")
+        self.wait_idle("rita")
+        self.assertTrue(any(e["kind"] == "error" for e in self.log("rita")))
+
+    def test_the_first_delta_is_drafted(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAM1", COTEAM_MEMBER="lead")
+        self.background_api()
+        self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the first delta")
+        leftovers = [p.name for p in (self.home / "logs").iterdir() if p.name.startswith("rita.draft")]
+        self.assertEqual(leftovers, ["rita.draft.json"])  # written whole through a tmp file, which is renamed away
+        gate.write_text("")
+        self.wait_idle("rita")
 
     def test_plan_limits(self):
         # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview
