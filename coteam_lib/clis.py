@@ -162,7 +162,7 @@ def claude_cmd(name, m, prompt):
         extra["disableClaudeAiConnectors"] = True
     box = ["--settings", json.dumps(extra)] if extra else []
     box += ["--strict-mcp-config"] if strict else []
-    return [cli_bin("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", *box,
+    return [cli_bin("claude"), "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "auto", *box,
             "--allowedTools", "Bash(coteam *)", "--prompt-suggestions", "true",
             f"--autocompact={autocompact() // 1000}k",  # the CLI compacts a turn early, ~20k under this window; a smaller model's own window caps it
             "--add-dir", str(core.HOME), "--add-dir", str(core.SELF.parent / "skills"), "--append-system-prompt", system_prompt(name, m), *sid], prompt, None
@@ -221,6 +221,11 @@ def claude_events(e):
         yield "limits", ("claude", {k: {"label": CLAUDE_LIMIT_LABELS.get(k, str(k).replace("_", " ")),
                                         "used": round(w["utilization"] * 100, 1) if isinstance(w.get("utilization"), (int, float)) else None,
                                         "resets": w.get("resetsAt")} for k, w in wins.items() if isinstance(w, dict)}, True)
+    ev = e.get("event") if e.get("type") == "stream_event" and e.get("parent_tool_use_id") is None else None  # a subagent's text isn't the member's
+    if isinstance(ev, dict) and ev.get("type") == "message_start":
+        yield "draft", None  # a new message: the last one's draft is over
+    elif isinstance(ev, dict) and ev.get("type") == "content_block_delta" and isinstance(ev.get("delta"), dict) and ev["delta"].get("type") == "text_delta":
+        yield "draft", str(ev["delta"].get("text") or "")  # the text so far is the sum of these
     if e.get("type") == "assistant":
         yield "started", None
         for c in e["message"].get("content", []):

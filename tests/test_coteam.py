@@ -2413,6 +2413,7 @@ const out = {};
         self.assertEqual((c1["prompt"], c2["prompt"]), ("hello", "-v again"))
         self.assertEqual(c1["argv"][c1["argv"].index("--allowedTools") + 1], "Bash(coteam *)")  # members may run coteam
         self.assertEqual(c1["argv"][c1["argv"].index("--prompt-suggestions") + 1], "true")
+        self.assertIn("--include-partial-messages", c1["argv"])
         self.assertIn("--autocompact=400k", c1["argv"])  # one argument; long sessions compact themselves
         skills = Path(__file__).resolve().parent.parent / "skills"  # /hire and /fire load from <this dir>/.claude/skills
         self.assertIn(str(skills), c1["argv"])
@@ -2881,6 +2882,42 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
             self.assertEqual([e["text"] for e in log if e["kind"] == "error"], [])
             self.assertTrue(any(e["kind"] == "result" for e in log), log)
         self.assertEqual(list(self.root.glob("*.tmp")), [])  # no staged file left behind
+
+    def test_claude_events_turn_text_deltas_into_a_draft(self):
+        mod = load_coteam("coteam_mod3")
+        delta = lambda d, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": d}}  # noqa: E731
+        ev = lambda e: list(mod.claude_events(e))  # noqa: E731
+        self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start", "message": {}}}), [("draft", None)])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "Hel"})), [("draft", "Hel")])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "x"}, "fg1")), [])  # a subagent's
+        self.assertEqual(ev(delta({"type": "thinking_delta", "thinking": "hm"})), [])
+        self.assertEqual(ev(delta({"type": "input_json_delta", "partial_json": "{"})), [])
+        self.assertEqual(ev({"type": "stream_event", "event": 3}), [])
+        self.assertEqual(ev({"type": "stream_event", "event": {"type": "content_block_delta", "delta": 3}}), [])
+
+    def test_a_working_member_shows_its_draft_until_the_full_message(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "STREAM", COTEAM_MEMBER="lead")
+        self.background_api()
+        member = self.api_member
+        self.wait_for(lambda: member()["draft"], "the draft")
+        # the subagent's delta is left out, and the one right behind "lo" is throttled; ts says when it was written
+        self.wait_for(lambda: (member()["draft"] or {}).get("text") == "Hello", "the draft with both written deltas")
+        time.sleep(0.5)
+        d = member()["draft"]
+        self.assertEqual((d["text"], isinstance(d["ts"], str)), ("Hello", True))
+        self.assertTrue((self.home / "logs" / "rita.draft.json").exists())
+        gate.write_text("")  # the full message arrives: the draft is gone while the turn goes on
+        self.wait_for(lambda: any(e["kind"] == "msg" and e["text"] == "echo: [from lead]\nSTREAM" for e in self.log("rita")), "the full message")
+        self.assertFalse((self.home / "logs" / "rita.draft.json").exists())
+        self.wait_idle("rita")
+        self.assertIsNone(member()["draft"])
+        # a file left behind (a crash, or a member's own writing) counts for nothing: not working, or not in shape
+        for text in ('{"text": "old", "ts": "t"}', "{nope", '{"text": 3, "ts": "t"}'):
+            (self.home / "logs" / "rita.draft.json").write_text(text)
+            self.assertIsNone(member()["draft"])
 
     def test_plan_limits(self):
         # claude: the rate_limit_event of a turn; codex: rate_limits in the rollout after a turn; both end up in the overview

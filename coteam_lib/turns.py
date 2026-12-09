@@ -147,6 +147,9 @@ def team_links():
     return sorted(seen.values(), key=lambda x: x["ts"], reverse=True)
 
 
+DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
+
+
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
@@ -167,6 +170,9 @@ def run_turn(name, msg):
             return stopmark.exists()
     bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
     unlink_safe(bgfile)
+    draftfile = path("logs", f"{name}.draft.json")  # the answer being written: the page polls it; gone with the full message and at the turn's end
+    unlink_safe(draftfile)
+    draft, drafted = "", 0.0
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
     tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
     # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
@@ -226,7 +232,20 @@ def run_turn(name, msg):
                     r[name]["started"] = m["started"] = True
                     if value:
                         r[name]["session_id"] = m["session_id"] = value
+            elif kind == "draft":
+                if value is None:  # a new message: the last one's draft is over
+                    draft = ""
+                    unlink_safe(draftfile)
+                else:
+                    draft += value
+                    # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
+                    if value and time.monotonic() - drafted >= DRAFT_EVERY:
+                        drafted = time.monotonic()
+                        with contextlib.suppress(Err, OSError):  # a draft is never worth a failed turn
+                            write_safe(draftfile, json.dumps({"text": draft, "ts": now()}))
             elif kind == "text" and value.strip():
+                draft = ""
+                unlink_safe(draftfile)
                 log(name, name, value)
                 answer = value
             elif kind == "tool":
@@ -305,6 +324,7 @@ def run_turn(name, msg):
     record_files(name, m["workdir"], written, answer)
     rc = proc.wait()
     unlink_safe(bgfile)
+    unlink_safe(draftfile)
     unlink_safe(pidfile)
     if stopped():
         return

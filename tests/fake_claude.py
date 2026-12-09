@@ -68,6 +68,15 @@ for event in (
     *([{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content":
         "deny network-outbound github.com:443 (host is not on the allow list)"}]}}]
       if "OKTEXT" in prompt else []),
+    # --include-partial-messages: the text arrives in deltas (shapes as the real CLI prints them); the gate holds the turn until FAKE_GATE exists
+    *([{"type": "stream_event", "event": {"type": "message_start", "message": {"role": "assistant", "content": []}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}, "parent_tool_use_id": None},
+       {"type": "delay"},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUB"}}, "parent_tool_use_id": "fg1"},  # a subagent's: not the member's
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "XYZ"}}, "parent_tool_use_id": None},  # right behind: throttled
+       {"type": "gate"}] if "STREAM" in prompt else []),
     {"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}},
     # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
@@ -105,6 +114,9 @@ for event in (
 ):
     if event["type"] == "die":
         os._exit(3)
+    if event["type"] == "delay":  # longer than coteam's throttle for drafts
+        time.sleep(0.4)
+        continue
     if event["type"] == "spawn":
         other = os.path.join(os.path.dirname(os.path.dirname(OUT)), "other", "tasks", "bg1.output")
         for d in (OUT, other):
