@@ -183,6 +183,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 - The dashboard, the teams list, and each team's chat, members, files and links, activity and settings.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
+- The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
+  archived teams). On macOS it uses Terminal, or iTerm if coteam was started from iTerm, and the first use asks once
+  for permission to control it. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
 - A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
   and picks their model and effort (from their next turn).
 - Attach files with the paperclip button, or paste or drop them on the message box (up to 25 MB per message). They
