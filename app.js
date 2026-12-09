@@ -70,8 +70,19 @@ const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce(
 const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
-const shortModel = v => v.startsWith("claude-") ? v.slice(7).replace(/-\d[\d-]*/, "") : v;  // "claude-opus-5-5" -> "opus"
-const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
+// Model names come from the table in /api/models (modelList, chat.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
+const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
+const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ? [...c.models, c.default].find(x => x && (x.alias === v || x.id === v)) : undefined; };
+const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";
+// The model the chat shows for a member: a live one (o, its overview row) by what its next turn runs, else what it ran.
+const shownModel = (m, o) => !o ? m.model || "" : o.model_set ? o.ran || o.model_set : modelList.cli?.[m.cli]?.default?.id || "";
+// A menu's [value, name] pairs: alias or id; a member's own value takes its entry's place (a full id for "opus") or goes on top.
+function modelChoices(cli, set) {
+  const models = modelList.cli?.[cli]?.models || [], own = set && models.find(x => x.alias === set || x.id === set);
+  const list = models.map(x => [x === own ? set : x.alias || x.id, x.name]);
+  return set && !own ? [[set, modelName(set)], ...list] : list;
+}
+const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
 const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids

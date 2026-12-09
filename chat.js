@@ -8,7 +8,7 @@ async function loadMembers() {
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone)) {  // ot: rows show the overview's state too
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList)) {  // ot: rows show the overview's state too
     render();
     if (tab === "members" && ot) drawMembersTab(ot);
   }
@@ -133,7 +133,7 @@ const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" 
 function memberRow(m, ot, o) {
   const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
   const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
-  const model = [m.model || "default", m.effort].filter(Boolean).join(" · ");
+  const model = [modelLabel(m.cli, shownModel(m, o)), m.effort].filter(Boolean).join(" · ");
   const worked = liveState(m, o) === "working" ? "working now" : (o || m).worked && `worked ${ago((o || m).worked)}`;
   return h("li", null, h("button", { class: m.name === "lead" ? "lead" : "", "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
     st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
@@ -156,7 +156,7 @@ function render() {
   $("members").replaceChildren(...memberRows(members.filter(listed), m => memberRow(m, ot, state(m.name))));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
-  $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m, shownModel(m, state(m.name))), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
@@ -721,31 +721,15 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
 }
 
-// The exact model, never a bare "default" or alias where coteam can tell. "claude-opus-5-5" reads "Opus 5.5"; other ids stay as they are.
-const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
-const lastRan = want => (over?.teams || []).flatMap(t => t.members || []).filter(r => r.ran && want(r))
-  .sort((a, b) => (b.worked || "").localeCompare(a.worked || ""))[0]?.ran;
-// shortcut: no CLI says what version an alias is before a turn runs it, so an alias is looked up in the members' last turns: it
-// shows bare until a member set to it ran (an unset member's turn may be on a pinned default, so it says nothing about the
-// alias), and the old version after a release until the next turn. The unset entry reads plain "Default" if nothing says.
-const exactModel = v => lastRan(r => r.model_set === v && r.ran.startsWith(`claude-${v}-`)) || v;
-// What no model set runs: the CLI's configured default, else what such a member's last turn ran ("" if neither is known).
-// shortcut: a configured alias no member is set to reads from unset members' turns, which may predate a config change
-function defaultModel(cli) {
-  const d = modelList.default?.[cli], unsetRan = alias => lastRan(r => r.cli === cli && !r.model_set && (!alias || r.ran.startsWith(`claude-${alias}-`)));
-  if (!d || d === "default") return unsetRan() || "";
-  const id = exactModel(d);
-  return id !== d ? id : unsetRan(d) || d;
-}
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
 function drawTools(m, ot) {
   const run = $("runbtn"), ring = $("ctxring"), c = m?.context, cut = c?.limit || c?.window;
   run.hidden = !m; ring.hidden = !c;
   if (m) {
     run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
-    const id = m.ran || (m.model === "default" || m.model === modelList.default?.[m.cli] ? defaultModel(m.cli) : exactModel(m.model));
-    run.textContent = `${id ? modelName(id) : "default model"} · ${m.effort || "auto effort"}`;
-    run.title = `Model: ${id || "default"} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
+    const v = shownModel(m, ot?.members.find(x => x.name === m.name));
+    run.textContent = `${modelLabel(m.cli, v)} · ${m.effort || "auto effort"}`;
+    run.title = `Model: ${modelEntry(m.cli, v)?.id || v || "default"} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
   }
   if (c) {
     const { pct, count, note } = ctxText(m);
@@ -784,12 +768,9 @@ function syncBox() {
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
   if (!row) return closePanels();
-  const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
-  const set = row.model_set, listed = ["", ...(set && !models.includes(set) ? [set] : []), ...models];
-  // what the unset entry will run: a configured default beats the member's last turn, which may be on an older one
-  const configured = modelList.default?.[row.cli];
-  const unset = (!set && (!configured || configured === "default") && row.ran) || defaultModel(row.cli);
-  const names = listed.map(v => v ? modelName(v === set && row.ran ? row.ran : exactModel(v)) : unset ? modelName(unset) : "");
+  const set = row.model_set, efforts = effortList[row.cli] || [], dflt = modelList.cli?.[row.cli]?.default;
+  const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
+  const names = [dflt?.name || "", ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
   const sig = JSON.stringify([row.display, set, row.effort, names, efforts]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
@@ -1020,8 +1001,7 @@ $("archive").onclick = () => {
 };
 $("restore").onclick = guard(async () => { await api("/api/restore", {}); await poll(loadOverview)(); await loadMembers(); });
 
-let modelList = { claude: [], codex: [] };
-const options = list => list.map(x => h("option", { value: x }));
+let modelList = { cli: {} };  // /api/models
 
 // Turn ticks in the log's right gutter, one per message of the human's that is drawn (Show older adds more): the one in
 // view is longer, hover or focus shows the message and the start of the answer, a click scrolls the message to the top.

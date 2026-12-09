@@ -63,6 +63,10 @@ def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
 
+def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, shownModel, modelChoices
+    return src[src.index("// Model names come from"):src.index("const badge = ")]
+
+
 class SyntaxTest(unittest.TestCase):
     def test_parses_on_the_oldest_python_here(self):
         # f-string rules changed in 3.12: code that parses there can be a SyntaxError on the 3.9 most Macs ship.
@@ -1048,26 +1052,27 @@ const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolea
 const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
 const ago = ts => ts + " ago", rowProgress = () => null;
 const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
-""" + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
+const modelList = { cli: { claude: { models: [{ id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5" }], default: { id: "claude-sonnet-5-5", alias: "sonnet", name: "Sonnet 5.5" } } } };
+""" + page_model_names(src) + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
 const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
-const go = m => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, {}).kids[0]);
+const go = (m, o = { model_set: "sonnet" }) => flat(memberRow({ name: "rita", display: "Rita", cli: "claude", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, o).kids[0]);
 const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
 blocked = 1; out.push(go({}));
-out.push(go({ model: "claude-opus-5-5", effort: "medium" }), go({ model: "" }));
+out.push(go({ effort: "medium" }, { model_set: "opus", ran: "claude-opus-5-5" }), go({ model: "claude-opus-5-5" }, { model_set: null, ran: "claude-opus-5-5" }));
 blocked = 0; isUnread = false;
-const when = (m, o) => flat(memberRow({ name: "rita", display: "Rita", model: "sonnet", status: "", queued: 0, ...m }, {}, o).kids[0].kids[3]);
+const when = (m, o) => flat(memberRow({ name: "rita", display: "Rita", cli: "claude", model: "sonnet", status: "", queued: 0, ...m }, {}, o).kids[0].kids[3]);
 console.error(JSON.stringify([when({}, { state: "idle", worked: "T" }), when({}, { state: "working", worked: "T" }), when({ busy: true }), when({}, { state: "idle", worked: null }), when({}), when({ worked: "F" })]));
 console.log(JSON.stringify(out));"""
         res = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(res.stderr), ["mdl(span(sonnet)|wk(worked T ago))", "mdl(span(sonnet)|wk(working now))",
-                                                  "mdl(span(sonnet)|wk(working now))", "mdl(span(sonnet))", "mdl(span(sonnet))",
-                                                  "mdl(span(sonnet)|wk(worked F ago))"])  # no overview row: an archived team's member
+        self.assertEqual(json.loads(res.stderr), ["mdl(span(Sonnet 5.5)|wk(worked T ago))", "mdl(span(Sonnet 5.5)|wk(working now))",
+                                                  "mdl(span(Sonnet 5.5)|wk(working now))", "mdl(span(Sonnet 5.5))", "mdl(span(Sonnet 5.5))",
+                                                  "mdl(span(Sonnet 5.5)|wk(worked F ago))"])  # no overview row: an archived team's member
         out = json.loads(res.stdout)
         head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(default))|s(done: x))")
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(claude-opus-5-5 · medium))|s(done: x))")
-        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(span(sonnet))|s(done: x))",
-                               head + "r(dot())|mdl(span(sonnet))|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(span(sonnet))|s(done: x))"])
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Sonnet 5.5))|s(done: x))")  # unset: what its next turn runs, not what it ran
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Opus 5.5 · medium))|s(done: x))")
+        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(span(Sonnet 5.5))|s(done: x))",
+                               head + "r(dot())|mdl(span(Sonnet 5.5))|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(span(Sonnet 5.5))|s(done: x))"])
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):
@@ -1478,23 +1483,25 @@ const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) ou
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
 const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 let tplMembers = null;
-const showModels = () => {}, showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
-let modelList = {claude: [], codex: []}, effortList = {claude: [], codex: []};
+const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
+const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
+let modelList = {cli: {}}, effortList = {claude: [], codex: []}, shown = 0;
+const showModels = () => shown++;
 const calls = [];  // every api call waits until the test settles it
 const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
-    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(settings, "async function openAppSettings(") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
     + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
   let open = openAppSettings();
-  answer("/api/models", {claude: ["opus", "sonnet"], codex: ["gpt-a"]}); answer("/api/efforts", {claude: ["low", "high"], codex: ["high"]});
+  answer("/api/models", {cli: {claude: models("opus", "sonnet"), codex: models("gpt-a")}}); answer("/api/efforts", {claude: ["low", "high"], codex: ["high"]});
   answer("/api/config", "server down", true); await open;
-  o.failed = [$("app-form").kids.map(text), modelList.codex];
+  o.failed = [$("app-form").kids.map(text), modelList.cli.codex.models.map(m => m.id)];
   // loaded: only CLIs that are on, defaults preselected on first load
   const first = loadCfg(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await first;
   hireClis(true); o.hire = hireNow();
@@ -1506,7 +1513,7 @@ $("h-cli").value = "claude";
   o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   // two saves, the older answer last: it is ignored
-  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr")[0];
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
   on.checked = false; on.onchange({target: on});
   $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
@@ -1517,6 +1524,18 @@ $("h-cli").value = "claude";
   path.value = "rel/codex"; path.onkeydown({key: "Enter", target: path});
   answer("/api/config", "a CLI path must be absolute", true); await tick();
   o.refused = [text(err), path.value, calls.length];
+  // "Your models": add one, add another before the first save answers, remove one; each save starts from the list the last one left
+  calls.length = 0;
+  const box = $("cfg-codex-newmodel"), add = v => { box.value = v; box.onkeydown({key: "Enter"}); }, saved = ids => ({...cfg, models: {codex: ids}});
+  const reloaded = async ids => { answer("/api/models", {cli: {claude: models(), codex: models("gpt-a", ...ids)}}); await tick(); };
+  const was = shown, sent = [], post = async ids => { sent.push(calls[0].body); calls.shift().ok(saved(ids)); await tick(); await reloaded(ids); };
+  add(" gpt-b "); add("gpt-c"); await tick(); o.queued = calls.length;
+  await post(["gpt-b"]); await post(["gpt-b", "gpt-c"]);
+  o.field = box.value;
+  all(form[3], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
+  o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), shown - was];
+  add("a b"); await tick(); answer("/api/config", "bad model id", true); await tick();
+  o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
   console.log(JSON.stringify(o));
@@ -1532,6 +1551,10 @@ $("h-cli").value = "claude";
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
+        self.assertEqual((out["queued"], out["field"]), (1, ""))
+        self.assertEqual(out["own"][0], [{"models": {"codex": ids}} for ids in (["gpt-b"], ["gpt-b", "gpt-c"], ["gpt-c"])])
+        self.assertEqual(out["own"][1:], [["gpt-c Remove"], ["", "gpt-a", "gpt-c"], 3])  # the default-model menu and Hire's list follow
+        self.assertEqual(out["bad"], [["bad model id", "a CLI path must be absolute"], "a b", 0])  # refused: what was typed stays
         self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
@@ -1575,10 +1598,10 @@ $("h-cli").value = "claude";
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        part = "\n".join([src[src.index("const shortModel"):src.index("const badge = m =>")],
+        part = "\n".join([page_model_names(src),
                           src[src.index("const ctxBand"):src.index("const stateOf")],
                           src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
-                          src[src.index("// The exact model,"):src.index("// Attachments: picked, pasted or dropped files")]])
+                          src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
 const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
@@ -1587,15 +1610,15 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el =
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
-const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"], default: { claude: "default" } }, effortList = { claude: ["low", "medium", "high"] };
+const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
 const calls = [], done = [], api = (url, body, t) => (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
-const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
+const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", model_set: "opus", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
   return [r.textContent, !!r.disabled, c.hidden ? null : [c.className, c.style["--p"], c.title.split(". ")[0]], $("under").kids.map(k => k.text)]; };
-const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, model: "default", effort: null, branch: null, repo: null, context: null }, { members: [dev], allow_domains: [] }),
+const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, model: "default", effort: null, branch: null, repo: null, context: null }, { members: [{ ...dev, model_set: null }], allow_domains: [] }),
   draw(dev, { members: [dev], archived: true, allow_domains: null })[1], draw({ ...dev, state: "fired" }, { members: [dev], allow_domains: null })[1]];
 for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncBox(); out.push($("send").disabled); }
 for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent, $("msg").attrs["aria-describedby"] ?? null, $("sugdesc").textContent]); }
@@ -1605,19 +1628,14 @@ const label = b => b.kids.flat().filter(Boolean).map(k => k.text ?? k).join(" ")
 const see = () => [pop.hidden, $("runbtn").attrs["aria-expanded"]], menu = [], show = (m = dev, ot = { members: [dev, { ...dev, name: "lead" }] }) => drawTools(m, ot);
 $("runbtn").onclick(); menu.push([see(), pressed()]);
 show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), pop.draws]);
-// exact models: the unset entry names what it runs, aliases the version a member's last turn ran; effort is one row of short labels
-const named = (r, rows = [], dflt = "default") => { row = r; over = { teams: [{ members: rows }, {}] }; modelList.default.claude = dflt; pop.hidden = true; $("runbtn").onclick();
-  return buttons().map(label).slice(0, 4); }, was = row;
-const ran = (id, set = null, worked = "2026-12-01") => ({ cli: "claude", ran: id, model_set: set, worked });
-// the unset member is on a pinned default and newer than the one that ran the "opus" alias
-const peers = [ran("claude-opus-5-5", "opus", "2026-11-01"), ran("claude-opus-5-4"), ran("claude-sonnet-5-5", "sonnet"), ran("claude-opus-4-1", "claude-opus-4-1", "2026-12-09")];
-const labels = [named(was), named(was, peers), named({ ...was, ran: "claude-opus-5-5" }, peers, "claude-opus-5-4"), named(was, peers, "sonnet"),
-  named({ ...was, ran: "claude-haiku-4-5-20251001" }), named({ ...was, model_set: "sonnet", ran: "claude-sonnet-5" }, peers), named({ ...was, model_set: "claude-fable-5-2" }, [], "opus"),
-  named(was, [ran("claude-opus-5-4")], "opus"), named(was, [], "claude-opus-5-5[1m]")[0]];
-const shows = rows => rows.map(([model, ran]) => (drawTools({ ...was, model, ran }, { members: [was] }), $("runbtn").textContent.split(" · ")[0]));
-over = { teams: [{ members: peers }] }; modelList.default.claude = "default";
-const button = shows([["claude-opus-5-5", null], ["opus", "claude-opus-5-5"], ["opus", null], ["default", null], ["haiku", null], ["gpt-6.2-sol", "gpt-6.2-sol"]]);
-over = { teams: [{ members: [ran("claude-opus-5-4")] }] }; modelList.default.claude = "opus"; button.push(...shows([["opus", null]])); modelList.default.claude = "default";
+// names come from the table: the unset entry is what no model set runs; a member's own value takes its entry's place or goes on top
+const dflt = m => modelList.cli.claude.default = m, was = row;
+const named = (r, d = null) => { row = r; dflt(d); pop.hidden = true; $("runbtn").onclick(); return [buttons().map(label).filter((_, i) => buttons()[i].a["data-key"].startsWith("model:")), pressed()[0]]; };
+const labels = [named(was), named(was, m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")), named({ ...was, model_set: "claude-opus-5-5" }), named({ ...was, model_set: "opus[1m]" }),
+  named({ ...was, model_set: "opus[1m]", ran: "claude-opus-5-5[1m]" }), named({ ...was, model_set: "claude-fable-5-2" })];
+const shows = rows => rows.map(([set, ran, d]) => { dflt(d || null); drawTools(was, { members: [{ ...was, model_set: set, ran }] }); return $("runbtn").textContent.split(" · ")[0]; });
+const button = shows([[null, "claude-opus-5-4"], [null, "claude-opus-5-4", m("claude-opus-5-5[1m]", "opus[1m]", "Opus 5.5[1m]")], ["opus", null], ["opus", "claude-opus-5-5"], ["haiku", null], ["claude-opus-4-1", null]]);
+dflt(null);
 over = { teams: [] }; row = was; named(was); labels.push(pop.kids[3].a.class, button); pop.hidden = true; $("runbtn").onclick();
 current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
 for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
@@ -1660,17 +1678,17 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         out, menu, before, after, labels, arrows, panel, compacted = out
         self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
+        plain, opus, sonnet = "Default", "Opus 5.5", "Sonnet 5.5"
         self.assertEqual(labels, [
-            ["Default", "opus", "sonnet", "auto"],  # nothing ran yet, no configured default
-            # no config: what an unset member ran last; only members set to "opus" say what it is (not that one, nor a pinned id)
-            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
-            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],  # the configured default beats the member's last turn
-            ["Sonnet 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
-            ["Haiku 4.5 · default", "opus", "sonnet", "auto"],
-            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5", "auto"],  # the member's own turn beats others' for its alias
-            ["opus · default", "Fable 5.2", "opus", "sonnet"],
-            ["Opus 5.4 · default", "opus", "sonnet", "auto"],  # a configured alias, only unset turns to go by: the default reads them, "opus" doesn't
-            "Opus 5.5[1m] · default", "seg", ["Opus 5.5", "Opus 5.5", "Opus 5.5", "Opus 5.4", "haiku", "gpt-6.2-sol", "Opus 5.4"]])
+            [[plain, opus, sonnet], "model:"],  # no configured default: whatever the member ran last is not guessed from
+            [[sonnet + " · default", opus, sonnet], "model:"],
+            [[plain, opus, sonnet], "model:claude-opus-5-5"],  # a full id the table lists: its entry is the pressed one, not a second row
+            [[plain, "opus[1m]", opus, sonnet], "model:opus[1m]"],  # not listed: on top, as it is
+            [[plain, "Opus 5.5[1m]", opus, sonnet], "model:opus[1m]"],  # until a turn says what it is
+            [[plain, "Fable 5.2", opus, sonnet], "model:claude-fable-5-2"],
+            "seg",
+            ["Default", "Opus 5.5[1m]", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button
+        ])
         self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
         self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
@@ -1680,7 +1698,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
             ["Opus 5.5 · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
-            ["default model · auto effort", False, None, ["team folder", "sandbox on"]],
+            ["Default · auto effort", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
             [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
         html = (ROOT / "index.html").read_text()
@@ -1704,16 +1722,16 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             self.skipTest("node not installed")
         src = page_text()
         fn = src[src.index("function picker"):src.index("// Redraws only the cells")]
-        short = src[src.index("const shortModel"):src.index("const badge = m =>")]
-        js = """const team = "t", modelList = {claude: ["sonnet"]};
+        js = """const team = "t", modelList = {cli: {claude: {models: [{id: "claude-sonnet-5-5", alias: "sonnet", name: "Sonnet 5.5"}], default: null}}}, effortList = {};
 const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f => f;
-""" + short + fn + """
-const go = (key, set, runs) => { const s = picker({name: "a", display: "A", cli: "claude"}, key, set, {claude: []}, runs); return [s.kids[0].kids[0], s.a.title.split(". A change")[0]]; };
-console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", null, "claude-opus-5-5[1m]"), go("model", null, "gpt-5.2-codex"), go("model", null, "default"), go("model", "sonnet", "sonnet"), go("effort", null)]));"""
+""" + page_model_names(src) + fn + """
+const go = (key, set, dflt) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude"}, key, set);
+  return [s.kids.map(o => o.kids[0]), s.a.title.split(". A change")[0]]; };
+console.log(JSON.stringify([go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null)]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [["opus (default)", "Model: default (claude-opus-5-5)"], ["opus[1m] (default)", "Model: default (claude-opus-5-5[1m])"],
-                               ["gpt-5.2-codex (default)", "Model: default (gpt-5.2-codex)"], ["default model", "Model: default model"],
-                               ["default model", "Model: sonnet"], ["auto effort", "Effort: default effort"]])
+        self.assertEqual(out, [[["Opus 5.5 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-5)"], [["default model", "Sonnet 5.5"], "Model: default model"],
+                               [["default model", "Sonnet 5.5"], "Model: sonnet"], [["default model", "my-model", "Sonnet 5.5"], "Model: my-model"],
+                               [["auto effort"], "Effort: default effort"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
         # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto
@@ -2740,7 +2758,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [[1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8], 11])  # toasts are checked on every poll
         chat = (ROOT / "chat.js").read_text()
         i = chat.index("let memSeq")
-        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [];
+        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {}, journalMembers = () => "", drawJournal = () => {};
 const drawDraft = () => {}, render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
@@ -3072,8 +3090,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(got["cli"]["claude"]["default"], m("claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6[1m]"))
         self.assertEqual(got["cli"]["codex"], {"models": [m("gpt-a", None, "GPT-A"), m("gpt-z", None, "gpt-z")],
                                                "default": m("gpt-old", None, "GPT Old")})  # a hidden model still has its name
-        self.assertEqual(got["claude"], ["opus", "sonnet", "haiku", "fable", "claude-opus-5-7", "claude-new-9-1-20270101[1m]"])  # what the page reads
-        self.assertEqual((got["codex"], got["default"]), (["gpt-a", "gpt-z"], {"claude": "opus[1m]", "codex": "gpt-old"}))
+        self.assertEqual(list(got), ["cli"])
 
         before = (self.root / "config.json").read_text()
         for bad in (["claude-x"], {"gemini": []}, {"claude": "claude-x"}, {"claude": ["a b"]}, {"claude": [5]}, {"codex": ["x" * 81]}, None):
@@ -6367,14 +6384,13 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             except urllib.error.HTTPError as e:
                 return e.code, e.read()
 
-        models = json.loads(call("/api/models")[1])
-        self.assertEqual((models["claude"][0], models["codex"]), ("opus", []))  # no codex cache yet
-        self.assertEqual(set(models["default"]), {"claude", "codex"})  # what a member with no model set runs
+        slugs = lambda cli: [m["alias"] or m["id"] for m in json.loads(call("/api/models")[1])["cli"][cli]["models"]]  # noqa: E731
+        self.assertEqual((slugs("claude")[0], slugs("codex")), ("opus", []))  # no codex cache yet
         (self.tmp / "codex").mkdir()
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
             {"slug": "gpt-b", "visibility": "list", "priority": 2}, {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},
             {"slug": "gpt-a", "visibility": "list", "priority": 1}]}))
-        self.assertEqual(json.loads(call("/api/models")[1])["codex"], ["gpt-a", "gpt-b"])
+        self.assertEqual(slugs("codex"), ["gpt-a", "gpt-b"])
         self.assertIn("xhigh", json.loads(call("/api/efforts")[1])["claude"])
         hdr = {"Content-Type": "application/json"}
         self.assertEqual(call("/api/hire", {"name": "lou", "role": "x", "effort": "low"}, **hdr)[0], 200)

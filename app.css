@@ -522,6 +522,12 @@
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   .grp form.grid { max-width: none; }
+  .ownbox { display: grid; gap: 6px; }
+  .own { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .own:empty { display: none; }
+  .own li, .addrow { display: flex; align-items: center; gap: 8px; }
+  .own li .mono { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .addrow input { flex: 1; min-width: 0; }
   #mg-box, #mg-list { display: grid; gap: 16px; } #mg-list:empty { display: none; }
   .mg-err { margin: 0; color: var(--block); overflow-wrap: anywhere; }
   #mg-new { padding-top: 16px; border-top: 1px solid var(--line); }

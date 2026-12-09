@@ -284,6 +284,32 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
   if (k === "terminal") return;
   cliState(k); hireClis();
 }
+// "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
+let ownQ = Promise.resolve();
+function ownModels(k) {
+  const list = h("ul", { class: "own" }), err = el("span", "ferr", "");
+  const input = h("input", { id: `cfg-${k}-newmodel`, "aria-label": "Model id to add", placeholder: k === "claude" ? "claude-opus-5-6" : "gpt-6.3" });
+  const draw = () => list.replaceChildren(...(cfg.models?.[k] || []).map(id => h("li", null, el("span", "mono", id),
+    h("button", { type: "button", class: "small", "aria-label": `Remove ${id}`, onclick: () => save(ids => ids.filter(x => x !== id), () => input.focus()) }, "Remove"))));
+  const save = (change, done) => ownQ = ownQ.then(async () => {
+    const n = ++cfgSent; err.textContent = "";
+    try {
+      const r = await api("/api/config", { models: { [k]: change(cfg.models?.[k] || []) } }, null);
+      if (n >= cfgDone) { cfgDone = n; cfg = r; }
+      draw(); done();
+      modelList = await api("/api/models", null, null);
+    } catch (e) { err.textContent = e.message; return; }
+    const sel = $(`cfg-${k}-model`), v = sel.value;
+    sel.replaceChildren(h("option", { value: "" }, "CLI default"), ...modelChoices(k, v).map(([x, name]) => h("option", { value: x, selected: x === v }, name)));
+    showModels();
+  });
+  const add = () => { const id = input.value.trim(); if (id) save(ids => [...new Set([...ids, id])], () => { if (input.value.trim() === id) input.value = ""; }); };
+  input.onkeydown = e => e.key === "Enter" && add();
+  draw();
+  return h("div", { class: "ownbox" },
+    h("label", { for: `cfg-${k}-newmodel` }, "Your models", el("small", "", `Add a model id the moment it's released, e.g. ${k === "claude" ? "claude-opus-5-6" : "gpt-6.3"}`)),
+    list, h("div", { class: "addrow" }, input, h("button", { type: "button", class: "small", onclick: add }, "Add")), err);
+}
 function cliState(k) {  // the block's summary and installed pill
   const c = cfg[k] || {};
   $(`cfg-${k}-sum`).textContent = c.on ? (c.installed ? "on" : "on, not found") : "off";
@@ -299,16 +325,18 @@ function drawAppSettings() {
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
     const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };
-    const choose = (what, list, v) => h("select", { id: `cfg-${k}-${what}`, onchange: save(what) },
-      h("option", { value: "" }, "CLI default"), ...[...new Set([...list || [], ...v ? [v] : []])].map(x => h("option", { value: x, selected: x === v }, x)));
+    const choose = (what, choices, v) => h("select", { id: `cfg-${k}-${what}`, onchange: save(what) },
+      h("option", { value: "" }, "CLI default"), ...choices.map(([x, n]) => h("option", { value: x, selected: x === v }, n)));
+    const efforts = [...new Set([...effortList[k] || [], ...c.effort ? [c.effort] : []])].map(x => [x, x]);
     return grp(name, "", k,
       h("label", { class: "check" }, h("input", { type: "checkbox", id: `cfg-${k}-on`, checked: !!c.on, onchange: save("on") }), h("span", null, "On"),
         h("span", { id: `cfg-${k}-state` })),
       h("label", null, "Path", el("small", "", `For the Mac app, which doesn't see the shell's PATH. Empty: ${k} from PATH.`),
         h("input", { id: `cfg-${k}-path`, value: c.path || "", placeholder: k, onchange: path, onkeydown: e => e.key === "Enter" && path(e) })),
       h("div", { class: "two" },
-        h("label", null, "Default model", el("small", "", "For new hires."), choose("model", modelList[k], c.model)),
-        h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", effortList[k], c.effort))),
+        h("label", null, "Default model", el("small", "", "For new hires."), choose("model", modelChoices(k, c.model), c.model)),
+        h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", efforts, c.effort))),
+      ownModels(k),
       err);
   };
   const termErr = el("span", "ferr", "");
