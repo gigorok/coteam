@@ -18,7 +18,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
-from .turns import read_pid, run_file, team_members
+from .turns import read_pid, run_file
 
 
 # shortcut: claude has no command that lists models; these are the aliases from `claude --help`, update by hand
@@ -89,11 +89,22 @@ def stop_awake():
     proc.wait()
 
 
+def anyone_working():
+    for t in teams():
+        use_team(t["id"])
+        try:
+            if any(busy(n) for n in roster()):
+                return True
+        except (Err, ValueError, OSError, TypeError):  # an unreadable team: quietly, this runs every tick
+            pass
+    return False
+
+
 def keep_awake():
     """Start or stop the keep-awake child as the `awake` setting wants it now. Never raises: the server loop calls it."""
     try:
         mode = config().get("awake", "off")
-        want = mode == "on" or mode == "agent" and any(busy(n) for t in teams() for n in team_members(t))
+        want = mode == "on" or mode == "agent" and anyone_working()
         if not want:
             AWAKE["logged"] = False
             return stop_awake()
