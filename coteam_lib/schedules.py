@@ -1,6 +1,7 @@
 """Scheduled messages (team.json 'schedules'), run by the server once a minute."""
 import re
 import secrets
+import unicodedata
 from datetime import datetime
 
 from . import core
@@ -33,6 +34,27 @@ def check_at(at):
     return at
 
 
+def check_label(name):
+    """A schedule's optional name: trimmed, up to 80 characters, no control characters (so one line)."""
+    if not isinstance(name, str):
+        raise Err("name must be text")
+    name = name.strip()
+    if len(name) > 80 or any(unicodedata.category(c) == "Cc" for c in name):
+        raise Err("name: at most 80 characters, on one line")
+    return name
+
+
+def label(sc):
+    """The saved name, or one made from the message: first line, markdown marks stripped, cut at a word boundary near 50."""
+    if sc.get("name"):
+        return sc["name"]
+    text = next((ln for ln in str(sc.get("text") or "").splitlines() if re.sub(r"[#*`>\s]", "", ln)), "")
+    text = " ".join(re.sub(r"[#*`>]", "", text).split())
+    if len(text) <= 50:
+        return text
+    return (text[:51].rsplit(" ", 1)[0] if " " in text[:51] else text[:50]) + "…"
+
+
 def edit_info(fn):
     """Read-modify-write team.json under one lock: the server (maybe two) and the CLI all write it. fn changes the dict in place."""
     with locked("team.json"):
@@ -50,20 +72,21 @@ def edit_schedules(fn):
     return edit_info(go)
 
 
-def schedule_add(to, at, days, text, at_time=None):
+def schedule_add(to, at, days, text, at_time=None, name=None):
     """Added after its time today: it first runs on the next listed day, not at once (last = today)."""
     member(to)
     check_at(at), check_days(days)
     if not (text or "").strip():
         raise Err("empty message")
+    name = check_label(name) if name is not None else ""
     sid = secrets.token_hex(3)
     at_time = at_time or datetime.now()
     last = at_time.date().isoformat() if schedule_due({"at": at, "days": days or "daily", "last": None}, at_time) else None
-    edit_schedules(lambda lst: lst.append({"id": sid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last}))
+    edit_schedules(lambda lst: lst.append({"id": sid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last, **({"name": name} if name else {})}))
     return sid
 
 
-def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None):
+def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None):
     """Change only the given fields, checked as in schedule_add. A new time/days follows the add rule: already past today = today done."""
     if to is not None:
         member(to)
@@ -73,12 +96,18 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None):
         check_days(days)
     if text is not None and not text.strip():
         raise Err("empty message")
+    if name is not None:
+        name = check_label(name)  # "" drops it: the name is made from the message again
     at_time = at_time or datetime.now()
 
     def go(lst):
         cur = next((x for x in lst if x.get("id") == sid), None)
         if cur is None:
             raise Err(f"no schedule {sid}")
+        if name == "":
+            cur.pop("name", None)
+        elif name:
+            cur["name"] = name
         for k, v in (("to", to), ("at", at), ("days", days and days.strip().lower()), ("text", text)):
             if v is not None:
                 cur[k] = v
@@ -118,7 +147,7 @@ def schedule_pause(sid, paused, at_time=None):
 
 def schedules():
     lst = team_info(core.HOME).get("schedules")
-    return [{**x, "paused": x.get("paused") is True} for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
+    return [{**x, "paused": x.get("paused") is True, "name": label(x)} for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
 
 
 def schedule_due(sc, at_time):

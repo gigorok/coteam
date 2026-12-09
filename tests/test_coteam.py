@@ -3388,6 +3388,52 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("schedule", "edit", sid, "--at", "bad", ok=False)
         self.coteam("schedule", "edit", "nope", "x", ok=False)
 
+    def test_schedule_name(self):
+        mod = load_coteam("coteam_sname")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        lab = lambda text: mod.label({"text": text})
+        self.assertEqual(lab("check Sentry"), "check Sentry")
+        self.assertEqual(lab("## **Check** `the` > dashboard\nsecond line"), "Check the dashboard")  # markdown marks, first line only
+        self.assertEqual(lab("\n\n  \n# Daily report\nmore"), "Daily report")  # blank lines first
+        long = lab("summarize everything that happened in the Sentry projects overnight and report")
+        self.assertEqual(long, "summarize everything that happened in the Sentry…")  # word boundary, <= 50 + ellipsis
+        self.assertEqual(lab("x" * 80), "x" * 50 + "…")  # no space to cut at
+        self.assertEqual(lab("a" * 50), "a" * 50)
+        sid = mod.schedule_add("lead", "09:00", "daily", "# Plain *text*")
+        self.assertEqual(mod.schedules()[0]["name"], "Plain text")
+        self.assertNotIn("name", json.loads((self.home / "team.json").read_text())["schedules"][0])  # generated, not saved
+        mod.schedule_edit(sid, name="  Morning  ")
+        self.assertEqual(mod.schedules()[0]["name"], "Morning")
+        mod.schedule_edit(sid, text="other")  # the saved name stays
+        self.assertEqual(mod.schedules()[0]["name"], "Morning")
+        mod.schedule_edit(sid, name="")  # back to the generated one
+        self.assertEqual(mod.schedules()[0]["name"], "other")
+        for bad in ("x" * 81, "two\nlines", "bell\x07", 5):
+            with self.assertRaises(mod.Err):
+                mod.schedule_edit(sid, name=bad)
+            with self.assertRaises(mod.Err):
+                mod.schedule_add("lead", "09:00", "daily", "t", name=bad)
+        mod.schedule_edit(sid, name="x" * 80)
+        mod.schedule_edit(sid, name="")
+        self.assertEqual(len(mod.schedules()), 1)
+        # API and CLI
+        self.background_api()
+        code, r = self.post("/api/schedule-add", {"to": "lead", "at": "09:00", "text": "api one", "name": "Named"})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post("/api/schedule-add", {"to": "lead", "at": "09:00", "text": "t", "name": "x" * 81})[0], 400)
+        names = {x["id"]: x["name"] for x in self.get_json("/api/schedules?team=main")}
+        self.assertEqual(names, {sid: "other", r["id"]: "Named"})
+        self.assertEqual(self.post("/api/schedule-edit", {"id": sid, "name": "Edited"})[0], 200)
+        self.assertEqual(self.post("/api/schedule-edit", {"id": sid, "name": "a\nb"})[0], 400)
+        out = self.coteam("schedule", "add", "lead", "--at", "09:00", "--name", "From CLI", "body").stdout
+        self.coteam("schedule", "edit", r["id"], "--name", "CLI edit")
+        ls = self.coteam("schedule", "ls").stdout
+        self.assertIn("Edited", ls)
+        self.assertIn("From CLI", ls)
+        self.assertIn("CLI edit", ls)
+        self.coteam("schedule", "add", "lead", "--at", "09:00", "--name", "y" * 81, "body", ok=False)
+
     def test_schedule_claims_and_shared_lock(self):
         import threading
         from datetime import datetime
