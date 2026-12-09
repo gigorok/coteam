@@ -12,7 +12,7 @@
     --work: #b7780f; --done: #2f8f60; --block: #c4473a; --queue: #3c6fc2; --idle: #a3acb9; --focus: #2b63d9; --on-focus: #fff; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 232px minmax(0, 1fr); font: 14px/1.5 var(--sans); color: var(--text); background: var(--bg); }
+  body { margin: 0; min-height: 100vh; display: grid; --navw: 232px; grid-template-columns: var(--navw) minmax(0, 1fr); font: 14px/1.5 var(--sans); color: var(--text); background: var(--bg); }
   a { color: inherit; text-decoration: none; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   .mono { font-family: var(--mono); font-size: 12.5px; }
@@ -538,7 +538,7 @@
   @media (max-width: 1000px) { #fold { display: none; } nav { padding-right: 48px; } .folded nav { display: flex; } .folded main { padding-left: max(20px, env(safe-area-inset-left)); } } /* the stacked row is short: nothing to gain */
 
   /* plan limits: a status bar fixed to the bottom of the window, right of the rail; colour by what's left (limLvl in app.js), a stale window is grey */
-  #lims { position: fixed; z-index: 6; left: 232px; right: 0; bottom: 0; box-sizing: border-box; padding: 5px 36px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
+  #lims { position: fixed; z-index: 6; left: var(--navw); right: 0; bottom: 0; box-sizing: border-box; padding: 5px 36px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
   .folded #lims { left: 0; }
   .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
   /* a column of its own beside the limits, so a narrow bar scrolling sideways never goes under it */
@@ -568,7 +568,7 @@
   .limpanel .st { flex: none; }
   .limpanel .step { flex: 1 1 0; min-width: 12ch; margin-left: 8px; font-family: var(--mono); font-size: 11px; }
   /* narrow screens: one line that scrolls sideways */
-  @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
+  @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { left: 0; padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
   @media (forced-colors: active) { .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
     .st.failed { forced-color-adjust: none; border-color: transparent transparent CanvasText; } }  /* else the triangle's clear sides are painted: a square */
