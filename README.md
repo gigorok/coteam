@@ -195,8 +195,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
   and picks their model and effort (from their next turn).
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
-  is (a ring; hover for the tokens), and names their folder, branch and sandbox setting underneath. When it offers a
-  suggested next prompt, Tab takes it.
+  is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
+  folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path).

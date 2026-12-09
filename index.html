@@ -105,12 +105,13 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
                 <input type="file" id="files" multiple hidden>
                 <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)">+</button>
                 <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
-                <span id="ctxring" role="img" tabindex="0" hidden><i></i></span>
+                <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
                 <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled>↑</button>
               </div>
             </div>
             <div id="under"></div>
-            <div id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
+            <div class="cpop" id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
+            <div class="cpop" id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden></div>
           </form>
         </div>
       </div>

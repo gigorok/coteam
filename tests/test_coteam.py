@@ -1088,7 +1088,7 @@ console.log(JSON.stringify(out));"""
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "";
+const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const api = (url, body, t) => { sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
@@ -1117,13 +1117,14 @@ const show = () => [box.value, pending.map(f => f.name)];
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
+        part = src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun =")) + 1]
+        part += src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
 const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "";
 const loadMembers = async () => {};
-const api = () => new Promise(ok => release = () => ok({}));
+const calls = [], api = u => (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; logKey = n && `${t}/${n}`; };
 const box = $("msg"), show = () => [box.value, pending.map(f => f.name)], file = name => ({ name, size: 1 });
@@ -1146,9 +1147,15 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
   out.push([team, current, logKey, [...saved.keys()], ...show()]); go("t", "ann"); out.push(show());
   await during($("fire").onclick, () => {});
   out.push([current, logKey]);
+  // a message sent while a model or effort save is pending goes after it, so it can't run with the old settings
+  go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t"); box.value = "after the pick";
+  const p = sendMessage(); await new Promise(setImmediate); out.push([...calls]);
+  release(); await new Promise(setImmediate); release(); await p; out.push([...calls, box.value]);
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), ["/api/model", "/api/say", ""])
+        self.assertEqual(out.pop(), ["/api/model"])
         self.assertEqual(out, [["follow-up", ["b"]], ["again", ["c"]], ["", []], ["", []], ["kept", []],
                                ["u", "ann", "u/ann", ["u/ann"], "hi", []], ["", []], [None, None]])
         self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
@@ -1571,18 +1578,19 @@ $("h-cli").value = "claude";
         part = "\n".join([src[src.index("const shortModel"):src.index("const badge = m =>")],
                           src[src.index("const ctxBand"):src.index("const stateOf")],
                           src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
-                          src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
+                          src[src.index("// The exact model,"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
-const $ = id => els[id] ||= { value: "", hidden: id === "runpop", attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
+const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
   addEventListener: listen(id), getBoundingClientRect: () => ({ right: 1000, top: 600 }), contains: () => false, querySelector: () => null, focus() {} };
 const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
-const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"] }, effortList = { claude: ["low", "medium", "high"] };
+const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"], default: { claude: "default" } }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
-const calls = [], done = [], api = (url, body) => (calls.push(body.effort), new Promise((ok, fail) => done.push({ ok, fail })));
+const calls = [], done = [], api = (url, body, t) => (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
+let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
@@ -1592,10 +1600,25 @@ const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, 
 for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncBox(); out.push($("send").disabled); }
 for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent, $("msg").attrs["aria-describedby"] ?? null, $("sugdesc").textContent]); }
 // the menu: it follows a change made elsewhere, is rebuilt only then, and never stays for another member, team or read-only chat
-const pop = $("runpop"), pressed = () => pop.kids.flatMap(k => k.kids.flat()).filter(b => b.a?.["aria-pressed"] === "true").map(b => b.a["data-key"]);
+const pop = $("runpop"), buttons = () => pop.kids.flatMap(k => k.kids.flat()).filter(b => b.a?.["data-key"]), pressed = () => buttons().filter(b => b.a["aria-pressed"] === "true").map(b => b.a["data-key"]);
+const label = b => b.kids.flat().filter(Boolean).map(k => k.text ?? k).join(" ");
 const see = () => [pop.hidden, $("runbtn").attrs["aria-expanded"]], menu = [], show = (m = dev, ot = { members: [dev, { ...dev, name: "lead" }] }) => drawTools(m, ot);
 $("runbtn").onclick(); menu.push([see(), pressed()]);
 show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), pop.draws]);
+// exact models: the unset entry names what it runs, aliases the version a member's last turn ran; effort is one row of short labels
+const named = (r, rows = [], dflt = "default") => { row = r; over = { teams: [{ members: rows }, {}] }; modelList.default.claude = dflt; pop.hidden = true; $("runbtn").onclick();
+  return buttons().map(label).slice(0, 4); }, was = row;
+const ran = (id, set = null, worked = "2026-12-01") => ({ cli: "claude", ran: id, model_set: set, worked });
+// the unset member is on a pinned default and newer than the one that ran the "opus" alias
+const peers = [ran("claude-opus-5-5", "opus", "2026-11-01"), ran("claude-opus-5-4"), ran("claude-sonnet-5-5", "sonnet"), ran("claude-opus-4-1", "claude-opus-4-1", "2026-12-09")];
+const labels = [named(was), named(was, peers), named({ ...was, ran: "claude-opus-5-5" }, peers, "claude-opus-5-4"), named(was, peers, "sonnet"),
+  named({ ...was, ran: "claude-haiku-4-5-20251001" }), named({ ...was, model_set: "sonnet", ran: "claude-sonnet-5" }, peers), named({ ...was, model_set: "claude-fable-5-2" }, [], "opus"),
+  named(was, [ran("claude-opus-5-4")], "opus"), named(was, [], "claude-opus-5-5[1m]")[0]];
+const shows = rows => rows.map(([model, ran]) => (drawTools({ ...was, model, ran }, { members: [was] }), $("runbtn").textContent.split(" · ")[0]));
+over = { teams: [{ members: peers }] }; modelList.default.claude = "default";
+const button = shows([["claude-opus-5-5", null], ["opus", "claude-opus-5-5"], ["opus", null], ["default", null], ["haiku", null], ["gpt-6.2-sol", "gpt-6.2-sol"]]);
+over = { teams: [{ members: [ran("claude-opus-5-4")] }] }; modelList.default.claude = "opus"; button.push(...shows([["opus", null]])); modelList.default.claude = "default";
+over = { teams: [] }; row = was; named(was); labels.push(pop.kids[3].a.class, button); pop.hidden = true; $("runbtn").onclick();
 current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
 for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
   () => on["document keydown"]({ key: "Escape", preventDefault() {} })]) { current = "dev"; $("runbtn").onclick(); close(); menu.push(see()); }
@@ -1603,21 +1626,61 @@ $("runbtn").onclick(); on["window click"]({ composedPath: () => [pop] }); on["do
 // Tab inside it stays; past either end it closes (the focused button is the first of two, then the last)
 pop.querySelectorAll = () => ["a", "b"];
 for (const [at, shiftKey] of [["a", false], ["b", true], ["b", false], ["a", true]]) { pop.hidden = true; $("runbtn").onclick(); document.activeElement = at; on["runpop keydown"]({ key: "Tab", shiftKey, preventDefault() {} }); menu.push(pop.hidden); }
+// arrows: Up/Down walk the models and take the effort row as one stop; Left/Right walk that row
+const keys = ["model:", "model:opus", "effort:", "effort:low", "effort:high"].map(k => ({ dataset: { key: k }, getAttribute: () => String(k === "effort:low"), focus() { document.activeElement = this; } }));
+pop.querySelectorAll = () => keys; pop.hidden = false;
+const walk = (from, ...arrows) => { document.activeElement = keys.find(b => b.dataset.key === from); return arrows.map(key => (on["runpop keydown"]({ key, preventDefault() {} }), document.activeElement.dataset.key)); };
+const arrows = [walk("model:opus", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowDown"), walk("model:", "ArrowUp", "ArrowUp"), walk("model:opus", "ArrowRight")];
+// the context panel: what the ring says, and Compact now sends /compact as the message box would; one panel at a time
+const ctx = $("ctxpop"), compact = () => ctx.kids.find(k => k.a.onclick), text = () => ctx.kids.filter(k => !k.a.onclick).map(k => k.text);
+const openCtx = (m = dev, extra = {}) => { members = [m]; current = "dev"; show(m, { members: [dev], ...extra }); ctx.hidden = true; $("ctxring").onclick(); };
+pop.hidden = false; openCtx(); const panel = [[pop.hidden, ctx.hidden, $("ctxring").attrs["aria-expanded"]], text(), [compact().text, !!compact().a.disabled]];
+members = [{ ...dev, context: { tokens: 20000, window: 200000 } }]; show(members[0]); panel.push(text()[1]);
+openCtx({ ...dev, cli: "codex" }); panel.push([text()[3], compact() ?? null]);
+openCtx({ ...dev, state: "fired" }); panel.push(!!compact().a.disabled);
+openCtx(dev, { archived: true }); panel.push(!!compact().a.disabled);
+openCtx(); show({ ...dev, context: null }); panel.push(ctx.hidden);
+openCtx(); on["document keydown"]({ key: "Escape", preventDefault() {} }); panel.push(ctx.hidden);
+openCtx(); current = "lead"; show({ ...dev, name: "lead" }); panel.push(ctx.hidden);
+current = "dev";
+// the model menu closed by the context button still holds the focus: its focusout leaves the new panel; an open one closes
+openCtx(); on["runpop focusout"]({ relatedTarget: "compact" }); panel.push(ctx.hidden);
+ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "elsewhere" }); panel.push(pop.hidden);
 // the saves go one after another, a failed one included: the last pick wins
 (async () => {
   const tick = () => new Promise(r => setTimeout(r));
   const first = saveRun("effort", "dev", "low", "t"); saveRun("effort", "dev", "medium", "t"); await tick();
   const before = calls.slice(); done[0].fail(new Error("no")); await first.catch(() => {}); await tick();
-  console.log(JSON.stringify([out, menu, before, calls]));
+  done[1].ok(); await tick();
+  // Compact now waits for a pending save, so it can't run with the old settings
+  const n = calls.length; saveRun("effort", "dev", "max", "t"); openCtx(); compact().a.onclick(); await tick();
+  const compacted = [ctx.hidden, calls.slice(n)]; done.at(-1).ok(); await tick(); compacted.push(calls.slice(n + 1));
+  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after = out
+        out, menu, before, after, labels, arrows, panel, compacted = out
+        self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
+        self.assertEqual(labels, [
+            ["Default", "opus", "sonnet", "auto"],  # nothing ran yet, no configured default
+            # no config: what an unset member ran last; only members set to "opus" say what it is (not that one, nor a pinned id)
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],  # the configured default beats the member's last turn
+            ["Sonnet 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
+            ["Haiku 4.5 · default", "opus", "sonnet", "auto"],
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5", "auto"],  # the member's own turn beats others' for its alias
+            ["opus · default", "Fable 5.2", "opus", "sonnet"],
+            ["Opus 5.4 · default", "opus", "sonnet", "auto"],  # a configured alias, only unset turns to go by: the default reads them, "opus" doesn't
+            "Opus 5.5[1m] · default", "seg", ["Opus 5.5", "Opus 5.5", "Opus 5.5", "Opus 5.4", "haiku", "gpt-6.2-sol", "Opus 5.4"]])
+        self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
+        shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
+        self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
+                                 ["The context window.", None], True, True, True, True, True, False, True])
         shut = [True, "false"]
         self.assertEqual(menu, [[[False, "true"], ["model:", "effort:high"]], [["model:", "effort:low"], 2], shut, shut, shut, shut, shut, shut, [False, "true"], False, False, True, True])
         self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
-            ["opus · high ⌄", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
-            ["default model · auto effort ⌄", False, None, ["team folder", "sandbox on"]],
+            ["Opus 5.5 · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
+            ["default model · auto effort", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
             [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
         html = (ROOT / "index.html").read_text()
@@ -1627,6 +1690,8 @@ for (const [at, shiftKey] of [["a", false], ["b", true], ["b", false], ["a", tru
         # the menu is shown with `hidden`: the Mac app's oldest WebKit (macOS 11) has no popover API
         self.assertIn('id="runpop" role="dialog" aria-label="Model and effort" hidden>', html)
         self.assertNotRegex(part, r"togglePopover|showPopover|:popover-open")
+        self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
+        self.assertIn('<button type="button" id="ctxring" aria-haspopup="dialog"', card)
         self.assertIn('<span id="sugdesc" hidden></span>', card)
         self.assertIn("await saveRun(key, m.name, sel.value, t)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
@@ -1659,7 +1724,7 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
         self.assertIn("saved.get(`${team}/${name}`)", sel)
-        self.assertIn("closeRuns();", sel)  # the model and effort menu is the last member's
+        self.assertIn("closePanels();", sel)  # an open menu or panel is the last member's
         self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
@@ -1725,7 +1790,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, name
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closeRuns = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closePanels = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -6263,6 +6328,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 
         models = json.loads(call("/api/models")[1])
         self.assertEqual((models["claude"][0], models["codex"]), ("sonnet", []))  # no codex cache yet
+        self.assertEqual(set(models["default"]), {"claude", "codex"})  # what a member with no model set runs
         (self.tmp / "codex").mkdir()
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
             {"slug": "gpt-b", "visibility": "list", "priority": 2}, {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},

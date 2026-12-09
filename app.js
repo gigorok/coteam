@@ -158,8 +158,10 @@ function awakePanel(a) {
 let awakeQ = Promise.resolve();
 const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).then(() => api("/api/config", { awake: mode }, null))); await loadOverview(); });
 // a member's model or effort (the composer's menu and the Members pickers): one save after another, so the last pick wins
+// Sends (Compact now too) wait in the same line: one that got in before a pending save could run with the old settings.
 let runQ = Promise.resolve();
-const saveRun = (key, name, value, t) => runQ = runQ.catch(() => {}).then(() => api(`/api/${key}`, { name, [key]: value }, t));
+const inRunQ = send => runQ = runQ.catch(() => {}).then(send);
+const saveRun = (key, name, value, t) => inRunQ(() => api(`/api/${key}`, { name, [key]: value }, t));
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
