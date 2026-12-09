@@ -33,6 +33,7 @@ function picker(m, key, set) {
   const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran);
   const { dflt, levels } = model ? {} : effortChoices(m.cli, m.model_set, m.ran, set), shown = set || dflt || "";
   const choices = model ? modelChoices(m.cli, set) : levels.map(v => [v, v === dflt ? `${v} · default` : v]);
+  if (!model && !dflt && set) choices.push(["default", "clear"]);  // an unknown default has no level to pick to get back to it
   const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset || dflt ? `default (${unset || dflt})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
     model ? h("option", { value: "" }, unset ? `${modelLabel(m.cli, unset)} (default)` : "default model")
       : !levels.includes(shown) && h("option", { value: "", selected: true, disabled: true, hidden: true }, "effort"),  // unknown default: none picked

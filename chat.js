@@ -782,9 +782,11 @@ function drawRuns() {
         await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
       }) }, label(v, i))))];
   pop.replaceChildren(...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
-    ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, levels, v => v === dflt ? [v, h("small", {}, "default")] : v) : [],
+    // an unknown default has no level to pick to get back to it: "clear" then
+    ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, !dflt && row.effort ? [...levels, "default"] : levels,
+      v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v) : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
-  if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
+  if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button"))?.focus();  // "clear" goes once used
 }
 // What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
 function drawCtx() {

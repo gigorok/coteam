@@ -1682,13 +1682,16 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   const sent = calls.length;
   for (const at of [1, 2]) { levels()[at].a.onclick(); await tick(); done.at(-1).ok(); await tick(); }
   efforts.push(calls.slice(sent));
+  row = { ...was, model_set: "my-model", effort: "low" }; pop.hidden = true; $("runbtn").onclick(); efforts.push(levels().map(label));
+  levels().at(-1).a.onclick(); await tick(); efforts.push(calls.at(-1)); done.at(-1).ok(); await tick();
   console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         out, menu, before, after, labels, arrows, panel, compacted, efforts = out
         mid = "medium default"
         self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
-                                   "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"]])  # picking the default one clears the setting
+                                   "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
+                                   ["low", "medium", "high", "clear"], "default"])  # unknown default: "clear" does
         self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
         plain, opus, sonnet = "Default", "Opus 5.5", "Sonnet 5.5"
         self.assertEqual(labels, [
@@ -1746,9 +1749,10 @@ effortList.claude = ["low", "high"];
 const effort = (model_set, set) => { const s = picker({name: "a", display: "A", cli: "claude", model_set}, "effort", set), o = s.kids.filter(Boolean);
   return [s, [o.map(x => x.kids[0]), o.find(x => x.a.selected)?.a.value, s.a.title.split(". A change")[0]]]; };
 (async () => {
-  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1]);
+  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1], effort("my-model", "low")[1]);
   const [s] = effort("sonnet", "low");
   for (const v of ["medium", "low"]) { s.value = v; await s.onchange(); }
+  const [u] = effort("my-model", "low"); u.value = "default"; await u.onchange();
   console.log(JSON.stringify([...out, posted]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1757,7 +1761,7 @@ const effort = (model_set, set) => { const s = picker({name: "a", display: "A", 
                                [["effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
                                [["default model", "Sonnet 5.5"], "Model: sonnet"],
                                [["low", "medium · default"], "medium", "Effort: default (medium)"], [["low", "medium · default"], "low", "Effort: low"],
-                               [["effort", "low", "high"], "", "Effort: default effort"], ["default", "low"]])
+                               [["effort", "low", "high"], "", "Effort: default effort"], [["low", "high", "clear"], "low", "Effort: low"], ["default", "low", "default"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
         # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto
