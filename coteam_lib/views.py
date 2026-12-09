@@ -119,8 +119,7 @@ def models():
                 offered.append(resolve[cli](m))
         d = default[cli]
         out[cli] = {"models": offered, "default": resolve[cli](d) if d != "default" else None}
-    # shortcut: the page still reads the string lists and `default`; drop them once it reads `cli`
-    return {**{c: [m["alias"] or m["id"] for m in v["models"]] for c, v in out.items()}, "default": default, "cli": out}
+    return {"cli": out}
 
 
 def mcp_available():

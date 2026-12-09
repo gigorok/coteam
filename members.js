@@ -13,7 +13,7 @@ function drawMembersTab(t) {
     const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
     return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
       h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
-      h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set, modelList, m.model), picker(m, "effort", m.effort, effortList)) : badge(m)),
+      h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set), picker(m, "effort", m.effort)) : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
         : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
       el("td", "num", String(u?.turns ?? 0)),
@@ -28,19 +28,21 @@ function drawMembersTab(t) {
         }) }, "Stop")));
   }).concat(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
 }
-// A row's model or effort choice. set: the roster's own value (none: the CLI's default); runs: what the default is right now, if known.
-function picker(m, key, set, lists, runs) {
-  const list = lists[m.cli] || [], t = team;
-  const known = !set && runs && runs !== "default";
-  const dflt = known ? `default (${runs})` : `default ${key}`;  // in full, for the title; the option's label is short
-  const label = known ? `${shortModel(runs)} (default)` : key === "effort" ? "auto effort" : "default model";
-  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || dflt}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
-    h("option", { value: "" }, label),
-    [...(set && !list.includes(set) ? [set] : []), ...list].map(x => h("option", { value: x, selected: x === set }, x)));  // a full model id set from the CLI stays listed
+// A row's model or effort choice. set: the roster's own value (none: the CLI's default).
+function picker(m, key, set) {
+  const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran);
+  const { dflt, levels } = model ? {} : effortChoices(m.cli, m.model_set, m.ran, set), shown = set || dflt || "";
+  const choices = model ? modelChoices(m.cli, set) : levels.map(v => [v, v === dflt ? `${v} · default` : v]);
+  // no pick would get back to the default: it is unknown, not among the levels, or the level already selected (no change event)
+  if (!model && set && (set === dflt || !levels.includes(dflt))) choices.push(["default", "clear"]);
+  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset || dflt ? `default (${unset || dflt})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
+    model ? h("option", { value: "" }, unset ? `${modelLabel(m.cli, unset)} (default)` : "default model")
+      : !levels.includes(shown) && h("option", { value: "", selected: true, disabled: true, hidden: true }, "effort"),  // unknown default: none picked
+    choices.map(([v, n]) => h("option", { value: v, selected: v === shown }, n)));
   sel.onchange = guard(async () => {
-    try { await saveRun(key, m.name, sel.value, t); }
-    catch (e) { sel.value = set || ""; throw e; }
-    loadMembers(); await poll(loadOverview)();
+    try { await saveRun(key, m.name, !model && sel.value === dflt ? "default" : sel.value, t, m.cli); }
+    catch (e) { sel.value = shown; throw e; }
+    finally { loadMembers(); await poll(loadOverview)(); }
   });
   return sel;
 }
@@ -118,13 +120,13 @@ $("hire-cancel").onclick = () => showHire(false);
 // "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value.trim() || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
+  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
   showHire(false);
   wantMember = r.note;  // hire answers with the new member's id
   location.hash = `#/teams/${team}/chat/${r.note}`;
   await loadMembers(); poll(loadOverview)();
 });
-function showModels() { $("models").replaceChildren(...options(modelList[$("h-cli").value] || [])); }
+function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
 let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
@@ -143,7 +145,7 @@ function hireClis(first) {  // only the CLIs that are on; the human's picks stay
   $("h-submit").disabled = !on.length; $("h-off").hidden = !!on.length;
   if (first || !keep) hireDefaults();
 }
-function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(); showEfforts(); $("h-model").value = c.model || ""; $("h-effort").value = c.effort || ""; }
+function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.model || ""); showEfforts(); $("h-effort").value = c.effort || ""; }
 $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
 guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them

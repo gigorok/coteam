@@ -70,8 +70,31 @@ const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce(
 const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
-const shortModel = v => v.startsWith("claude-") ? v.slice(7).replace(/-\d[\d-]*/, "") : v;  // "claude-opus-5-5" -> "opus"
-const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
+// Model names come from the table in /api/models (modelList, chat.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
+const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
+const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ? [...c.models, c.default].find(x => x && (x.alias === v || x.id === v)) : undefined; };
+const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";
+// What a member with no model set shows: the configured default, else what it last ran.
+const unsetModel = (cli, ran) => modelList.cli?.[cli]?.default?.id || ran || "";
+// The model a member's labels show: what it last ran, else (live, o its overview row) what its next turn runs.
+const shownModel = (m, o) => !o ? m.model || "" : o.ran || o.model_set || unsetModel(m.cli);
+// A menu's [value, name] pairs: alias or id, a member's own value on top if it is neither. An exact id beside the alias that
+// means the same model today reads "pinned": the id stays at the next release, the alias moves.
+function modelChoices(cli, set) {
+  const models = modelList.cli?.[cli]?.models || [], list = models.map(x => [x.alias || x.id, x.name]);
+  if (set && !list.some(([v]) => v === set)) list.unshift([set, modelLabel(cli, set)]);
+  return list.map(([v, n]) => [v, models.some(x => x.alias && x.alias !== v && x.name === n) ? `${n} · pinned` : n]);
+}
+// A model <select>'s options: none (value "", nothing set), then modelChoices.
+const modelOptions = (cli, set, none) => [h("option", { value: "" }, none), ...modelChoices(cli, set).map(([v, n]) => h("option", { value: v, selected: v === set }, n))];
+// A member's effort menu: the levels its model takes (else the CLI's), and dflt, the one it runs at with none set (null:
+// unknown). The model is the one set, else the default, else the last it ran. A level set that the model lacks goes on top.
+function effortChoices(cli, set, ran, effort) {
+  const v = set || unsetModel(cli, ran), x = modelEntry(cli, v) || modelEntry(cli, v.replace(/\[.*\]$/, ""));
+  const levels = x?.efforts || effortList[cli] || [];
+  return { dflt: x?.effort || null, levels: effort && !levels.includes(effort) ? [effort, ...levels] : levels };
+}
+const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
 const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids
@@ -161,7 +184,14 @@ const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).th
 // Sends (Compact now too) wait in the same line: one that got in before a pending save could run with the old settings.
 let runQ = Promise.resolve();
 const inRunQ = send => runQ = runQ.catch(() => {}).then(send);
-const saveRun = (key, name, value, t) => inRunQ(() => api(`/api/${key}`, { name, [key]: value }, t));
+// cli: the one the menu was drawn for. The member may have switched since (another tab, the command line): read it again
+// at the save's turn, so one CLI's model or level is never saved on the other.
+// shortcut: a switch between that read and the post still slips through; have the server check the cli if it bites.
+const saveRun = (key, name, value, t, cli) => inRunQ(async () => {
+  const now = (await api("/api/members", null, t)).find(m => m.name === name)?.cli;
+  if (now !== cli) throw new Error(`${name} switched to ${now === "codex" ? "Codex" : "Claude"}: nothing was saved`);
+  return api(`/api/${key}`, { name, [key]: value }, t);
+});
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);

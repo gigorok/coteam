@@ -446,7 +446,8 @@
   #runpop button .muted { font-weight: 400; }
   /* effort: one segmented row */
   #runpop .seg { display: flex; flex-wrap: wrap; gap: 2px; margin: 2px 8px 0; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
-  #runpop .seg button { flex: auto; justify-content: center; width: auto; padding: 2px 3px; font-size: 12px; border-radius: 6px; }
+  #runpop .seg button { flex: auto; flex-direction: column; align-items: center; justify-content: center; gap: 0; width: auto; padding: 2px 3px; font-size: 12px; border-radius: 6px; }
+  #runpop .seg small { font-size: 9px; font-weight: 400; line-height: 1; }
   #runpop .seg button[aria-pressed="true"] { color: var(--on-focus); background: var(--focus); } #runpop .seg button::after { content: none; }
   @media (forced-colors: active) { #runpop .seg button[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; } }
   #runpop p { margin: 6px 0 0; padding: 6px 12px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
@@ -481,13 +482,13 @@
   .members .runs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
   @media (max-width: 1000px) { .members .runs { min-width: 182px; } } /* no rail, so there is room to keep the model by the badge */
   .members th, .members td { padding-left: 8px; padding-right: 8px; }
-  @media (min-width: 1280px) { .members .runs { min-width: 282px; } } /* badge and both pickers on one line; a longer model id wraps the effort */
+  @media (min-width: 1280px) { .members .runs { min-width: 330px; } } /* badge and both pickers on one line; a longer model id wraps the effort */
   /* a picker reads as text next to the badge: a box only under the pointer or focus. Without field-sizing (Safari) fixed widths that fit one line at 1280 */
   .members select { appearance: none; -webkit-appearance: none; width: 12em; max-width: 14em; padding: 1px 16px 1px 5px; font-size: 12px; line-height: 18px; text-overflow: ellipsis; border-color: transparent; border-radius: 6px;
     background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 8px center / 4px 4px no-repeat,
       linear-gradient(-45deg, transparent 50%, var(--muted) 50%) right 4px center / 4px 4px no-repeat transparent; }
   .members select:hover, .members select:focus-visible { border-color: var(--line); background-color: var(--bg); }
-  .members select[data-focus="effort"] { width: 7em; }
+  .members select[data-focus="effort"] { width: 10em; }
   @supports (field-sizing: content) { .members select, .members select[data-focus="effort"] { width: auto; field-sizing: content; } }
   .members td:first-child { min-width: 130px; } .members td:first-child .role { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 24em; overflow: hidden; overflow-wrap: anywhere; }
   .members td.acts > * { margin: 0 6px 4px 0; } /* Stop goes under Chat when the row is short of room */
@@ -522,6 +523,12 @@
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   .grp form.grid { max-width: none; }
+  .ownbox { display: grid; gap: 6px; }
+  .own { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .own:empty { display: none; }
+  .own li, .addrow { display: flex; align-items: center; gap: 8px; }
+  .own li .mono { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .addrow input { flex: 1; min-width: 0; }
   #mg-box, #mg-list { display: grid; gap: 16px; } #mg-list:empty { display: none; }
   .mg-err { margin: 0; color: var(--block); overflow-wrap: anywhere; }
   #mg-new { padding-top: 16px; border-top: 1px solid var(--line); }
