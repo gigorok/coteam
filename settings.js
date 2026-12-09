@@ -413,8 +413,9 @@ $("tpl-ed-del").onclick = () => {
 };
 
 // ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
-let autoSeq = 0, autoBox, autoSig = null;  // autoSig: the live teams the list was drawn for
+let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the live teams the list was drawn for; autoDue: when a shown next run passes
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
+const autoStale = () => liveIds() !== autoSig || Date.now() >= autoDue;
 // "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" from the API's local "YYYY-MM-DDTHH:MM"
 function nextRun(next) {
   const d = new Date(next), now = new Date(), tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
@@ -423,9 +424,11 @@ function nextRun(next) {
 }
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
-  autoSig = liveIds();
+  autoSig = liveIds(); autoDue = Infinity;
   const got = await Promise.all(teams.map(t => api("/api/schedules", undefined, t.id).then(list => ({ t, list }), e => ({ t, err: e.message }))));
   if (n !== autoSeq || view !== "automations") return;
+  const due = got.flatMap(g => g.list || []).filter(x => x.next).map(x => Date.parse(x.next));
+  if (due.length) autoDue = Math.max(Math.min(...due), Date.now() + 3e4);  // a due run goes within a minute: look again, but not on every poll
   const shown = got.filter(g => g.err || g.list.length), total = got.reduce((k, g) => k + (g.list?.length || 0), 0);
   const make = h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation");
   $("v-automations").replaceChildren(

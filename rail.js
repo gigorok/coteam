@@ -13,6 +13,7 @@ async function loadOverview() {
   if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
   toastLeads();
   drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show
+  if (view === "automations" && autoStale()) poll(drawAutomations)();  // not on every poll: only when the live teams changed or a shown next run passed
   if (unchanged("over", d.teams.some(t => t.members.some(m => m.state === "working")), { ...d, now: 0 }, view, tab, team, current, seen, blkGone)) return;  // now: the server clock, every answer has a new one; route, member, read marks and dismissed blocks are in the key
   $("ver").replaceChildren(h("span", {}, d.version || ""));
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
@@ -21,7 +22,6 @@ async function loadOverview() {
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
   if (view === "team") drawTeamHead();
-  if (view === "automations" && liveIds() !== autoSig) poll(drawAutomations)();  // not on every poll: only when the set of live teams changed
 }
 
 // Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.

@@ -29,7 +29,7 @@ def check_days(days):
 
 
 def check_at(at):
-    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at or ""):
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", at or ""):
         raise Err(f"bad time {at!r}; use HH:MM, 24 hours, local time")
     return at
 
@@ -148,13 +148,15 @@ def schedule_pause(sid, paused, at_time=None):
 
 
 def next_run(sc, at_time):
-    """The local "YYYY-MM-DDTHH:MM" run_schedules sends it next, by schedule_due's rules; None when paused or broken.
-    A due run not sent yet counts as today's."""
+    """The local "YYYY-MM-DDTHH:MM" run_schedules sends it next, by schedule_due's rules; None when it won't (paused, broken,
+    no active member). A due run not sent yet counts as today's."""
     if sc.get("paused") is True:
         return None
     try:
         days, at = check_days(sc["days"]), check_at(sc["at"])
-    except (Err, KeyError, TypeError, AttributeError):
+        member(sc["to"])
+        sc["id"], "" + sc["text"]  # run_schedules needs both
+    except (Err, OSError, KeyError, TypeError, AttributeError):
         return None
     today = at_time.date()
     for i in range(8):  # 7 = this weekday again, when today's run is already done
