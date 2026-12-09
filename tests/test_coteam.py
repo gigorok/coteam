@@ -3868,6 +3868,39 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         self.assertEqual(self.post("/api/cli", {"name": "bob"})[1]["error"], "no cli given")
         self.assertEqual((self.home / "roster.json").read_text(), before)
 
+    def test_switch_cli_keeps_the_price_of_old_codex_spend(self):
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex", "--model", "gpt-6-astra")
+        # a row from before turns recorded a model: priced by the roster. $10 in + $10 out
+        row = {"member": "bob", "cli": "codex", "tokens_in": 1000000, "tokens_cached": 0, "tokens_out": 200000}
+        (self.home / "usage.jsonl").write_text(json.dumps(row) + "\n")
+        mod, _ = self.in_process()
+        for cli in (None, "claude", "codex"):
+            if cli:
+                self.coteam("cli", "bob", cli)
+            self.assertEqual(mod.read_usage()["total"]["cost_usd"], 20, cli)
+
+    def test_switch_cli_is_done_once_saved(self):
+        self.coteam("hire", "bob", "--role", "x")
+        run = self.root / "teams" / ".run-main"
+        run.mkdir(exist_ok=True)
+        for f in ("drain", "pid"):  # left by an old turn: shutdown would take our run lock for their drainer and TERM that pid
+            (run / f"bob.{f}").write_text("999999")
+        (self.home / "logs" / "bob.commands.json").mkdir()
+        (self.home / "logs" / "bob.jsonl").unlink()
+        (self.home / "logs" / "bob.jsonl").mkdir()
+        self.coteam("cli", "bob", "codex")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "codex")
+        self.assertEqual([f for f in ("drain", "pid") if (run / f"bob.{f}").exists()], [])
+
+    def test_switch_cli_starts_what_waits(self):
+        self.coteam("hire", "bob", "--role", "x")
+        # queued with no drainer, as one whose drainer gave up while the switch held the run lock
+        self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")
+        self.coteam("cli", "bob", "codex")
+        self.wait_for(lambda: any("waiting" in c["prompt"] for c in self.calls_list()), "the queued message")
+        self.assertEqual(self.calls_list()[0]["argv"][0], "exec")  # codex's command line
+        self.wait_idle("bob")
+
     def test_effort(self):
         self.coteam("hire", "bob", "--role", "x", "--effort", "low")
         self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--effort", "high")
