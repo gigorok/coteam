@@ -195,7 +195,9 @@ def serve(port):
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/config":
-                    return self.reply(200, save_config({k: v for k, v in b.items() if k != "team"}))  # the page names a team in every POST
+                    saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
+                    keep_awake()  # a changed mode applies now, not at the next tick
+                    return self.reply(200, saved)
                 if self.path == "/api/template-put":
                     return self.reply(200, {"ok": True, "name": put_template(s("name"), b.get("settings", {}), b.get("members", []), s("old_name") or None)})
                 if self.path == "/api/template-delete":
@@ -255,10 +257,13 @@ def serve(port):
         raise Err(f"can't listen on 127.0.0.1:{port}: {e}; is another `coteam ui` running?") from None
     resume()  # messages queued before a reboot
     print(f"coteam UI: http://127.0.0.1:{port}  (teams in {core.ROOT})", flush=True)
-    server.timeout = 60  # handle_request() wakes at least once a minute for the schedules
-    checked = 0
+    server.timeout = 10  # handle_request() wakes at least this often for keep-awake and the schedules
+    checked = awoke = 0
     try:
         while True:
+            if time.monotonic() - awoke >= 10:
+                awoke = time.monotonic()
+                keep_awake()
             server.handle_request()
             if time.monotonic() - checked >= 60:
                 checked = time.monotonic()
@@ -268,3 +273,5 @@ def serve(port):
                     print(f"schedules: {type(e).__name__}: {e}", flush=True)
     except KeyboardInterrupt:  # Ctrl+C: quit quietly
         print()
+    finally:
+        stop_awake()

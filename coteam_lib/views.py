@@ -5,6 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
+import signal
 import stat
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
-from .turns import read_pid, run_file
+from .turns import read_pid, run_file, team_members
 
 
 # shortcut: claude has no command that lists models; these are the aliases from `claude --help`, update by hand
@@ -45,14 +46,79 @@ def app_config():
     for hires that name none ("" = the CLI's default)."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
-                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", "")}
+                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off")}
+
+
+AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
+
+
+def awake_cmd():
+    """The command that blocks idle system sleep for as long as this process lives, or None where there is none.
+    COTEAM_CAFFEINATE (tests) stands in for caffeinate."""
+    fake, me = os.environ.get("COTEAM_CAFFEINATE"), str(os.getpid())
+    if fake or sys.platform == "darwin":
+        return [fake or "/usr/bin/caffeinate", "-i", "-w", me]
+    exe = sys.platform.startswith("linux") and shutil.which("systemd-inhibit")
+    # tail ends when the server does, even after a crash; `sleep infinity` would hold the computer awake until reboot
+    return [exe, "--what=idle:sleep", "--who=coteam", "--why=coteam is running", "tail", f"--pid={me}", "-f", "/dev/null"] if exe else None
+
+
+def awake_active():
+    return bool(AWAKE["proc"]) and AWAKE["proc"].poll() is None  # poll() also reaps one that died
+
+
+def awake_status():
+    return {"mode": config().get("awake", "off"), "active": awake_active(), "supported": awake_cmd() is not None}
+
+
+def awake_failed(why):
+    if not AWAKE["logged"]:  # once until it is no longer wanted: the server retries every tick
+        print(f"keep awake: {why}", flush=True)
+        AWAKE["logged"] = True
+
+
+def stop_awake():
+    proc, AWAKE["proc"] = AWAKE["proc"], None
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # its group: systemd-inhibit's command would outlive it
+        except OSError:
+            pass
+    proc.wait()
+
+
+def keep_awake():
+    """Start or stop the keep-awake child as the `awake` setting wants it now. Never raises: the server loop calls it."""
+    try:
+        mode = config().get("awake", "off")
+        want = mode == "on" or mode == "agent" and any(busy(n) for t in teams() for n in team_members(t))
+        if not want:
+            AWAKE["logged"] = False
+            return stop_awake()
+        if awake_active():
+            return
+        if AWAKE["proc"] is not None:
+            awake_failed(f"stopped by itself (exit {AWAKE['proc'].returncode})")
+        cmd = awake_cmd()
+        if cmd:
+            AWAKE["proc"] = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             start_new_session=True)
+    except Exception as e:  # never take the server down
+        awake_failed(f"{type(e).__name__}: {e}")
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?}, any subset; checked whole, then only the given keys are saved."""
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?}, any subset; checked whole, then only the given keys are saved."""
     term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
+    awake = None
+    if isinstance(changes, dict) and "awake" in changes:
+        awake = changes["awake"]
+        if awake not in AWAKE_MODES:
+            raise Err(f"unknown awake mode {awake!r}; one of {', '.join(AWAKE_MODES)}")
     if isinstance(changes, dict):
-        changes = {k: v for k, v in changes.items() if k != "terminal"}
+        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake")}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
     if term is not False and term != "" and term not in TERMINALS:
@@ -77,6 +143,8 @@ def save_config(changes):
             c[cli] = {**c.get(cli, {}), **v}
         if term is not False:
             c = {k: x for k, x in c.items() if k != "terminal"} | ({"terminal": term} if term else {})
+        if awake:
+            c["awake"] = awake
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
@@ -491,7 +559,7 @@ def overview():
     for k, w in (limits.get("claude") or {}).items() if isinstance(limits, dict) and isinstance(limits.get("claude"), dict) else ():
         if k in CLAUDE_LIMIT_LABELS and isinstance(w, dict):
             w["label"] = CLAUDE_LIMIT_LABELS[k]  # saved labels are from older code
-    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(),
+    return {"now": now.isoformat(timespec="seconds"), "teams": out, "feed": rows[:40], "today": stats, "limits": limits, "version": core.version(), "awake": awake_status(),
             "week": [{"day": d.isoformat(), **week[d]} for d in days]}
 
 

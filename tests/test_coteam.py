@@ -7,6 +7,7 @@ import re
 import shutil
 import errno
 import fcntl
+import io
 import importlib.util
 import signal
 import socket
@@ -2836,7 +2837,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": ""})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off"})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -2864,9 +2865,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                if not any((Path(d) / c).exists() for c in ("claude", "codex")))  # a fallback to the bare name finds nothing
         self.env.update(PATH=path, COTEAM_CLAUDE="", COTEAM_CODEX="")
         self.background_api()
-        self.assertEqual([c["installed"] for k, c in self.get_json("/api/config").items() if k != "terminal"], [False, False])
+        self.assertEqual([c["installed"] for k, c in self.get_json("/api/config").items() if k in ("claude", "codex")], [False, False])
         cfg = self.post("/api/config", {"claude": {"path": str(bin_dir / "myclaude")}, "codex": {"path": str(bin_dir / "mycodex")}})[1]
-        self.assertEqual([(c["path"], c["installed"], c["on"]) for k, c in cfg.items() if k != "terminal"],
+        self.assertEqual([(c["path"], c["installed"], c["on"]) for k, c in cfg.items() if k in ("claude", "codex")],
                          [(str(bin_dir / "myclaude"), True, True), (str(bin_dir / "mycodex"), True, True)])  # no restart needed
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # the installed check uses the path
         self.coteam("hire", "rita", "--role", "x")
@@ -2916,7 +2917,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": ""})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off"})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
@@ -3459,6 +3460,75 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T18:30"].map(nextRun)));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30"])
+
+    def fake_caffeinate(self):
+        """A stand-in that records its argv and pid, then stays up; the real caffeinate is never run."""
+        rec, exe = self.tmp / "caffeinate.log", self.tmp / "caffeinate"
+        exe.write_text(f'#!/bin/sh\necho "$$ $*" >> "{rec}"\nexec sleep 60\n')
+        exe.chmod(0o755)
+        self.env["COTEAM_CAFFEINATE"] = str(exe)
+        return lambda: [x.split() for x in rec.read_text().splitlines()] if rec.exists() else []
+
+    def test_keep_awake_modes(self):
+        starts = self.fake_caffeinate()
+        patch = unittest.mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        mod = load_coteam("coteam_awake")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.addCleanup(mod.stop_awake)
+        mod.keep_awake()
+        self.assertEqual((mod.awake_status(), starts()), ({"mode": "off", "active": False, "supported": True}, []))
+        mod.save_config({"awake": "on"})
+        mod.keep_awake()
+        proc = mod.views.AWAKE["proc"]
+        mod.keep_awake()  # one child, not one per tick
+        self.wait_for(lambda: starts(), "caffeinate to start")
+        self.assertEqual(starts(), [[str(proc.pid), "-i", "-w", str(os.getpid())]])
+        self.assertEqual(mod.awake_status(), {"mode": "on", "active": True, "supported": True})
+        mod.save_config({"awake": "off"})
+        mod.keep_awake()
+        self.assertIsNotNone(proc.returncode)  # killed and reaped
+        self.assertFalse(mod.awake_status()["active"])
+        mod.save_config({"awake": "agent"})
+        mod.keep_awake()
+        self.assertFalse(mod.awake_status()["active"])  # nobody works
+        mod.use_team("main")
+        with mod.locked("lead.run"):  # what a working member's drainer holds
+            mod.keep_awake()
+            self.assertTrue(mod.awake_status()["active"])
+        mod.keep_awake()
+        self.assertFalse(mod.awake_status()["active"])
+        for bad in ("always", "", None, True):
+            with self.assertRaises(mod.Err):
+                mod.save_config({"awake": bad})
+        self.assertEqual(mod.config()["awake"], "agent")
+
+    def test_keep_awake_failure_is_logged_once(self):
+        mod = load_coteam("coteam_awake_fail")
+        mod.core.ROOT = self.root
+        mod.save_config({"awake": "on"})
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"COTEAM_CAFFEINATE": str(self.tmp / "nope")}), contextlib.redirect_stdout(out):
+            mod.keep_awake()
+            mod.keep_awake()
+        self.assertEqual(out.getvalue().count("keep awake:"), 1)
+        self.assertFalse(mod.views.awake_active())
+
+    def test_keep_awake_api_and_server_exit(self):
+        starts = self.fake_caffeinate()
+        self.background_api()
+        self.assertEqual(self.get_json("/api/overview")["awake"], {"mode": "off", "active": False, "supported": True})
+        self.assertEqual(self.post("/api/config", {"awake": "sometimes"})[0], 400)
+        code, cfg = self.post("/api/config", {"awake": "on"})
+        self.assertEqual((code, cfg["awake"]), (200, "on"))
+        self.assertEqual(self.get_json("/api/overview")["awake"], {"mode": "on", "active": True, "supported": True})
+        self.wait_for(lambda: starts(), "caffeinate to start")
+        pid = int(starts()[0][0])
+        self.post("/api/config", {"awake": "off"})
+        self.wait_for(lambda: not self.alive(pid), "caffeinate to die")
+        self.assertEqual(len(starts()), 1)
 
     def test_schedule_kick_follows_its_member(self):
         from datetime import datetime
