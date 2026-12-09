@@ -414,6 +414,7 @@ $("tpl-ed-del").onclick = () => {
 
 // ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
 let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the live teams the list was drawn for; autoDue: when a shown next run passes
+const running = new Set();  // "team/id" of the Run now requests in flight: a redrawn button stays disabled
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
 const autoStale = () => liveIds() !== autoSig || Date.now() >= autoDue;
 // "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" from the API's local "YYYY-MM-DDTHH:MM"
@@ -438,6 +439,12 @@ async function drawAutomations() {
       h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
+      // shortcut: a member fired while the page is open stays clickable until a redraw (the server answers 400)
+      h("button", { type: "button", class: "small", disabled: running.has(`${g.t.id}/${x.id}`) || !g.t.members.some(m => m.name === x.to), "aria-label": `Run now: ${x.name || first(x.text)}`, onclick: guard(async e => {
+        const b = e.currentTarget, key = `${g.t.id}/${x.id}`; b.disabled = true; running.add(key);
+        try { const r = await api("/api/schedule-run", { id: x.id }, g.t.id); toast(g.t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } }); }
+        finally { running.delete(key); b.disabled = false; if (!b.isConnected) await drawAutomations(); }  // redrawn meanwhile: enable the new button
+      }) }, "Run now"),
       h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))

@@ -103,6 +103,7 @@ def main():
     sc.add_parser("rm", help="remove a schedule").add_argument("id")
     sc.add_parser("pause", help="skip a schedule until resumed").add_argument("id")
     sc.add_parser("resume", help="resume a paused schedule (a run missed meanwhile isn't sent)").add_argument("id")
+    sc.add_parser("run", help="send a schedule's message now (its next run is unchanged)").add_argument("id")
     sub.add_parser("ui", help="serve the web UI").add_argument("--port", type=int, default=7777)
     sub.add_parser("shutdown", help="stop every running turn in all teams; queued messages stay")
     sub.add_parser("resume", help="start every member with queued messages, in all teams")
@@ -177,6 +178,9 @@ def main():
             elif a.sub == "rm":
                 schedule_rm(a.id)
                 print(f"removed {a.id}")
+            elif a.sub == "run":
+                to, started = schedule_run(a.id, who())  # the sender `say` uses: a member gets the answer back
+                print(f"sent to {to}" if started else f"Queued for {to}; couldn't start them")
             elif a.sub == "edit":
                 schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title)
                 print(f"edited {a.id}")
