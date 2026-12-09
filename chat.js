@@ -206,10 +206,10 @@ function render() {
 function select(name) {
   if (name === current) return;
   stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
-  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); asks = []; lastIn = null; $("askbar").hidden = true;
+  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
-    $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); asks = [...old.nodes].filter(n => n._ask); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
+    $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
     unseen = old.newmsg; drawJump(); restoreScroll();  // the saved place only: logKey is still null
   }
   logKey = name && `${team}/${name}`;
@@ -249,7 +249,6 @@ function restoreScroll() {
     if (lineWait?.isConnected) { toBottom(); showFrom(lineWait); }
     lineWait = null;
   }
-  askbar();
 }
 // The one place for "this member's chat is on screen" (opened, fresh or cached, or back on the Chat tab): unless a divider is
 // there already, one goes before the first drawn answer not yet read; then what is drawn is read.
@@ -264,34 +263,14 @@ function catchUp(l) {
 }
 const unreadLine = () => h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New");
 let lineWait = null;  // a divider drawn while the log was hidden: scrolled to once it shows
-// From the bottom: brings box's top near the top of the log, below the ask bar; stays put if it is already in clear view.
+// From the bottom: brings box's top near the top of the log; stays put if it is already in clear view.
 function showFrom(box) {
   const l = $("log"), gap = () => box.getBoundingClientRect().top - l.getBoundingClientRect().top;
-  const bar = () => $("askbar").hidden ? 0 : $("askbar").offsetHeight + 4;
-  askbar();
-  if (gap() >= Math.max(10, bar())) return;
+  if (gap() >= 10) return;
   l.scrollTop += gap() - 10;
-  askbar();  // its asker is just above: stop below the bar, not under it
-  if (bar()) { l.scrollTop -= bar(); askbar(); }
   lastTop = l.scrollTop;
   unseen = true; pin(false);
 }
-// Bar over the top of the log: the latest message that started this stretch (the human's in the lead's chat, anyone's but the
-// member's own elsewhere) once it has scrolled off above. Pure view: never touches scrollTop or pinned.
-let asks = [], askFrame = 0;  // asks: this chat's boxes with an _ask, in document order
-function askbar() {
-  askFrame = 0;
-  const l = $("log"), b = $("askbar");
-  let lo = 0, hi = asks.length, box = null;
-  if (l.offsetParent) {  // hidden log: no layout to read
-    while (lo < hi) { const m = (lo + hi) >> 1; if (asks[m].offsetTop - l.offsetTop + asks[m].offsetHeight <= l.scrollTop) lo = m + 1; else hi = m; }
-    box = asks[lo - 1];
-  }
-  b.hidden = !box; b._box = box;
-  if (box) { b.firstChild.replaceChildren(el("b", "", box._ask.who + ": "), box._ask.text); b.setAttribute("aria-label", `Jump to message from ${box._ask.who}`); }
-}
-const askSoon = () => { askFrame = askFrame || requestAnimationFrame(askbar); };
-$("askbar").onclick = ev => { const b = ev.currentTarget._box, l = $("log"); if (b) l.scrollTop = b.offsetTop - l.offsetTop - 6; };
 // The button under the log: shown whenever it isn't at the bottom; a round ↓, or "New messages ↓" once something arrived meanwhile.
 let unseen = false;
 function drawJump() {
@@ -309,7 +288,7 @@ $("log").onscroll = ev => {
   // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
   if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
   else if (pinned && dist >= 1) toBottom();
-  askSoon(); markSoon();
+  markSoon();
 };
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
@@ -403,7 +382,7 @@ function foldPeer(box, log) {
 
 // The member's seen ts when the chat was opened or shown again (catchUp), until the next load is drawn; null = nothing armed.
 let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier open's answer is told apart
-// Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
+// Draws log entries into `log` (the real log, or a wrapper for older ones being put above): answer tags and tool groups follow the order they come in.
 // Turn ticks (end of file): a turn starts at an entry the log marks `incoming` (a coteam notice or the member's own message to itself among them); older
 // entries have no mark, there it is anyone else's message. Its answer is the first thing the member says after it (_said).
 const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
@@ -428,8 +407,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
       const q = quoteParts(e.text);  // the person's own words, not the quote they replied to
-      box._ask = { who: nameOf(e.from), text: (q[1] || q[0].textContent || q[0]).trim() };
-      asks.push(box);
+      box._ask = { text: (q[1] || q[0].textContent || q[0]).trim() };
     }
     if (startsTurn(e, from)) box._turn = e;  // for the turn ticks
     if (from !== "" && ["msg", "reply"].includes(e.kind)) { box._in = e; lastIn = box; }  // an incoming entry waits for the member's first own entry
@@ -466,16 +444,16 @@ async function loadOlder() {
   if (!btn) return;
   const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}`);
   if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
-  const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = [asks, lastIn];
-  btn.after(w); asks = []; lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
+  const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
+  btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
   draw(d.entries, w, name, t, []);
-  asks = [...asks, ...keep[0]]; lastIn = keep[1];
+  lastIn = keep;
   w.replaceWith(...w.childNodes);
   oldest = d.start;
   if (!oldest) btn.remove();
   pin(false);  // reading history: new messages say so instead of pulling the log down
   if (top) { log.scrollTop += top.getBoundingClientRect().top - y; lastTop = log.scrollTop; }  // the same message stays where it was
-  drawPins(); showThumbs(); askbar();
+  drawPins(); showThumbs();
 }
 
 async function loadLog() {
@@ -509,7 +487,6 @@ async function loadLog() {
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
     showThumbs();
-    askbar();
   } finally {
     loadingLog = false;
     if (current !== name || team !== t || opened !== openSeq) poll(loadLog)();  // switched member mid-request: load the new one now, not on the next poll
@@ -618,8 +595,7 @@ async function jumpPin(p) {
   pinGone = b ? "" : p.key; drawPins();
   if (!b) return;  // the panel stays open to say so
   closePins();
-  l.scrollTop = b.offsetTop - l.offsetTop - 6; askbar();
-  if (!$("askbar").hidden) { l.scrollTop -= $("askbar").offsetHeight + 4; askbar(); }
+  l.scrollTop = b.offsetTop - l.offsetTop - 6;
   lastTop = l.scrollTop; pin(false);
   b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
 }
@@ -967,8 +943,7 @@ function showTurn(box) {
 }
 function hideTurn() { turnShown = null; $("turnpop").hidden = true; }
 function jumpTurn(box) {
-  const l = $("log"), room = asks.some(a => a !== box && a.offsetTop < box.offsetTop) ? 48 : 6;  // the ask bar may show over the top
-  const top = box.offsetTop - l.offsetTop - room;
+  const l = $("log"), top = box.offsetTop - l.offsetTop - 6;
   if (top < l.scrollHeight - l.clientHeight - 4) pin(false);  // a poll must not pull the log back down meanwhile
   l.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }

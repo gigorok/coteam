@@ -342,7 +342,7 @@ function switchTeam(t) {
   stash(); swapDraft(null); team = t;
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
-  $("log").replaceChildren(); asks = []; $("askbar").hidden = true; pin(true);  // pin() hides the ↓ button
+  $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
   pins = []; drawPins();  // nor its pins
   $("journal").replaceChildren(); $("a-who").replaceChildren(); $("a-mode").value = "by"; $("a-mode").disabled = true;  // the filter resets with the team
   render();

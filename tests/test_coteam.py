@@ -1430,23 +1430,6 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("lastIn = [...old.nodes].reverse().find(n => n._in)", page)  # survives the chat cache
         self.assertIn(".entry.quiet", page)
 
-    def test_page_ask_bar_floats_over_the_log_and_is_derived_per_chat(self):
-        page = page_text()
-        self.assertIn('<button id="askbar" type="button" hidden>', page)
-        self.assertIn("#askbar { position: absolute; top: 0;", page)  # floats: never shifts the text
-        self.assertIn("-webkit-line-clamp: 2", page)
-        fn = page[page.index("function askbar()"):page.index("function pin(v)")]
-        self.assertIn("requestAnimationFrame(askbar)", fn)
-        self.assertIn("(lo + hi) >> 1", fn)  # binary search over offsetTop
-        self.assertIn("if (l.offsetParent)", fn)  # no layout reads while the log is hidden
-        self.assertNotIn("scrollTop =", fn.split("$(\"askbar\").onclick")[0])  # only the click scrolls
-        self.assertNotIn("pin(", fn)
-        self.assertIn('name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam"', page)
-        self.assertIn("asks = [...old.nodes].filter(n => n._ask)", page)  # rebuilt on restore, not saved
-        self.assertNotIn("#askbar { font-weight", page)  # one rule
-        self.assertIn('if (bar()) { l.scrollTop -= bar(); askbar(); }', page)  # tall message and divider stop below the bar
-        self.assertEqual(page.count('$("askbar").hidden = true'), 2)  # select and switchTeam clear it
-
     def test_page_theme_lives_in_settings_and_is_applied_before_first_paint(self):
         page = page_text()
         self.assertNotIn('id="theme"', page)  # no button in the rail header: the theme is only on the Settings page
@@ -1459,7 +1442,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('localStorage.setItem("coteam.theme"', page)
 
     def test_page_fields_are_16px_on_a_phone_so_ios_does_not_zoom_in(self):
-        # iOS Safari zooms in on focus when a field's font is under 16px and stays zoomed: Send and #askbar fall off the right edge.
+        # iOS Safari zooms in on focus when a field's font is under 16px and stays zoomed: Send falls off the right edge.
         # The suite can't lay out a page, so this checks the rule sits in the phone media query (the layout was checked in headless Chrome)
         page = page_text()
         phone = page[page.index("@media (max-width: 1000px) {"):page.index("@media (max-width: 389px)")]
@@ -1661,11 +1644,11 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
-let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
+let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
+let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], askbar = () => {}, drawPins = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -1677,12 +1660,12 @@ const api = async url => {  // the server's slicing: after, or `limit` lines bef
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// Bar over the top of the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("const TABS = "):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("const TABS = "):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
 const msgs = () => shown().filter(x => /^[qr]\d+$/.test(x)).map(x => +x.slice(1));
-const reset = n => { log.kids = []; seen = {}; since = null; next = 0; oldest = 0; asks = []; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
+const reset = n => { log.kids = []; seen = {}; since = null; next = 0; oldest = 0; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
 const out = {};
 (async () => {
   out.small = [];
@@ -1692,7 +1675,7 @@ const out = {};
   const anchor = log.children[1], y = anchor.getBoundingClientRect().top;
   await older();
   const m = msgs();
-  out.second = [shown()[0], oldest, anchor.getBoundingClientRect().top === y, pinned, m[0], m.at(-1), m.every((v, i) => !i || v > m[i - 1]), asks.every((a, i) => !i || +a._ask.text.slice(1) > +asks[i - 1]._ask.text.slice(1)), asks.length];
+  out.second = [shown()[0], oldest, anchor.getBoundingClientRect().top === y, pinned, m[0], m.at(-1), m.every((v, i) => !i || v > m[i - 1])];
   await older();
   out.third = [shown()[0], oldest, msgs()[0], msgs().length];
   LOG.push(entry(450), entry(451)); pinned = true; await loadLog();
@@ -1726,11 +1709,6 @@ const out = {};
   restoreScroll(); const still = lineWait !== null; tab = "chat"; restoreScroll();
   out.deferred = [still, ...lines()[0]];
   log.scrollTop = 0; pinned = false; lastTop = 0; restoreScroll(); out.once = log.scrollTop;
-  // the ask bar over a divider that would otherwise fit: it ends up below the bar
-  const fitTop = (await open(450, "t446"))[0][1];
-  log.hidden = false; log.offsetHeight = fitTop + 10; const under = (await open(450, "t446"))[0];
-  out.covered = [fitTop, log.offsetHeight + 4, under[1], under[2]];
-  log.hidden = true; log.offsetHeight = 0;
   // left and came back while the first request was in flight (same member, same offset): the old answer is dropped
   reset(450); since = "t400"; const stale = loadLog(); openSeq++; since = "t440"; await stale;
   const dropped = [msgs().length, since]; await loadLog();
@@ -1795,9 +1773,6 @@ const out = {};
         self.assertEqual(out["same"], [100, 0])
         self.assertEqual(out["deferred"], [True, "r401", 10, False])
         self.assertEqual(out["once"], 0)  # a later return keeps the reader's place
-        fit, bar, top, pinned = out["covered"]
-        self.assertTrue(10 <= fit < bar <= top, out["covered"])  # clear without the bar, under it with it: moved below
-        self.assertFalse(pinned)
         self.assertEqual(out["stale"], [0, "t440", "r443"])
         self.assertIn("openSeq++; lineWait = null;", src)
         self.assertEqual(out["unread"], [["r401", 10, False]])  # before the first unread answer (not the human's message), near the top
@@ -1808,8 +1783,8 @@ const out = {};
         self.assertEqual(out["beyondOlder"], [1, "t250"])
         self.assertEqual(out["small"], [[0, False, 0, 0], [5, False, 0, 5], [200, False, 0, 200]])  # empty, short, exactly a window: no button
         self.assertEqual(out["first"], ["BTN", 251, 449, 250, 450])  # button first; lines 250-449 drawn; oldest 250, next 450
-        # [first box, oldest, the old top message did not move, unpinned, first and last message, ascending, asks in order, asks]
-        self.assertEqual(out["second"], ["BTN", 50, True, False, 50, 449, True, True, 133])
+        # [first box, oldest, the old top message did not move, unpinned, first and last message, ascending]
+        self.assertEqual(out["second"], ["BTN", 50, True, False, 50, 449, True])
         self.assertEqual(out["third"], ["q0", 0, 0, 300])  # all 300 messages once, the button is gone
         self.assertEqual(out["poll"], [452, [449, 450], "q0"])  # new lines land at the bottom
         self.assertEqual(out["switched"], [250, 251])  # left the chat mid-request: the answer is dropped
