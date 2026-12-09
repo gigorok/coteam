@@ -3116,6 +3116,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         settings(model="opus", env={"ANTHROPIC_MODEL": "claude-x-1"})  # and ANTHROPIC_MODEL beats both
         self.assertEqual(default(), "claude-x-1")
         self.assertEqual(self.get_json("/api/models")["default"]["claude"], "claude-x-1")  # what the page reads today
+        settings(model="opus", env={"ANTHROPIC_MODEL": "default"})  # it beats the settings' model too
+        self.assertIsNone(default())
 
         (self.tmp / "codex").mkdir(exist_ok=True)
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
@@ -3158,8 +3160,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((efforts()["opus"], efforts()["sonnet"]), ("high", "low"))  # a model's own cap replaces the top one
         settings(maxEffortLevel="high", env={"CLAUDE_CODE_EFFORT_LEVEL": "max"}, modelSettings={"opus": {"effortLevel": "low"}})
         self.assertEqual((efforts()["opus"], efforts()["claude-opus-9"]), ("high", "high"))  # the env var beats the settings, not the cap
-        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "auto"})
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "auto"}, maxEffortLevel="max")
         self.assertEqual(set(efforts().values()), {None})
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "unset"}, maxEffortLevel="high", effortLevel="low")  # a cap: the default, lowered to it
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-4-7"], efforts()["claude-opus-9"]), ("medium", "high", None))
         settings(model="opus")
         self.assertEqual(self.get_json("/api/models")["cli"]["claude"]["default"]["effort"], "medium")
 
@@ -3168,8 +3172,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
             row("gpt-a", default_reasoning_level="low", supported_reasoning_levels=levels), row("gpt-b", default_reasoning_level=7)]}))
         toml = self.tmp / "codex" / "config.toml"
-        toml.write_text('model = "gpt-a"\n[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # not a top-level key
+        toml.write_text('model = "gpt-a"\n  [profiles.x]\n  model_reasoning_effort = "xhigh"\n')  # not a top-level key
         self.assertEqual(got("codex"), {"gpt-a": ("low", ["low", "medium"]), "gpt-b": (None, None)})  # the model's own default
+        toml.write_text('[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # a header on the first line
+        self.assertEqual(got("codex")["gpt-a"][0], "low")
+        toml.write_text('  model_reasoning_effort = "medium"\n')
+        self.assertEqual(got("codex")["gpt-b"][0], "medium")
         toml.write_text("model = 'gpt-a'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats it
         self.assertEqual(got("codex"), {"gpt-a": ("high", ["low", "medium"]), "gpt-b": ("high", None)})
         self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")

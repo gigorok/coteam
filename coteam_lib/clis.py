@@ -432,10 +432,11 @@ def claude_settings():
 def codex_key(key):
     """A top-level string key of the user's Codex config.toml, None if it isn't there. tomllib is 3.11+."""
     try:
-        top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]
+        # up to the first [table] header; TOML lets headers and keys be indented
+        top = re.split(r"^[ \t]*\[", (core.CODEX_DIR / "config.toml").read_text(), maxsplit=1, flags=re.M)[0]
     except (OSError, ValueError):
         return None
-    found = re.search(rf"""^{key}\s*=\s*["']([^"'\n]+)["']""", top, re.M)
+    found = re.search(rf"""^[ \t]*{key}\s*=\s*["']([^"'\n]+)["']""", top, re.M)
     return found[1] if found else None
 
 
@@ -446,6 +447,8 @@ def default_model(cli):
         return codex_key("model") or "default"
     # Claude Code's order: ANTHROPIC_MODEL, the settings' model, then ANTHROPIC_DEFAULT_MODEL (which it ignores for the four below)
     s, env = claude_settings()
+    if env.get("ANTHROPIC_MODEL") == "default":  # it beats the settings' model, and names none itself
+        return "default"
     for m in (env.get("ANTHROPIC_MODEL"), s.get("model")):
         if isinstance(m, str) and m not in ("", "default"):
             return m
