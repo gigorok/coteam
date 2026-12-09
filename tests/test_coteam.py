@@ -941,6 +941,30 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out[6:8], ["Work,Zed,Home", "Home,Work,Zed"])
         self.assertEqual(out[8], "emfdcban")  # a poll moved b to Home, but the rail still shows it under Work: a lands after b there (the drawn teams)
 
+    def test_page_draft_is_the_last_entry_until_the_full_answer_is_drawn(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "chat.js").read_text()
+        fn = src[src.index("function drawDraft"):src.index("\n}\n", src.index("function drawDraft")) + 3]
+        js = """
+const mk = (cls, extra = {}) => { const n = {cls, children: [], ...extra, remove() { const p = n.parent; if (p) p.children.splice(p.children.indexOf(n), 1); n.parent = null; },
+  get nextSibling() { return n.parent?.children[n.parent.children.indexOf(n) + 1]; }, replaceWith() {},
+  querySelector(s) { return this.children.find(c => c.cls === "draft") || null; }, append(c) { c.remove?.(); c.parent = this; this.children.push(c); } }; return n; };
+const log = mk("log"), $ = () => log; let tab = "chat", current = "rita", pinned = true, members = [{name: "rita", hue: 1, draft: {text: "Hel", ts: "2026-01-01T00:00:02"}}], jumps = 0;
+const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++;
+""" + fn + """
+const kinds = () => log.children.map(c => c.cls).join();
+drawDraft(); const out = [kinds(), jumps];                      // shown, and follows the bottom
+log.append(mk("answer", {_answer: "2026-01-01T00:00:01"})); log.append(log.children[0]);  // an older answer is drawn: the draft stays last
+drawDraft(); out.push(kinds());
+const box = log.children[1]; members[0].draft = {text: "Hello", ts: "2026-01-01T00:00:03"}; drawDraft(); out.push(kinds(), log.children[1] !== box);  // new text: a new node
+pinned = false; const j = jumps; members[0].draft.text = "Hello!"; drawDraft(); out.push(jumps === j);  // scrolled up: no scrolling
+log.append(mk("answer", {_answer: "2026-01-01T00:00:04"})); drawDraft(); out.push(kinds());             // the full answer is newer than the draft: no draft, no duplicate
+members[0].draft = null; drawDraft(); out.push(kinds());
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["draft", 1, "answer,draft", "answer,draft", True, True, "answer,answer", "answer,answer"])
+
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
         (self.home / "status").mkdir(exist_ok=True)
@@ -1582,7 +1606,7 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-const els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
+const drawDraft = () => {}, els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
@@ -2524,7 +2548,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [];
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {}, journalMembers = () => "", drawJournal = () => {};
-const render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),

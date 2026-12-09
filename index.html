@@ -166,7 +166,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 <script>
 route();
 poll(loadOverview)();
-const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000]];
+const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [() => members.find(m => m.name === current)?.busy && loadMembers(), 600]];  // the draft: faster only while the open member is busy
 for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
 document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
 </script>
