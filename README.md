@@ -156,7 +156,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   messages wait in their queues until the cap is raised or cleared.
 - The dashboard shows each team's spend against its cap.
   From 70% of a cap used, the team's header turns the spend amber and says what % is left.
-- A strip on top of every page shows the % left and the time to the next reset of each Claude and Codex plan window
+- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex plan window
   (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under 20%). The
   figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window whose reset
   has passed is stale.
