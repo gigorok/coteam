@@ -1811,6 +1811,7 @@ const out = {};
         self.assertIn("e.preventDefault()", view)
         self.assertIn("e.metaKey || e.ctrlKey || e.shiftKey", view)  # modified clicks keep the link's own behaviour
         self.assertNotIn("innerHTML", view)
+        self.assertIn('ev.target.className === "stage"', view)  # a click beside the image closes, one on the bar doesn\'t
         self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Files preview
         self.assertIn("onclick: IMG.test(f.path) ? viewImage : null", page)  # Files path link, images only
 

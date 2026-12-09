@@ -316,13 +316,16 @@
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
   .thumbs a { display: block; margin-top: 8px; }
   .thumbs img { display: block; max-width: 100%; max-height: 240px; border: 1px solid var(--line); border-radius: 6px; }
-  #lightbox { width: 100%; height: 100%; max-width: none; max-height: none; padding: 16px; border: 0; background: transparent; color: var(--text); }
+  #lightbox { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: transparent; color: var(--text); display: flex; flex-direction: column; }
   #lightbox:not([open]) { display: none; }
   #lightbox::backdrop { background: rgba(0, 0, 0, .88); }
-  #lightbox .box { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-  #lightbox .bar { display: flex; align-items: center; gap: 12px; max-width: 100%; color: #fff; }
-  #lightbox .bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #lightbox img { display: block; min-height: 0; max-width: 100%; object-fit: contain; border-radius: 4px; }
+  #lightbox .bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 16px; background: #1a1f27; color: #fff; }  /* solid, and dark in both themes like the backdrop */
+  #lightbox .bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #lightbox .bar button { flex: none; justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); background: none; color: #fff; font-size: 20px; line-height: 1; }
+  #lightbox .bar button:hover { background: rgba(255, 255, 255, .15); border-color: #fff; }
+  #lightbox .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 50%; }
+  #lightbox .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  #lightbox img { display: block; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 8px 32px rgba(0, 0, 0, .6); }
   #lightbox p { margin: 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; }
   .entry.msg, .entry.reply, .entry.error { font-size: 15px; line-height: 1.55; }  /* message text reads larger than the rest of the page */
   .entry .meta { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
