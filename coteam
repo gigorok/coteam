@@ -79,6 +79,9 @@ def main():
     ef = sub.add_parser("effort", help="change a member's effort level from their next turn")
     ef.add_argument("name")
     ef.add_argument("effort", help="e.g. low, high or max, or 'default' for the CLI's default")
+    sw = sub.add_parser("cli", help="move a member to claude or codex; starts a new session")
+    sw.add_argument("name")
+    sw.add_argument("cli", help="claude or codex")
     gr = sub.add_parser("groups", help="change a member's groups from their next turn")
     gr.add_argument("name")
     gr.add_argument("groups", help="comma-separated, replacing the old ones; '' clears them")
@@ -150,7 +153,7 @@ def main():
             names = None if a.members is None else [n for n in a.members.split(",") if n.strip()]
             print(f"saved template {save_template(a.name, names)}")
             return
-        if a.cmd in ("fire", "say", "stop", "model", "effort", "groups", "icon", "permanent") or (a.cmd == "schedule" and a.sub == "add"):
+        if a.cmd in ("fire", "say", "stop", "model", "effort", "cli", "groups", "icon", "permanent") or (a.cmd == "schedule" and a.sub == "add"):
             a.name = to_id(a.name)  # accept display names too: coteam say "Jane Doe" ...
         if a.cmd == "settings":
             if given and sandbox_on() and os.environ.get("COTEAM_MEMBER"):  # a clear error; team.json is locked in the sandbox anyway
@@ -202,6 +205,9 @@ def main():
         elif a.cmd == "effort":
             set_effort(a.name, a.effort)
             print(f"{a.name} uses effort {a.effort} from the next turn")
+        elif a.cmd == "cli":
+            set_cli(a.name, a.cli)
+            print(f"{a.name} runs on {a.cli} from the next turn, in a new session")
         elif a.cmd == "groups":
             groups = split_groups(a.groups)
             set_groups(a.name, groups)

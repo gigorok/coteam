@@ -149,8 +149,8 @@ off); Codex members use a permission profile.
   `~/.claude/settings.json` count too; coteam can't clear them). Never localhost, where the coteam server's API is.
 - Members can't change these settings, and they hire only into the team's repo or one a member already uses.
 - Firing keeps a sandboxed member's worktree (coteam runs no git in it).
-- Commands listed as unsandboxed run outside it (Claude only). coteam's say, hire, fire, stop, model, effort, icon
-  and permanent always do.
+- Commands listed as unsandboxed run outside it (Claude only). coteam's say, hire, fire, stop, model, effort, cli,
+  icon and permanent always do.
 - Codex's sandbox also lets members write `/tmp`, so keep the team's repo outside `/tmp`.
 - A member's `coteam say` starts the receiver only after the sender's turn ends (it may run inside the sender's
   sandbox).
@@ -258,6 +258,7 @@ pauses, resumes and removes them.
 ./coteam restore "Web team"        # bring an archived team back with a new lead
 ./coteam model rita sonnet         # from rita's next turn; `default` goes back to the CLI's default
 ./coteam effort rita low           # low, medium, high, xhigh or max, from rita's next turn; hire takes --effort too
+./coteam cli rita codex            # or claude: a new session on that CLI, with its default model and effort
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
                                    # (edit those files, or add one, in the page's Settings tab under Groups)
 ./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`

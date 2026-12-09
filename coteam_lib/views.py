@@ -38,6 +38,8 @@ def claude_effort(model_id, settings, env):
     unknown, and the levels the model takes. CLAUDE_CODE_EFFORT_LEVEL, then the user settings' modelSettings and effortLevel,
     then the model's default, all under maxEffortLevel."""
     # shortcut: user settings only; project and managed settings, /effort in a session and an organization's default or cap aren't seen
+    # shortcut: a provider id (us.anthropic.claude-opus-4-6-v1:0) matches neither modelSettings.claude-opus-4-6 nor
+    # CLAUDE_EFFORT; map those ids when someone runs on Bedrock or Vertex
     canon = lambda m: re.sub(r"-\d{8}$", "", claude_model(m, env)["id"].partition("[")[0])  # noqa: E731
     levels, base = EFFORTS["claude"], canon(model_id)
     default = CLAUDE_EFFORT.get(base)
@@ -48,17 +50,18 @@ def claude_effort(model_id, settings, env):
     for k in sorted(per, key=lambda k: k == base):  # an alias or dated key counts; the canonical one last, so it wins
         if canon(k) == base and isinstance(per[k], dict):
             mine.update(per[k])
+    cap = mine.get("maxEffortLevel", settings.get("maxEffortLevel"))
     level = env.get("CLAUDE_CODE_EFFORT_LEVEL")
     if level in ("auto", "unset"):
-        return {"effort": None, "efforts": efforts}  # no level is sent at all: the API's own default
-    if level not in levels:
+        # no level is sent (the API's own default applies), except under a cap: then the model's default, lowered to it
+        level = default if cap in levels[:-1] else None
+    elif level not in levels:
         level = mine.get("effortLevel")
         if level not in levels[:-1]:  # settings take no "max"
             level = settings.get("effortLevel")
             # the user settings' top-level key is ignored by Opus 5.5, Fable 5.2 and newer: the ones that default to medium
             if level not in levels[:-1] or default in (None, "medium"):
                 level = default
-    cap = mine.get("maxEffortLevel", settings.get("maxEffortLevel"))
     if level and cap in levels:
         level = levels[min(levels.index(level), levels.index(cap))]
     if level and efforts and level not in efforts:
@@ -475,7 +478,7 @@ def usage_rows(strict=False):
                 last[key] = prev + c if u.get("backfill") else c
         if u.get("cli") == "codex" and u.get("cost_usd") is None:
             m = ros.get(u["member"]) or {}
-            model = u.get("model") or m.get("model") or m.get("last_model") or default_model("codex")
+            model = u.get("model") or m.get("price_model") or m.get("model") or m.get("last_model") or default_model("codex")
             if model in CODEX_PRICES:
                 p_in, p_cached, p_out = CODEX_PRICES[model]
                 n_in = u.get("tokens_in") or 0

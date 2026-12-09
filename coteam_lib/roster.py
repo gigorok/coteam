@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from . import core
@@ -161,6 +161,19 @@ def check_groups(groups):
         check_name(g)
 
 
+def check_cli(cli, here=True, lead=False):
+    if cli not in CLIS:
+        raise Err(f"cli must be one of {', '.join(CLIS)}")
+    missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
+               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
+    if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
+        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
+                  if config().get(cli, {}).get("on") is False else missing)
+    # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
+    if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
+        raise Err(missing)
+
+
 def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True):
     """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it.
     here=False: for a template, which may be used on another machine, so the CLI needn't be on or installed here."""
@@ -175,16 +188,7 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=Tru
     check_groups(groups)
     if not role.strip():
         raise Err("a role is required")
-    if cli not in CLIS:
-        raise Err(f"cli must be one of {', '.join(CLIS)}")
-    missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
-               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
-    if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
-        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
-                  if config().get(cli, {}).get("on") is False else missing)
-    # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
-    if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
-        raise Err(missing)
+    check_cli(cli, here=here, lead=lead)
     return effort
 
 
@@ -281,6 +285,48 @@ def set_effort(name, effort):
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
 
 
+def set_cli(name, cli):
+    """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's."""
+    from .clis import default_model
+    from .messages import kick, log_quiet, queued
+    from .turns import log_quietly
+    check_cli(cli)
+    model, effort = app_defaults(cli, None, None)
+    if model and not MODEL.fullmatch(model):
+        raise Err(f"bad model {model!r}")
+    effort = check_effort(cli, effort)
+    with locked("roster"):
+        r = roster()
+        m = member(name, r)
+        if m.get("cli", "claude") == cli:
+            raise Err(f"{name} already runs on {cli}")
+        with locked(f"{name}.run", block=False) as free:  # saved while held, so no turn starts on a half-switched member
+            if not free:
+                raise Err(f"{name} is working; stop them first")
+            waiting = queued(name)
+            # shortcut: a shutdown that saw our hold as busy can still read an old .drain before this unlinks it and TERM
+            # that stale pid; the same gap as drain()'s (see halt())
+            drop_run_files(name)
+            # Codex rows from before turns recorded a model are priced by the roster (usage_rows): keep what priced
+            # them, or the switch could erase that spend and lift a cap
+            if m.get("cli") == "codex":
+                m.setdefault("price_model", m.get("model") or m.get("last_model") or default_model("codex"))
+            m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="",
+                     session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False)
+            # the old session's: its window size, and the instructions codex has already been given
+            m.pop("window", None), m.pop("context_hash", None)
+            write_json(path("roster.json"), r, indent=2)
+            # the switch is saved: nothing from here on may report it as failed
+            with suppress(Err, OSError):
+                unlink_safe(path("logs", f"{name}.commands.json"))  # claude's slash commands, as of the old session
+    log_quietly(name, f"cli set to {cli} by {who()}; starts a new session")
+    try:
+        if queued(name) > waiting:  # sent while we held the run lock: its drainer may have given up. What waited before stays parked
+            kick(name)
+    except (Err, OSError) as e:
+        log_quiet(name, f"queued, but no drainer started: {e}")
+
+
 def set_groups(name, groups):
     """Replace a member's groups; it applies from their next turn."""
     check_groups(groups)
@@ -340,6 +386,14 @@ def set_permanent(name, on):
 GIT_TIMEOUT = 30  # seconds for fire's git worktree remove
 
 
+def drop_run_files(name):
+    """Call holding the member's run lock: no drainer or turn is alive, so the pid files are stale, and shutdown (which
+    takes a held lock for a drainer) or stop would signal whatever process has those pids now."""
+    from .turns import run_file
+    for f in ("drain", "pid"):
+        unlink_safe(run_file(f"{name}.{f}"))
+
+
 def fire(name, lead_ok=False, force=False):
     if name == "lead" and not lead_ok:
         raise Err("the lead can't be fired")
@@ -351,11 +405,9 @@ def fire(name, lead_ok=False, force=False):
         with locked(f"{name}.run", block=False) as free:  # held through the save and cleanup: no drainer can start a turn meanwhile
             if not free:
                 raise Err(f"{name} is working; stop them first")
-            from .turns import run_file
             # shortcut: halt() TERMs the drainer, then reads .pid; if we take the lock in between and unlink it, that turn's CLI outlives
             # shutdown (it exits once its stdin closes, or on its own); close the gap in halt if it shows up
-            for f in ("drain", "pid"):  # no drainer or turn is alive while we hold the lock: stale, and shutdown or stop would signal them
-                unlink_safe(run_file(f"{name}.{f}"))
+            drop_run_files(name)
             m.update(state="fired", fired_at=now())
             write_json(path("roster.json"), r, indent=2)  # saved before the queue is cleared: a send after that sees fired
             # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed
