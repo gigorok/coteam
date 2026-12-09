@@ -2,7 +2,10 @@
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -487,3 +490,22 @@ def ls():
     for m in (m for m in members() if m["state"] == "active"):
         state = "busy" if m["busy"] else "idle"
         print(f"{m['name']:16} {m['display'][:20]:20} {m['cli'] + (':' + m['model'] if m['model'] else ''):20} {state:5} {'permanent' if m['permanent'] else '':9} {first_line(m['role'])[:40]:40} {first_line(m['status'])}")
+
+
+def open_terminal(name):
+    """Open the user's own terminal app in an active member's folder; detached, not waited for (the server is on this machine, localhost only)."""
+    wd = member(name)["workdir"]
+    if not os.path.isdir(wd):
+        raise Err(f"{name}'s folder {wd} doesn't exist")
+    if sys.platform == "darwin":
+        # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
+        cmd, cwd = ["open", "-a", "iTerm" if os.environ.get("TERM_PROGRAM") == "iTerm.app" else "Terminal", wd], None
+    else:
+        exe = next((e for e in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal") if shutil.which(e)), None)
+        if not exe:
+            raise Err("no terminal app found")
+        cmd, cwd = [exe, *(["--working-directory", wd] if exe == "gnome-terminal" else [])], wd
+    try:
+        subprocess.Popen(cmd, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise Err(f"can't open a terminal: {e}") from None

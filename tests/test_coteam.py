@@ -1277,7 +1277,7 @@ console.log(JSON.stringify(out));"""
 
     def test_page_pins_live_in_the_chat_header_and_open_over_the_log(self):
         page, css = page_text(), (ROOT / "app.css").read_text()
-        self.assertRegex(page, r'id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>\s*<button class="small" id="stop"')
+        self.assertRegex(page, r'id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>\s*<button class="small" id="terminal"[^>]*>Terminal</button>\s*<button class="small" id="stop"')
         self.assertIn('<div id="logbox"><div id="pins"', page)
         self.assertIn("#pins { position: absolute;", css)  # takes no row of its own
         fn = page[page.index("function drawPins"):page.index("async function loadPins")]
@@ -4111,6 +4111,43 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
+
+    def test_terminal_button_opens_the_members_folder_in_the_terminal_app(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        bindir, rec = self.tmp / "tbin", self.tmp / "term.json"
+        bindir.mkdir()
+        for exe in ("open", "x-terminal-emulator"):  # stand-ins: nothing real opens
+            (bindir / exe).write_text(f'#!{sys.executable}\nimport json, os, sys\njson.dump([sys.argv, os.getcwd()], open({str(rec)!r}, "w"))\n')
+            (bindir / exe).chmod(0o755)
+        self.env.update(PATH=f"{bindir}{os.pathsep}{bindir.parent / 'nope'}{os.pathsep}/usr/bin:/bin", TERM_PROGRAM="iTerm.app")
+        self.background_api()
+        wd = json.loads((self.home / "roster.json").read_text())["rita"]["workdir"]
+        self.assertEqual(self.post("/api/terminal", {"name": "rita"})[0], 200)
+        self.wait_for(rec.exists, "the terminal command")
+        argv, cwd = json.loads(rec.read_text())
+        if sys.platform == "darwin":
+            self.assertEqual((Path(argv[0]).name, argv[1:]), ("open", ["-a", "iTerm", wd]))
+        else:
+            self.assertEqual((Path(argv[0]).name, os.path.realpath(cwd)), ("x-terminal-emulator", os.path.realpath(wd)))
+        code, body = self.post("/api/terminal", {"name": "nobody"})
+        self.assertEqual(code, 400)
+        self.assertIn("no active member", body["error"])
+        shutil.rmtree(wd, ignore_errors=True)
+        code, body = self.post("/api/terminal", {"name": "rita"})
+        self.assertEqual(code, 400)
+        self.assertIn("doesn't exist", body["error"])
+
+    def test_page_terminal_button_posts_the_open_member(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "chat.js").read_text()
+        line = next(l for l in src.splitlines() if l.startswith('$("terminal").onclick'))
+        js = """
+const calls = [], els = {terminal: {}}, $ = id => els[id], current = "rita", guard = f => f, api = async (...a) => { calls.push(a); };
+""" + line + """
+els.terminal.onclick().then(() => console.log(JSON.stringify(calls)));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["/api/terminal", {"name": "rita"}]])
 
     def test_page_sets_model_and_effort(self):
         self.coteam("hire", "rita", "--role", "x")

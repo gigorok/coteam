@@ -195,7 +195,7 @@ function render() {
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
   drawStatus($("status"), other, other && state(other.name), "member");
   $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
-  $("stop").hidden = !m;
+  $("stop").hidden = $("terminal").hidden = !m;
   $("fire").hidden = !m || m.name === "lead";
   // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
   suggestion = m && !m.busy && !m.queued ? m.suggestion || "" : "";
@@ -854,6 +854,7 @@ $("stop").onclick = guard(async () => {  // the turn the page shows: a Stop arri
   if (turn) await api("/api/stop", { name: current, turn });
   loadMembers();
 });
+$("terminal").onclick = guard(() => api("/api/terminal", { name: current }));
 $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
   const name = current, t = team, label = nameOf(name), key = `${t}/${name}`, r = await api("/api/fire", { name }, t);
