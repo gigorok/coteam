@@ -75,7 +75,7 @@ function mcpField(id, label, help) {
 const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = /^(on|true|yes|1)$/i.test(v ?? ""); else e.value = v ?? ""; };
 const values = prefix => Object.fromEntries(FIELDS.map(([k]) => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
 const refresh = form => form.querySelectorAll(".grp").forEach(d => d.refresh?.());
-const foldForm = (form, title, sum) => { const span = el("span", "muted", sum);  // a group around a separate form (templates, schedules)
+const foldForm = (form, title, sum) => { const span = el("span", "muted", sum);  // a group around a separate form (templates, groups)
   $("tab-settings").append(h("details", { class: "grp", id: form.id + "-grp" }, h("summary", null, el("b", "", title), span), h("div", { class: "body" }, form))); return span; };
 $("settings-form").append(...fields("s-", h("label", null, "Team name", el("small", "", "Shown in the lists and header. The team's id and folders don't change."),
     h("input", { id: "s-name", required: true, maxlength: 60 }))), h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save settings")));
@@ -146,45 +146,11 @@ $("mg-new").onsubmit = guard(async ev => {
   old ? old.replaceWith(box) : $("mg-list").append(box);
   mgCount();
 });
-// Schedules: the running `coteam ui` sends the text at that local time on those days (once a day, late if it was down).
-const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-$("sch-form").append(
-  h("p", { class: "muted", style: "margin:0" }, "A message sent to a member at a set local time. It goes out while coteam is running; if it wasn't, it goes out at the next check that day."),
-  h("ul", { id: "sch-list", class: "tpl-members" }),
-  h("div", { class: "two three" },
-    h("label", null, "Member", h("select", { id: "sch-to" })),
-    h("label", null, "Time", h("input", { id: "sch-at", type: "time", value: "09:00", required: true })),
-    h("label", null, "Days", h("input", { id: "sch-days", value: "daily", placeholder: "daily, mon-fri or mon,thu" }))),
-  h("label", null, "Message", h("textarea", { id: "sch-text", rows: 3, required: true, placeholder: "What the member should do" })),
-  h("div", { class: "actions" }, h("button", { class: "primary" }, "Add schedule")));
-const schSum = foldForm($("sch-form"), "Schedules", "");
 $("tab-settings").append($("dzone"));  // last, after the groups foldForm appended
 function showCap() {
   const e = $("s-cap_usd");
   e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
 }
-let schSeq = 0;  // like overSeq: only the newest load draws, also after going to another team and back
-async function fillSchedules() {
-  const t = team, n = ++schSeq, list = await api("/api/schedules", undefined, t);
-  if (t !== team || n !== schSeq) return;
-  schSum.textContent = list.length ? `${list.length} schedule${list.length === 1 ? "" : "s"}` : "none";
-  $("sch-list").replaceChildren(...(list.length ? list.map(x => h("li", null,
-    h("span", null, h("b", null, `${x.at} ${x.days}`), " ", x.to, " ", el("span", "muted", first(x.text))),
-    el("span", "muted", x.last ? "last " + x.last : "not yet"),
-    h("button", { type: "button", class: "small", "aria-label": `Remove schedule for ${x.to} at ${x.at}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await fillSchedules(); }) }, "Remove")))
-    : [el("li", "muted", "None yet.")]));
-  const sel = $("sch-to"), keep = sel.value;
-  sel.replaceChildren(...members.filter(m => m.state === "active").map(m => h("option", { value: m.name }, m.display)));
-  if (keep) sel.value = keep;
-}
-$("sch-form").onsubmit = guard(async ev => {
-  ev.preventDefault();
-  const t = team, text = $("sch-text").value;
-  await api("/api/schedule-add", { to: $("sch-to").value, at: $("sch-at").value, days: $("sch-days").value, text }, t);
-  if (t !== team) return;
-  if ($("sch-text").value === text) $("sch-text").value = "";  // not a newer draft
-  await fillSchedules();
-});
 let setFor = null;  // the team whose values the settings forms hold
 let setSeq = 0, was = {};  // was: the values last filled (or saved); a field that differs holds an unsaved edit
 const formValues = () => ({ ...values("s-"), name: $("s-name").value });
@@ -198,23 +164,22 @@ async function fillSettings() {
 async function drawSettings(t, stale) {
   lock(true, "tpl-form");  // on every load: a failed one must not leave the old member list savable
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
-    setFor = t; lock(true, "settings-form", "sch-form", "tpl-form");
-    for (const id of ["settings-form", "sch-form", "tpl-form", "mg-new"]) $(id).reset();
+    setFor = t; lock(true, "settings-form", "tpl-form");
+    for (const id of ["settings-form", "tpl-form", "mg-new"]) $(id).reset();
     mcpList = []; setField("s-mcp", "");  // not the last team's servers while this team's load
     refresh($("settings-form"));
-    for (const id of ["sch-list", "sch-to", "tpl-members", "mg-list"]) $(id).replaceChildren();
-    schSum.textContent = mgSum.textContent = ""; tplNames = []; tplLabel();
+    for (const id of ["tpl-members", "mg-list"]) $(id).replaceChildren();
+    mgSum.textContent = ""; tplNames = []; tplLabel();
     was = formValues();
   }
   fillMemberGroups(stale);  // not awaited, and it catches its own errors
-  await fillSchedules();
   if (stale()) return;
   const cur = await api("/api/settings", undefined, t);
   if (stale()) return;
   const now = formValues();
   for (const k of ["name", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
   refresh($("settings-form"));
-  lock(false, "settings-form", "sch-form");
+  lock(false, "settings-form");
   // its own member list: the page's may not have loaded for this team yet, and a template saved without it has no members
   const [tpls, list, mcp] = await Promise.all([api("/api/templates", undefined, t), api("/api/members", undefined, t), api("/api/mcp", undefined, t).catch(() => [])]);
   if (stale()) return;
@@ -446,3 +411,56 @@ $("tpl-ed-del").onclick = () => {
     if (e === ed) location.hash = "#/settings/templates";
   });
 };
+
+// ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
+let autoSeq = 0, autoBox;
+async function drawAutomations() {
+  const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
+  const got = await Promise.all(teams.map(t => api("/api/schedules", undefined, t.id).then(list => ({ t, list }), e => ({ t, err: e.message }))));
+  if (n !== autoSeq || view !== "automations") return;
+  const shown = got.filter(g => g.err || g.list.length), total = got.reduce((k, g) => k + (g.list?.length || 0), 0);
+  const make = h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation");
+  $("v-automations").replaceChildren(
+    h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
+      el("p", "lede", total ? `${total} automation${total > 1 ? "s" : ""}, sent while coteam runs.` : "Nothing scheduled.")), make),
+    shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", null,
+      h("span", null, h("b", null, first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
+      el("span", "muted", x.last ? "last run " + x.last : "not yet"),
+      h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
+    : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
+}
+// The dialog keeps its text when Create fails; the member list follows the team.
+function openAutomation(teams) {
+  if (!autoBox) {
+    autoBox = h("dialog", { class: "modal autodlg", "aria-labelledby": "auto-h" });
+    autoBox.onclose = () => autoBox.replaceChildren();
+    document.body.append(autoBox);
+  }
+  const text = h("textarea", { id: "auto-text", required: true, placeholder: "What the member should do" }), err = h("p", { class: "autoerr", role: "alert" });
+  const tsel = h("select", null, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select"), at = h("input", { type: "time", value: "09:00", required: true });
+  const kind = h("select", null, [["daily", "Daily"], ["mon-fri", "Weekdays (mon-fri)"], ["sat-sun", "Weekends (sat-sun)"], ["", "Custom"]].map(([v, l]) => h("option", { value: v }, l)));
+  const days = h("input", { placeholder: "mon,wed or mon-fri", "aria-label": "Custom days", hidden: true });
+  if (teamOf(team) && !teamOf(team).archived) tsel.value = team;
+  const fillMembers = () => msel.replaceChildren(...teamOf(tsel.value).members.map(m => h("option", { value: m.name }, m.display)));
+  tsel.onchange = fillMembers; fillMembers();
+  kind.onchange = () => { days.hidden = kind.value !== ""; if (!days.hidden) days.focus(); };
+  const lab = (t, c) => h("label", null, t, c);
+  const form = h("form", { method: "dialog" },
+    h("header", null, h("h2", { id: "auto-h" }, "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
+    h("div", { class: "autobody" },
+      h("div", null, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
+      h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Schedule", [kind, days]), lab("Time", at))),
+    err,
+    h("footer", null, el("span", "muted", "Once saved, it runs at that time until removed."),
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), h("button", { class: "primary" }, "Create"))));
+  form.onsubmit = async ev => {
+    ev.preventDefault(); err.textContent = "";
+    try {
+      await api("/api/schedule-add", { to: msel.value, at: at.value, days: kind.value || days.value, text: text.value }, tsel.value);
+      autoBox.close();
+      await drawAutomations();
+    } catch (e) { err.textContent = e.message; }
+  };
+  autoBox.replaceChildren(form);
+  autoBox.showModal(); text.focus();
+}

@@ -188,7 +188,7 @@
   @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { align-self: center; flex: none; align-items: center; margin-left: auto; }
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
-  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #sch-form button, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
+  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #hire-toggle, #hire-panel, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
   #v-team.missing > [role=tabpanel] { display: none !important; }
   .modal { max-width: min(460px, calc(100vw - 32px)); padding: 20px 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
@@ -572,3 +572,16 @@
   @media (forced-colors: active) { .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
     .st.failed { forced-color-adjust: none; border-color: transparent transparent CanvasText; } }  /* else the triangle's clear sides are painted: a square */
+
+  /* Automations: the list reuses .tpl-members; the dialog is wide, its fields at the right */
+  .autos .folder-h { margin: 18px 0 8px; } .autos .tpl-members li > span:first-child { display: grid; }
+  .modal.autodlg { width: min(820px, calc(100vw - 32px)); max-width: none; padding: 0; }
+  .autodlg header, .autodlg footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; }
+  .autodlg header h2 { margin: 0; } .autodlg footer { border-top: 1px solid var(--line); } .autodlg footer .actions { margin: 0; }
+  .autobody { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 20px 16px; }
+  .autodlg label { display: grid; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .autodlg label > :is(input, select, textarea) { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text); font-size: 14px; }
+  .autodlg label > select + input { margin-top: 6px; }
+  .autodlg textarea { min-height: 280px; resize: vertical; } .autoside { display: grid; align-content: start; gap: 14px; }
+  .autodlg .muted { font-size: 12px; margin: 6px 0 0; } .autodlg .autoerr { margin: 0 20px 12px; color: var(--block); } .autodlg .autoerr:empty { display: none; }
+  @media (max-width: 700px) { .autobody { grid-template-columns: 1fr; } }

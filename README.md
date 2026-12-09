@@ -227,7 +227,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Schedules
 
 `schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
-while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
+while `coteam ui` runs: if the server was down, the message goes late, at most once a day. The page lists and
+manages them on its Automations page (`#/automations`), for every live team.
 
 ### More commands
 
