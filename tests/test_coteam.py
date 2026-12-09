@@ -1573,7 +1573,7 @@ $("h-cli").value = "claude";
                           src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
                           src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
-const $ = id => els[id] ||= { value: "", hidden: id === "runpop", attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
+const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
   addEventListener: listen(id), getBoundingClientRect: () => ({ right: 1000, top: 600 }), contains: () => false, querySelector: () => null, focus() {} };
 const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
@@ -1582,7 +1582,8 @@ const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"] }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
-const calls = [], done = [], api = (url, body) => (calls.push(body.effort), new Promise((ok, fail) => done.push({ ok, fail })));
+const calls = [], done = [], api = (url, body, t) => (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
+let members = []; const loadLog = () => {};
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
@@ -1592,10 +1593,15 @@ const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, 
 for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncBox(); out.push($("send").disabled); }
 for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent, $("msg").attrs["aria-describedby"] ?? null, $("sugdesc").textContent]); }
 // the menu: it follows a change made elsewhere, is rebuilt only then, and never stays for another member, team or read-only chat
-const pop = $("runpop"), pressed = () => pop.kids.flatMap(k => k.kids.flat()).filter(b => b.a?.["aria-pressed"] === "true").map(b => b.a["data-key"]);
+const pop = $("runpop"), buttons = () => pop.kids.flatMap(k => k.kids.flat()).filter(b => b.a?.["data-key"]), pressed = () => buttons().filter(b => b.a["aria-pressed"] === "true").map(b => b.a["data-key"]);
+const label = b => b.kids.flat().filter(Boolean).map(k => k.text ?? k).join(" ");
 const see = () => [pop.hidden, $("runbtn").attrs["aria-expanded"]], menu = [], show = (m = dev, ot = { members: [dev, { ...dev, name: "lead" }] }) => drawTools(m, ot);
 $("runbtn").onclick(); menu.push([see(), pressed()]);
 show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), pop.draws]);
+// "Default" names what it runs, only while no model is set; effort is one row of short labels
+const named = () => { pop.hidden = true; $("runbtn").onclick(); return buttons().map(label); }, was = row;
+row = { ...was, model: "claude-opus-5-5" }; const labels = [named()]; row = { ...was, model: "claude-sonnet-5-5", model_set: "sonnet" }; labels.push(named()[0]); row = was; named();
+labels.push(pop.kids[3].a.class); pop.hidden = true; $("runbtn").onclick();
 current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
 for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
   () => on["document keydown"]({ key: "Escape", preventDefault() {} })]) { current = "dev"; $("runbtn").onclick(); close(); menu.push(see()); }
@@ -1603,21 +1609,45 @@ $("runbtn").onclick(); on["window click"]({ composedPath: () => [pop] }); on["do
 // Tab inside it stays; past either end it closes (the focused button is the first of two, then the last)
 pop.querySelectorAll = () => ["a", "b"];
 for (const [at, shiftKey] of [["a", false], ["b", true], ["b", false], ["a", true]]) { pop.hidden = true; $("runbtn").onclick(); document.activeElement = at; on["runpop keydown"]({ key: "Tab", shiftKey, preventDefault() {} }); menu.push(pop.hidden); }
+// arrows: Up/Down walk the models and take the effort row as one stop; Left/Right walk that row
+const keys = ["model:", "model:opus", "effort:", "effort:low", "effort:high"].map(k => ({ dataset: { key: k }, getAttribute: () => String(k === "effort:low"), focus() { document.activeElement = this; } }));
+pop.querySelectorAll = () => keys; pop.hidden = false;
+const walk = (from, ...arrows) => { document.activeElement = keys.find(b => b.dataset.key === from); return arrows.map(key => (on["runpop keydown"]({ key, preventDefault() {} }), document.activeElement.dataset.key)); };
+const arrows = [walk("model:opus", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowDown"), walk("model:", "ArrowUp", "ArrowUp"), walk("model:opus", "ArrowRight")];
+// the context panel: what the ring says, and Compact now sends /compact as the message box would; one panel at a time
+const ctx = $("ctxpop"), button = () => ctx.kids.find(k => k.a.onclick), text = () => ctx.kids.filter(k => !k.a.onclick).map(k => k.text);
+const openCtx = (m = dev, extra = {}) => { members = [m]; current = "dev"; show(m, { members: [dev], ...extra }); ctx.hidden = true; $("ctxring").onclick(); };
+pop.hidden = false; openCtx(); const panel = [[pop.hidden, ctx.hidden, $("ctxring").attrs["aria-expanded"]], text(), [button().text, !!button().a.disabled]];
+members = [{ ...dev, context: { tokens: 20000, window: 200000 } }]; show(members[0]); panel.push(text()[1]);
+button().a.onclick(); const sent = calls.pop(); done.pop(); panel.push([ctx.hidden, sent]);
+openCtx({ ...dev, cli: "codex" }); panel.push([text()[3], button() ?? null]);
+openCtx({ ...dev, state: "fired" }); panel.push(!!button().a.disabled);
+openCtx(dev, { archived: true }); panel.push(!!button().a.disabled);
+openCtx(); show({ ...dev, context: null }); panel.push(ctx.hidden);
+openCtx(); on["document keydown"]({ key: "Escape", preventDefault() {} }); panel.push(ctx.hidden);
+openCtx(); current = "lead"; show({ ...dev, name: "lead" }); panel.push(ctx.hidden);
+current = "dev";
 // the saves go one after another, a failed one included: the last pick wins
 (async () => {
   const tick = () => new Promise(r => setTimeout(r));
   const first = saveRun("effort", "dev", "low", "t"); saveRun("effort", "dev", "medium", "t"); await tick();
   const before = calls.slice(); done[0].fail(new Error("no")); await first.catch(() => {}); await tick();
-  console.log(JSON.stringify([out, menu, before, calls]));
+  console.log(JSON.stringify([out, menu, before, calls, labels, arrows, panel]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after = out
+        out, menu, before, after, labels, arrows, panel = out
+        self.assertEqual(labels, [["Default opus", "opus", "sonnet", "auto", "low", "medium", "high"], "Default", "seg"])
+        self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
+        shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
+        self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
+                                 [True, ["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]],
+                                 ["The context window.", None], True, True, True, True, True])
         shut = [True, "false"]
         self.assertEqual(menu, [[[False, "true"], ["model:", "effort:high"]], [["model:", "effort:low"], 2], shut, shut, shut, shut, shut, shut, [False, "true"], False, False, True, True])
         self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
-            ["opus · high ⌄", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
-            ["default model · auto effort ⌄", False, None, ["team folder", "sandbox on"]],
+            ["opus · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
+            ["default model · auto effort", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
             [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
         html = (ROOT / "index.html").read_text()
@@ -1627,6 +1657,8 @@ for (const [at, shiftKey] of [["a", false], ["b", true], ["b", false], ["a", tru
         # the menu is shown with `hidden`: the Mac app's oldest WebKit (macOS 11) has no popover API
         self.assertIn('id="runpop" role="dialog" aria-label="Model and effort" hidden>', html)
         self.assertNotRegex(part, r"togglePopover|showPopover|:popover-open")
+        self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
+        self.assertIn('<button type="button" id="ctxring" aria-haspopup="dialog"', card)
         self.assertIn('<span id="sugdesc" hidden></span>', card)
         self.assertIn("await saveRun(key, m.name, sel.value, t)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
@@ -1659,7 +1691,7 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
         self.assertIn("saved.get(`${team}/${name}`)", sel)
-        self.assertIn("closeRuns();", sel)  # the model and effort menu is the last member's
+        self.assertIn("closePanels();", sel)  # an open menu or panel is the last member's
         self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
@@ -1725,7 +1757,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, name
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closeRuns = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closePanels = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);

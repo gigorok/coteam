@@ -204,7 +204,7 @@ function render() {
 
 function select(name) {
   if (name === current) return;
-  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closeRuns();
+  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -727,20 +727,29 @@ function drawTools(m, ot) {
   run.hidden = !m; ring.hidden = !c;
   if (m) {
     run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
-    run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"} ⌄`;
+    run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"}`;
     run.title = `Model: ${m.model} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
   }
-  const pop = $("runpop");  // open while a poll brings a change: its checks follow the button; never another member's
-  if (!pop.hidden) pop._name === m?.name && pop._team === team && !run.disabled ? drawRuns() : closeRuns();
   if (c) {
-    const pct = cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, n = x => x.toLocaleString("en-US");
+    const { pct, count, note } = ctxText(m);
     ring.className = ctxBand(c) && `ctx-${ctxBand(c)}`;
     ring.style.setProperty("--p", pct);
-    ring.title = cut ? `ctx ${tok(c.tokens)} of ${tok(cut)}: ${n(c.tokens)} of ${n(cut)} tokens (${pct}%). ${m.cli === "codex" ? "The context window" : "Compacts automatically at this size"}` : `ctx ${n(c.tokens)} tokens`;
+    ring.title = cut ? `ctx ${tok(c.tokens)} of ${tok(cut)}: ${count} (${pct}%). ${note}` : `ctx ${count}`;
     ring.setAttribute("aria-label", ring.title);
+  }
+  const open = [$("runpop"), $("ctxpop")].find(p => !p.hidden);  // a poll may bring a change while a panel is open
+  if (open) {  // never another member's
+    if (open._name !== m?.name || open._team !== team || (open.id === "runpop" ? run.disabled : !c)) closePanels();
+    else open.id === "runpop" ? drawRuns() : drawCtx();
   }
   $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, m.branch ? "worktree" : m.repo ? m.workdir : "team folder"), m.branch && h("span", { title: m.branch }, m.branch),
     ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
+}
+// Context used, in words: for the ring's tooltip and its panel.
+function ctxText(m) {
+  const c = m.context, cut = c.limit || c.window, n = x => x.toLocaleString("en-US");
+  return { pct: cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, count: cut ? `${n(c.tokens)} of ${n(cut)} tokens` : `${n(c.tokens)} tokens`,
+    note: cut ? m.cli === "codex" ? "The context window" : "Compacts automatically at this size" : "" };
 }
 // Send is off with nothing to send; a suggested prompt gets a "Tab" key badge: it is drawn over the (then unseen) placeholder.
 function syncBox() {
@@ -754,55 +763,90 @@ function syncBox() {
 }
 
 // Model and effort of the member being chatted with, in a menu above its button; the same calls as the Members tab's pickers.
-// Shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
+// It and the context panel are shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
-  if (!row) return closeRuns();
+  if (!row) return closePanels();
   const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
   const sig = JSON.stringify([row.display, row.model, row.model_set, row.effort, models, efforts]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  const runs = row.model && row.model !== "default" ? `${shortModel(row.model)} (default)` : "default model";
-  const group = (key, title, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", "aria-labelledby": `run-${key}` },
+  // what "Default" runs, known only while no model is set
+  const runs = !row.model_set && row.model && row.model !== "default" ? shortModel(row.model) : "";
+  const group = (key, title, cls, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
     ["", ...(set && !list.includes(set) ? [set] : []), ...list].map(v => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (set || "")),
       onclick: guard(async () => {
         await saveRun(key, name, v, t);
         await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
       }) }, v || dflt)))];
-  pop.replaceChildren(...group("model", "Model", row.model_set, models, row.model_set ? "default model" : runs),
-    ...group("effort", "Effort", row.effort, efforts, "auto effort"), el("p", "", `Applies from ${row.display}'s next turn.`));
+  pop.replaceChildren(...group("model", "Model", null, row.model_set, models, ["Default", runs && h("span", { class: "muted" }, runs)]),
+    ...group("effort", "Effort", "seg", row.effort, efforts, "auto"), el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
 }
-function openRuns() {
-  const pop = $("runpop"), run = $("runbtn"), r = run.getBoundingClientRect();
+// What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
+function drawCtx() {
+  const pop = $("ctxpop"), name = pop._name, t = pop._team, m = members.find(x => x.name === name);
+  if (!m?.context) return closePanels();
+  const { pct, count, note } = ctxText(m), band = ctxBand(m.context), off = $("runbtn").disabled;  // read-only, like the model button
+  const sig = JSON.stringify([count, note, m.cli, off]);
+  if (sig === pop._sig) return;
+  pop._sig = sig;
+  const had = pop.contains(document.activeElement) && document.activeElement !== pop;
+  pop.replaceChildren(...[h("h3", {}, "Context"), note && h("p", { class: `big${band ? ` ctx-${band}` : ""}` }, `${pct}% used`), el("p", "", count),
+    note && el("p", "muted", `${note}.`), m.cli !== "codex" && h("button", { type: "button", disabled: off,
+      title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
+        closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
+        await api("/api/say", { name, text: "/compact", files: [] }, t);
+        loadLog(); loadMembers();
+      }) }, "Compact now")].filter(Boolean));
+  if (had) pop.querySelector("button")?.focus();
+}
+
+// The two panels above the message box's tool row: one at a time, for the member shown when it was opened.
+const PANELS = [["runpop", "runbtn", drawRuns], ["ctxpop", "ctxring", drawCtx]];
+function openPanel(id, btn, draw) {
+  closePanels();
+  const pop = $(id), r = $(btn).getBoundingClientRect();
   Object.assign(pop, { _name: current, _team: team, _sig: "", hidden: false });
-  run.setAttribute("aria-expanded", "true");
+  $(btn).setAttribute("aria-expanded", "true");
   pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
   pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
-  drawRuns();
-  pop.querySelector('[aria-pressed="true"]')?.focus();
+  draw();
+  (pop.querySelector('[aria-pressed="true"]') || pop.querySelector("button:not(:disabled)") || pop).focus();
 }
-function closeRuns() { $("runpop").hidden = true; $("runbtn").setAttribute("aria-expanded", "false"); }
-$("runbtn").onclick = () => $("runpop").hidden ? openRuns() : closeRuns();
-$("runpop").addEventListener("keydown", ev => {
-  const all = [...$("runpop").querySelectorAll("button")], i = all.indexOf(document.activeElement);
-  // The menu sits at the end of the form: tabbing past either end goes back to its button (Tab then goes on from there).
-  if (ev.key === "Tab" && i === (ev.shiftKey ? 0 : all.length - 1)) { closeRuns(); $("runbtn").focus(); if (ev.shiftKey) ev.preventDefault(); return; }
-  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-  ev.preventDefault(); all[(i + (ev.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
-});
-// It closes like the status bar's panels: Escape, a click or tap outside, focus moving out, and (its place being measured
+function closePanels() { for (const [id, btn] of PANELS) { $(id).hidden = true; $(btn).setAttribute("aria-expanded", "false"); } }
+for (const [id, btn, draw] of PANELS) {
+  $(btn).onclick = () => $(id).hidden ? openPanel(id, btn, draw) : closePanels();
+  $(id).addEventListener("keydown", ev => {
+    const all = [...$(id).querySelectorAll("button")], at = document.activeElement, i = all.indexOf(at);
+    // The panels sit at the end of the form: tabbing past either end goes back to the panel's button (Tab then goes on from there).
+    if (ev.key === "Tab" && (!all.length || i === (ev.shiftKey ? 0 : all.length - 1))) { closePanels(); $(btn).focus(); if (ev.shiftKey) ev.preventDefault(); return; }
+    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[ev.key];
+    if (!step) return;
+    // Left/Right walk the effort row; Up/Down walk the list, the row counting as one stop (the focused or chosen effort)
+    const seg = b => !!b?.dataset?.key?.startsWith("effort:"), across = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
+    const stop = seg(at) ? at : all.find(b => seg(b) && b.getAttribute("aria-pressed") === "true");
+    const list = across ? all.filter(b => seg(at) && seg(b)) : all.filter(b => !seg(b) || b === stop);
+    if (!list.length) return;
+    ev.preventDefault(); list[(list.indexOf(at) + step + list.length) % list.length].focus();
+  });
+  $(id).addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
+    if (ev.relatedTarget && ev.relatedTarget !== $(btn) && !$(id).contains(ev.relatedTarget)) closePanels();
+  });
+}
+// They close like the status bar's panels: Escape, a click or tap outside, focus moving out, and (their place being measured
 // once, for one page) a resize or a change of page.
 document.addEventListener("keydown", ev => {
-  if (ev.key !== "Escape" || $("runpop").hidden || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
-  ev.preventDefault(); closeRuns(); $("runbtn").focus();
+  const open = PANELS.find(([id]) => !$(id).hidden);
+  if (ev.key !== "Escape" || !open || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+  ev.preventDefault(); closePanels(); $(open[1]).focus();
 });
-window.addEventListener("click", ev => { const p = ev.composedPath(); if (!p.includes($("runpop")) && !p.includes($("runbtn"))) closeRuns(); }, true);
-$("runpop").addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
-  if (ev.relatedTarget && ev.relatedTarget !== $("runbtn") && !$("runpop").contains(ev.relatedTarget)) closeRuns();
-});
-for (const type of ["resize", "hashchange"]) window.addEventListener(type, closeRuns);
+window.addEventListener("click", ev => {
+  const p = ev.composedPath();
+  if (!PANELS.some(([id, btn]) => p.includes($(id)) || p.includes($(btn)))) closePanels();
+}, true);
+for (const type of ["resize", "hashchange"]) window.addEventListener(type, closePanels);
 
 // Attachments: picked, pasted or dropped files wait as chips and go with the next message.
 let pending = [];

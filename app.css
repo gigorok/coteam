@@ -424,24 +424,35 @@
   #suggested:not([hidden]) + textarea::placeholder { color: transparent; }
   #tools { display: flex; align-items: center; gap: 8px; }
   #say .round { flex: none; justify-content: center; width: 30px; height: 30px; padding: 0; font-size: 18px; line-height: 1; border-radius: 50%; }
-  #runbtn { min-width: 0; margin-left: auto; padding: 3px 10px; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
+  #runbtn { position: relative; min-width: 0; margin-left: auto; padding: 3px 22px 3px 10px; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+  #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
   #runbtn[hidden] { display: none; }
-  #ctxring { flex: none; display: grid; margin-left: auto; border-radius: 50%; }
+  #ctxring { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 50%; }
+  #ctxring:hover, #ctxring[aria-expanded="true"] { background: var(--raise); }
   #runbtn:not([hidden]) ~ #ctxring { margin-left: 0; }
   #ctxring[hidden] { display: none; }
   #ctxring i { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(currentColor calc(var(--p, 0) * 1%), var(--line) 0); mask: radial-gradient(farthest-side, #0000 calc(100% - 4px), #000 calc(100% - 3px)); }
   #under { display: flex; gap: 14px; min-width: 0; padding: 0 12px; font: 11px/16px var(--mono); color: var(--muted); white-space: nowrap; }
   #under span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #under span:last-child { flex: none; }
   #under:empty { display: none; }
-  /* fixed, so the chat's clipped box doesn't cut it; drawn upward from its button (placed by script) */
-  #runpop { position: fixed; z-index: 20; width: 220px; max-height: min(440px, 70vh); padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
-  #runpop h3 { margin: 0; padding: 4px 12px 2px; font-size: 11px; font-weight: 500; color: var(--muted); }
-  #runpop button { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 12px; overflow-wrap: anywhere; cursor: pointer; }
+  /* the composer's two panels: fixed, so the chat's clipped box doesn't cut them; drawn upward from their buttons (placed by script) */
+  .cpop { position: fixed; z-index: 20; width: 250px; max-height: min(440px, 70vh); padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
+  .cpop h3 { margin: 0; padding: 4px 12px 2px; font-size: 11px; font-weight: 500; color: var(--muted); }
+  #runpop button { all: unset; box-sizing: border-box; display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 2px 12px; overflow-wrap: anywhere; cursor: pointer; }
   #runpop button:hover { background: color-mix(in srgb, var(--focus) 25%, transparent); }
   #runpop button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  #runpop button[aria-pressed="true"] { font-weight: 600; } #runpop button[aria-pressed="true"]::after { content: "✓"; }
-  #runpop p { margin: 4px 0 0; padding: 6px 12px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
+  #runpop button[aria-pressed="true"] { font-weight: 600; } #runpop button[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
+  #runpop button .muted { font-weight: 400; }
+  /* effort: one segmented row */
+  #runpop .seg { display: flex; flex-wrap: wrap; gap: 2px; margin: 2px 8px 0; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+  #runpop .seg button { flex: auto; justify-content: center; width: auto; padding: 2px 3px; font-size: 12px; border-radius: 6px; }
+  #runpop .seg button[aria-pressed="true"] { color: var(--on-focus); background: var(--focus); } #runpop .seg button::after { content: none; }
+  @media (forced-colors: active) { #runpop .seg button[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; } }
+  #runpop p { margin: 6px 0 0; padding: 6px 12px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
+  #ctxpop p { margin: 0; padding: 0 12px; }
+  #ctxpop .big { font-size: 20px; font-weight: 600; }
+  #ctxpop button { margin: 8px 12px 4px; }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; }
   #chips:empty { display: none; }
   .chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
