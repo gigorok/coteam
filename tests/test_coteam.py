@@ -779,6 +779,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
             self.skipTest("node not installed")
         page = page_text()
         self.assertIn('href="#/automations"', page)
+        self.assertIn("/api/schedule-edit", page)
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more
         code = page[page.index("let autoSeq = 0"):page.index("// The dialog keeps its text")]
         js = """

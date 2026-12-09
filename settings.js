@@ -427,12 +427,13 @@ async function drawAutomations() {
       h("span", null, h("b", null, first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
       el("span", "muted", x.last ? "last run " + x.last : "not yet"),
       x.paused ? el("span", "ptag", "paused") : null,
+      h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
 // The dialog keeps its text when Create fails; the member list follows the team.
-function openAutomation(teams) {
+function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of a schedule of teams[0]
   if (!autoBox) {
     autoBox = h("dialog", { class: "modal autodlg", "aria-labelledby": "auto-h" });
     autoBox.onclose = () => autoBox.replaceChildren();
@@ -445,20 +446,26 @@ function openAutomation(teams) {
   if (teamOf(team) && !teamOf(team).archived) tsel.value = team;
   const fillMembers = () => msel.replaceChildren(...teamOf(tsel.value).members.map(m => h("option", { value: m.name }, m.display)));
   tsel.onchange = fillMembers; fillMembers();
+  if (edit) {  // a schedule stays in its team
+    tsel.disabled = true; text.value = edit.text; at.value = edit.at; msel.value = edit.to;
+    const known = ["daily", "mon-fri", "sat-sun"].includes(edit.days);
+    kind.value = known ? edit.days : ""; days.value = known ? "" : edit.days; days.hidden = known;
+  }
   kind.onchange = () => { days.hidden = kind.value !== ""; if (!days.hidden) days.focus(); };
   const lab = (t, c) => h("label", null, t, c);
   const form = h("form", { method: "dialog" },
-    h("header", null, h("h2", { id: "auto-h" }, "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
+    h("header", null, h("h2", { id: "auto-h" }, edit ? "Edit automation" : "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
     h("div", { class: "autobody" },
       h("div", null, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
       h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
     h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
-      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), h("button", { class: "primary" }, "Create"))));
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), h("button", { class: "primary" }, edit ? "Save" : "Create"))));
   form.onsubmit = async ev => {
     ev.preventDefault(); err.textContent = "";
     try {
-      await api("/api/schedule-add", { to: msel.value, at: at.value, days: kind.value || days.value, text: text.value }, tsel.value);
+      const body = { to: msel.value, at: at.value, days: kind.value || days.value, text: text.value };
+      await api(edit ? "/api/schedule-edit" : "/api/schedule-add", edit ? { id: edit.id, ...body } : body, tsel.value);
       autoBox.close();
       await drawAutomations();
     } catch (e) { err.textContent = e.message; }
