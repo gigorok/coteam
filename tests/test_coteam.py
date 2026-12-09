@@ -6371,7 +6371,7 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
 const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
-const calls = [], guard = fn => fn, api = async (...a) => { calls.push(a); }, loadOverview = async () => { calls.push("overview"); };
+const calls = [], guard = fn => fn; let api = async (...a) => { calls.push(a); }; const loadOverview = async () => { calls.push("overview"); };
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 """ + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
@@ -6470,9 +6470,16 @@ await opts()[1].props.onclick(); awake.push(calls.splice(0));
 over.awake = {mode: "agent", active: true, supported: true}; drawLimits(); awake.push(seen(), flat(lims.kids[3].kids[0]));
 over.awake = {mode: "on", active: false, supported: false}; drawLimits(); awake.push(seen(), aw().props.title);
 out.push(awake);
+// a save still on its way holds the next one back (a late On must not land after Off); a failed one doesn't block it
+const held = []; api = (url, body) => new Promise((ok, no) => held.push([body.awake, no]));
+const turn = () => new Promise(r => setTimeout(r));
+const early = setAwake("on").catch(() => "failed"); setAwake("off"); await turn();
+const order = [held.map(h => h[0])]; held[0][1](new Error("x")); await turn(); order.push(held.map(h => h[0]), await early);
+out.push(order); calls.length = 0;
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), [["on"], ["on", "off"], "failed"])
         head = lambda s: f"<div.awakehead><b>Keep computer awake|<span>{s}"
         self.assertEqual(out.pop(), [
             ["limawake muted", "<span>Awake: Off", "false", False, 3], ["limawake muted", "<span>Awake: Off", "true", False, 4], head("Off · Inactive"),

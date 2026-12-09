@@ -153,8 +153,9 @@ function awakePanel(a) {
     AWAKE_OPTS.map(([mode, name, what]) => h("button", { type: "button", class: "awakeopt", "data-lim": `awake ${mode}`, "aria-pressed": String(a.mode === mode), onclick: () => setAwake(mode) },
       h("i", { "aria-hidden": "true" }), h("span", {}, el("b", "", name), el("small", "", what)))));
 }
-// the overview is read again for the new state; its own sequence number drops an answer that is overtaken
-const setAwake = guard(async mode => { await api("/api/config", { awake: mode }, null); await loadOverview(); });
+// saves go one after another, so the last click wins; then the overview is read again (it drops an overtaken answer itself)
+let awakeQ = Promise.resolve();
+const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).then(() => api("/api/config", { awake: mode }, null))); await loadOverview(); });
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
