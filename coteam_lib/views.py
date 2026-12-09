@@ -92,14 +92,21 @@ def background(name):
         return []
 
 
+DRAFT_MAX = 64 * 1024  # bytes of the draft file read; a longer one is the member's, not coteam's (it writes at most 20000 characters)
+
+
 def draft(name):
-    """The answer a running turn is writing so far ({text, ts}), or None: a file left by a crash counts for nothing once the member isn't busy."""
-    if not busy(name):
+    """The answer a running turn is writing so far ({text, ts}), or None. Only while the CLI's pid file exists: a draft left by a
+    crash can't show in the moment between a new drainer taking the run lock and its turn clearing it."""
+    if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
         return None
     try:
-        d = json.loads(read("logs", f"{name}.draft.json"))
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if isinstance(d["text"], str) and isinstance(d["ts"], str) else None  # the member can write it
-    except (OSError, ValueError, KeyError, TypeError):
+        with open_safe(path("logs", f"{name}.draft.json"), "rb") as f:
+            raw = f.read(DRAFT_MAX + 1)
+        d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
+        ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok else None
+    except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
         return None
 
 

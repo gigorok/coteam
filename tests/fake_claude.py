@@ -72,17 +72,20 @@ for event in (
     *([{"type": "stream_event", "event": {"type": "message_start", "message": {"role": "assistant", "content": []}}, "parent_tool_use_id": None},
        {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": None},
        {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}, "parent_tool_use_id": None},
-       {"type": "delay"},
-       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUB"}}, "parent_tool_use_id": "fg1"},  # a subagent's: not the member's
-       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}, "parent_tool_use_id": None},
-       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "XYZ"}}, "parent_tool_use_id": None},  # right behind: throttled
+       *([{"type": "delay"},
+          {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUB"}}, "parent_tool_use_id": "fg1"},  # a subagent's: not the member's
+          {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}, "parent_tool_use_id": None},
+          {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "XYZ"}}, "parent_tool_use_id": None}]  # right behind: throttled
+         if "STREAM1" not in prompt else []),  # STREAM1: the first delta only
+       # STREAMERR: the message ends, then the turn fails with no full text (as a stopped or refused message does)
+       *([{"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": None}] if "STREAMERR" in prompt else []),
        {"type": "gate"}] if "STREAM" in prompt else []),
-    {"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}},
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}}] if "STREAMERR" not in prompt else []),
     # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
         {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
       if "NESTED" in prompt else []),
-    result("" if prompt == "/compact" else "echo: " + prompt, prompt.split("\n")[-1] == "FAIL"),  # like the real /compact: no text at all
+    result("" if prompt == "/compact" else "echo: " + prompt, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
