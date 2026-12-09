@@ -69,7 +69,7 @@ def joined(name):
 # What the Files & links tab lists, filtered at read time (what is recorded is unchanged).
 # shortcut: fixed lists (deliverable extensions, work-link shapes and hosts), extend when asked
 DELIVERABLE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".mov", ".webm", ".docx", ".xlsx", ".pptx", ".odt", ".csv", ".zip", ".html", ".md"}
-WORK_PATH = re.compile(r"/(pull/\d+|(-/)?merge_requests/\d+|(-/)?issues/\d+|commits?/[0-9a-f]{7,40}|actions/runs/\d+|-/pipelines/\d+|-/jobs/\d+|releases(/|$)|browse/[A-Z][A-Z0-9]*-\d+)")
+WORK_PATH = re.compile(r"/(pull/\d+|(-/)?merge_requests/\d+|(-/)?issues/\d+|commits?/[0-9a-f]{7,40}|actions/runs/\d+|-/pipelines/\d+|-/jobs/\d+|releases(/|$)|browse/[A-Z][A-Z0-9]*-\d+|wiki/spaces/|display/[^/]+/|pages/viewpage\.action)")
 WORK_HOSTS = ("docs.google.com", "figma.com", "notion.so", "linear.app", "atlassian.net", "sentry.io")
 
 
