@@ -96,7 +96,10 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
             <div id="compose">
               <div id="replyto"></div>
               <div id="chips" aria-label="Files to send" aria-live="polite"></div>
-              <textarea id="msg" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+              <div id="msgbox">
+                <div id="suggested" aria-hidden="true" hidden><span id="sugtext"></span><kbd>Tab</kbd></div>
+                <textarea id="msg" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+              </div>
               <div id="tools">
                 <input type="file" id="files" multiple hidden>
                 <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)">+</button>

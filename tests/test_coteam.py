@@ -1573,25 +1573,29 @@ $("h-cli").value = "claude";
                           src[src.index("// The composer's tool row"):src.index("// Model and effort of the member being chatted with")]])
         js = """const els = {}, $ = id => els[id] ||= { value: "", style: { setProperty(k, v) { this[k] = v; } }, setAttribute() {}, replaceChildren(...k) { this.kids = k; } };
 const h = (tag, a, ...kids) => ({ a: a || {}, text: kids.join("") }), tok = n => `${Math.round(n / 1000)}k`;
-let pending = [];
+let pending = [], suggestion = "";
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
   return [r.textContent, !!r.disabled, c.hidden ? null : [c.className, c.style["--p"], c.title.split(". ")[0]], $("under").kids.map(k => k.text)]; };
 const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, model: "default", effort: null, branch: null, repo: null, context: null }, { members: [dev], allow_domains: [] }),
   draw(dev, { members: [dev], archived: true, allow_domains: null })[1], draw({ ...dev, state: "fired" }, { members: [dev], allow_domains: null })[1]];
-for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncSend(); out.push($("send").disabled); }
+for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncBox(); out.push($("send").disabled); }
+for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent]); }
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [
             ["opus · high ⌄", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
             ["default model · auto effort ⌄", False, None, ["team folder", "sandbox on"]],
-            True, True, True, True, False, False])
+            True, True, True, True, False, False,
+            [False, "run the tests"], [True, "run the tests"], [True, ""]])
         html = (ROOT / "index.html").read_text()
         card = html[html.index('<div id="compose">'):html.index('<div id="under">')]
         for id in ("replyto", "chips", "msg", "files", "attach", "runbtn", "ctxring", "send"):
             self.assertIn(f'id="{id}"', card)
         self.assertIn('id="runpop" popover', html)
+        self.assertIn("<kbd>Tab</kbd></div>", card)
+        self.assertIn('ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value', src)
 
     def test_page_members_tab_rows_are_compact(self):
         # checked in headless Chrome: one line for badge and pickers, two lines of role, light and dark

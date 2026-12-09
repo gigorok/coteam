@@ -740,7 +740,13 @@ function drawTools(m, ot) {
   $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, m.branch ? "worktree" : m.repo ? m.workdir : "team folder"), m.branch && h("span", { title: m.branch }, m.branch),
     ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
 }
-const syncSend = () => { $("send").disabled = !$("msg").value.trim() && !pending.length; };
+// Send is off with nothing to send; a suggested prompt gets a "Tab" key badge: it is drawn over the (then unseen) placeholder.
+function syncBox() {
+  const v = $("msg").value;
+  $("send").disabled = !v.trim() && !pending.length;
+  $("suggested").hidden = !suggestion || !!v;
+  $("sugtext").textContent = suggestion;
+}
 
 // Model and effort of the member being chatted with, in a popover above its button; the browser closes it on Escape or a
 // click outside. The same calls as the Members tab's pickers.
@@ -785,7 +791,7 @@ let pending = [];
 const size = n => n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 function addFiles(list) { pending.push(...list); showChips(); }
 function showChips() {
-  syncSend();
+  syncBox();
   $("chips").replaceChildren(...pending.map((f, i) => h("span", { class: "chip" }, `${f.name}, ${size(f.size)}`,
     h("button", { type: "button", "aria-label": `Remove ${f.name}`, onclick: () => { pending.splice(i, 1); showChips(); $("msg").focus(); } }, "×"))));
 }
@@ -847,14 +853,14 @@ let ghost;
 const hint = () => suggestion || ($("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT);  // the hint has a short form when narrow
 function fit() {
   const m = $("msg");
-  syncSend();
+  syncBox();
   if (!m.offsetParent) return;  // chat tab hidden: nothing to measure
   m.placeholder = hint();
   if (m.value) { m.style.height = "auto"; m.style.height = `${m.scrollHeight + m.offsetHeight - m.clientHeight}px`; }
   else {  // empty: grow to the whole placeholder, which scrollHeight ignores, so measure it as text in a hidden copy (never touch the real value)
     ghost = ghost || Object.assign(m.cloneNode(false), { id: "", value: "" });
     ghost.style.cssText = `position:absolute;visibility:hidden;height:auto;width:${m.offsetWidth}px`;
-    m.after(ghost); ghost.value = m.placeholder;
+    m.after(ghost); ghost.value = suggestion ? `${m.placeholder}  [Tab]` : m.placeholder;  // room for the badge
     m.style.height = `${ghost.scrollHeight + m.offsetHeight - m.clientHeight}px`;
     ghost.remove();
   }
