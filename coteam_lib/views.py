@@ -381,7 +381,7 @@ def usage_rows(strict=False):
                 last[key] = prev + c if u.get("backfill") else c
         if u.get("cli") == "codex" and u.get("cost_usd") is None:
             m = ros.get(u["member"]) or {}
-            model = u.get("model") or m.get("model") or m.get("last_model") or default_model("codex")
+            model = u.get("model") or m.get("price_model") or m.get("model") or m.get("last_model") or default_model("codex")
             if model in CODEX_PRICES:
                 p_in, p_cached, p_out = CODEX_PRICES[model]
                 n_in = u.get("tokens_in") or 0

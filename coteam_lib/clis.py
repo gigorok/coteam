@@ -136,7 +136,7 @@ def claude_cmd(name, m, prompt):
         locked = [str(p) for p in sandbox_locked(git_dirs(m))]
         extra = {"sandbox": {
             "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
-            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "groups", "icon", "permanent"))],
+            "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "cli", "groups", "icon", "permanent"))],
             # a glob locks the name itself, so a locked folder's contents need /** too
             "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)]},
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},

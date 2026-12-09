@@ -3871,6 +3871,111 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         mod.apply_settings({"name": None})  # never wipes it
         self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
 
+    def test_switch_cli(self):
+        (self.root / "config.json").write_text(json.dumps({"claude": {"model": "sonnet"}, "codex": {"effort": "high"}}))
+        self.coteam("hire", "bob", "--role", "x", "--model", "opus", "--effort", "max", "--groups", "backend")
+        one = lambda: json.loads((self.home / "roster.json").read_text())["bob"]  # noqa: E731
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1 and one().get("last_model"), "claude turn")
+        self.wait_idle("bob")
+        old = one()
+        commands = self.home / "logs" / "bob.commands.json"
+        self.assertTrue(commands.exists())
+
+        mod, _ = self.in_process()
+        with mod.locked("bob.run"):
+            self.assertIn("bob is working", self.coteam("cli", "bob", "codex", ok=False).stderr)
+        self.assertEqual(one(), old)
+
+        self.assertIn("new session", self.coteam("cli", "bob", "codex").stdout)
+        new = one()
+        self.assertEqual({k: new[k] for k in ("cli", "model", "effort", "last_model", "session_id", "started")},
+                         {"cli": "codex", "model": None, "effort": "high", "last_model": "", "session_id": None, "started": False})
+        self.assertNotIn("window", new)
+        for k in ("workdir", "branch", "groups", "hue", "hired_at", "state"):
+            self.assertEqual(new[k], old[k], k)
+        self.assertFalse(commands.exists())
+        self.assertIn("cli set to codex by you; starts a new session", [e["text"] for e in self.log("bob")])
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: one().get("context_hash") and one()["session_id"], "codex turn")
+        call = self.calls_list()[-1]
+        self.assertNotIn("resume", call["argv"])
+        self.assertIn("<coteam-instructions>", call["prompt"])
+        self.wait_idle("bob")
+
+        self.background_api()
+        self.wait_for(lambda: self.post("/api/cli", {"name": "bob", "cli": "claude"})[0] == 200, "switch back")
+        back = one()
+        self.assertEqual((back["cli"], back["model"], back["effort"], back["started"]), ("claude", "sonnet", None, False))
+        self.assertNotIn(back["session_id"], (None, old["session_id"]))
+        self.assertNotIn("context_hash", back)
+        self.coteam("say", "bob", "three")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "claude again")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--session-id") + 1], back["session_id"])
+
+    def test_switch_cli_refused(self):
+        self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
+        conf = self.root / "config.json"
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("hire", "eve", "--role", "x")
+        self.coteam("fire", "eve")
+        before = (self.home / "roster.json").read_text()
+        self.background_api()
+        for on, name, cli, err in ((True, "bob", "claude", "bob already runs on claude"), (True, "bob", "gemini", "cli must be one of"),
+                                   (True, "bob", "codex", "codex CLI not found"), (False, "bob", "codex", "codex is turned off"),
+                                   (True, "eve", "claude", "no active member"), (True, "nobody", "claude", "no active member")):
+            conf.write_text(json.dumps({"codex": {"on": on}}))
+            self.assertIn(err, self.coteam("cli", name, cli, ok=False).stderr)
+            status, body = self.post("/api/cli", {"name": name, "cli": cli})
+            self.assertEqual(status, 400)
+            self.assertIn(err, body["error"])
+        self.assertEqual(self.post("/api/cli", {"name": "bob"})[1]["error"], "no cli given")
+        self.assertEqual((self.home / "roster.json").read_text(), before)
+
+    def test_switch_cli_keeps_the_price_of_old_codex_spend(self):
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex", "--model", "gpt-6-astra")
+        # a row from before turns recorded a model: priced by the roster. $10 in + $10 out
+        row = {"member": "bob", "cli": "codex", "tokens_in": 1000000, "tokens_cached": 0, "tokens_out": 200000}
+        (self.home / "usage.jsonl").write_text(json.dumps(row) + "\n")
+        mod, _ = self.in_process()
+        for cli in (None, "claude", "codex"):
+            if cli:
+                self.coteam("cli", "bob", cli)
+            self.assertEqual(mod.read_usage()["total"]["cost_usd"], 20, cli)
+
+    def test_switch_cli_is_done_once_saved(self):
+        self.coteam("hire", "bob", "--role", "x")
+        run = self.root / "teams" / ".run-main"
+        run.mkdir(exist_ok=True)
+        for f in ("drain", "pid"):  # left by an old turn: shutdown would take our run lock for their drainer and TERM that pid
+            (run / f"bob.{f}").write_text("999999")
+        (self.home / "logs" / "bob.commands.json").mkdir()
+        (self.home / "logs" / "bob.jsonl").unlink()
+        (self.home / "logs" / "bob.jsonl").mkdir()
+        self.coteam("cli", "bob", "codex")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "codex")
+        self.assertEqual([f for f in ("drain", "pid") if (run / f"bob.{f}").exists()], [])
+
+    def test_switch_cli_leaves_a_parked_queue(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "bob", "parked", CODEX_SANDBOX="1")
+        self.coteam("shutdown")
+        self.coteam("cli", "bob", "codex")
+        time.sleep(0.5)  # no drainer
+        self.assertEqual(self.calls_list(), [])
+        self.assertIn("parked", (self.home / "queue" / "bob.jsonl").read_text())
+
+    def test_switch_cli_starts_what_was_sent_meanwhile(self):
+        self.coteam("hire", "bob", "--role", "x")
+        mod, _ = self.in_process()
+        # a message sent while the switch holds the run lock: its drainer may give up
+        send = lambda n: self.coteam("say", n, "meanwhile", CODEX_SANDBOX="1")  # noqa: E731
+        with unittest.mock.patch.object(sys.modules["coteam_lib.roster"], "drop_run_files", send), \
+             unittest.mock.patch.object(sys.modules["coteam_lib.messages"], "kick") as kick:
+            mod.set_cli("bob", "codex")
+        kick.assert_called_once_with("bob")
+
     def test_effort(self):
         self.coteam("hire", "bob", "--role", "x", "--effort", "low")
         self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--effort", "high")
