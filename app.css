@@ -585,3 +585,4 @@
   .autodlg textarea { min-height: 280px; resize: vertical; } .autoside { display: grid; align-content: start; gap: 14px; }
   .autodlg .muted { font-size: 12px; margin: 6px 0 0; } .autodlg .autoerr { margin: 0 20px 12px; color: var(--block); } .autodlg .autoerr:empty { display: none; }
   @media (max-width: 700px) { .autobody { grid-template-columns: 1fr; } }
+  .autos li.paused > span:first-child { opacity: .55; } .autos .ptag { flex: none; font-size: 11px; padding: 0 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }

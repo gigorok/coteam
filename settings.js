@@ -423,9 +423,11 @@ async function drawAutomations() {
   $("v-automations").replaceChildren(
     h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
       el("p", "lede", total ? `${total} automation${total > 1 ? "s" : ""}, sent while coteam runs.` : "Nothing scheduled.")), make),
-    shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", null,
+    shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", { class: x.paused ? "paused" : false },
       h("span", null, h("b", null, first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
       el("span", "muted", x.last ? "last run " + x.last : "not yet"),
+      x.paused ? el("span", "ptag", "paused") : null,
+      h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
@@ -451,7 +453,7 @@ function openAutomation(teams) {
       h("div", null, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
       h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
-    h("footer", null, el("span", "muted", "Once saved, it runs at that time until removed."),
+    h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
       h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), h("button", { class: "primary" }, "Create"))));
   form.onsubmit = async ev => {
     ev.preventDefault(); err.textContent = "";

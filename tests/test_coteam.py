@@ -787,7 +787,7 @@ const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && 
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }, { id: "d", name: "D", members: [] }] };
-const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null }] : []; };
+const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true }] : []; };
 """ + code + """
 (async () => { await drawAutomations(); console.log(JSON.stringify([asked, txt(drawn)])); })();
 """
@@ -796,6 +796,7 @@ const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Er
         self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
         self.assertIn("go|A · Lead · daily · 09:00", text)
         self.assertIn("Could not load: boom", text)
+        self.assertIn("paused|Resume|Remove", text)
         self.assertNotIn("Nothing scheduled", text)
 
     def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
