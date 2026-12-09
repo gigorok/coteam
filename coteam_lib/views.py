@@ -45,13 +45,18 @@ def app_config():
     for hires that name none ("" = the CLI's default)."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
-                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS}
+                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", "")}
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}}, any subset; checked whole, then only the given keys are saved."""
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?}, any subset; checked whole, then only the given keys are saved."""
+    term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
+    if isinstance(changes, dict):
+        changes = {k: v for k, v in changes.items() if k != "terminal"}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
-        raise Err(f"expected {{cli: {{on, path, model, effort}}}} with cli one of {', '.join(CLIS)}")
+        raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
+    if term is not False and term != "" and term not in TERMINALS:
+        raise Err(f"unknown terminal {term!r}; one of {', '.join(TERMINALS)}, or empty for Auto")
     for cli, v in changes.items():
         for k, x in v.items():
             if k == "on" and not isinstance(x, bool):
@@ -70,6 +75,8 @@ def save_config(changes):
         c = config()
         for cli, v in changes.items():
             c[cli] = {**c.get(cli, {}), **v}
+        if term is not False:
+            c = {k: x for k, x in c.items() if k != "terminal"} | ({"terminal": term} if term else {})
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
@@ -494,19 +501,22 @@ def ls():
         print(f"{m['name']:16} {m['display'][:20]:20} {m['cli'] + (':' + m['model'] if m['model'] else ''):20} {state:5} {'permanent' if m['permanent'] else '':9} {first_line(m['role'])[:40]:40} {first_line(m['status'])}")
 
 
+OPEN = "/usr/bin/open"
+
+
 def open_terminal(name):
     """Open the user's own terminal app in an active member's folder (the server is on this machine, localhost only).
     The folder never goes to the launcher as a document or a command: macOS runs a `cd` in a new shell window (a path that
-    isn't a folder can only fail the cd), Linux starts the terminal with it as cwd. Members control the folder, so no re-resolving a checked name."""
+    isn't a folder can only fail the cd), Linux starts the terminal with it as cwd (the saved app choice is ignored there: shortcut, add the same list when asked). Members control the folder, so no re-resolving a checked name."""
     wd = member(name)["workdir"]
     if not os.path.isdir(wd):
         raise Err(f"{name}'s folder {wd} doesn't exist")
     quiet = dict(start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     try:
         if sys.platform == "darwin":
-            # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
-            iterm = os.environ.get("TERM_PROGRAM") == "iTerm.app"
-            app = "iTerm" if iterm else "Terminal"
+            # The app is the saved choice; Auto: iTerm when the server runs in it, else Terminal. shortcut: only these four, others (WezTerm...) when asked
+            app = config().get("terminal") or ("iTerm" if os.environ.get("TERM_PROGRAM") == "iTerm.app" else "Terminal")
+            iterm = app == "iTerm"
             # An app that wasn't running opens a window of its own at launch: use it (wait for it a moment), or the click gives two windows.
             use = 'tell current session of current window to write text c' if iterm else 'do script c in window 1'
             fresh = ('create window with default profile\ntell current session of current window to write text c' if iterm else 'do script c')
@@ -514,8 +524,12 @@ def open_terminal(name):
                       f'tell application "{app}"\nactivate\n'
                       'if was then\n' + fresh + '\nelse\nrepeat 50 times\nif (count of windows) > 0 then exit repeat\ndelay 0.1\nend repeat\n'
                       'if (count of windows) > 0 then\n' + use + '\nelse\n' + fresh + '\nend if\nend if\nend tell\nend run')
+            # Ghostty and Alacritty take the folder as their own option, through `open` (a fixed argv, the folder only an item of it)
+            cmd = {"Ghostty": [OPEN, "-na", "Ghostty", "--args", f"--working-directory={wd}"],
+                   "Alacritty": [OPEN, "-na", "Alacritty", "--args", "--working-directory", wd]}.get(app) or [
+                os.path.abspath(shutil.which("osascript") or "/usr/bin/osascript"), "-e", script, "--", wd]
             errf = tempfile.TemporaryFile()
-            proc = subprocess.Popen([os.path.abspath(shutil.which("osascript") or "/usr/bin/osascript"), "-e", script, "--", wd], cwd="/", stderr=errf, **quiet)
+            proc = subprocess.Popen(cmd, cwd="/", stderr=errf, **quiet)
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:

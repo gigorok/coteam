@@ -312,10 +312,11 @@ let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
   try {
-    const r = await api("/api/config", { [k]: { [what]: v } }, null);
+    const r = await api("/api/config", k === "terminal" ? { terminal: v } : { [k]: { [what]: v } }, null);
     if (n < cfgDone) return;
     cfgDone = n; cfg = r;
-  } catch (e) { err.textContent = e.message; field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : cfg[k]?.[what] || ""; return; }
+  } catch (e) { err.textContent = e.message; field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : (k === "terminal" ? cfg.terminal : cfg[k]?.[what]) || ""; return; }
+  if (k === "terminal") return;
   cliState(k); hireClis();
 }
 function cliState(k) {  // the block's summary and installed pill
@@ -345,7 +346,10 @@ function drawAppSettings() {
         h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", effortList[k], c.effort))),
       err);
   };
-  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme),
+  const termErr = el("span", "ferr", "");
+  const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
+    h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
+  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }
