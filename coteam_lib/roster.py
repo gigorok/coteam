@@ -303,6 +303,9 @@ def set_cli(name, cli):
         with locked(f"{name}.run", block=False) as free:  # saved while held, so no turn starts on a half-switched member
             if not free:
                 raise Err(f"{name} is working; stop them first")
+            waiting = queued(name)
+            # shortcut: a shutdown that saw our hold as busy can still read an old .drain before this unlinks it and TERM
+            # that stale pid; the same gap as drain()'s (see halt())
             drop_run_files(name)
             # Codex rows from before turns recorded a model are priced by the roster (usage_rows): keep what priced
             # them, or the switch could erase that spend and lift a cap
@@ -318,7 +321,7 @@ def set_cli(name, cli):
                 unlink_safe(path("logs", f"{name}.commands.json"))  # claude's slash commands, as of the old session
     log_quietly(name, f"cli set to {cli} by {who()}; starts a new session")
     try:
-        if queued(name):  # a message sent while we held the run lock: its drainer may have given up
+        if queued(name) > waiting:  # sent while we held the run lock: its drainer may have given up. What waited before stays parked
             kick(name)
     except (Err, OSError) as e:
         log_quiet(name, f"queued, but no drainer started: {e}")

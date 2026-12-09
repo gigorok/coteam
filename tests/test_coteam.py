@@ -3892,14 +3892,24 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "codex")
         self.assertEqual([f for f in ("drain", "pid") if (run / f"bob.{f}").exists()], [])
 
-    def test_switch_cli_starts_what_waits(self):
+    def test_switch_cli_leaves_a_parked_queue(self):
         self.coteam("hire", "bob", "--role", "x")
-        # queued with no drainer, as one whose drainer gave up while the switch held the run lock
-        self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")
+        self.coteam("say", "bob", "parked", CODEX_SANDBOX="1")
+        self.coteam("shutdown")
         self.coteam("cli", "bob", "codex")
-        self.wait_for(lambda: any("waiting" in c["prompt"] for c in self.calls_list()), "the queued message")
-        self.assertEqual(self.calls_list()[0]["argv"][0], "exec")  # codex's command line
-        self.wait_idle("bob")
+        time.sleep(0.5)  # no drainer
+        self.assertEqual(self.calls_list(), [])
+        self.assertIn("parked", (self.home / "queue" / "bob.jsonl").read_text())
+
+    def test_switch_cli_starts_what_was_sent_meanwhile(self):
+        self.coteam("hire", "bob", "--role", "x")
+        mod, _ = self.in_process()
+        # a message sent while the switch holds the run lock: its drainer may give up
+        send = lambda n: self.coteam("say", n, "meanwhile", CODEX_SANDBOX="1")  # noqa: E731
+        with unittest.mock.patch.object(sys.modules["coteam_lib.roster"], "drop_run_files", send), \
+             unittest.mock.patch.object(sys.modules["coteam_lib.messages"], "kick") as kick:
+            mod.set_cli("bob", "codex")
+        kick.assert_called_once_with("bob")
 
     def test_effort(self):
         self.coteam("hire", "bob", "--role", "x", "--effort", "low")
