@@ -326,6 +326,8 @@
   #lightbox p { margin: 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; }
   .entry.msg, .entry.reply, .entry.error { font-size: 15px; line-height: 1.55; }  /* message text reads larger than the rest of the page */
   .entry .meta { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+  .entry.draft { opacity: .75; }  /* an answer still being written */
+  .entry .writing { margin-left: 8px; font-style: italic; }
   .entry .who { margin-right: 8px; font-weight: 600; color: var(--text); }
   /* a member's colour (their entries carry --hue and --light): the name, at least 4.5:1 on the bubble for all 12 hues in both themes, and a peer message's left border */
   .entry[style] { --who: hsl(var(--hue) 75% 76%); }

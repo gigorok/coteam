@@ -941,6 +941,30 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out[6:8], ["Work,Zed,Home", "Home,Work,Zed"])
         self.assertEqual(out[8], "emfdcban")  # a poll moved b to Home, but the rail still shows it under Work: a lands after b there (the drawn teams)
 
+    def test_page_draft_is_the_last_entry_until_the_full_answer_is_drawn(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "chat.js").read_text()
+        fn = src[src.index("let draftBox"):src.index("\n}\n", src.index("function drawDraft")) + 3]
+        js = """
+const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
+  get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
+const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, jumps = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
+const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++;
+""" + fn + """
+const kinds = () => log.children.map(c => c.cls).join(), out = [];
+drawDraft({text: "Hel", ts: "t"}); out.push(kinds(), jumps);              // shown, and follows the bottom
+const box = draftBox; drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box && jumps === 1);  // same text: the same node, untouched (focus stays)
+box.remove(); log.append(mk("answer")); drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box, kinds());  // loadLog drew an entry: the same node goes back last
+drawDraft({text: "Hello", ts: "t"}); out.push(draftBox !== box, kinds());  // new text: a new node, last
+pinned = false; const j = jumps; log.append(mk("answer")); drawDraft({text: "Hello!", ts: "t"}); out.push(jumps === j, kinds());  // a reader who is up isn't scrolled
+draftBox.remove(); log.append(mk("answer")); drawDraft(null); out.push(kinds(), draftBox);  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
+drawDraft({text: "x", ts: "t"}); current = "bob"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox._who);  // another member's chat: its own node, never rita's
+current = "bob"; tab = "members"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox);  // not the chat tab
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["draft", 1, True, True, "answer,draft", True, "answer,draft", True, "answer,answer,draft", "answer,answer,answer", None, "answer,answer,answer,draft", "t/bob", "answer,answer,answer", None])
+
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
         (self.home / "status").mkdir(exist_ok=True)
@@ -1582,7 +1606,7 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-const els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
+let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
@@ -2524,7 +2548,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [];
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {}, journalMembers = () => "", drawJournal = () => {};
-const render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
@@ -2910,7 +2934,17 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         d = member()["draft"]
         self.assertEqual((d["text"], isinstance(d["ts"], str)), ("Hello", True))
         self.assertTrue((self.home / "logs" / "rita.draft.json").exists())
+        # /api/log carries the draft too (the page draws from it alone): on the first load and the tail poll, not on Show older
+        log = lambda q: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/log/rita?team=main&{q}").read())
+        self.assertEqual(log("after=0")["draft"]["text"], "Hello")
+        self.assertEqual(log("limit=200")["draft"]["text"], "Hello")
+        self.assertNotIn("draft", log("limit=200&before=1"))
         gate.write_text("")  # the full message arrives: the draft is gone while the turn goes on
+        # one request never shows the answer and its draft together: the draft file goes before the full message is logged, and is read after the entries
+        snaps = []
+        self.wait_for(lambda: snaps.append(log("after=0")) or any(e["kind"] == "msg" and e["text"].startswith("echo:") for e in snaps[-1]["entries"]), "the answer in /api/log")
+        self.assertIsNone(snaps[-1]["draft"])
+        self.assertTrue(all(s["draft"] is None for s in snaps if any(e["kind"] == "msg" and e["text"].startswith("echo:") for e in s["entries"])))
         self.wait_for(lambda: any(e["kind"] == "msg" and e["text"] == "echo: [from lead]\nSTREAM" for e in self.log("rita")), "the full message")
         self.assertFalse((self.home / "logs" / "rita.draft.json").exists())
         self.wait_idle("rita")

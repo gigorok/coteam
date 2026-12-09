@@ -15,6 +15,20 @@ async function loadMembers() {
   if (tab === "activity" && journalFor !== journalMembers()) drawJournal();  // only on a change: polls must not close the open filter
   loadTails();
 }
+// The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
+// response being drawn, read by the server after its entries, so a snapshot never has the answer and its draft both. Partial markdown is safe in md().
+// shortcut: it refreshes once a second (the log poll), and stays as it was while log requests fail.
+let draftBox = null;  // the node, kept while loadLog moves it (a same-text draft is the same node: focus stays)
+function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
+  const log = $("log"), m = members.find(m => m.name === current), who = `${team}/${current}`, gone = () => { draftBox?.remove(); draftBox = null; };
+  if (!dr || !m || tab !== "chat") return gone();
+  if (draftBox?._who !== who || draftBox._text !== dr.text) {
+    gone();
+    draftBox = h("div", { class: "entry msg draft", style: nameColor(hueOf(m)) }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
+    draftBox._text = dr.text; draftBox._who = who;
+  }
+  if (draftBox.parentNode !== log || draftBox.nextSibling) { log.append(draftBox); if (pinned) toBottom(); }  // a reader who scrolled up is left where they are
+}
 // Opened background commands (by [team, member, task id]) show their output's last lines, fetched with each members poll.
 const bgOpen = new Set(), tails = new Map();
 const tailKey = (t, n, id) => JSON.stringify([t, n, id]);
@@ -217,6 +231,7 @@ let lastTop = 0;
 const saved = new Map();
 let logKey = null;  // whose nodes are in #log now
 function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) on other tabs and views
+  draftBox?.remove(); draftBox = null;  // a stale draft must not come back with the nodes
   if (logKey) saved.set(logKey, { nodes: [...$("log").childNodes], next, oldest, thumbWait, pinned, lastTop, newmsg: unseen });
   logKey = null;
 }
@@ -469,6 +484,7 @@ async function loadLog() {
     const had = log.querySelector(":scope > .unread-line");  // catchUp's, over what was drawn before
     // left above the view (New messages ↓, or a scroll to the bottom): this load doesn't go back to it
     const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
+    if (d.entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
     draw(d.entries, log, name, t, fresh, had ? null : since);
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
@@ -482,6 +498,7 @@ async function loadLog() {
       if (line && !log.offsetParent) lineWait = line;  // another tab is shown: nothing to measure yet
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
+    drawDraft(d.draft);
     showThumbs();
     askbar();
   } finally {
