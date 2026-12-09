@@ -3516,7 +3516,22 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         self.assertEqual(out.getvalue().count("keep awake:"), 1)
         self.assertFalse(mod.views.awake_active())
 
-    def test_keep_awake_api_and_server_exit(self):
+    def test_keep_awake_first_check_at_server_start(self):
+        starts = self.fake_caffeinate()
+        (self.root / "config.json").write_text('{"awake": "on"}')
+        self.background_api()
+        self.assertIs(self.get_json("/api/overview")["awake"]["active"], True)
+        self.wait_for(lambda: starts(), "caffeinate to start")
+
+    def test_keep_awake_scan_skips_a_team_it_cannot_use(self):
+        mod = load_coteam("coteam_awake_gone")
+        mod.core.ROOT = self.root
+        with unittest.mock.patch.object(mod.views, "teams", lambda: [{"id": "gone"}, {"id": "main"}]):
+            mod.use_team("main")
+            with mod.locked("lead.run"):
+                self.assertTrue(mod.views.anyone_working())
+
+    def test_keep_awake_api(self):
         starts = self.fake_caffeinate()
         self.background_api()
         self.assertEqual(self.get_json("/api/overview")["awake"], {"mode": "off", "active": False, "supported": True})

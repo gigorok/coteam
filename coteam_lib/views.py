@@ -60,7 +60,7 @@ def awake_cmd():
         return [fake or "/usr/bin/caffeinate", "-i", "-w", me]
     exe = sys.platform.startswith("linux") and shutil.which("systemd-inhibit")
     # tail ends when the server does, even after a crash; `sleep infinity` would hold the computer awake until reboot
-    return [exe, "--what=idle:sleep", "--who=coteam", "--why=coteam is running", "tail", f"--pid={me}", "-f", "/dev/null"] if exe else None
+    return [exe, "--what=idle", "--who=coteam", "--why=coteam is running", "tail", f"--pid={me}", "-f", "/dev/null"] if exe else None
 
 
 def awake_active():
@@ -91,8 +91,8 @@ def stop_awake():
 
 def anyone_working():
     for t in teams():
-        use_team(t["id"])
         try:
+            use_team(t["id"])  # archived since teams() listed it: Err, go on
             if any(busy(n) for n in roster()):
                 return True
         except (Err, ValueError, OSError, TypeError):  # an unreadable team: quietly, this runs every tick

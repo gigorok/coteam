@@ -257,13 +257,14 @@ def serve(port):
         raise Err(f"can't listen on 127.0.0.1:{port}: {e}; is another `coteam ui` running?") from None
     resume()  # messages queued before a reboot
     print(f"coteam UI: http://127.0.0.1:{port}  (teams in {core.ROOT})", flush=True)
-    server.timeout = 10  # handle_request() wakes at least this often for keep-awake and the schedules
-    checked = awoke = 0
+    checked, awoke = 0, float("-inf")  # keep-awake at once: monotonic() can start near 0 (macOS, Python 3.9)
     try:
         while True:
             if time.monotonic() - awoke >= 10:
                 awoke = time.monotonic()
                 keep_awake()
+            # handle_request() returns by the next keep-awake check, so checks stay ~10 s apart
+            server.timeout = max(0.1, min(10, awoke + 10 - time.monotonic()))
             server.handle_request()
             if time.monotonic() - checked >= 60:
                 checked = time.monotonic()
@@ -273,5 +274,5 @@ def serve(port):
                     print(f"schedules: {type(e).__name__}: {e}", flush=True)
     except KeyboardInterrupt:  # Ctrl+C: quit quietly
         print()
-    finally:
+    finally:  # SIGTERM (the Mac app) skips this: the child's -w / tail --pid watcher releases it
         stop_awake()
