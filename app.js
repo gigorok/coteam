@@ -157,6 +157,9 @@ function awakePanel(a) {
 // saves go one after another, so the last click wins; then the overview is read again (it drops an overtaken answer itself)
 let awakeQ = Promise.resolve();
 const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).then(() => api("/api/config", { awake: mode }, null))); await loadOverview(); });
+// a member's model or effort (the composer's menu and the Members pickers): one save after another, so the last pick wins
+let runQ = Promise.resolve();
+const saveRun = (key, name, value, t) => runQ = runQ.catch(() => {}).then(() => api(`/api/${key}`, { name, [key]: value }, t));
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);

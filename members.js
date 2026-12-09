@@ -38,7 +38,7 @@ function picker(m, key, set, lists, runs) {
     h("option", { value: "" }, label),
     [...(set && !list.includes(set) ? [set] : []), ...list].map(x => h("option", { value: x, selected: x === set }, x)));  // a full model id set from the CLI stays listed
   sel.onchange = guard(async () => {
-    try { await api(`/api/${key}`, { name: m.name, [key]: sel.value }, t); }
+    try { await saveRun(key, m.name, sel.value, t); }
     catch (e) { sel.value = set || ""; throw e; }
     loadMembers(); await poll(loadOverview)();
   });

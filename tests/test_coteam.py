@@ -1563,17 +1563,26 @@ $("h-cli").value = "claude";
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
 
     def test_page_composer_shows_the_members_model_context_and_folder(self):
-        # checked in headless Chrome: one card, popover upward (keyboard, Escape, outside click), ring colours, light and dark
+        # checked in headless Chrome: one card, menu upward (keyboard, Escape, outside click), ring colours, light and dark
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
         part = "\n".join([src[src.index("const shortModel"):src.index("const badge = m =>")],
                           src[src.index("const ctxBand"):src.index("const stateOf")],
-                          src[src.index("// The composer's tool row"):src.index("// Model and effort of the member being chatted with")]])
-        js = """const els = {}, $ = id => els[id] ||= { value: "", style: { setProperty(k, v) { this[k] = v; } }, setAttribute() {}, replaceChildren(...k) { this.kids = k; } };
-const h = (tag, a, ...kids) => ({ a: a || {}, text: kids.join("") }), tok = n => `${Math.round(n / 1000)}k`;
-let pending = [], suggestion = "";
+                          src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
+                          src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
+        js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
+const $ = id => els[id] ||= { value: "", hidden: id === "runpop", attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
+  setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
+  addEventListener: listen(id), getBoundingClientRect: () => ({ right: 1000, top: 600 }), contains: () => false, querySelector: () => null, focus() {} };
+const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
+const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
+const window = { innerHeight: 700, addEventListener: listen("window") };
+let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
+const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"] }, effortList = { claude: ["low", "medium", "high"] };
+const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
+const calls = [], done = [], api = (url, body) => (calls.push(body.effort), new Promise((ok, fail) => done.push({ ok, fail })));
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
@@ -1581,19 +1590,45 @@ const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxrin
 const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, model: "default", effort: null, branch: null, repo: null, context: null }, { members: [dev], allow_domains: [] }),
   draw(dev, { members: [dev], archived: true, allow_domains: null })[1], draw({ ...dev, state: "fired" }, { members: [dev], allow_domains: null })[1]];
 for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncBox(); out.push($("send").disabled); }
-for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent]); }
-console.log(JSON.stringify(out));"""
+for (const [s, text] of [["run the tests", ""], ["run the tests", "x"], ["", ""]]) { suggestion = s; $("msg").value = text; syncBox(); out.push([$("suggested").hidden, $("sugtext").textContent, $("msg").attrs["aria-describedby"] ?? null, $("sugdesc").textContent]); }
+// the menu: it follows a change made elsewhere, is rebuilt only then, and never stays for another member, team or read-only chat
+const pop = $("runpop"), pressed = () => pop.kids.flatMap(k => k.kids.flat()).filter(b => b.a?.["aria-pressed"] === "true").map(b => b.a["data-key"]);
+const see = () => [pop.hidden, $("runbtn").attrs["aria-expanded"]], menu = [], show = (m = dev, ot = { members: [dev, { ...dev, name: "lead" }] }) => drawTools(m, ot);
+$("runbtn").onclick(); menu.push([see(), pressed()]);
+show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), pop.draws]);
+current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
+for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
+  () => on["document keydown"]({ key: "Escape", preventDefault() {} })]) { current = "dev"; $("runbtn").onclick(); close(); menu.push(see()); }
+$("runbtn").onclick(); on["window click"]({ composedPath: () => [pop] }); on["document keydown"]({ key: "Escape", defaultPrevented: true }); menu.push(see());
+// Tab inside it stays; past either end it closes (the focused button is the first of two, then the last)
+pop.querySelectorAll = () => ["a", "b"];
+for (const [at, shiftKey] of [["a", false], ["b", true], ["b", false], ["a", true]]) { pop.hidden = true; $("runbtn").onclick(); document.activeElement = at; on["runpop keydown"]({ key: "Tab", shiftKey, preventDefault() {} }); menu.push(pop.hidden); }
+// the saves go one after another, a failed one included: the last pick wins
+(async () => {
+  const tick = () => new Promise(r => setTimeout(r));
+  const first = saveRun("effort", "dev", "low", "t"); saveRun("effort", "dev", "medium", "t"); await tick();
+  const before = calls.slice(); done[0].fail(new Error("no")); await first.catch(() => {}); await tick();
+  console.log(JSON.stringify([out, menu, before, calls]));
+})();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out, menu, before, after = out
+        shut = [True, "false"]
+        self.assertEqual(menu, [[[False, "true"], ["model:", "effort:high"]], [["model:", "effort:low"], 2], shut, shut, shut, shut, shut, shut, [False, "true"], False, False, True, True])
+        self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
             ["opus · high ⌄", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
             ["default model · auto effort ⌄", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
-            [False, "run the tests"], [True, "run the tests"], [True, ""]])
+            [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
         html = (ROOT / "index.html").read_text()
         card = html[html.index('<div id="compose">'):html.index('<div id="under">')]
         for id in ("replyto", "chips", "msg", "files", "attach", "runbtn", "ctxring", "send"):
             self.assertIn(f'id="{id}"', card)
-        self.assertIn('id="runpop" popover', html)
+        # the menu is shown with `hidden`: the Mac app's oldest WebKit (macOS 11) has no popover API
+        self.assertIn('id="runpop" role="dialog" aria-label="Model and effort" hidden>', html)
+        self.assertNotRegex(part, r"togglePopover|showPopover|:popover-open")
+        self.assertIn('<span id="sugdesc" hidden></span>', card)
+        self.assertIn("await saveRun(key, m.name, sel.value, t)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
         self.assertIn('ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value', src)
 
@@ -1624,6 +1659,7 @@ console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", nu
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
         self.assertIn("saved.get(`${team}/${name}`)", sel)
+        self.assertIn("closeRuns();", sel)  # the model and effort menu is the last member's
         self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
@@ -1689,7 +1725,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, name
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closeRuns = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);

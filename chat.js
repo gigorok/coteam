@@ -204,7 +204,7 @@ function render() {
 
 function select(name) {
   if (name === current) return;
-  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
+  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closeRuns();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -730,6 +730,8 @@ function drawTools(m, ot) {
     run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"} ⌄`;
     run.title = `Model: ${m.model} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
   }
+  const pop = $("runpop");  // open while a poll brings a change: its checks follow the button; never another member's
+  if (!pop.hidden) pop._name === m?.name && pop._team === team && !run.disabled ? drawRuns() : closeRuns();
   if (c) {
     const pct = cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, n = x => x.toLocaleString("en-US");
     ring.className = ctxBand(c) && `ctx-${ctxBand(c)}`;
@@ -744,47 +746,63 @@ function drawTools(m, ot) {
 function syncBox() {
   const v = $("msg").value;
   $("send").disabled = !v.trim() && !pending.length;
-  $("suggested").hidden = !suggestion || !!v;
+  const show = !!suggestion && !v;
+  $("suggested").hidden = !show;
   $("sugtext").textContent = suggestion;
+  $("sugdesc").textContent = show ? `Suggestion: ${suggestion}. Press Tab to insert it.` : "";
+  if (show) $("msg").setAttribute("aria-describedby", "sugdesc"); else $("msg").removeAttribute("aria-describedby");
 }
 
-// Model and effort of the member being chatted with, in a popover above its button; the browser closes it on Escape or a
-// click outside. The same calls as the Members tab's pickers.
+// Model and effort of the member being chatted with, in a menu above its button; the same calls as the Members tab's pickers.
+// Shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
-  if (!row) return pop.togglePopover(false);
+  if (!row) return closeRuns();
+  const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
+  const sig = JSON.stringify([row.display, row.model, row.model_set, row.effort, models, efforts]);
+  if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
+  pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const runs = row.model && row.model !== "default" ? `${shortModel(row.model)} (default)` : "default model";
   const group = (key, title, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", "aria-labelledby": `run-${key}` },
     ["", ...(set && !list.includes(set) ? [set] : []), ...list].map(v => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (set || "")),
       onclick: guard(async () => {
-        await api(`/api/${key}`, { name, [key]: v }, t);
-        await poll(loadOverview)(); await loadMembers();
-        if (pop.matches(":popover-open") && pop._name === name) drawRuns();
+        await saveRun(key, name, v, t);
+        await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
       }) }, v || dflt)))];
-  pop.replaceChildren(...group("model", "Model", row.model_set, modelList[row.cli] || [], row.model_set ? "default model" : runs),
-    ...group("effort", "Effort", row.effort, effortList[row.cli] || [], "auto effort"), el("p", "", `Applies from ${row.display}'s next turn.`));
+  pop.replaceChildren(...group("model", "Model", row.model_set, models, row.model_set ? "default model" : runs),
+    ...group("effort", "Effort", row.effort, efforts, "auto effort"), el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
 }
-$("runpop").addEventListener("beforetoggle", ev => {
-  if (ev.newState !== "open") return;
-  const pop = $("runpop"), r = $("runbtn").getBoundingClientRect();
-  pop._name = current; pop._team = team;
+function openRuns() {
+  const pop = $("runpop"), run = $("runbtn"), r = run.getBoundingClientRect();
+  Object.assign(pop, { _name: current, _team: team, _sig: "", hidden: false });
+  run.setAttribute("aria-expanded", "true");
   pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
   pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
   drawRuns();
-});
-$("runpop").addEventListener("toggle", ev => { if (ev.newState === "open") $("runpop").querySelector('[aria-pressed="true"]')?.focus(); });
+  pop.querySelector('[aria-pressed="true"]')?.focus();
+}
+function closeRuns() { $("runpop").hidden = true; $("runbtn").setAttribute("aria-expanded", "false"); }
+$("runbtn").onclick = () => $("runpop").hidden ? openRuns() : closeRuns();
 $("runpop").addEventListener("keydown", ev => {
-  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
   const all = [...$("runpop").querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  // The menu sits at the end of the form: tabbing past either end goes back to its button (Tab then goes on from there).
+  if (ev.key === "Tab" && i === (ev.shiftKey ? 0 : all.length - 1)) { closeRuns(); $("runbtn").focus(); if (ev.shiftKey) ev.preventDefault(); return; }
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
   ev.preventDefault(); all[(i + (ev.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
 });
-$("runpop").addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
-  if (ev.relatedTarget && ev.relatedTarget !== $("runbtn") && !$("runpop").contains(ev.relatedTarget)) $("runpop").togglePopover(false);
+// It closes like the status bar's panels: Escape, a click or tap outside, focus moving out, and (its place being measured
+// once, for one page) a resize or a change of page.
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape" || $("runpop").hidden || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+  ev.preventDefault(); closeRuns(); $("runbtn").focus();
 });
-// its place was measured once, and it belongs to the page it was opened on
-for (const type of ["resize", "hashchange"]) window.addEventListener(type, () => $("runpop").togglePopover(false));
+window.addEventListener("click", ev => { const p = ev.composedPath(); if (!p.includes($("runpop")) && !p.includes($("runbtn"))) closeRuns(); }, true);
+$("runpop").addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
+  if (ev.relatedTarget && ev.relatedTarget !== $("runbtn") && !$("runpop").contains(ev.relatedTarget)) closeRuns();
+});
+for (const type of ["resize", "hashchange"]) window.addEventListener(type, closeRuns);
 
 // Attachments: picked, pasted or dropped files wait as chips and go with the next message.
 let pending = [];
