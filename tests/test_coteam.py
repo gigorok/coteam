@@ -2956,7 +2956,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off"})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -3036,12 +3036,151 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off"})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
         (self.root / "config.json").write_text(json.dumps({"claude": {"path": "/x/cl\u0000aude"}}))
         self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+
+    def test_models_table_env_override_and_own_models(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env.update(ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-1-0", ANTHROPIC_DEFAULT_HAIKU_MODEL="vendor.haiku:1")
+        self.background_api()
+        m = lambda mid, alias, name: {"id": mid, "alias": alias, "name": name}  # noqa: E731
+        sonnet, fable = m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5"), m("claude-fable-5-2", "fable", "Fable 5.2")
+        haiku = m("vendor.haiku:1", "haiku", "vendor.haiku:1")  # the shell's override; an id that says no version stays as it is
+        names = lambda x: {k: x[k] for k in ("id", "alias", "name")} if x else x  # noqa: E731 (effort has its own test)
+
+        def models_now():
+            got = self.get_json("/api/models")
+            got["cli"] = {c: {"models": [names(x) for x in v["models"]], "default": names(v["default"])} for c, v in got["cli"].items()}
+            return got
+
+        got = models_now()["cli"]
+        self.assertEqual(got["claude"], {"models": [m("claude-opus-1-0", "opus", "Opus 1.0"), sonnet, haiku, fable], "default": None})
+        self.assertEqual(got["codex"], {"models": [], "default": None})
+
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "settings.json").write_text(json.dumps(
+            {"model": "opus[1m]", "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"}}))  # wins over the shell's
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-a", "display_name": "GPT-A", "visibility": "list"}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        status, body = self.post("/api/config", {"models": {"claude": ["claude-opus-5-7", "claude-new-9-1-20270101[1m]", "sonnet", "claude-opus-5-7"],
+                                                            "codex": ["gpt-z", "gpt-a"]}})
+        self.assertEqual((status, body["models"]["codex"]), (200, ["gpt-z", "gpt-a"]))
+        got = models_now()
+        opus = m("claude-opus-5-6", "opus", "Opus 5.6")
+        self.assertEqual(got["cli"]["claude"]["models"], [opus, sonnet, haiku, fable, m("claude-opus-5-7", None, "Opus 5.7"),
+                                                          m("claude-new-9-1-20270101[1m]", None, "New 9.1[1m]")])  # own ones last, none twice
+        self.assertEqual(got["cli"]["claude"]["default"], m("claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6[1m]"))
+        self.assertEqual(got["cli"]["codex"], {"models": [m("gpt-a", None, "GPT-A"), m("gpt-z", None, "gpt-z")],
+                                               "default": m("gpt-old", None, "GPT Old")})  # a hidden model still has its name
+        self.assertEqual(got["claude"], ["opus", "sonnet", "haiku", "fable", "claude-opus-5-7", "claude-new-9-1-20270101[1m]"])  # what the page reads
+        self.assertEqual((got["codex"], got["default"]), (["gpt-a", "gpt-z"], {"claude": "opus[1m]", "codex": "gpt-old"}))
+
+        before = (self.root / "config.json").read_text()
+        for bad in (["claude-x"], {"gemini": []}, {"claude": "claude-x"}, {"claude": ["a b"]}, {"claude": [5]}, {"codex": ["x" * 81]}, None):
+            self.assertEqual(self.post("/api/config", {"models": bad, "awake": "on"})[0], 400, bad)
+        self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a refused save is kept
+        self.assertEqual(self.post("/api/config", {"claude": {"model": "claude-opus-5-7"}})[1]["models"]["codex"], ["gpt-z", "gpt-a"])  # other saves keep them
+        self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"]})
+        # an exact id stays beside the alias that means it today: it pins, the alias moves
+        self.post("/api/config", {"models": {"claude": ["claude-sonnet-5-5"]}})
+        self.assertEqual(self.get_json("/api/models")["claude"], ["opus", "sonnet", "haiku", "fable", "claude-sonnet-5-5"])
+        self.assertEqual(self.post("/api/config", {"models": {"codex": ["default"]}})[0], 400)  # reserved: it clears the model
+        (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3, "default"], "codex": "x"}}))  # hand-edited
+        self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": []})
+
+    def test_models_claude_default_order_and_a_bad_codex_row(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env["ANTHROPIC_DEFAULT_MODEL"] = "sonnet"
+        self.background_api()
+        default = lambda cli="claude": (self.get_json("/api/models")["cli"][cli]["default"] or {}).get("id")  # noqa: E731
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        settings = lambda **s: (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))  # noqa: E731
+        self.assertEqual(default(), "claude-sonnet-5-5")  # nothing else chooses
+        settings(env={"ANTHROPIC_DEFAULT_MODEL": "fable"})
+        self.assertEqual(default(), "claude-fable-5-2")
+        settings(model="default", env={"ANTHROPIC_DEFAULT_MODEL": "opus[1m]"})
+        self.assertEqual(default(), "claude-opus-5-5[1m]")
+        for ignored in ("haiku", "opusplan", "inherit", "default"):
+            settings(env={"ANTHROPIC_DEFAULT_MODEL": ignored})
+            self.assertIsNone(default(), ignored)
+        settings(model="opus")  # the settings' model beats ANTHROPIC_DEFAULT_MODEL
+        self.assertEqual(default(), "claude-opus-5-5")
+        settings(model="opus", env={"ANTHROPIC_MODEL": "claude-x-1"})  # and ANTHROPIC_MODEL beats both
+        self.assertEqual(default(), "claude-x-1")
+        self.assertEqual(self.get_json("/api/models")["default"]["claude"], "claude-x-1")  # what the page reads today
+        settings(model="opus", env={"ANTHROPIC_MODEL": "default"})  # it beats the settings' model too
+        self.assertIsNone(default())
+
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"visibility": "hide"}, "junk", {"slug": ["x"]}, {"slug": "gpt-b", "visibility": "list", "priority": "first"},
+            {"slug": "gpt-a", "visibility": "list", "priority": 1}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        got = self.get_json("/api/models")
+        self.assertEqual((got["codex"], got["cli"]["codex"]["default"]["name"]), (["gpt-a", "gpt-b"], "GPT Old"))
+
+    def test_models_effective_effort(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_") or k == "CLAUDE_CODE_EFFORT_LEVEL"]:
+            del self.env[k]
+        self.background_api()
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        self.post("/api/config", {"claude": {"effort": "max"}, "codex": {"effort": "max"},  # for new hires: not what an unset member runs at
+                                  "models": {"claude": ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-9"]}})
+
+        def got(cli="claude"):
+            return {x["alias"] or x["id"]: (x["effort"], x["efforts"]) for x in self.get_json("/api/models")["cli"][cli]["models"]}
+
+        def settings(**s):
+            (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))
+
+        efforts = lambda: {k: v[0] for k, v in got().items()}  # noqa: E731
+        every = ["low", "medium", "high", "xhigh", "max"]
+        # the documented defaults; a model the docs don't have is unknown
+        self.assertEqual(got(), {"opus": ("medium", every), "sonnet": ("medium", every), "haiku": ("medium", every), "fable": ("medium", every),
+                                 "claude-opus-4-6": ("high", ["low", "medium", "high", "max"]), "claude-opus-4-7": ("xhigh", every),
+                                 "claude-opus-9": (None, None)})
+        settings(effortLevel="low")  # the top-level key doesn't reach 5.5 and newer, and an unknown model may be one
+        self.assertEqual(efforts(), {"opus": "medium", "sonnet": "medium", "haiku": "medium", "fable": "medium",
+                                     "claude-opus-4-6": "low", "claude-opus-4-7": "low", "claude-opus-9": None})
+        settings(effortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-sonnet-5-5-20261101": {"effortLevel": "xhigh"},
+                                                   "claude-opus-4-6": {"effortLevel": "xhigh"}, "claude-opus-9": {"effortLevel": "high"},
+                                                   "claude-haiku-5-5": {"effortLevel": "max"}, "junk": 3})
+        self.assertEqual(efforts(), {"opus": "high", "sonnet": "xhigh", "haiku": "medium", "fable": "medium",  # settings take no "max"
+                                     "claude-opus-4-6": "high", "claude-opus-4-7": "low", "claude-opus-9": "high"})  # no xhigh on 4.6
+        settings(maxEffortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-opus-5-5": {"maxEffortLevel": "max"}})
+        self.assertEqual((efforts()["opus"], efforts()["sonnet"]), ("high", "low"))  # a model's own cap replaces the top one
+        settings(maxEffortLevel="high", env={"CLAUDE_CODE_EFFORT_LEVEL": "max"}, modelSettings={"opus": {"effortLevel": "low"}})
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-9"]), ("high", "high"))  # the env var beats the settings, not the cap
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "auto"}, maxEffortLevel="max")
+        self.assertEqual(set(efforts().values()), {None})
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "unset"}, maxEffortLevel="high", effortLevel="low")  # a cap: the default, lowered to it
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-4-7"], efforts()["claude-opus-9"]), ("medium", "high", None))
+        settings(model="opus")
+        self.assertEqual(self.get_json("/api/models")["cli"]["claude"]["default"]["effort"], "medium")
+
+        row = lambda slug, **kw: {"slug": slug, "visibility": "list", **kw}  # noqa: E731
+        levels = [{"effort": e, "description": ""} for e in ("low", "medium", "ultra")] + ["junk"]
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            row("gpt-a", default_reasoning_level="low", supported_reasoning_levels=levels), row("gpt-b", default_reasoning_level=7)]}))
+        toml = self.tmp / "codex" / "config.toml"
+        toml.write_text('model = "gpt-a"\n  [profiles.x]\n  model_reasoning_effort = "xhigh"\n')  # not a top-level key
+        self.assertEqual(got("codex"), {"gpt-a": ("low", ["low", "medium"]), "gpt-b": (None, None)})  # the model's own default
+        toml.write_text('[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # a header on the first line
+        self.assertEqual(got("codex")["gpt-a"][0], "low")
+        toml.write_text('  model_reasoning_effort = "medium"\n')
+        self.assertEqual(got("codex")["gpt-b"][0], "medium")
+        toml.write_text("model = 'gpt-a'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats it
+        self.assertEqual(got("codex"), {"gpt-a": ("high", ["low", "medium"]), "gpt-b": ("high", None)})
+        self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")
 
     def test_app_config_saves_under_a_lock(self):
         import fcntl
@@ -6432,7 +6571,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
                 return e.code, e.read()
 
         models = json.loads(call("/api/models")[1])
-        self.assertEqual((models["claude"][0], models["codex"]), ("sonnet", []))  # no codex cache yet
+        self.assertEqual((models["claude"][0], models["codex"]), ("opus", []))  # no codex cache yet
         self.assertEqual(set(models["default"]), {"claude", "codex"})  # what a member with no model set runs
         (self.tmp / "codex").mkdir()
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
