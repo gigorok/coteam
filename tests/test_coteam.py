@@ -3394,6 +3394,40 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], False)
         mod.schedule_rm(sid)
 
+    def test_schedule_next_run(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_snext")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        thu = datetime(2026, 11, 12, 12, 0)  # a Thursday
+        nxt = lambda at_time=thu: mod.schedules(at_time)[0]["next"]
+        sid = mod.schedule_add("lead", "15:00", "daily", "go", thu)
+        self.assertEqual(nxt(), "2026-11-12T15:00")  # still ahead today
+        self.assertEqual(nxt(thu.replace(hour=16)), "2026-11-12T15:00")  # due, not sent yet
+        mod.schedule_edit(sid, at="09:00", at_time=thu)  # added/edited past its time: today counts as done
+        self.assertEqual(nxt(), "2026-11-13T09:00")
+        mod.schedule_edit(sid, days="mon,wed", at_time=thu)
+        self.assertEqual(nxt(), "2026-11-16T09:00")  # the next Monday
+        mod.schedule_edit(sid, days="thu", at_time=thu)
+        self.assertEqual(nxt(), "2026-11-19T09:00")  # done today: a week on
+        mod.schedule_pause(sid, True)
+        self.assertIsNone(nxt())
+        self.background_api()
+        self.assertIsNone(self.get_json("/api/schedules?team=main")[0]["next"])
+        self.assertEqual(self.post("/api/schedule-pause", {"id": sid, "paused": False})[0], 200)
+        self.assertRegex(self.get_json("/api/schedules?team=main")[0]["next"], r"^\d{4}-\d\d-\d\dT09:00$")
+
+    def test_page_automation_next_run_says_today_tomorrow_or_the_date(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function nextRun"):page.index("async function drawAutomations")]
+        js = "const D = Date; Date = class extends D { constructor(...a) { super(...(a.length ? a : ['2026-12-09T12:00'])); } };" + code + """
+console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T18:30"].map(nextRun)));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30"])
+
     def test_schedule_kick_follows_its_member(self):
         from datetime import datetime
         mod = load_coteam("coteam_skick")

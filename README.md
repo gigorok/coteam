@@ -228,7 +228,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 `schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
 while `coteam ui` runs: if the server was down, the message goes late, at most once a day. The page lists and
-manages them on its Automations page (`#/automations`), for every live team.
+manages them on its Automations page (`#/automations`), for every live team, with each one's next run.
 `schedule pause ID` / `schedule resume ID` skip one until resumed; a run missed while paused isn't sent. `schedule edit ID [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one (a text starting with `-` and no space: `--text=-x`). A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
 
 ### More commands

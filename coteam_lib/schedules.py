@@ -2,7 +2,7 @@
 import re
 import secrets
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import core
 from .core import *
@@ -147,9 +147,28 @@ def schedule_pause(sid, paused, at_time=None):
     edit_schedules(go)
 
 
-def schedules():
+def next_run(sc, at_time):
+    """The local "YYYY-MM-DDTHH:MM" run_schedules sends it next, by schedule_due's rules; None when paused or broken.
+    A due run not sent yet counts as today's."""
+    if sc.get("paused") is True:
+        return None
+    try:
+        days, at = check_days(sc["days"]), check_at(sc["at"])
+    except (Err, KeyError, TypeError, AttributeError):
+        return None
+    today = at_time.date()
+    for i in range(8):  # 7 = this weekday again, when today's run is already done
+        d = today + timedelta(days=i)
+        if d.weekday() in days and not (i == 0 and sc.get("last") == today.isoformat()):
+            return f"{d.isoformat()}T{at}"
+
+
+def schedules(at_time=None):
     lst = team_info(core.HOME).get("schedules")
-    return [{**x, "paused": x.get("paused") is True, "name": label(x)} for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
+    if not isinstance(lst, list):
+        return []
+    at_time = at_time or datetime.now()
+    return [{**x, "paused": x.get("paused") is True, "name": label(x), "next": next_run(x, at_time)} for x in lst if isinstance(x, dict)]
 
 
 def schedule_due(sc, at_time):

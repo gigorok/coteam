@@ -415,6 +415,12 @@ $("tpl-ed-del").onclick = () => {
 // ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
 let autoSeq = 0, autoBox, autoSig = null;  // autoSig: the live teams the list was drawn for
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
+// "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" from the API's local "YYYY-MM-DDTHH:MM"
+function nextRun(next) {
+  const d = new Date(next), now = new Date(), tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const [wd, mon, day] = d.toDateString().split(" ");
+  return `${d.toDateString() === now.toDateString() ? "today" : d.toDateString() === tomorrow.toDateString() ? "tomorrow" : `${wd} ${+day} ${mon}`}, ${next.slice(11)}`;
+}
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
   autoSig = liveIds();
@@ -427,7 +433,7 @@ async function drawAutomations() {
       el("p", "lede", total ? `${total} automation${total > 1 ? "s" : ""}, sent while coteam runs.` : "Nothing scheduled.")), make),
     shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", { class: x.paused ? "paused" : false },
       h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
-      el("span", "muted", x.last ? "last run " + x.last : "not yet"),
+      x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
       h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
