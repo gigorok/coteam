@@ -727,9 +727,9 @@ function drawTools(m, ot) {
   run.hidden = !m; ring.hidden = !c;
   if (m) {
     run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
-    const v = shownModel(m, ot?.members.find(x => x.name === m.name));
-    run.textContent = `${modelLabel(m.cli, v)} · ${m.effort || "auto effort"}`;
-    run.title = `Model: ${modelEntry(m.cli, v)?.id || v || "default"} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
+    const o = ot?.members.find(x => x.name === m.name), v = shownModel(m, o), dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
+    run.textContent = [modelLabel(m.cli, v), m.effort || dflt].filter(Boolean).join(" · ");
+    run.title = `Model: ${modelEntry(m.cli, v)?.id || v || "default"} · effort: ${m.effort || (dflt ? `default (${dflt})` : "default")}. A change applies from ${m.display}'s next turn`;
   }
   if (c) {
     const { pct, count, note } = ctxText(m);
@@ -768,21 +768,21 @@ function syncBox() {
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
   if (!row) return closePanels();
-  const set = row.model_set, efforts = effortList[row.cli] || [], unset = unsetModel(row.cli, !set && row.ran);
+  const set = row.model_set, { dflt, levels } = effortChoices(row.cli, set, row.ran, row.effort), unset = unsetModel(row.cli, !set && row.ran);
   const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
   const names = [unset && modelLabel(row.cli, unset), ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
-  const sig = JSON.stringify([row.display, set, row.effort, names, efforts]);
+  const sig = JSON.stringify([row.display, set, row.effort, names, levels, dflt]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const group = (key, title, cls, picked, list, label) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
     list.map((v, i) => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (picked || "")),
       onclick: guard(async () => {
-        await saveRun(key, name, v, t);
+        await saveRun(key, name, key === "effort" && v === dflt ? "default" : v, t);  // the default one: back to following it
         await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
       }) }, label(v, i))))];
   pop.replaceChildren(...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
-    ...group("effort", "Effort", "seg", row.effort, ["", ...(row.effort && !efforts.includes(row.effort) ? [row.effort] : []), ...efforts], v => v || "auto"),
+    ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, levels, v => v === dflt ? [v, h("small", {}, "default")] : v) : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
 }
@@ -828,7 +828,7 @@ for (const [id, btn, draw] of PANELS) {
     if (!step) return;
     // Left/Right walk the effort row; Up/Down walk the list, the row counting as one stop (the focused or chosen effort)
     const seg = b => !!b?.dataset?.key?.startsWith("effort:"), across = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
-    const stop = seg(at) ? at : all.find(b => seg(b) && b.getAttribute("aria-pressed") === "true");
+    const stop = seg(at) ? at : all.find(b => seg(b) && b.getAttribute("aria-pressed") === "true") || all.find(seg);
     const list = across ? all.filter(b => seg(at) && seg(b)) : all.filter(b => !seg(b) || b === stop);
     if (!list.length) return;
     ev.preventDefault(); list[(list.indexOf(at) + step + list.length) % list.length].focus();

@@ -63,7 +63,7 @@ def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
 
-def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions
+def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions, effortChoices
     return src[src.index("// Model names come from"):src.index("const badge = ")]
 
 
@@ -1674,10 +1674,21 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   // Compact now waits for a pending save, so it can't run with the old settings
   const n = calls.length; saveRun("effort", "dev", "max", "t"); openCtx(); compact().a.onclick(); await tick();
   const compacted = [ctx.hidden, calls.slice(n)]; done.at(-1).ok(); await tick(); compacted.push(calls.slice(n + 1));
-  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted]));
+  modelList.cli.claude.models[0] = { ...modelList.cli.claude.models[0], effort: "medium", efforts: ["low", "medium"] };
+  const levels = () => buttons().filter(b => b.a["data-key"].startsWith("effort:")), efforts = [];
+  current = "dev";
+  for (const set of [null, "low", "max"]) { row = { ...was, model_set: "opus", effort: set }; pop.hidden = true; $("runbtn").onclick(); efforts.push([levels().map(label), pressed()[1] ?? null]); }
+  for (const set of [null, "low"]) { show({ ...dev, effort: set }, { members: [{ ...dev, model_set: "opus", ran: null }] }); efforts.push($("runbtn").textContent); }
+  const sent = calls.length;
+  for (const at of [1, 2]) { levels()[at].a.onclick(); await tick(); done.at(-1).ok(); await tick(); }
+  efforts.push(calls.slice(sent));
+  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after, labels, arrows, panel, compacted = out
+        out, menu, before, after, labels, arrows, panel, compacted, efforts = out
+        mid = "medium default"
+        self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
+                                   "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"]])  # picking the default one clears the setting
         self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
         plain, opus, sonnet = "Default", "Opus 5.5", "Sonnet 5.5"
         self.assertEqual(labels, [
@@ -1699,7 +1710,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
             ["Opus 5.5 · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
-            ["Default · auto effort", False, None, ["team folder", "sandbox on"]],
+            ["Default", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
             [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
         html = (ROOT / "index.html").read_text()
@@ -1712,7 +1723,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
         self.assertIn('<button type="button" id="ctxring" aria-haspopup="dialog"', card)
         self.assertIn('<span id="sugdesc" hidden></span>', card)
-        self.assertIn("await saveRun(key, m.name, sel.value, t)", src)  # the Members pickers wait in the same line
+        self.assertIn("await saveRun(key, m.name, !model && sel.value === dflt ? \"default\" : sel.value, t)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
         self.assertIn('ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value', src)
 
@@ -1728,16 +1739,29 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f =>
 """ + page_model_names(src) + fn + """
 const go = (key, set, dflt, ran) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude", ran}, key, set);
   return [s.kids.map(o => o.kids[0]), s.a.title.split(". A change")[0]]; };
-console.log(JSON.stringify([go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null), go("model", null, null, "claude-opus-5-4"), go("model", "sonnet", null, "claude-opus-5-4")]));"""
+const out = [go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null), go("model", null, null, "claude-opus-5-4"), go("model", "sonnet", null, "claude-opus-5-4")];
+const posted = [], saveRun = async (key, name, v) => posted.push(v), loadMembers = () => {}, loadOverview = () => {}, poll = f => f;
+modelList.cli.claude.models[0] = {...modelList.cli.claude.models[0], effort: "medium", efforts: ["low", "medium"]};
+effortList.claude = ["low", "high"];
+const effort = (model_set, set) => { const s = picker({name: "a", display: "A", cli: "claude", model_set}, "effort", set), o = s.kids.filter(Boolean);
+  return [s, [o.map(x => x.kids[0]), o.find(x => x.a.selected)?.a.value, s.a.title.split(". A change")[0]]]; };
+(async () => {
+  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1]);
+  const [s] = effort("sonnet", "low");
+  for (const v of ["medium", "low"]) { s.value = v; await s.onchange(); }
+  console.log(JSON.stringify([...out, posted]));
+})();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [[["Opus 5.5 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-5)"], [["default model", "Sonnet 5.5"], "Model: default model"],
                                [["default model", "Sonnet 5.5"], "Model: sonnet"], [["default model", "my-model", "Sonnet 5.5"], "Model: my-model"],
-                               [["auto effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
-                               [["default model", "Sonnet 5.5"], "Model: sonnet"]])
+                               [["effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
+                               [["default model", "Sonnet 5.5"], "Model: sonnet"],
+                               [["low", "medium · default"], "medium", "Effort: default (medium)"], [["low", "medium · default"], "low", "Effort: low"],
+                               [["effort", "low", "high"], "", "Effort: default effort"], ["default", "low"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
         # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto
-        self.assertRegex(src, r'select\[data-focus="effort"\] \{ width: 7em; \}\n  @supports \(field-sizing: content\) \{ \.members select, \.members select\[data-focus="effort"\] \{ width: auto;')
+        self.assertRegex(src, r'select\[data-focus="effort"\] \{ width: 10em; \}\n  @supports \(field-sizing: content\) \{ \.members select, \.members select\[data-focus="effort"\] \{ width: auto;')
 
     def test_page_chat_position_is_kept_per_team_and_member(self):
         page = page_text()

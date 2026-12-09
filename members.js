@@ -30,15 +30,16 @@ function drawMembersTab(t) {
 }
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default).
 function picker(m, key, set) {
-  const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran), efforts = effortList[m.cli] || [];
-  const choices = model ? modelChoices(m.cli, set) : [...(set && !efforts.includes(set) ? [set] : []), ...efforts].map(x => [x, x]);
-  const label = unset ? `${modelLabel(m.cli, unset)} (default)` : model ? "default model" : "auto effort";
-  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset ? `default (${unset})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
-    h("option", { value: "" }, label),
-    choices.map(([v, n]) => h("option", { value: v, selected: v === set }, n)));
+  const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran);
+  const { dflt, levels } = model ? {} : effortChoices(m.cli, m.model_set, m.ran, set), shown = set || dflt || "";
+  const choices = model ? modelChoices(m.cli, set) : levels.map(v => [v, v === dflt ? `${v} · default` : v]);
+  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset || dflt ? `default (${unset || dflt})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
+    model ? h("option", { value: "" }, unset ? `${modelLabel(m.cli, unset)} (default)` : "default model")
+      : !levels.includes(shown) && h("option", { value: "", selected: true, disabled: true, hidden: true }, "effort"),  // unknown default: none picked
+    choices.map(([v, n]) => h("option", { value: v, selected: v === shown }, n)));
   sel.onchange = guard(async () => {
-    try { await saveRun(key, m.name, sel.value, t); }
-    catch (e) { sel.value = set || ""; throw e; }
+    try { await saveRun(key, m.name, !model && sel.value === dflt ? "default" : sel.value, t); }
+    catch (e) { sel.value = shown; throw e; }
     loadMembers(); await poll(loadOverview)();
   });
   return sel;
