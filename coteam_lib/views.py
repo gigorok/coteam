@@ -2,7 +2,12 @@
 import json
 import os
 import re
+import shutil
+import tempfile
+import threading
 import stat
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -487,3 +492,70 @@ def ls():
     for m in (m for m in members() if m["state"] == "active"):
         state = "busy" if m["busy"] else "idle"
         print(f"{m['name']:16} {m['display'][:20]:20} {m['cli'] + (':' + m['model'] if m['model'] else ''):20} {state:5} {'permanent' if m['permanent'] else '':9} {first_line(m['role'])[:40]:40} {first_line(m['status'])}")
+
+
+def open_terminal(name):
+    """Open the user's own terminal app in an active member's folder (the server is on this machine, localhost only).
+    The folder never goes to the launcher as a document or a command: macOS runs a `cd` in a new shell window (a path that
+    isn't a folder can only fail the cd), Linux starts the terminal with it as cwd. Members control the folder, so no re-resolving a checked name."""
+    wd = member(name)["workdir"]
+    if not os.path.isdir(wd):
+        raise Err(f"{name}'s folder {wd} doesn't exist")
+    quiet = dict(start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    try:
+        if sys.platform == "darwin":
+            # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
+            iterm = os.environ.get("TERM_PROGRAM") == "iTerm.app"
+            script = ('on run argv\nset c to "cd -- " & quoted form of item 1 of argv\n'
+                      + ('tell application "iTerm"\nset w to (create window with default profile)\ntell current session of w to write text c\nend tell\n' if iterm else
+                         'tell application "Terminal"\nactivate\ndo script c\nend tell\n') + "end run")
+            errf = tempfile.TemporaryFile()
+            proc = subprocess.Popen([os.path.abspath(shutil.which("osascript") or "/usr/bin/osascript"), "-e", script, "--", wd], cwd="/", stderr=errf, **quiet)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                # e.g. macOS's first-time Automation prompt: the server is single-threaded, so the wait goes on in a thread and a failure lands in the member's chat
+                logfile = path("logs", f"{name}.jsonl")
+                threading.Thread(target=late_terminal, args=(proc, errf, logfile), daemon=True).start()
+                return
+            return finish_terminal(proc, errf)
+        exe = next((p for p in map(shutil.which, ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal")) if p), None)
+        if not exe:
+            raise Err("no terminal app found")
+        exe = os.path.abspath(exe)  # which() may give a relative path (relative PATH entry); the cwd change below would re-resolve it
+        errf = tempfile.TemporaryFile()
+        proc = subprocess.Popen([exe, *(["--working-directory", wd] if os.path.basename(exe) == "gnome-terminal" else [])], cwd=wd, stderr=errf, **quiet)
+    except OSError as e:
+        raise Err(f"can't open a terminal: {e}") from None
+    # A terminal that stays up is left running; one that fails fast (no display, bad flags) is reported.
+    # shortcut: a launcher that fails after 0.5 s goes unseen, so the request stays quick
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        return
+    finish_terminal(proc, errf)
+
+
+def finish_terminal(proc, errf):
+    if proc.returncode:
+        errf.seek(0)
+        raise Err("can't open a terminal: " + (errf.read().decode(errors="replace").strip()[-200:] or f"exited {proc.returncode}"))
+
+
+def late_terminal(proc, errf, logfile, cap=120):
+    """A launcher still running after the request's short wait: wait for it here (killed after `cap` s), and tell the member's chat if it failed."""
+    try:
+        try:
+            proc.wait(timeout=cap)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            errf.seek(0)
+            raise Err(f"can't open a terminal: no answer after {cap} s") from None
+        finish_terminal(proc, errf)
+    except Err as e:
+        try:  # not log(): it follows the server's current team, which has moved on
+            with open_safe(logfile, "a") as f:
+                f.write(json.dumps({"ts": now(), "from": "coteam", "kind": "error", "text": str(e)}) + "\n")
+        except OSError:
+            pass

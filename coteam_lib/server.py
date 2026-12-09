@@ -226,6 +226,7 @@ def serve(port):
                     "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
                     "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text")),
                     "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
+                    "/api/terminal": lambda: open_terminal(to_id(s("name"))),
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
                     "/api/model": lambda: set_model(to_id(s("name")), need("model")),
                     "/api/effort": lambda: set_effort(to_id(s("name")), need("effort")),
