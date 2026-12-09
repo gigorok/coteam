@@ -122,7 +122,7 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- **Keep awake** (`awake` in `config.json`, set with `POST /api/config`): `on` stops idle sleep while `coteam ui` runs, `agent` only while a member is working, `off` (default) never. macOS, and Linux with `systemd-inhibit`.
+- **Keep awake** (`awake` in `config.json`, set with `POST /api/config`): `on` stops idle sleep while `coteam ui` runs, `agent` only while a member is working, `off` (default) never. macOS, and Linux with `systemd-inhibit`. The page's bottom status bar shows the mode and changes it.
 - The CLI and Terminal settings are stored in `config.json` in the data folder; the theme in the browser.
 
 ### Sandbox

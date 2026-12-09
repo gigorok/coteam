@@ -124,7 +124,7 @@ function limitWins() {
 const winTitle = w => `${w.tool} ${w.label}: ` + [w.left != null && `${w.left}% left`, w.gone ? `reset at ${time(w.resets * 1000)}, no new figure yet` : w.left == null && "no figure yet",
   w.soon && `resets ${time(w.resets * 1000)}`].filter(Boolean).join(", ") + (w.at ? ` (as of ${time(w.at)})` : "");
 const until = r => { const s = r - Date.now() / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
-let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: a window's key (its exact times) or "working" (who is)
+let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: a window's key (its exact times), "working" (who is) or "awake"
 // At the bar's right end: how many members are working now, in all live teams; a click shows who in a panel above the bar.
 function workingItem(who) {
   return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"), "aria-controls": limOpen === "working" && "limpanel",
@@ -137,6 +137,24 @@ function workingPanel(who) {
     onclick: () => setTimeout(() => { limOpen = null; drawLimits(); }) },
     st("working"), el("b", "", w.display), el("span", "", `· ${w.teamName}`), w.step && h("span", { class: "step", title: w.step }, w.step))) : h("span", { role: "status" }, "Nobody is working."));
 }
+// "Keep computer awake" (the app setting `awake`, over.awake from /api/overview), right of the working count.
+const AWAKE_OPTS = [["on", "On", "Keep this computer awake while coteam runs"], ["agent", "Agent", "Stay awake while a member is working"], ["off", "Off", "Allow normal system sleep"]];
+const awakeName = mode => AWAKE_OPTS.find(o => o[0] === mode)?.[1] || mode;
+function awakeItem(a) {
+  const open = limOpen === "awake" && a.supported;
+  return h("button", { type: "button", class: `limawake${!a.supported || a.mode === "off" ? " muted" : ""}${a.active ? " active" : ""}`, "data-lim": "awake", disabled: !a.supported,
+    title: a.supported ? `Keep computer awake: ${awakeName(a.mode)}, ${a.active ? "active" : "inactive"}` : "Keeping the computer awake isn't available on this system",
+    "aria-expanded": String(open), "aria-controls": open && "limpanel", onclick: () => { limOpen = limOpen === "awake" ? null : "awake"; drawLimits(); } },
+    h("span", { "aria-hidden": "true" }, "☾"), el("span", "", `Awake: ${awakeName(a.mode)}`));
+}
+function awakePanel(a) {
+  return h("div", { class: "limnote limpanel", id: "limpanel", role: "group", "aria-label": "Keep computer awake" },
+    h("div", { class: "awakehead" }, el("b", "", "Keep computer awake"), h("span", { role: "status" }, `${awakeName(a.mode)} · ${a.active ? "Active" : "Inactive"}`)),
+    AWAKE_OPTS.map(([mode, name, what]) => h("button", { type: "button", class: "awakeopt", "data-lim": `awake ${mode}`, "aria-pressed": String(a.mode === mode), onclick: () => setAwake(mode) },
+      h("i", { "aria-hidden": "true" }), h("span", {}, el("b", "", name), el("small", "", what)))));
+}
+// the overview is read again for the new state; its own sequence number drops an answer that is overtaken
+const setAwake = guard(async mode => { await api("/api/config", { awake: mode }, null); await loadOverview(); });
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
@@ -149,11 +167,12 @@ function drawLimits() {
   const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
-  const sig = JSON.stringify([ws, limOpen, who, !over]);  // same picture: keep the buttons
+  const awake = over?.awake;
+  const sig = JSON.stringify([ws, limOpen, who, !over, awake]);  // same picture: keep the buttons
   if (sig === limSig) return;
   limSig = sig;
-  const panel = over && limOpen === "working" ? workingPanel(who) : null;
-  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
+  const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
+  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   if (panel) panel.scrollTop = st0;  // and a long list of workers
   // a redraw keeps keyboard focus; a worker's link that is gone leaves it on the count

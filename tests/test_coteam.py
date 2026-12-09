@@ -6371,6 +6371,7 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
 const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
+const calls = [], guard = fn => fn, api = async (...a) => { calls.push(a); }, loadOverview = async () => { calls.push("overview"); };
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 """ + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
@@ -6459,9 +6460,25 @@ over.teams[0].members[0].step = "Bash: pwd"; drawLimits(); work.push(lims.kids[1
 lims.kids[1].props.onclick(); over.teams.forEach(t => t.members.forEach(m => m.state = "idle")); drawLimits();
 work.push(named, lims.kids[2].kids[0].props.role);
 out.push(work);
+// keep awake: right of the count; its panel opens above, an option posts the mode and reads the overview again
+limOpen = null; over.awake = {mode: "off", active: false, supported: true}; drawLimits();
+const aw = () => lims.kids[2], opts = () => lims.kids[3].kids.slice(1);
+const seen = () => [aw().props.class, flat(aw().kids[1]), aw().props["aria-expanded"], aw().props.disabled, lims.kids.length];
+const awake = [seen()];
+aw().props.onclick(); awake.push(seen(), flat(lims.kids[3].kids[0]), opts().map(b => [b.props["data-lim"], b.props["aria-pressed"]]));
+await opts()[1].props.onclick(); awake.push(calls.splice(0));
+over.awake = {mode: "agent", active: true, supported: true}; drawLimits(); awake.push(seen(), flat(lims.kids[3].kids[0]));
+over.awake = {mode: "on", active: false, supported: false}; drawLimits(); awake.push(seen(), aw().props.title);
+out.push(awake);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
+        head = lambda s: f"<div.awakehead><b>Keep computer awake|<span>{s}"
+        self.assertEqual(out.pop(), [
+            ["limawake muted", "<span>Awake: Off", "false", False, 3], ["limawake muted", "<span>Awake: Off", "true", False, 4], head("Off · Inactive"),
+            [["awake on", "false"], ["awake agent", "false"], ["awake off", "true"]], [["/api/config", {"awake": "agent"}, None], "overview"],
+            ["limawake active", "<span>Awake: Agent", "true", False, 4], head("Agent · Active"),
+            ["limawake muted", "<span>Awake: On", "false", True, 3], "Keeping the computer awake isn't available on this system"])
         qa = ["#/teams/coteam-dev/chat/qa", "working coteam-dev/qa", "<a><span.st.working>|<b>QA|<span>· coteam dev|<span.step>Bash: ls"]
         lead = ["#/teams/web-team/chat/lead", "working web-team/lead", "<a><span.st.working>|<b>lead|<span>· web team"]
         self.assertEqual(out.pop(), [True, ["button", "limwork muted", "false", "<span>0 working", 0], None,
