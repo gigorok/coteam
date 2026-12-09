@@ -2276,6 +2276,21 @@ const out = {};
         saved[str(svg)] = {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"}
         (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         self.assertEqual((get(q(str(svg)))[0], get(q(str(svg)))[1]["Content-Type"]), (200, "application/octet-stream"))
+        html, md = self.tmp / "concept.html", self.tmp / "report.md"  # listed now too: html is a download, never a page of ours; markdown plain text or a download
+        for f in (html, md):
+            f.write_text("<script>alert(1)</script>")
+            os.utime(f, (later, later))
+        saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
+        saved.update({str(f): {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"} for f in (html, md)})
+        (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
+        st, hd, _ = get(q(str(html)))
+        self.assertEqual((st, hd["Content-Type"], hd["X-Content-Type-Options"]), (200, "application/octet-stream", "nosniff"))
+        self.assertTrue(hd["Content-Disposition"].startswith("attachment"))
+        self.assertIn("sandbox", hd["Content-Security-Policy"])
+        st, hd, _ = get(q(str(md)))
+        self.assertEqual(st, 200)
+        self.assertIn(hd["Content-Type"], ("text/plain; charset=utf-8", "application/octet-stream"))  # an older mimetypes table doesn't know .md: then a download
+        self.assertIn("sandbox", hd["Content-Security-Policy"])
         for sneaky in (f"{self.tmp}/../{self.tmp.name}/secret.txt", "../../../../etc/passwd", f"{shot}/../secret.txt"):  # listed names only, never a path that resolves elsewhere
             self.assertEqual(get(q(sneaky))[0], 404, sneaky)
         self.assertEqual(get("/api/file?path=/etc/passwd%00.png")[0], 404)
@@ -2289,7 +2304,7 @@ const out = {};
         saved[str(self.tmp / "missing.pdf")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
         (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         by = {Path(f["path"]).name: f for f in json.loads(get("/api/files")[2])}
-        self.assertEqual(set(by), {"shot.png", "page.svg", "old.png", "missing.pdf", "logo.svg"})
+        self.assertEqual(set(by), {"shot.png", "page.svg", "old.png", "missing.pdf", "logo.svg", "concept.html", "report.md"})
         self.assertFalse(by["missing.pdf"]["exists"])  # kept, greyed out
         self.assertEqual(get(q(str(old)))[0], 200)  # a fired member's file made after they joined
 
