@@ -945,25 +945,31 @@ console.log(JSON.stringify(out));"""
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = (ROOT / "chat.js").read_text()
-        fn = src[src.index("function drawDraft"):src.index("\n}\n", src.index("function drawDraft")) + 3]
+        fn = src[src.index("let draftBox"):src.index("\n}\n", src.index("function drawDraft")) + 3]
+        poller = (ROOT / "index.html").read_text()
         js = """
-const mk = (cls, extra = {}) => { const n = {cls, children: [], ...extra, remove() { const p = n.parent; if (p) p.children.splice(p.children.indexOf(n), 1); n.parent = null; },
-  get nextSibling() { return n.parent?.children[n.parent.children.indexOf(n) + 1]; }, replaceWith() {},
-  querySelector(s) { return this.children.find(c => c.cls === "draft") || null; }, append(c) { c.remove?.(); c.parent = this; this.children.push(c); } }; return n; };
-const log = mk("log"), $ = () => log; let tab = "chat", current = "rita", pinned = true, members = [{name: "rita", hue: 1, draft: {text: "Hel", ts: "2026-01-01T00:00:02"}}], jumps = 0;
+const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
+  get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
+const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, jumps = 0, members = [{name: "rita", hue: 1, draft: {text: "Hel", ts: "2026-01-01T00:00:02"}}];
 const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++;
 """ + fn + """
-const kinds = () => log.children.map(c => c.cls).join();
-drawDraft(); const out = [kinds(), jumps];                      // shown, and follows the bottom
-log.append(mk("answer", {_answer: "2026-01-01T00:00:01"})); log.append(log.children[0]);  // an older answer is drawn: the draft stays last
-drawDraft(); out.push(kinds());
-const box = log.children[1]; members[0].draft = {text: "Hello", ts: "2026-01-01T00:00:03"}; drawDraft(); out.push(kinds(), log.children[1] !== box);  // new text: a new node
-pinned = false; const j = jumps; members[0].draft.text = "Hello!"; drawDraft(); out.push(jumps === j);  // scrolled up: no scrolling
-log.append(mk("answer", {_answer: "2026-01-01T00:00:04"})); drawDraft(); out.push(kinds());             // the full answer is newer than the draft: no draft, no duplicate
-members[0].draft = null; drawDraft(); out.push(kinds());
+const kinds = () => log.children.map(c => c.cls).join(), ans = (ts, said) => log.append(mk("answer", {_answer: ts, _said: said})), out = [];
+drawDraft(); out.push(kinds(), jumps);                                   // shown, and follows the bottom
+const box = draftBox; drawDraft(); out.push(draftBox === box && jumps === 1);  // same text: the same node, not touched (focus stays)
+box.remove(); drawDraft(2); out.push(draftBox === box, kinds());       // loadLog took it off to draw entries: the same node goes back last
+members[0].draft = {text: "Hello", ts: "2026-01-01T00:00:03"}; drawDraft(); out.push(draftBox !== box);  // new text: a new node
+pinned = false; const j = jumps; ans("2026-01-01T00:00:05", "Hello world"); members[0].draft = {text: "Hello", ts: "2026-01-01T00:00:05"}; drawDraft();
+out.push(kinds(), jumps === j);        // 2: the answer contains the draft and is not older: gone; no scrolling for a reader who is up
+members[0].draft = {text: "Another", ts: "2026-01-01T00:00:05"}; drawDraft(); out.push(kinds());  // the same second, but not its text: a new draft shows
+members[0].draft = null; logStarts = 3; drawDraft(); out.push(kinds());       // 3: members has no draft, but the log hasn't drawn it yet: it stays
+drawDraft(3); out.push(kinds()); logStarts = 4; drawDraft(4); out.push(kinds());  // a log load begun after: gone
+members[0].draft = {text: "Next", ts: "2026-01-01T00:00:06"}; drawDraft(); ans("2026-01-01T00:00:07", "Next one"); members[0].draft = null; drawDraft(); out.push(kinds());  // its answer is drawn first: gone at once, no duplicate
+tab = "members"; members[0].draft = {text: "x", ts: "2026-01-01T00:00:09"}; drawDraft(); out.push(kinds());  // not the chat tab
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["draft", 1, "answer,draft", "answer,draft", True, True, "answer,answer", "answer,answer"])
+        self.assertEqual(out, ["draft", 1, True, True, "draft", True, "answer", True, "answer,draft", "answer,draft", "answer,draft", "answer", "answer,answer", "answer,answer"])
+        # 1: the fast members poll: chat tab only, nothing while a request is in flight (a slow answer would be discarded by the next request)
+        self.assertIn('tab === "chat" && !memBusy &&', poller)
 
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")
@@ -1606,7 +1612,7 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-const drawDraft = () => {}, els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
+let draftBox = null, logStarts = 0; const drawDraft = () => {}, els = {}, $ = id => id === "log" || id === "askbar" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
 let lastTop = 0, pinned = true, asks = [], lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
