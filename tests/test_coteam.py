@@ -3051,7 +3051,14 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         m = lambda mid, alias, name: {"id": mid, "alias": alias, "name": name}  # noqa: E731
         sonnet, fable = m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5"), m("claude-fable-5-2", "fable", "Fable 5.2")
         haiku = m("vendor.haiku:1", "haiku", "vendor.haiku:1")  # the shell's override; an id that says no version stays as it is
-        got = self.get_json("/api/models")["cli"]
+        names = lambda x: {k: x[k] for k in ("id", "alias", "name")} if x else x  # noqa: E731 (effort has its own test)
+
+        def models_now():
+            got = self.get_json("/api/models")
+            got["cli"] = {c: {"models": [names(x) for x in v["models"]], "default": names(v["default"])} for c, v in got["cli"].items()}
+            return got
+
+        got = models_now()["cli"]
         self.assertEqual(got["claude"], {"models": [m("claude-opus-1-0", "opus", "Opus 1.0"), sonnet, haiku, fable], "default": None})
         self.assertEqual(got["codex"], {"models": [], "default": None})
 
@@ -3065,7 +3072,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         status, body = self.post("/api/config", {"models": {"claude": ["claude-opus-5-7", "claude-new-9-1-20270101[1m]", "sonnet", "claude-opus-5-7"],
                                                             "codex": ["gpt-z", "gpt-a"]}})
         self.assertEqual((status, body["models"]["codex"]), (200, ["gpt-z", "gpt-a"]))
-        got = self.get_json("/api/models")
+        got = models_now()
         opus = m("claude-opus-5-6", "opus", "Opus 5.6")
         self.assertEqual(got["cli"]["claude"]["models"], [opus, sonnet, haiku, fable, m("claude-opus-5-7", None, "Opus 5.7"),
                                                           m("claude-new-9-1-20270101[1m]", None, "New 9.1[1m]")])  # own ones last, none twice
@@ -3117,6 +3124,55 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
         got = self.get_json("/api/models")
         self.assertEqual((got["codex"], got["cli"]["codex"]["default"]["name"]), (["gpt-a", "gpt-b"], "GPT Old"))
+
+    def test_models_effective_effort(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_") or k == "CLAUDE_CODE_EFFORT_LEVEL"]:
+            del self.env[k]
+        self.background_api()
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        self.post("/api/config", {"claude": {"effort": "max"}, "codex": {"effort": "max"},  # for new hires: not what an unset member runs at
+                                  "models": {"claude": ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-9"]}})
+
+        def got(cli="claude"):
+            return {x["alias"] or x["id"]: (x["effort"], x["efforts"]) for x in self.get_json("/api/models")["cli"][cli]["models"]}
+
+        def settings(**s):
+            (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))
+
+        efforts = lambda: {k: v[0] for k, v in got().items()}  # noqa: E731
+        every = ["low", "medium", "high", "xhigh", "max"]
+        # the documented defaults; a model the docs don't have is unknown
+        self.assertEqual(got(), {"opus": ("medium", every), "sonnet": ("medium", every), "haiku": ("medium", every), "fable": ("medium", every),
+                                 "claude-opus-4-6": ("high", ["low", "medium", "high", "max"]), "claude-opus-4-7": ("xhigh", every),
+                                 "claude-opus-9": (None, None)})
+        settings(effortLevel="low")  # the top-level key doesn't reach 5.5 and newer, and an unknown model may be one
+        self.assertEqual(efforts(), {"opus": "medium", "sonnet": "medium", "haiku": "medium", "fable": "medium",
+                                     "claude-opus-4-6": "low", "claude-opus-4-7": "low", "claude-opus-9": None})
+        settings(effortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-sonnet-5-5-20261101": {"effortLevel": "xhigh"},
+                                                   "claude-opus-4-6": {"effortLevel": "xhigh"}, "claude-opus-9": {"effortLevel": "high"},
+                                                   "claude-haiku-5-5": {"effortLevel": "max"}, "junk": 3})
+        self.assertEqual(efforts(), {"opus": "high", "sonnet": "xhigh", "haiku": "medium", "fable": "medium",  # settings take no "max"
+                                     "claude-opus-4-6": "high", "claude-opus-4-7": "low", "claude-opus-9": "high"})  # no xhigh on 4.6
+        settings(maxEffortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-opus-5-5": {"maxEffortLevel": "max"}})
+        self.assertEqual((efforts()["opus"], efforts()["sonnet"]), ("high", "low"))  # a model's own cap replaces the top one
+        settings(maxEffortLevel="high", env={"CLAUDE_CODE_EFFORT_LEVEL": "max"}, modelSettings={"opus": {"effortLevel": "low"}})
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-9"]), ("high", "high"))  # the env var beats the settings, not the cap
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "auto"})
+        self.assertEqual(set(efforts().values()), {None})
+        settings(model="opus")
+        self.assertEqual(self.get_json("/api/models")["cli"]["claude"]["default"]["effort"], "medium")
+
+        row = lambda slug, **kw: {"slug": slug, "visibility": "list", **kw}  # noqa: E731
+        levels = [{"effort": e, "description": ""} for e in ("low", "medium", "ultra")] + ["junk"]
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            row("gpt-a", default_reasoning_level="low", supported_reasoning_levels=levels), row("gpt-b", default_reasoning_level=7)]}))
+        toml = self.tmp / "codex" / "config.toml"
+        toml.write_text('model = "gpt-a"\n[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # not a top-level key
+        self.assertEqual(got("codex"), {"gpt-a": ("low", ["low", "medium"]), "gpt-b": (None, None)})  # the model's own default
+        toml.write_text("model = 'gpt-a'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats it
+        self.assertEqual(got("codex"), {"gpt-a": ("high", ["low", "medium"]), "gpt-b": ("high", None)})
+        self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")
 
     def test_app_config_saves_under_a_lock(self):
         import fcntl

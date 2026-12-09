@@ -429,16 +429,21 @@ def claude_settings():
         return {}, os.environ
 
 
+def codex_key(key):
+    """A top-level string key of the user's Codex config.toml, None if it isn't there. tomllib is 3.11+."""
+    try:
+        top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]
+    except (OSError, ValueError):
+        return None
+    found = re.search(rf"""^{key}\s*=\s*["']([^"'\n]+)["']""", top, re.M)
+    return found[1] if found else None
+
+
 def default_model(cli):
     """The model a member without one runs on before its first turn (coteam passes no --model then), from the CLI's user config."""
     # shortcut: ignores project and managed settings, an organization default and Codex profiles; the label corrects itself after the first turn
     if cli == "codex":
-        try:
-            top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]  # top-level keys only
-        except (OSError, ValueError):
-            return "default"
-        found = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
-        return found[1] if found else "default"
+        return codex_key("model") or "default"
     # Claude Code's order: ANTHROPIC_MODEL, the settings' model, then ANTHROPIC_DEFAULT_MODEL (which it ignores for the four below)
     s, env = claude_settings()
     for m in (env.get("ANTHROPIC_MODEL"), s.get("model")):
