@@ -21,6 +21,7 @@ async function loadOverview() {
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
   if (view === "team") drawTeamHead();
+  if (view === "automations" && liveIds() !== autoSig) poll(drawAutomations)();  // not on every poll: only when the set of live teams changed
 }
 
 // Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.
@@ -294,7 +295,7 @@ function drawTeamHead() {
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
   $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
-  $("settings-form").inert = $("sch-form").inert = $("mg-box").inert = old || !!t.unreadable;
+  $("settings-form").inert = $("mg-box").inert = old || !!t.unreadable;
   if (appeared) drawTabs();  // load the open tab: its first load found no team
   else if (tab === "members") drawMembersTab(t);
 }
@@ -304,8 +305,8 @@ function route() {
   const hash = location.hash.slice(1);
   if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : "dash";
-  for (const v of ["dash", "teams", "new", "settings", "team"]) $(`v-${v}`).hidden = v !== view;
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "automations", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -318,7 +319,7 @@ function route() {
   } else team = null;
   if (view === "new") drawNewTeam();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
-  if (over) { paintBlocks(); drawRail(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
+  if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);

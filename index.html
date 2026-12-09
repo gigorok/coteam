@@ -31,6 +31,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   <a href="#/" data-view="dash">Dashboard</a>
   <a href="#/teams" data-view="teams">Teams</a>
   <a href="#/settings" data-view="settings">Settings</a>
+  <a href="#/automations" data-view="automations">Automations</a>
   <div class="group" id="rail-group">Your teams</div>
   <div id="rail-teams"></div>
   <a href="#/new" class="new" data-view="new">New team</a>
@@ -44,6 +45,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 
   <section id="v-dash" hidden></section>
   <section id="v-teams" hidden></section>
+  <section id="v-automations" hidden></section>
   <section id="v-settings" hidden>
     <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
     <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>
@@ -149,7 +151,6 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
     <div id="tab-settings" role="tabpanel" hidden>
       <form class="grid" id="settings-form"></form>
       <div id="mg-box"></div>
-      <form class="grid" id="sch-form"></form>
       <section class="dzone" id="dzone" aria-labelledby="dzone-h">
         <div><h2 id="dzone-h">Danger zone</h2><p class="muted">Archiving fires everyone on the team. Their files, logs and branches are kept.</p></div>
         <button class="danger" id="archive" type="button">Archive</button>
