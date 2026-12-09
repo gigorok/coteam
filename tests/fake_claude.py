@@ -141,6 +141,7 @@ for event in (
                     os.killpg(c.pid, signal.SIGKILL)
         # FAKE_KEEP_BG: a TERMed CLI leaves its background commands running (they have sessions of their own): coteam must stop them
         signal.signal(signal.SIGTERM, lambda *_: (child and not os.environ.get("FAKE_KEEP_BG") and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
+        open(os.environ["FAKE_GATE"] + ".reached", "w").close()  # for tests: everything before the gate is printed
         for _ in range(1200):
             if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
                 break

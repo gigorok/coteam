@@ -195,7 +195,8 @@ function render() {
   const other = m?.name === "lead" ? null : m;  // the lead's status is the top panel
   drawStatus($("status"), other, other && state(other.name), "member");
   $("stop").disabled = !m?.busy || !m.turn;  // between turns there is no turn to name
-  $("stop").hidden = $("terminal").hidden = !m;
+  $("stop").hidden = !m;
+  $("terminal").hidden = !m || m.state === "fired" || !!ot?.archived;  // like Fire: an active member of a live team
   $("fire").hidden = !m || m.name === "lead";
   // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
   suggestion = m && !m.busy && !m.queued ? m.suggestion || "" : "";

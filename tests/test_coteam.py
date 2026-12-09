@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import types
 import tempfile
 import threading
 import time
@@ -3010,7 +3011,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.background_api()
         f = self.home / "logs" / "rita.draft.json"
         self.wait_for(lambda: self.api_member()["busy"] and self.log("rita"), "the turn")
-        self.wait_for(lambda: self.api_member()["turn"] and not f.exists(), "no draft after message_stop")
+        self.wait_for(lambda: gate.with_name("gate.reached").exists() and not f.exists(), "no draft after message_stop")
+        time.sleep(0.3)  # the draft may still be in the pipe when the fake reaches its gate: it must not appear
+        self.assertFalse(f.exists())
         self.assertIsNone(self.api_member()["draft"])
         gate.write_text("")
         self.wait_idle("rita")
@@ -4112,23 +4115,34 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
+    def stub(self, bindir, exe, code=0, err=""):
+        """An executable that records [argv, cwd] in <bindir>/<exe>.json (written whole, then renamed) and exits with code."""
+        bindir.mkdir(exist_ok=True)
+        rec = bindir / f"{exe}.json"
+        (bindir / exe).write_text(f'#!{sys.executable}\nimport json, os, sys\njson.dump([sys.argv, os.getcwd()], open({str(rec)!r} + ".tmp", "w"))\n'
+                                  f'os.rename({str(rec)!r} + ".tmp", {str(rec)!r})\nsys.stderr.write({err!r})\nsys.exit({code})\n')
+        (bindir / exe).chmod(0o755)
+        return rec
+
     def test_terminal_button_opens_the_members_folder_in_the_terminal_app(self):
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
-        bindir, rec = self.tmp / "tbin", self.tmp / "term.json"
-        bindir.mkdir()
-        for exe in ("open", "x-terminal-emulator"):  # stand-ins: nothing real opens
-            (bindir / exe).write_text(f'#!{sys.executable}\nimport json, os, sys\njson.dump([sys.argv, os.getcwd()], open({str(rec)!r}, "w"))\n')
-            (bindir / exe).chmod(0o755)
+        bindir = self.tmp / "tbin"
+        recs = {exe: self.stub(bindir, exe) for exe in ("osascript", "x-terminal-emulator")}  # stand-ins: nothing real opens
         self.env.update(PATH=f"{bindir}{os.pathsep}{bindir.parent / 'nope'}{os.pathsep}/usr/bin:/bin", TERM_PROGRAM="iTerm.app")
         self.background_api()
         wd = json.loads((self.home / "roster.json").read_text())["rita"]["workdir"]
         self.assertEqual(self.post("/api/terminal", {"name": "rita"})[0], 200)
-        self.wait_for(rec.exists, "the terminal command")
-        argv, cwd = json.loads(rec.read_text())
-        if sys.platform == "darwin":
-            self.assertEqual((Path(argv[0]).name, argv[1:]), ("open", ["-a", "iTerm", wd]))
+        if sys.platform == "darwin":  # the folder is an argv item of the script, never in its source, and never handed to `open`
+            self.wait_for(recs["osascript"].exists, "the terminal command")
+            argv, _ = json.loads(recs["osascript"].read_text())
+            self.assertEqual((argv[1], argv[3:]), ("-e", ["--", wd]))
+            self.assertIn('tell application "iTerm"', argv[2])
+            self.assertIn("cd -- ", argv[2])
+            self.assertNotIn(wd, argv[2])
         else:
-            self.assertEqual((Path(argv[0]).name, os.path.realpath(cwd)), ("x-terminal-emulator", os.path.realpath(wd)))
+            self.wait_for(recs["x-terminal-emulator"].exists, "the terminal command")
+            argv, cwd = json.loads(recs["x-terminal-emulator"].read_text())
+            self.assertEqual((argv[0], os.path.realpath(cwd)), (str(bindir / "x-terminal-emulator"), os.path.realpath(wd)))
         code, body = self.post("/api/terminal", {"name": "nobody"})
         self.assertEqual(code, 400)
         self.assertIn("no active member", body["error"])
@@ -4136,6 +4150,57 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         code, body = self.post("/api/terminal", {"name": "rita"})
         self.assertEqual(code, 400)
         self.assertIn("doesn't exist", body["error"])
+
+    def terminal_call(self, platform, path, folder=None, **env):
+        """open_terminal's own code, as on `platform`, with PATH and a member whose workdir is `folder`."""
+        mod = load_coteam("coteam_mod_terminal")
+        g = mod.open_terminal.__globals__
+        folder = folder or self.tmp / "folder"
+        folder.mkdir(exist_ok=True)
+        old = g["member"], g["sys"], dict(os.environ)
+        g["member"], g["sys"] = (lambda n: {"workdir": str(folder)}), types.SimpleNamespace(platform=platform)
+        os.environ.update(PATH=path, **env)
+        try:
+            mod.open_terminal("rita")
+        finally:
+            g["member"], g["sys"] = old[0], old[1]
+            os.environ.clear()
+            os.environ.update(old[2])
+
+    def test_terminal_on_macos_runs_a_cd_in_a_new_window(self):
+        bindir = self.tmp / "mbin"
+        rec = self.stub(bindir, "osascript")
+        folder = self.tmp / "it's a folder"
+        self.terminal_call("darwin", str(bindir), folder, TERM_PROGRAM="Apple_Terminal")
+        argv, _ = json.loads(rec.read_text())
+        self.assertEqual((argv[1], argv[3:]), ("-e", ["--", str(folder)]))
+        self.assertIn('tell application "Terminal"', argv[2])
+        self.assertIn('"cd -- " & quoted form of item 1 of argv', argv[2])
+        self.assertNotIn(str(folder), argv[2])  # a path is data: it can't end up as script source
+        self.terminal_call("darwin", str(bindir), folder, TERM_PROGRAM="iTerm.app")
+        self.assertIn("create window with default profile", json.loads(rec.read_text())[0][2])
+        self.stub(bindir, "osascript", 41, "boom: no such app")  # a launcher that fails is reported, with what it said
+        with self.assertRaisesRegex(Exception, "can't open a terminal: boom: no such app"):
+            self.terminal_call("darwin", str(bindir), folder)
+
+    def test_terminal_on_linux_launches_the_absolute_path_and_reports_a_quick_failure(self):
+        mine = self.tmp / "lbin"
+        rec = self.stub(mine, "x-terminal-emulator")
+        folder = self.tmp / "wd"
+        folder.mkdir()
+        (folder / "x-terminal-emulator").write_text("#!/bin/sh\ntouch planted\n")  # a member's look-alike in its own folder
+        (folder / "x-terminal-emulator").chmod(0o755)
+        rel = os.path.relpath(mine, os.getcwd())  # a relative PATH entry: it must not be looked up again from the folder
+        self.terminal_call("linux", rel, folder)
+        self.wait_for(rec.exists, "the terminal")
+        argv, cwd = json.loads(rec.read_text())
+        self.assertEqual((argv[0], os.path.realpath(cwd)), (str(mine / "x-terminal-emulator"), os.path.realpath(folder)))
+        self.assertFalse((folder / "planted").exists())
+        self.stub(mine, "x-terminal-emulator", 41, "no display")
+        with self.assertRaisesRegex(Exception, "no display"):
+            self.terminal_call("linux", str(mine), folder)
+        with self.assertRaisesRegex(Exception, "no terminal app found"):
+            self.terminal_call("linux", str(self.tmp / "nothing"), folder)
 
     def test_page_terminal_button_posts_the_open_member(self):
         if not shutil.which("node"):
@@ -4148,6 +4213,18 @@ const calls = [], els = {terminal: {}}, $ = id => els[id], current = "rita", gua
 els.terminal.onclick().then(() => console.log(JSON.stringify(calls)));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [["/api/terminal", {"name": "rita"}]])
+
+    def test_page_terminal_button_hides_for_fired_members_and_archived_teams(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        line = next(l for l in (ROOT / "chat.js").read_text().splitlines() if l.strip().startswith('$("terminal").hidden'))
+        js = """const els = {terminal: {}}, $ = id => els[id];
+const hidden = (m, ot) => {
+""" + line + """
+return els.terminal.hidden; };
+console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {}), hidden({state: "fired"}, {}), hidden({state: "active"}, {archived: true})]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [True, False, True, True])
 
     def test_page_sets_model_and_effort(self):
         self.coteam("hire", "rita", "--role", "x")

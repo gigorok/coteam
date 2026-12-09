@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import stat
 import subprocess
 import sys
@@ -493,19 +494,40 @@ def ls():
 
 
 def open_terminal(name):
-    """Open the user's own terminal app in an active member's folder; detached, not waited for (the server is on this machine, localhost only)."""
+    """Open the user's own terminal app in an active member's folder (the server is on this machine, localhost only).
+    The folder never goes to the launcher as a document or a command: macOS runs a `cd` in a new shell window (a path that
+    isn't a folder can only fail the cd), Linux starts the terminal with it as cwd. Members control the folder, so no re-resolving a checked name."""
     wd = member(name)["workdir"]
     if not os.path.isdir(wd):
         raise Err(f"{name}'s folder {wd} doesn't exist")
-    if sys.platform == "darwin":
-        # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
-        cmd, cwd = ["open", "-a", "iTerm" if os.environ.get("TERM_PROGRAM") == "iTerm.app" else "Terminal", wd], None
-    else:
-        exe = next((e for e in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal") if shutil.which(e)), None)
+    quiet = dict(start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    try:
+        if sys.platform == "darwin":
+            # shortcut: only Terminal and iTerm (by TERM_PROGRAM); others (Ghostty, WezTerm...) get Terminal, add them when asked
+            iterm = os.environ.get("TERM_PROGRAM") == "iTerm.app"
+            script = ('on run argv\nset c to "cd -- " & quoted form of item 1 of argv\n'
+                      + ('tell application "iTerm"\nset w to (create window with default profile)\ntell current session of w to write text c\nend tell\n' if iterm else
+                         'tell application "Terminal"\nactivate\ndo script c\nend tell\n') + "end run")
+            r = subprocess.run([os.path.abspath(shutil.which("osascript") or "/usr/bin/osascript"), "-e", script, "--", wd], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            if r.returncode:
+                raise Err("can't open a terminal: " + (r.stderr.strip() or f"osascript exited {r.returncode}"))
+            return
+        exe = next((p for p in map(shutil.which, ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal")) if p), None)
         if not exe:
             raise Err("no terminal app found")
-        cmd, cwd = [exe, *(["--working-directory", wd] if exe == "gnome-terminal" else [])], wd
-    try:
-        subprocess.Popen(cmd, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        exe = os.path.abspath(exe)  # which() may give a relative path (relative PATH entry); the cwd change below would re-resolve it
+        errf = tempfile.TemporaryFile()
+        proc = subprocess.Popen([exe, *(["--working-directory", wd] if os.path.basename(exe) == "gnome-terminal" else [])], cwd=wd, stderr=errf, **quiet)
+    except subprocess.TimeoutExpired:
+        raise Err("can't open a terminal: osascript timed out") from None
     except OSError as e:
         raise Err(f"can't open a terminal: {e}") from None
+    # A terminal that stays up is left running; one that fails fast (no display, bad flags) is reported.
+    # shortcut: a launcher that fails after 0.5 s goes unseen, so the request stays quick
+    try:
+        proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        return
+    if proc.returncode:
+        errf.seek(0)
+        raise Err("can't open a terminal: " + (errf.read().decode(errors="replace").strip()[-200:] or f"exited {proc.returncode}"))
