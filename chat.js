@@ -1,44 +1,32 @@
 // ---------- chat tab ----------
-let memSeq = 0, memBusy = false;  // memBusy: a members request is in flight (the fast draft poll skips its tick then, or a slow server would only ever answer discarded loads)
+let memSeq = 0;
 async function loadMembers() {
   if (view !== "team" || !team) return;
-  let list; const t = team, n = ++memSeq;
-  memBusy = true;
-  try { list = await api("/api/members"); } finally { memBusy = false; }
+  const t = team, n = ++memSeq, list = await api("/api/members");
   if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
   members = list;
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  drawDraft();  // every load: the draft changes more often than the rest, which the key below leaves out
-  if (!unchanged("members", live, list.map(m => ({ ...m, draft: null })), ot, team, current, tab, seen, blkGone)) {  // ot: rows show the overview's state too
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone)) {  // ot: rows show the overview's state too
     render();
     if (tab === "members" && ot) drawMembersTab(ot);
   }
   if (tab === "activity" && journalFor !== journalMembers()) drawJournal();  // only on a change: polls must not close the open filter
   loadTails();
 }
-// The open member's answer while it is being written (the draft /api/members serves), as the log's last entry: an answer's look, dimmed, with "writing…".
-// Partial markdown is safe in md() (an open code fence just runs to the end).
-// Gone when the full entry is drawn: the last drawn answer is not older than the draft and contains its text (timestamps have 1 s precision: a new draft can share the second of a short answer, so ts alone isn't enough).
-// A draft that /api/members no longer has stays until a log load that started after that has drawn (the answer lands in the log first, but the log is polled less often).
-// shortcut: a draft capped at its last 20000 characters isn't a prefix of its answer, so it stays until that log load; fine, it is one second.
-let draftBox = null, logStarts = 0;  // draftBox: the node (kept while loadLog moves it), logStarts: loadLog runs begun
-function drawDraft(loaded = 0) {  // loaded: the number of the loadLog run calling
-  const log = $("log"), m = members.find(m => m.name === current), d = m?.draft, gone = () => { draftBox?.remove(); draftBox = null; };
-  const last = [...log.children].reverse().find(n => n._answer);
-  if (draftBox && draftBox._who !== `${team}/${current}`) gone();
-  const ref = d || (draftBox && { text: draftBox._text, ts: draftBox._ts });  // a kept draft counts too: its answer may be drawn before the log load that retires it
-  if (tab !== "chat" || (ref && last && ref.ts <= last._answer && last._said.startsWith(ref.text))) return gone();
-  if (!d) {
-    if (!draftBox) return;
-    draftBox._nullAt ??= logStarts;
-    if (loaded > draftBox._nullAt) return gone();
-  } else if (draftBox?._text !== d.text) {
+// The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
+// response being drawn, read by the server after its entries, so a snapshot never has the answer and its draft both. Partial markdown is safe in md().
+// shortcut: it refreshes once a second (the log poll), and stays as it was while log requests fail.
+let draftBox = null;  // the node, kept while loadLog moves it (a same-text draft is the same node: focus stays)
+function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
+  const log = $("log"), m = members.find(m => m.name === current), who = `${team}/${current}`, gone = () => { draftBox?.remove(); draftBox = null; };
+  if (!dr || !m || tab !== "chat") return gone();
+  if (draftBox?._who !== who || draftBox._text !== dr.text) {
     gone();
-    draftBox = h("div", { class: "entry msg draft", style: nameColor(hueOf(m)) }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(d.text));
-    draftBox._text = d.text; draftBox._ts = d.ts; draftBox._who = `${team}/${current}`;
-  } else delete draftBox._nullAt;
+    draftBox = h("div", { class: "entry msg draft", style: nameColor(hueOf(m)) }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
+    draftBox._text = dr.text; draftBox._who = who;
+  }
   if (draftBox.parentNode !== log || draftBox.nextSibling) { log.append(draftBox); if (pinned) toBottom(); }  // a reader who scrolled up is left where they are
 }
 // Opened background commands (by [team, member, task id]) show their output's last lines, fetched with each members poll.
@@ -450,7 +438,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     else log.append(box);
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
     if (e.kind === "msg" && e.from === name) {
-      box._answer = e.ts; box._said = e.text;
+      box._answer = e.ts;
       if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
     }
   }
@@ -487,7 +475,7 @@ async function loadLog() {
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next, opened = openSeq, run = ++logStarts;
+  const name = current, t = team, after = next, opened = openSeq;
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
@@ -510,7 +498,7 @@ async function loadLog() {
       if (line && !log.offsetParent) lineWait = line;  // another tab is shown: nothing to measure yet
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
-    drawDraft(run);
+    drawDraft(d.draft);
     showThumbs();
     askbar();
   } finally {

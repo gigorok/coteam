@@ -211,7 +211,10 @@ def read_log(name, after, limit=0, before=None):
             continue
         if is_entry(e) and e["kind"] != "result":  # the dashboard feed's mark: the text is in the chat already
             entries.append(e)
-    return {"entries": entries, "next": len(lines), "start": start}
+    out = {"entries": entries, "next": len(lines), "start": start}
+    if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
+        out["draft"] = draft(name)
+    return out
 
 
 MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpinned
