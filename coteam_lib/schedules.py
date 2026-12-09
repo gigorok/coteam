@@ -63,6 +63,31 @@ def schedule_add(to, at, days, text, at_time=None):
     return sid
 
 
+def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None):
+    """Change only the given fields, checked as in schedule_add. A new time/days follows the add rule: already past today = today done."""
+    if to is not None:
+        member(to)
+    if at is not None:
+        check_at(at)
+    if days is not None:
+        check_days(days)
+    if text is not None and not text.strip():
+        raise Err("empty message")
+    at_time = at_time or datetime.now()
+
+    def go(lst):
+        cur = next((x for x in lst if x.get("id") == sid), None)
+        if cur is None:
+            raise Err(f"no schedule {sid}")
+        for k, v in (("to", to), ("at", at), ("days", days and days.strip().lower()), ("text", text)):
+            if v is not None:
+                cur[k] = v
+        if at is not None or days is not None:
+            due = schedule_due({"at": cur["at"], "days": cur.get("days") or "daily", "last": None}, at_time)
+            cur["last"] = at_time.date().isoformat() if due else None
+    edit_schedules(go)
+
+
 def schedule_rm(sid):
     def rm(lst):
         keep = [x for x in lst if x.get("id") != sid]

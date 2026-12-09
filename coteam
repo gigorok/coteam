@@ -91,6 +91,11 @@ def main():
     sa.add_argument("--at", required=True, help="HH:MM, local time")
     sa.add_argument("--days", default="daily", help="daily (default), a list like mon,wed or a range like mon-fri")
     sa.add_argument("text", nargs="+")
+    se = sc.add_parser("edit", help="change a schedule's member, time, days or text")
+    se.add_argument("id")
+    se.add_argument("--to")
+    se.add_argument("--at", help="HH:MM, local time")
+    se.add_argument("--days")
     sc.add_parser("ls", help="list the team's schedules")
     sc.add_parser("rm", help="remove a schedule").add_argument("id")
     sc.add_parser("pause", help="skip a schedule until resumed").add_argument("id")
@@ -100,7 +105,9 @@ def main():
     sub.add_parser("resume", help="start every member with queued messages, in all teams")
     sub.add_parser("_drain").add_argument("name")
     sub.choices["_drain"].add_argument("kicked", nargs="?")
-    a = ap.parse_args()
+    a, rest = ap.parse_known_args()
+    if rest and not (a.cmd == "schedule" and a.sub == "edit" and not any(r.startswith("-") for r in rest)):
+        ap.error("unrecognized arguments: " + " ".join(rest))  # `schedule edit` takes its text as the words left after the options
     try:
         if a.cmd == "ui":
             return serve(a.port)
@@ -169,6 +176,9 @@ def main():
             elif a.sub == "rm":
                 schedule_rm(a.id)
                 print(f"removed {a.id}")
+            elif a.sub == "edit":
+                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, " ".join(rest) or None)
+                print(f"edited {a.id}")
             elif a.sub in ("pause", "resume"):
                 schedule_pause(a.id, a.sub == "pause")
                 print(f"{a.sub}d {a.id}")
