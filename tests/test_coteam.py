@@ -797,7 +797,7 @@ const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Er
         self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
         self.assertIn("go|A · Lead · daily · 09:00", text)
         self.assertIn("Could not load: boom", text)
-        self.assertIn("paused|Resume|Remove", text)
+        self.assertIn("paused|Edit|Resume|Remove", text)
         self.assertNotIn("Nothing scheduled", text)
 
     def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
