@@ -189,7 +189,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path).
 - Files & links and Activity show the newest 50 with a Show more button. Long messages from other members are folded.
-  Each answer is tagged with the message it replies to.
+  Each answer is tagged with the message it replies to. A Claude member's answer shows in the chat, dimmed with
+  "writing…", while it is being written; Codex members show it only when finished.
 
 ### Templates
 
