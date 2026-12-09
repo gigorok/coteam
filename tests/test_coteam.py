@@ -2219,7 +2219,7 @@ const out = {};
         shot.write_bytes(b"\x89PNG")
         secret = self.tmp / "secret.txt"
         secret.write_text("no")
-        page = self.tmp / "page.html"
+        page = self.tmp / "page.svg"
         page.write_text("<b>")
         ancient = self.tmp / "ancient.txt"  # exists, but older than the team: only named, not made
         ancient.write_text("sys")
@@ -2257,13 +2257,13 @@ const out = {};
 
         files = json.loads(get("/api/files")[2])
         by = {Path(f["path"]).name: f for f in files}
-        self.assertEqual(set(by), {"shot.png", "page.html", "old.png"})  # nope.png doesn't exist; you naming secret.txt doesn't count
+        self.assertEqual(set(by), {"shot.png", "page.svg", "old.png"})  # nope.png doesn't exist; you naming secret.txt doesn't count; a .txt is source, not a deliverable
         self.assertEqual((by["shot.png"]["size"], by["shot.png"]["by"], by["old.png"]["by"]), (4, "lead", "gone"))
         self.assertEqual(files[-1]["path"], str(old))  # newest first
         q = lambda p: "/api/file?path=" + urllib.parse.quote(p)  # noqa: E731
         status, headers, body = get(q(str(shot)))
         self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", b"\x89PNG"))
-        status, headers, _ = get(q(by["page.html"]["path"]))  # html never runs in our origin
+        status, headers, _ = get(q(by["page.svg"]["path"]))  # html never runs in our origin
         self.assertEqual((status, headers["Content-Type"]), (200, "application/octet-stream"))
         self.assertIn("attachment", headers["Content-Disposition"])
         self.assertEqual(get(q(str(secret)))[0], 404)  # exists, but not in the list
@@ -2282,11 +2282,15 @@ const out = {};
         self.assertEqual(get(q(str(ancient)))[0], 404)  # saved in files.json (by the reply), but older than the lead
         saved = json.loads((self.root / "teams" / ".run-main" / "files.json").read_text())
         saved[str(ancient)] = {"by": "gone", "ts": "2020-02-01T00:00:00+00:00"}  # also older than the fired member
-        saved[str(self.tmp / "missing.txt")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
+        code = self.tmp / "code.py"  # made after the lead joined, but source: not listed
+        code.write_text("x")
+        os.utime(code, (later, later))
+        saved[str(code)] = {"by": "lead", "ts": "2030-01-01T00:00:00+00:00"}
+        saved[str(self.tmp / "missing.pdf")] = {"by": "lead", "ts": "2020-02-01T00:00:00+00:00"}
         (self.root / "teams" / ".run-main" / "files.json").write_text(json.dumps(saved))
         by = {Path(f["path"]).name: f for f in json.loads(get("/api/files")[2])}
-        self.assertEqual(set(by), {"shot.png", "page.html", "old.png", "missing.txt", "logo.svg"})
-        self.assertFalse(by["missing.txt"]["exists"])  # kept, greyed out
+        self.assertEqual(set(by), {"shot.png", "page.svg", "old.png", "missing.pdf", "logo.svg"})
+        self.assertFalse(by["missing.pdf"]["exists"])  # kept, greyed out
         self.assertEqual(get(q(str(old)))[0], 200)  # a fired member's file made after they joined
 
         # the person's attachments: this team's uploads folder is served too, and nothing that only looks like it
@@ -2349,13 +2353,20 @@ const out = {};
         self.assertEqual([m.link_label(u) for u in ("https://j.example/browse/ABC-12?x=1", "https://gitlab.example/g/p/-/merge_requests/7",
                                                     "https://github.com/o/r/pull/9", "https://docs.example/a/b")],
                          ["ABC-12", "MR !7", "PR #9", "docs.example"])
+        for u in ("https://github.com/o/r/pull/9", "https://gitlab.x/g/p/-/merge_requests/7", "https://gitlab.x/g/p/merge_requests/7", "https://github.com/o/r/issues/3",
+                  "https://github.com/o/r/commit/abc1234", "https://github.com/o/r/actions/runs/55", "https://gitlab.x/g/p/-/pipelines/8", "https://gitlab.x/g/p/-/jobs/8",
+                  "https://github.com/o/r/releases/tag/v1", "https://j.example/browse/ABC-12", "https://x.atlassian.net/jira", "https://docs.google.com/document/d/1",
+                  "https://www.figma.com/file/a", "https://notion.so/p", "https://linear.app/t/issue/A-1"):
+            self.assertTrue(m.work_link(u), u)
+        for u in ("https://github.com/o/r", "https://docs.python.org/3/", "https://blog.example/post/12", "https://google.com/search?q=pull/9x", "https://example.com/notfigma.com"):
+            self.assertFalse(m.work_link(u), u)
         logs = self.home / "logs"
         ev = lambda ts, frm, kind, text: json.dumps({"ts": ts, "from": frm, "kind": kind, "text": text}) + "\n"  # noqa: E731
-        (logs / "gone.jsonl").write_text(ev("2020-01-01T00:00:00+00:00", "gone", "reply", "https://a.example/x and https://old.example/")
+        (logs / "gone.jsonl").write_text(ev("2020-01-01T00:00:00+00:00", "gone", "reply", "https://github.com/o/r/pull/9 and https://x.atlassian.net/browse/AB-1")
                                          + ev("2020-01-03T00:00:00+00:00", "gone", "tool", "https://tool.example/") + "not json http\n"
                                          + json.dumps({"kind": "msg", "text": "https://nokeys.example/"}) + "\n"  # missing ts and from: skipped
                                          + ev("2020-01-04T00:00:00+00:00", "you", "msg", "> https://old.example/\n> https://cut.example/ab\nthanks"))
-        (logs / "lead.jsonl").write_text(ev("2020-01-02T00:00:00+00:00", "you", "msg", "again https://a.example/x"))
+        (logs / "lead.jsonl").write_text(ev("2020-01-02T00:00:00+00:00", "you", "msg", "again https://github.com/o/r/pull/9 https://blog.example/post https://github.com/o/r"))
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -2365,7 +2376,7 @@ const out = {};
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/links?team=main") as r:
             links = json.loads(r.read())
         self.assertEqual([(x["url"], x["by"], x["label"]) for x in links],
-                         [("https://a.example/x", "you", "a.example"), ("https://old.example/", "gone", "old.example")])
+                         [("https://github.com/o/r/pull/9", "you", "PR #9"), ("https://x.atlassian.net/browse/AB-1", "gone", "AB-1")])  # blog and plain repo URLs are dropped
 
     def test_renamed_script_drains_itself(self):
         # _drain runs the script again by its own path: a copy under another name, with coteam_lib beside it, must answer
@@ -3518,8 +3529,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         f = mod.run_file("files.json")
         good = {"by": "lead", "ts": "2026-01-01T00:00:00+00:00"}
-        for text, want in (("[]", None), ("nope", None), ('{"a": 1}', {}), (json.dumps({"/a": good, "/b": {"by": "../../x", "ts": "t"},
-                           "/c": {"by": 1, "ts": "t"}, "/d": {"by": "lead", "ts": 5}, "/e": {"by": "lead"}}), {"/a": good})):
+        for text, want in (("[]", None), ("nope", None), ('{"a": 1}', {}), (json.dumps({"/a.pdf": good, "/b": {"by": "../../x", "ts": "t"},
+                           "/c": {"by": 1, "ts": "t"}, "/d": {"by": "lead", "ts": 5}, "/e": {"by": "lead"}}), {"/a.pdf": good})):
             f.write_text(text)
             self.assertEqual(mod.read_files(), want, text)
             mod.record_files("lead", str(self.tmp), [], "")  # a turn's record still works: a list here was a TypeError

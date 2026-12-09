@@ -66,10 +66,28 @@ def joined(name):
         return None
 
 
+# What the Files & links tab lists, filtered at read time (what is recorded is unchanged).
+# shortcut: fixed lists (deliverable extensions, work-link shapes and hosts), extend when asked
+DELIVERABLE_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".mov", ".webm", ".docx", ".xlsx", ".pptx", ".odt", ".csv", ".zip"}
+WORK_PATH = re.compile(r"/(pull/\d+|(-/)?merge_requests/\d+|(-/)?issues/\d+|commits?/[0-9a-f]{7,40}|actions/runs/\d+|-/pipelines/\d+|-/jobs/\d+|releases(/|$)|browse/[A-Z][A-Z0-9]*-\d+)")
+WORK_HOSTS = ("docs.google.com", "figma.com", "notion.so", "linear.app", "atlassian.net")
+
+
+def work_link(url):
+    try:
+        u = urlsplit(url)
+        host = u.hostname or ""
+    except ValueError:
+        return False
+    return bool(WORK_PATH.search(u.path)) or any(host == h or host.endswith("." + h) for h in WORK_HOSTS)
+
+
 def team_files():
-    """Files the team made, newest first."""
+    """Deliverables the team made (documents and media, not source), newest first."""
     out, since = [], {}
     for p, v in load_files().items():
+        if os.path.splitext(p)[1].lower() not in DELIVERABLE_EXT:
+            continue
         try:
             size = os.stat(p).st_size
             # Naming a file isn't making it: it counts only if modified since its recorder joined.
@@ -141,7 +159,7 @@ def team_links():
                     ts, frm = e["ts"], e["from"]
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
-                for u in urls:
+                for u in filter(work_link, urls):
                     if u not in seen or ts > seen[u]["ts"]:
                         seen[u] = {"url": u, "label": link_label(u), "by": frm, "ts": ts}
     return sorted(seen.values(), key=lambda x: x["ts"], reverse=True)
