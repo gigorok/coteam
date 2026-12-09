@@ -158,12 +158,11 @@ function render() {
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
-  const c = m?.context, band = ctxBand(c), cut = c?.limit || c?.window;
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
-  const front = m ? [[m.branch || (m.repo ? m.workdir : "team folder"), m.groups.length ? `groups: ${m.groups.join(", ")}` : ""].filter(Boolean).join("   "), usage].filter(Boolean).join("   ") : "";
-  $("where").replaceChildren(...[front && el("span", "", front), c && h("span", { class: "tail" }, front ? ", " : "", h("span", { class: band && `ctx-${band}`,
-    title: cut ? (m.cli === "codex" ? `Context window ${tok(cut)}` : `Compacts automatically at ${tok(cut)}`) : null },
-    `ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : ""}`))].filter(Boolean));
+  // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
+  const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
+  $("where").replaceChildren(...(front ? [el("span", "", front)] : []));
+  drawTools(m, ot);
   // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash
   // command (one with an id) gets its own Stop. A task's node stays put while it runs (a replaced button loses its click); times update in place.
   // shortcut: a task listed before the pressed Stop that ends mid-click still shifts it, so that click is lost; pin positions if it bites.
@@ -205,7 +204,7 @@ function render() {
 
 function select(name) {
   if (name === current) return;
-  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply();
+  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closeRuns();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -722,11 +721,95 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
 }
 
+// The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
+function drawTools(m, ot) {
+  const run = $("runbtn"), ring = $("ctxring"), c = m?.context, cut = c?.limit || c?.window;
+  run.hidden = !m; ring.hidden = !c;
+  if (m) {
+    run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
+    run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"} ⌄`;
+    run.title = `Model: ${m.model} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
+  }
+  const pop = $("runpop");  // open while a poll brings a change: its checks follow the button; never another member's
+  if (!pop.hidden) pop._name === m?.name && pop._team === team && !run.disabled ? drawRuns() : closeRuns();
+  if (c) {
+    const pct = cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, n = x => x.toLocaleString("en-US");
+    ring.className = ctxBand(c) && `ctx-${ctxBand(c)}`;
+    ring.style.setProperty("--p", pct);
+    ring.title = cut ? `ctx ${tok(c.tokens)} of ${tok(cut)}: ${n(c.tokens)} of ${n(cut)} tokens (${pct}%). ${m.cli === "codex" ? "The context window" : "Compacts automatically at this size"}` : `ctx ${n(c.tokens)} tokens`;
+    ring.setAttribute("aria-label", ring.title);
+  }
+  $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, m.branch ? "worktree" : m.repo ? m.workdir : "team folder"), m.branch && h("span", { title: m.branch }, m.branch),
+    ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
+}
+// Send is off with nothing to send; a suggested prompt gets a "Tab" key badge: it is drawn over the (then unseen) placeholder.
+function syncBox() {
+  const v = $("msg").value;
+  $("send").disabled = !v.trim() && !pending.length;
+  const show = !!suggestion && !v;
+  $("suggested").hidden = !show;
+  $("sugtext").textContent = suggestion;
+  $("sugdesc").textContent = show ? `Suggestion: ${suggestion}. Press Tab to insert it.` : "";
+  if (show) $("msg").setAttribute("aria-describedby", "sugdesc"); else $("msg").removeAttribute("aria-describedby");
+}
+
+// Model and effort of the member being chatted with, in a menu above its button; the same calls as the Members tab's pickers.
+// Shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
+function drawRuns() {
+  const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
+  if (!row) return closeRuns();
+  const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
+  const sig = JSON.stringify([row.display, row.model, row.model_set, row.effort, models, efforts]);
+  if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
+  pop._sig = sig;
+  const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const runs = row.model && row.model !== "default" ? `${shortModel(row.model)} (default)` : "default model";
+  const group = (key, title, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", "aria-labelledby": `run-${key}` },
+    ["", ...(set && !list.includes(set) ? [set] : []), ...list].map(v => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (set || "")),
+      onclick: guard(async () => {
+        await saveRun(key, name, v, t);
+        await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
+      }) }, v || dflt)))];
+  pop.replaceChildren(...group("model", "Model", row.model_set, models, row.model_set ? "default model" : runs),
+    ...group("effort", "Effort", row.effort, efforts, "auto effort"), el("p", "", `Applies from ${row.display}'s next turn.`));
+  if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
+}
+function openRuns() {
+  const pop = $("runpop"), run = $("runbtn"), r = run.getBoundingClientRect();
+  Object.assign(pop, { _name: current, _team: team, _sig: "", hidden: false });
+  run.setAttribute("aria-expanded", "true");
+  pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
+  pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+  drawRuns();
+  pop.querySelector('[aria-pressed="true"]')?.focus();
+}
+function closeRuns() { $("runpop").hidden = true; $("runbtn").setAttribute("aria-expanded", "false"); }
+$("runbtn").onclick = () => $("runpop").hidden ? openRuns() : closeRuns();
+$("runpop").addEventListener("keydown", ev => {
+  const all = [...$("runpop").querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  // The menu sits at the end of the form: tabbing past either end goes back to its button (Tab then goes on from there).
+  if (ev.key === "Tab" && i === (ev.shiftKey ? 0 : all.length - 1)) { closeRuns(); $("runbtn").focus(); if (ev.shiftKey) ev.preventDefault(); return; }
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+  ev.preventDefault(); all[(i + (ev.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+});
+// It closes like the status bar's panels: Escape, a click or tap outside, focus moving out, and (its place being measured
+// once, for one page) a resize or a change of page.
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape" || $("runpop").hidden || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+  ev.preventDefault(); closeRuns(); $("runbtn").focus();
+});
+window.addEventListener("click", ev => { const p = ev.composedPath(); if (!p.includes($("runpop")) && !p.includes($("runbtn"))) closeRuns(); }, true);
+$("runpop").addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
+  if (ev.relatedTarget && ev.relatedTarget !== $("runbtn") && !$("runpop").contains(ev.relatedTarget)) closeRuns();
+});
+for (const type of ["resize", "hashchange"]) window.addEventListener(type, closeRuns);
+
 // Attachments: picked, pasted or dropped files wait as chips and go with the next message.
 let pending = [];
 const size = n => n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 function addFiles(list) { pending.push(...list); showChips(); }
 function showChips() {
+  syncBox();
   $("chips").replaceChildren(...pending.map((f, i) => h("span", { class: "chip" }, `${f.name}, ${size(f.size)}`,
     h("button", { type: "button", "aria-label": `Remove ${f.name}`, onclick: () => { pending.splice(i, 1); showChips(); $("msg").focus(); } }, "×"))));
 }
@@ -783,18 +866,19 @@ function pickCmd(c) {
   m.value = m.value.slice(0, c.start) + text + rest;
   m.setSelectionRange(pos, pos); fit(); $("cmds").hidden = true; m.removeAttribute("aria-activedescendant"); m.focus();
 }
-// The composer is one line and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
+// The textarea is two rows and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
 let ghost;
 const hint = () => suggestion || ($("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT);  // the hint has a short form when narrow
 function fit() {
   const m = $("msg");
+  syncBox();
   if (!m.offsetParent) return;  // chat tab hidden: nothing to measure
   m.placeholder = hint();
   if (m.value) { m.style.height = "auto"; m.style.height = `${m.scrollHeight + m.offsetHeight - m.clientHeight}px`; }
   else {  // empty: grow to the whole placeholder, which scrollHeight ignores, so measure it as text in a hidden copy (never touch the real value)
     ghost = ghost || Object.assign(m.cloneNode(false), { id: "", value: "" });
     ghost.style.cssText = `position:absolute;visibility:hidden;height:auto;width:${m.offsetWidth}px`;
-    m.after(ghost); ghost.value = m.placeholder;
+    m.after(ghost); ghost.value = suggestion ? `${m.placeholder}  [Tab]` : m.placeholder;  // room for the badge
     m.style.height = `${ghost.scrollHeight + m.offsetHeight - m.clientHeight}px`;
     ghost.remove();
   }

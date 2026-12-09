@@ -96,11 +96,21 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
             <div id="compose">
               <div id="replyto"></div>
               <div id="chips" aria-label="Files to send" aria-live="polite"></div>
-              <textarea id="msg" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+              <div id="msgbox">
+                <div id="suggested" aria-hidden="true" hidden><span id="sugtext"></span><kbd>Tab</kbd></div>
+                <span id="sugdesc" hidden></span>
+                <textarea id="msg" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+              </div>
+              <div id="tools">
+                <input type="file" id="files" multiple hidden>
+                <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)">+</button>
+                <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
+                <span id="ctxring" role="img" tabindex="0" hidden><i></i></span>
+                <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled>↑</button>
+              </div>
             </div>
-            <input type="file" id="files" multiple hidden>
-            <button type="button" id="attach" aria-label="Attach files" title="Attach files (or paste or drop them on the message)">📎</button>
-            <button class="primary">Send</button>
+            <div id="under"></div>
+            <div id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
           </form>
         </div>
       </div>

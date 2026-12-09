@@ -70,6 +70,7 @@ const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce(
 const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
+const shortModel = v => v.startsWith("claude-") ? v.slice(7).replace(/-\d[\d-]*/, "") : v;  // "claude-opus-5-5" -> "opus"
 const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
@@ -156,6 +157,9 @@ function awakePanel(a) {
 // saves go one after another, so the last click wins; then the overview is read again (it drops an overtaken answer itself)
 let awakeQ = Promise.resolve();
 const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).then(() => api("/api/config", { awake: mode }, null))); await loadOverview(); });
+// a member's model or effort (the composer's menu and the Members pickers): one save after another, so the last pick wins
+let runQ = Promise.resolve();
+const saveRun = (key, name, value, t) => runQ = runQ.catch(() => {}).then(() => api(`/api/${key}`, { name, [key]: value }, t));
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);
