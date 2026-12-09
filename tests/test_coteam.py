@@ -1571,7 +1571,7 @@ $("h-cli").value = "claude";
         part = "\n".join([src[src.index("const shortModel"):src.index("const badge = m =>")],
                           src[src.index("const ctxBand"):src.index("const stateOf")],
                           src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
-                          src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
+                          src[src.index("// The exact model,"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
 const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
@@ -1580,10 +1580,10 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el =
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
-const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"] }, effortList = { claude: ["low", "medium", "high"] };
+const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), modelList = { claude: ["opus", "sonnet"], default: { claude: "default" } }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
 const calls = [], done = [], api = (url, body, t) => (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
-let members = []; const loadLog = () => {};
+let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
 const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
@@ -1598,10 +1598,17 @@ const label = b => b.kids.flat().filter(Boolean).map(k => k.text ?? k).join(" ")
 const see = () => [pop.hidden, $("runbtn").attrs["aria-expanded"]], menu = [], show = (m = dev, ot = { members: [dev, { ...dev, name: "lead" }] }) => drawTools(m, ot);
 $("runbtn").onclick(); menu.push([see(), pressed()]);
 show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), pop.draws]);
-// "Default" names what it runs, only while no model is set; effort is one row of short labels
-const named = () => { pop.hidden = true; $("runbtn").onclick(); return buttons().map(label); }, was = row;
-row = { ...was, model: "claude-opus-5-5" }; const labels = [named()]; row = { ...was, model: "claude-sonnet-5-5", model_set: "sonnet" }; labels.push(named()[0]); row = was; named();
-labels.push(pop.kids[3].a.class); pop.hidden = true; $("runbtn").onclick();
+// exact models: the unset entry names what it runs, aliases the version a member's last turn ran; effort is one row of short labels
+const named = (r, rows = [], dflt = "default") => { row = r; over = { teams: [{ members: rows }, {}] }; modelList.default.claude = dflt; pop.hidden = true; $("runbtn").onclick();
+  return buttons().map(label).slice(0, 4); }, was = row;
+const ran = (id, set = null, worked = "2026-12-01") => ({ cli: "claude", ran: id, model_set: set, worked });
+const peers = [ran("claude-opus-5-4", "opus", "2026-11-01"), ran("claude-opus-5-5", null), ran("claude-sonnet-5-5", "sonnet"), ran("claude-opus-4-1", "claude-opus-4-1", "2026-12-09")];
+const labels = [named(was), named(was, peers), named(was, peers, "sonnet"), named({ ...was, ran: "claude-haiku-4-5-20251001" }),
+  named({ ...was, model_set: "sonnet", ran: "claude-sonnet-5" }, peers), named({ ...was, model_set: "claude-fable-5-2" }, [], "opus"), named(was, [], "claude-opus-5-5[1m]")[0]];
+over = { teams: [{ members: peers }] }; modelList.default.claude = "default";
+const button = [["claude-opus-5-5", null], ["opus", "claude-opus-5-5"], ["opus", null], ["default", null], ["haiku", null], ["gpt-6.2-sol", "gpt-6.2-sol"]].map(([model, ran]) =>
+  (drawTools({ ...was, model, ran }, { members: [was] }), $("runbtn").textContent.split(" · ")[0]));
+over = { teams: [] }; row = was; named(was); labels.push(pop.kids[3].a.class, button); pop.hidden = true; $("runbtn").onclick();
 current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
 for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
   () => on["document keydown"]({ key: "Escape", preventDefault() {} })]) { current = "dev"; $("runbtn").onclick(); close(); menu.push(see()); }
@@ -1615,14 +1622,14 @@ pop.querySelectorAll = () => keys; pop.hidden = false;
 const walk = (from, ...arrows) => { document.activeElement = keys.find(b => b.dataset.key === from); return arrows.map(key => (on["runpop keydown"]({ key, preventDefault() {} }), document.activeElement.dataset.key)); };
 const arrows = [walk("model:opus", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowDown"), walk("model:", "ArrowUp", "ArrowUp"), walk("model:opus", "ArrowRight")];
 // the context panel: what the ring says, and Compact now sends /compact as the message box would; one panel at a time
-const ctx = $("ctxpop"), button = () => ctx.kids.find(k => k.a.onclick), text = () => ctx.kids.filter(k => !k.a.onclick).map(k => k.text);
+const ctx = $("ctxpop"), compact = () => ctx.kids.find(k => k.a.onclick), text = () => ctx.kids.filter(k => !k.a.onclick).map(k => k.text);
 const openCtx = (m = dev, extra = {}) => { members = [m]; current = "dev"; show(m, { members: [dev], ...extra }); ctx.hidden = true; $("ctxring").onclick(); };
-pop.hidden = false; openCtx(); const panel = [[pop.hidden, ctx.hidden, $("ctxring").attrs["aria-expanded"]], text(), [button().text, !!button().a.disabled]];
+pop.hidden = false; openCtx(); const panel = [[pop.hidden, ctx.hidden, $("ctxring").attrs["aria-expanded"]], text(), [compact().text, !!compact().a.disabled]];
 members = [{ ...dev, context: { tokens: 20000, window: 200000 } }]; show(members[0]); panel.push(text()[1]);
-button().a.onclick(); const sent = calls.pop(); done.pop(); panel.push([ctx.hidden, sent]);
-openCtx({ ...dev, cli: "codex" }); panel.push([text()[3], button() ?? null]);
-openCtx({ ...dev, state: "fired" }); panel.push(!!button().a.disabled);
-openCtx(dev, { archived: true }); panel.push(!!button().a.disabled);
+compact().a.onclick(); const sent = calls.pop(); done.pop(); panel.push([ctx.hidden, sent]);
+openCtx({ ...dev, cli: "codex" }); panel.push([text()[3], compact() ?? null]);
+openCtx({ ...dev, state: "fired" }); panel.push(!!compact().a.disabled);
+openCtx(dev, { archived: true }); panel.push(!!compact().a.disabled);
 openCtx(); show({ ...dev, context: null }); panel.push(ctx.hidden);
 openCtx(); on["document keydown"]({ key: "Escape", preventDefault() {} }); panel.push(ctx.hidden);
 openCtx(); current = "lead"; show({ ...dev, name: "lead" }); panel.push(ctx.hidden);
@@ -1636,7 +1643,14 @@ current = "dev";
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         out, menu, before, after, labels, arrows, panel = out
-        self.assertEqual(labels, [["Default opus", "opus", "sonnet", "auto", "low", "medium", "high"], "Default", "seg"])
+        self.assertEqual(labels, [
+            ["Default", "opus", "sonnet", "auto"],  # nothing ran yet, no configured default
+            ["Opus 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],  # no config: what an unset member ran last; a newer pinned id isn't "opus"
+            ["Sonnet 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
+            ["Haiku 4.5 · default", "opus", "sonnet", "auto"],
+            ["Opus 5.5 · default", "Opus 5.5", "Sonnet 5", "auto"],  # the member's own turn beats others' for its alias
+            ["opus · default", "Fable 5.2", "opus", "sonnet"],
+            "Opus 5.5[1m] · default", "seg", ["Opus 5.5", "Opus 5.5", "Opus 5.5", "Opus 5.5", "haiku", "gpt-6.2-sol"]])
         self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
         self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
@@ -1646,7 +1660,7 @@ current = "dev";
         self.assertEqual(menu, [[[False, "true"], ["model:", "effort:high"]], [["model:", "effort:low"], 2], shut, shut, shut, shut, shut, shut, [False, "true"], False, False, True, True])
         self.assertEqual((before, after), (["low"], ["low", "medium"]))
         self.assertEqual(out, [
-            ["opus · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
+            ["Opus 5.5 · high", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
             ["default model · auto effort", False, None, ["team folder", "sandbox on"]],
             True, True, True, True, False, False,
             [False, "run the tests", "sugdesc", "Suggestion: run the tests. Press Tab to insert it."], [True, "run the tests", None, ""], [True, "", None, ""]])
@@ -6295,6 +6309,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 
         models = json.loads(call("/api/models")[1])
         self.assertEqual((models["claude"][0], models["codex"]), ("sonnet", []))  # no codex cache yet
+        self.assertEqual(set(models["default"]), {"claude", "codex"})  # what a member with no model set runs
         (self.tmp / "codex").mkdir()
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
             {"slug": "gpt-b", "visibility": "list", "priority": 2}, {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},

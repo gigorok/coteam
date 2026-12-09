@@ -32,7 +32,7 @@ def models():
         codex = [m["slug"] for m in sorted(cache, key=lambda m: m.get("priority", 99)) if m.get("visibility") == "list"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         codex = []
-    return {"claude": CLAUDE_MODELS, "codex": codex}
+    return {"claude": CLAUDE_MODELS, "codex": codex, "default": {c: default_model(c) for c in ("claude", "codex")}}  # what no model set means
 
 
 def mcp_available():
@@ -281,7 +281,7 @@ def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
-             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
+             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
              "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
@@ -495,7 +495,7 @@ def member_view(name, m, now):
         answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
     bg = background(name)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
-            "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "model_set": m.get("model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
+            "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "model_set": m.get("model"), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "hue": m["hue"], "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),

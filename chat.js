@@ -721,14 +721,27 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
 }
 
+// The exact model, never a bare "default" or alias where coteam can tell. "claude-opus-5-5" reads "Opus 5.5"; other ids stay as they are.
+const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
+const lastRan = want => (over?.teams || []).flatMap(t => t.members || []).filter(r => r.ran && want(r))
+  .sort((a, b) => (b.worked || "").localeCompare(a.worked || ""))[0]?.ran;
+// shortcut: no CLI says what version an alias is before a turn runs it, so an alias is looked up in the members' last turns: it
+// shows bare until one ran it (the unset entry reads plain "Default" if nothing says), and the old version after a release until the next turn
+const exactModel = v => lastRan(r => (!r.model_set || r.model_set === v) && r.ran.startsWith(`claude-${v}-`)) || v;
+// What no model set runs: the CLI's configured default, else what such a member's last turn ran ("" if neither is known).
+function defaultModel(cli) {
+  const d = modelList.default?.[cli];
+  return d && d !== "default" ? exactModel(d) : lastRan(r => r.cli === cli && !r.model_set) || "";
+}
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
 function drawTools(m, ot) {
   const run = $("runbtn"), ring = $("ctxring"), c = m?.context, cut = c?.limit || c?.window;
   run.hidden = !m; ring.hidden = !c;
   if (m) {
     run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
-    run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"}`;
-    run.title = `Model: ${m.model} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
+    const id = m.ran || (m.model === "default" ? defaultModel(m.cli) : exactModel(m.model));
+    run.textContent = `${id ? modelName(id) : "default model"} · ${m.effort || "auto effort"}`;
+    run.title = `Model: ${id || "default"} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
   }
   if (c) {
     const { pct, count, note } = ctxText(m);
@@ -768,20 +781,22 @@ function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
   if (!row) return closePanels();
   const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
-  const sig = JSON.stringify([row.display, row.model, row.model_set, row.effort, models, efforts]);
+  const set = row.model_set, listed = ["", ...(set && !models.includes(set) ? [set] : []), ...models];
+  const unset = (!set && row.ran) || defaultModel(row.cli);  // what the unset entry runs
+  const names = listed.map(v => v ? modelName(v === set && row.ran ? row.ran : exactModel(v)) : unset ? modelName(unset) : "");
+  const sig = JSON.stringify([row.display, set, row.effort, names, efforts]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  // what "Default" runs, known only while no model is set
-  const runs = !row.model_set && row.model && row.model !== "default" ? shortModel(row.model) : "";
-  const group = (key, title, cls, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
-    ["", ...(set && !list.includes(set) ? [set] : []), ...list].map(v => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (set || "")),
+  const group = (key, title, cls, picked, list, label) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
+    list.map((v, i) => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (picked || "")),
       onclick: guard(async () => {
         await saveRun(key, name, v, t);
         await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
-      }) }, v || dflt)))];
-  pop.replaceChildren(...group("model", "Model", null, row.model_set, models, ["Default", runs && h("span", { class: "muted" }, runs)]),
-    ...group("effort", "Effort", "seg", row.effort, efforts, "auto"), el("p", "", `Applies from ${row.display}'s next turn.`));
+      }) }, label(v, i))))];
+  pop.replaceChildren(...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
+    ...group("effort", "Effort", "seg", row.effort, ["", ...(row.effort && !efforts.includes(row.effort) ? [row.effort] : []), ...efforts], v => v || "auto"),
+    el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
 }
 // What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
