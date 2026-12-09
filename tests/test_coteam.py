@@ -786,11 +786,12 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         code = page[page.index("let autoSeq = 0"):page.index("// The dialog keeps its text")]
         js = """
 const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f, openAutomation = () => {};
+const toasts = [], toast = (t, m) => toasts.push(m.answer.text); let release;
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }, { id: "d", name: "D", members: [] }] };
-const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true, next: nxt }] : []; };
+const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true, next: nxt }] : []; };
 let nxt = null, now = 0; Date.now = () => now;
 """ + code + """
 (async () => {
@@ -799,12 +800,18 @@ let nxt = null, now = 0; Date.now = () => now;
   nxt = "2026-12-09T09:00"; await drawAutomations(); stale.push(autoStale());
   now = Date.parse(nxt); stale.push(autoStale());  // it passed: redraw
   await drawAutomations(); stale.push(autoStale()); now += 3e4; stale.push(autoStale());  // not sent yet: again in 30 s, not on every poll
-  console.log(JSON.stringify([...first_, stale]));
+  // Run now in flight: a redraw draws its button disabled; the answer enables the new one
+  const find = n => n?.p?.["aria-label"]?.startsWith("Run now") ? n : (n?.kids || []).map(find).find(Boolean), off = [find(drawn).p.disabled];
+  const run = find(drawn).p.onclick({ currentTarget: { isConnected: false } });
+  await drawAutomations(); off.push(find(drawn).p.disabled);
+  release({ to: "lead", started: false }); await run; off.push(find(drawn).p.disabled);
+  console.log(JSON.stringify([...first_, stale, off, toasts]));
 })();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text, stale = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale, off, toasts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(stale, [False, False, True, False, True])
+        self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them"]))
         self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
         self.assertIn("go|A · Lead · daily · 09:00", text)
         self.assertIn("Could not load: boom", text)
@@ -3413,12 +3420,24 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
         self.background_api()
         sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
-        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead"}))
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True}))
         self.wait_for(lambda: len(sent()) == 1, "the run")
         self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
         self.assertIn("sent to lead", self.coteam("schedule", "run", sid).stdout)
         self.wait_for(lambda: len(sent()) == 2, "the CLI run")
         self.assertEqual((mod.schedules()[0]["last"], mod.schedules()[0]["paused"]), ("2026-01-01", True))
+        # run by a member: sent as that member, so the answer goes back to them and not to the human
+        with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "rita"}):
+            self.coteam("schedule", "run", sid)
+        self.wait_for(lambda: len(sent()) == 3, "rita's run")
+        self.assertEqual([e["from"] for e in self.log("lead") if e.get("incoming") and "[schedule] ping" in e["text"]][-1], "rita")
+        self.wait_for(lambda: any(e.get("incoming") and e["from"] == "lead" for e in self.log("rita")), "the answer back to rita")
+        # no drainer starts: queued, said so, and team.json untouched
+        before = (self.home / "team.json").read_text()
+        with unittest.mock.patch.object(mod.messages, "kick", side_effect=OSError("no fork")):
+            self.assertEqual(mod.schedule_run(sid, "you"), ("lead", False))
+        self.assertEqual((self.home / "team.json").read_text(), before)
+        self.assertIn("[schedule] ping", (self.home / "queue" / "lead.jsonl").read_text())
         self.coteam("fire", "rita")
         for bad, why in (("nope", "no schedule nope"), (gone, "no active member named rita")):
             status, body = self.post("/api/schedule-run", {"id": bad})

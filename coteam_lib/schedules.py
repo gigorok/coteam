@@ -180,14 +180,17 @@ def schedule_due(sc, at_time):
             and sc.get("last") != at_time.date().isoformat())
 
 
-def post(to, text):
-    """A schedule's message. It goes like a human's (a sender like "schedule" would get the member's answer routed to it),
-    with a "[schedule] " prefix to show where it came from. False: queued, but no drainer started."""
-    return send(to, "[schedule] " + text, "you")
+def post(to, text, frm="you"):
+    """A schedule's message, with a "[schedule] " prefix to show where it came from. A due run goes like a human's (a sender
+    like "schedule" would get the member's answer routed to it). False: queued, but no drainer started."""
+    return send(to, "[schedule] " + text, frm)
 
 
-def schedule_run(sid):
-    """Send a schedule's message now, paused or not. `last` stays: today's run still happens. Returns the member."""
+def schedule_run(sid, frm):
+    """Send a schedule's message now, as frm, paused or not. `last` stays: today's run still happens. Returns the member and
+    whether it was started. team.json isn't written: an error after the send would make a retry send it twice. Not started,
+    it stays queued and goes with the member's next message, `coteam resume`, the server's next start, or when another
+    turn in the team ends."""
     sc = next((x for x in schedules() if x.get("id") == sid), None)
     if sc is None:
         raise Err(f"no schedule {sid}")
@@ -195,10 +198,7 @@ def schedule_run(sid):
     member(to)
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
-    # team.json is written only to mark a failed start: a sandboxed member can't write it, and an error after the send would repeat it
-    if post(to, text) is False:  # run_schedules retries the kick
-        edit_schedules(lambda lst: [x.update(kick=to) for x in lst if x.get("id") == sid])
-    return to
+    return to, post(to, text, frm) is not False
 
 
 def run_schedules(at_time=None):

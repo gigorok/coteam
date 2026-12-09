@@ -179,7 +179,8 @@ def main():
                 schedule_rm(a.id)
                 print(f"removed {a.id}")
             elif a.sub == "run":
-                print(f"sent to {schedule_run(a.id)}")
+                to, started = schedule_run(a.id, who())  # the sender `say` uses: a member gets the answer back
+                print(f"sent to {to}" if started else f"Queued for {to}; couldn't start them")
             elif a.sub == "edit":
                 schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title)
                 print(f"edited {a.id}")
