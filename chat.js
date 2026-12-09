@@ -771,19 +771,19 @@ function drawRuns() {
   const set = row.model_set, { dflt, levels } = effortChoices(row.cli, set, row.ran, row.effort), unset = unsetModel(row.cli, !set && row.ran);
   const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
   const names = [unset && modelLabel(row.cli, unset), ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
-  const sig = JSON.stringify([row.display, set, row.effort, names, levels, dflt]);
+  const sig = JSON.stringify([row.cli, row.display, set, row.effort, names, levels, dflt]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const group = (key, title, cls, picked, list, label) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", class: cls, "aria-labelledby": `run-${key}` },
     list.map((v, i) => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (picked || "")),
       onclick: guard(async () => {
-        await saveRun(key, name, key === "effort" && v === dflt ? "default" : v, t);  // the default one: back to following it
-        await poll(loadOverview)(); await loadMembers();  // the redraw is drawTools', and only for the member still shown
+        try { await saveRun(key, name, key === "effort" && v === dflt ? "default" : v, t, row.cli); }  // the default one: back to following it
+        finally { await poll(loadOverview)(); await loadMembers(); }  // the redraw is drawTools', and only for the member still shown
       }) }, label(v, i))))];
   pop.replaceChildren(...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
-    // an unknown default has no level to pick to get back to it: "clear" then
-    ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, !dflt && row.effort ? [...levels, "default"] : levels,
+    // a default that is unknown or not among the levels has no button to get back to it: "clear" then
+    ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, row.effort && !levels.includes(dflt) ? [...levels, "default"] : levels,
       v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v) : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
   if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button"))?.focus();  // "clear" goes once used

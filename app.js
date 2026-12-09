@@ -76,8 +76,8 @@ const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ?
 const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";
 // What a member with no model set shows: the configured default, else what it last ran.
 const unsetModel = (cli, ran) => modelList.cli?.[cli]?.default?.id || ran || "";
-// The model the chat shows for a member: a live one (o, its overview row) by what its next turn runs, else what it ran.
-const shownModel = (m, o) => !o ? m.model || "" : o.model_set ? o.ran || o.model_set : unsetModel(m.cli, o.ran);
+// The model a member's labels show: what it last ran, else (live, o its overview row) what its next turn runs.
+const shownModel = (m, o) => !o ? m.model || "" : o.ran || o.model_set || unsetModel(m.cli);
 // A menu's [value, name] pairs: alias or id, a member's own value on top if it is neither. An exact id beside the alias that
 // means the same model today reads "pinned": the id stays at the next release, the alias moves.
 function modelChoices(cli, set) {
@@ -184,7 +184,14 @@ const setAwake = guard(async mode => { await (awakeQ = awakeQ.catch(() => {}).th
 // Sends (Compact now too) wait in the same line: one that got in before a pending save could run with the old settings.
 let runQ = Promise.resolve();
 const inRunQ = send => runQ = runQ.catch(() => {}).then(send);
-const saveRun = (key, name, value, t) => inRunQ(() => api(`/api/${key}`, { name, [key]: value }, t));
+// cli: the one the menu was drawn for. The member may have switched since (another tab, the command line): read it again
+// at the save's turn, so one CLI's model or level is never saved on the other.
+// shortcut: a switch between that read and the post still slips through; have the server check the cli if it bites.
+const saveRun = (key, name, value, t, cli) => inRunQ(async () => {
+  const now = (await api("/api/members", null, t)).find(m => m.name === name)?.cli;
+  if (now !== cli) throw new Error(`${name} switched to ${now === "codex" ? "Codex" : "Claude"}: nothing was saved`);
+  return api(`/api/${key}`, { name, [key]: value }, t);
+});
 function drawLimits() {
   if (limHeld) return;  // a press is in progress: replacing the button now would lose its click; pointerup draws again
   const ws = limitWins(), tools = [...new Set(ws.map(w => w.tool))], open = ws.find(w => w.key === limOpen);

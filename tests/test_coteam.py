@@ -1070,7 +1070,7 @@ console.log(JSON.stringify(out));"""
                                                   "mdl(span(Sonnet 5.5)|wk(worked F ago))"])  # no overview row: an archived team's member
         out = json.loads(res.stdout)
         head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Sonnet 5.5))|s(done: x))")  # unset: what its next turn runs, not what it ran
+        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Opus 5.5))|s(done: x))")  # unset: what it last ran, over the configured default
         self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Opus 5.5 · medium))|s(done: x))")
         self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(span(Sonnet 5.5))|s(done: x))",
                                head + "r(dot())|mdl(span(Sonnet 5.5))|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(span(Sonnet 5.5))|s(done: x))"])
@@ -1123,14 +1123,14 @@ const show = () => [box.value, pending.map(f => f.name)];
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        part = src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun =")) + 1]
+        part = src[src.index("// a member's model or effort (the composer"):src.index("\n});\n", src.index("const saveRun =")) + 5]
         part += src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
 const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "";
 const loadMembers = async () => {};
-const calls = [], api = u => (calls.push(u), new Promise(ok => release = () => ok({})));
+const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; logKey = n && `${t}/${n}`; };
 const box = $("msg"), show = () => [box.value, pending.map(f => f.name)], file = name => ({ name, size: 1 });
@@ -1154,7 +1154,7 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
   await during($("fire").onclick, () => {});
   out.push([current, logKey]);
   // a message sent while a model or effort save is pending goes after it, so it can't run with the old settings
-  go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t"); box.value = "after the pick";
+  go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t", "claude"); box.value = "after the pick";
   const p = sendMessage(); await new Promise(setImmediate); out.push([...calls]);
   release(); await new Promise(setImmediate); release(); await p; out.push([...calls, box.value]);
   console.log(JSON.stringify(out));
@@ -1529,13 +1529,17 @@ $("h-cli").value = "claude";
   const box = $("cfg-codex-newmodel"), add = v => { box.value = v; box.onkeydown({key: "Enter"}); }, saved = ids => ({...cfg, models: {codex: ids}});
   const reloaded = async ids => { answer("/api/models", {cli: {claude: models(), codex: models("gpt-a", ...ids)}}); await tick(); };
   $("h-cli").value = "codex";  // Hire is on the CLI whose list changes
-  const sent = [], post = async ids => { sent.push(calls[0].body); calls.shift().ok(saved(ids)); await tick(); await reloaded(ids); };
+  let there = [];  // the list on the server
+  const read = async () => { calls.shift().ok(saved(there)); await tick(); };
+  const sent = [], post = async ids => { await read(); sent.push(calls[0].body); calls.shift().ok(saved(there = ids)); await tick(); await reloaded(ids); };
   add(" gpt-b "); add("gpt-c"); await tick(); o.queued = calls.length;
   await post(["gpt-b"]); await post(["gpt-b", "gpt-c"]);
   o.field = box.value;
   all(form[3], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
   o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
-  add("a b"); await tick(); answer("/api/config", "bad model id", true); await tick();
+  there = ["gpt-c", "theirs"]; add("gpt-d"); await tick(); await post(["gpt-c", "theirs", "gpt-d"]);  // another client added one meanwhile
+  o.theirs = sent.pop();
+  add("a b"); await tick(); await read(); answer("/api/config", "bad model id", true); await tick();
   o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
@@ -1555,6 +1559,7 @@ $("h-cli").value = "claude";
         self.assertEqual((out["queued"], out["field"]), (1, ""))
         self.assertEqual(out["own"][0], [{"models": {"codex": ids}} for ids in (["gpt-b"], ["gpt-b", "gpt-c"], ["gpt-c"])])
         self.assertEqual(out["own"][1:], [["gpt-c Remove"], ["", "gpt-a", "gpt-c"], ["", "gpt-a", "gpt-c"]])  # the default-model menu and Hire's list follow
+        self.assertEqual(out["theirs"], {"models": {"codex": ["gpt-c", "theirs", "gpt-d"]}})
         self.assertEqual(out["bad"], [["bad model id", "a CLI path must be absolute"], "a b", 0])  # refused: what was typed stays
         self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
@@ -1601,7 +1606,7 @@ $("h-cli").value = "claude";
         src = page_text()
         part = "\n".join([page_model_names(src),
                           src[src.index("const ctxBand"):src.index("const stateOf")],
-                          src[src.index("// a member's model or effort (the composer"):src.index("\n", src.index("const saveRun ="))],
+                          src[src.index("// a member's model or effort (the composer"):src.index("\n});\n", src.index("const saveRun =")) + 4],
                           src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
 const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
@@ -1613,7 +1618,8 @@ const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
-const calls = [], done = [], api = (url, body, t) => (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
+let switched = null;  // the CLI another client moved the member to
+const calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", model_set: "opus", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
@@ -1668,11 +1674,11 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
 // the saves go one after another, a failed one included: the last pick wins
 (async () => {
   const tick = () => new Promise(r => setTimeout(r));
-  const first = saveRun("effort", "dev", "low", "t"); saveRun("effort", "dev", "medium", "t"); await tick();
+  const first = saveRun("effort", "dev", "low", "t", "claude"); saveRun("effort", "dev", "medium", "t", "claude"); await tick();
   const before = calls.slice(); done[0].fail(new Error("no")); await first.catch(() => {}); await tick();
   done[1].ok(); await tick();
   // Compact now waits for a pending save, so it can't run with the old settings
-  const n = calls.length; saveRun("effort", "dev", "max", "t"); openCtx(); compact().a.onclick(); await tick();
+  const n = calls.length; saveRun("effort", "dev", "max", "t", "claude"); openCtx(); compact().a.onclick(); await tick();
   const compacted = [ctx.hidden, calls.slice(n)]; done.at(-1).ok(); await tick(); compacted.push(calls.slice(n + 1));
   modelList.cli.claude.models[0] = { ...modelList.cli.claude.models[0], effort: "medium", efforts: ["low", "medium"] };
   const levels = () => buttons().filter(b => b.a["data-key"].startsWith("effort:")), efforts = [];
@@ -1684,6 +1690,13 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   efforts.push(calls.slice(sent));
   row = { ...was, model_set: "my-model", effort: "low" }; pop.hidden = true; $("runbtn").onclick(); efforts.push(levels().map(label));
   levels().at(-1).a.onclick(); await tick(); efforts.push(calls.at(-1)); done.at(-1).ok(); await tick();
+  // the default (medium) is not among the levels: "clear" too
+  modelList.cli.claude.models[0].efforts = ["low"];
+  row = { ...was, model_set: "opus", effort: "low" }; pop.hidden = true; $("runbtn").onclick(); efforts.push(levels().map(label));
+  // switched to Codex since the menu was drawn: its Claude choices are not saved
+  done.at(-1).ok(); await tick();  // the oks above run one behind (Compact now's say): the last save is still pending
+  switched = "codex"; const kept = calls.length; let said = "";
+  await levels()[0].a.onclick().catch(e => { said = e.message; }); efforts.push([said, calls.length - kept]);
   console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1691,7 +1704,8 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         mid = "medium default"
         self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
                                    "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
-                                   ["low", "medium", "high", "clear"], "default"])  # unknown default: "clear" does
+                                   ["low", "medium", "high", "clear"], "default",  # unknown default: "clear" does
+                                   ["low", "clear"], ["dev switched to Codex: nothing was saved", 0]])
         self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
         plain, opus, sonnet = "Default", "Opus 5.5", "Sonnet 5.5"
         self.assertEqual(labels, [
@@ -1702,7 +1716,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             [[plain, "Opus 5.5[1m]", opus, sonnet], "model:opus[1m]"],  # until a turn says what it is
             [[plain, "Fable 5.2", opus, sonnet], "model:claude-fable-5-2"],
             "seg",
-            ["Opus 5.4", "Opus 5.5[1m]", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button: with no default, what it last ran
+            ["Opus 5.4", "Opus 5.4", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button: what it last ran, over the configured default
         ])
         self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
@@ -1726,7 +1740,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
         self.assertIn('<button type="button" id="ctxring" aria-haspopup="dialog"', card)
         self.assertIn('<span id="sugdesc" hidden></span>', card)
-        self.assertIn("await saveRun(key, m.name, !model && sel.value === dflt ? \"default\" : sel.value, t)", src)  # the Members pickers wait in the same line
+        self.assertIn("await saveRun(key, m.name, !model && sel.value === dflt ? \"default\" : sel.value, t, m.cli)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
         self.assertIn('ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value', src)
 
@@ -1743,13 +1757,14 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f =>
 const go = (key, set, dflt, ran) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude", ran}, key, set);
   return [s.kids.map(o => o.kids[0]), s.a.title.split(". A change")[0]]; };
 const out = [go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null), go("model", null, null, "claude-opus-5-4"), go("model", "sonnet", null, "claude-opus-5-4")];
-const posted = [], saveRun = async (key, name, v) => posted.push(v), loadMembers = () => {}, loadOverview = () => {}, poll = f => f;
+const posted = [], saveRun = async (key, name, v, t, cli) => posted.push(cli === "claude" ? v : cli), loadMembers = () => {}, loadOverview = () => {}, poll = f => f;
 modelList.cli.claude.models[0] = {...modelList.cli.claude.models[0], effort: "medium", efforts: ["low", "medium"]};
 effortList.claude = ["low", "high"];
 const effort = (model_set, set) => { const s = picker({name: "a", display: "A", cli: "claude", model_set}, "effort", set), o = s.kids.filter(Boolean);
   return [s, [o.map(x => x.kids[0]), o.find(x => x.a.selected)?.a.value, s.a.title.split(". A change")[0]]]; };
 (async () => {
-  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1], effort("my-model", "low")[1]);
+  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1], effort("my-model", "low")[1], effort("sonnet", "medium")[1]);
+  modelList.cli.claude.models[0].efforts = ["low"]; out.push(effort("sonnet", "low")[1]); modelList.cli.claude.models[0].efforts = ["low", "medium"];
   const [s] = effort("sonnet", "low");
   for (const v of ["medium", "low"]) { s.value = v; await s.onchange(); }
   const [u] = effort("my-model", "low"); u.value = "default"; await u.onchange();
@@ -1761,7 +1776,10 @@ const effort = (model_set, set) => { const s = picker({name: "a", display: "A", 
                                [["effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
                                [["default model", "Sonnet 5.5"], "Model: sonnet"],
                                [["low", "medium · default"], "medium", "Effort: default (medium)"], [["low", "medium · default"], "low", "Effort: low"],
-                               [["effort", "low", "high"], "", "Effort: default effort"], [["low", "high", "clear"], "low", "Effort: low"], ["default", "low", "default"]])
+                               [["effort", "low", "high"], "", "Effort: default effort"], [["low", "high", "clear"], "low", "Effort: low"],
+                               [["low", "medium · default", "clear"], "medium", "Effort: medium"],  # set to the default: reselecting fires no change
+                               [["low", "clear"], "low", "Effort: low"],  # the default is not among the levels
+                               ["default", "low", "default"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
         # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto

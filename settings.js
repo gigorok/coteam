@@ -294,7 +294,10 @@ function ownModels(k) {
   const save = (change, done) => ownQ = ownQ.then(async () => {
     const n = ++cfgSent; err.textContent = "";
     try {
-      const r = await api("/api/config", { models: { [k]: change(cfg.models?.[k] || []) } }, null);
+      // read again first: another tab or window may have changed the list since this page drew it
+      // shortcut: a save between this read and the post is still lost; send add/remove to the server if that bites
+      const now = await api("/api/config", null, null);
+      const r = await api("/api/config", { models: { [k]: change(now.models?.[k] || []) } }, null);
       if (n >= cfgDone) { cfgDone = n; cfg = r; }
       draw(); done();
       modelList = await api("/api/models", null, null);
