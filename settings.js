@@ -413,9 +413,11 @@ $("tpl-ed-del").onclick = () => {
 };
 
 // ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
-let autoSeq = 0, autoBox;
+let autoSeq = 0, autoBox, autoSig = null;  // autoSig: the live teams the list was drawn for
+const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
+  autoSig = liveIds();
   const got = await Promise.all(teams.map(t => api("/api/schedules", undefined, t.id).then(list => ({ t, list }), e => ({ t, err: e.message }))));
   if (n !== autoSeq || view !== "automations") return;
   const shown = got.filter(g => g.err || g.list.length), total = got.reduce((k, g) => k + (g.list?.length || 0), 0);

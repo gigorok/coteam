@@ -779,6 +779,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
             self.skipTest("node not installed")
         page = page_text()
         self.assertIn('href="#/automations"', page)
+        self.assertIn("liveIds() !== autoSig", page)  # no reload on every overview poll
         self.assertIn("/api/schedule-edit", page)
         self.assertIn("x.name || first(x.text)", page)
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more

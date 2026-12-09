@@ -21,7 +21,7 @@ async function loadOverview() {
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
   if (view === "team") drawTeamHead();
-  if (view === "automations") poll(drawAutomations)();
+  if (view === "automations" && liveIds() !== autoSig) poll(drawAutomations)();  // not on every poll: only when the set of live teams changed
 }
 
 // Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.
