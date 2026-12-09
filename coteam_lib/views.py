@@ -50,12 +50,12 @@ def app_config():
 
 def save_config(changes):
     """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?}, any subset; checked whole, then only the given keys are saved."""
-    term = changes.get("terminal") if isinstance(changes, dict) else None
+    term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
     if isinstance(changes, dict):
         changes = {k: v for k, v in changes.items() if k != "terminal"}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
-    if term is not None and term != "" and term not in TERMINALS:
+    if term is not False and term != "" and term not in TERMINALS:
         raise Err(f"unknown terminal {term!r}; one of {', '.join(TERMINALS)}, or empty for Auto")
     for cli, v in changes.items():
         for k, x in v.items():
@@ -75,7 +75,7 @@ def save_config(changes):
         c = config()
         for cli, v in changes.items():
             c[cli] = {**c.get(cli, {}), **v}
-        if term is not None:
+        if term is not False:
             c = {k: x for k, x in c.items() if k != "terminal"} | ({"terminal": term} if term else {})
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()

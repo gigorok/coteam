@@ -4213,6 +4213,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         code, body = post({"terminal": "xterm"})
         self.assertEqual(code, 400)
         self.assertIn("unknown terminal", body["error"])
+        self.assertEqual(post({"terminal": None})[0], 400)  # null is no way to clear it
         self.assertEqual(post({"claude": {"on": True}})[1]["terminal"], "Ghostty")  # other saves keep it
         self.assertEqual(post({"terminal": ""})[1]["terminal"], "")  # Auto: not stored
         self.assertNotIn("terminal", json.loads((self.root / "config.json").read_text()))
