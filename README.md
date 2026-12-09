@@ -121,7 +121,8 @@ Settings in the side list applies to every team and saves as you change it. Its 
   `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
-- The CLI settings are stored in `config.json` in the data folder; the theme in the browser.
+- **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
+- The CLI and Terminal settings are stored in `config.json` in the data folder; the theme in the browser.
 
 ### Sandbox
 
@@ -156,10 +157,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
   messages wait in their queues until the cap is raised or cleared.
 - The dashboard shows each team's spend against its cap.
   From 70% of a cap used, the team's header turns the spend amber and says what % is left.
-- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex plan window
-  (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under 20%). The
-  figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window whose reset
-  has passed is stale.
+- A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
+  plan window (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under
+  20%). The figures are what the last turns reported, account-wide, saved in `limits.json` under the root; a window
+  whose reset has passed is stale.
 
 ### Members and messages
 
@@ -184,8 +185,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The dashboard, the teams list, and each team's chat, members, files and links, activity and settings.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
-  archived teams). On macOS it uses the app chosen in Settings (Terminal, iTerm, Ghostty or Alacritty; Auto: iTerm if coteam was started
-  from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
+  archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
+  iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
+  them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
 - A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
   and picks their model and effort (from their next turn).
 - Attach files with the paperclip button, or paste or drop them on the message box (up to 25 MB per message). They
@@ -194,9 +196,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Files & links lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
   files, video, zip, csv; not source code) and work links (pull/merge requests, issues, commits, CI runs, releases,
   Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Files & links and Activity show the newest 50 with a
-  Show more button. Long messages from other members are folded.
-  Each answer is tagged with the message it replies to. A Claude member's answer shows in the chat, dimmed with
-  "writing…", while it is being written; Codex members show it only when finished.
+  Show more button.
+- In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
+  A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
+  finished.
 
 ### Templates
 
@@ -227,9 +230,15 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Schedules
 
 `schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
-while `coteam ui` runs: if the server was down, the message goes late, at most once a day. The page lists and
-manages them on its Automations page (`#/automations`), for every live team.
-`schedule pause ID` / `schedule resume ID` skip one until resumed; a run missed while paused isn't sent. `schedule edit ID [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one (a text starting with `-` and no space: `--text=-x`). A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
+while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
+
+The Automations page (`#/automations`) lists every live team's schedules and creates, edits, pauses, resumes and
+removes them.
+
+- `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
+- `schedule edit ID [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one. A new text that starts
+  with `-` and has no space needs `--text=-x`.
+- A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
 
 ### More commands
 
