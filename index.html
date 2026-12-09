@@ -130,7 +130,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
           </div>
           <label>Role and instructions<textarea id="h-role" rows="4" required></textarea></label>
           <div class="two three">
-            <label>Model <small>Optional.</small><input id="h-model" list="models" placeholder="CLI default"><datalist id="models"></datalist></label>
+            <label>Model <small>Optional.</small><select id="h-model"></select></label>
             <label>Effort <small>Optional.</small><select id="h-effort"><option value="">CLI default</option></select></label>
             <label>Groups <small>Optional, comma-separated.</small><input id="h-groups" placeholder="backend"></label>
           </div>

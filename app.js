@@ -74,15 +74,19 @@ const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `bac
 const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
 const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ? [...c.models, c.default].find(x => x && (x.alias === v || x.id === v)) : undefined; };
 const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";
+// What a member with no model set shows: the configured default, else what it last ran.
+const unsetModel = (cli, ran) => modelList.cli?.[cli]?.default?.id || ran || "";
 // The model the chat shows for a member: a live one (o, its overview row) by what its next turn runs, else what it ran.
-const shownModel = (m, o) => !o ? m.model || "" : o.model_set ? o.ran || o.model_set : modelList.cli?.[m.cli]?.default?.id || "";
+const shownModel = (m, o) => !o ? m.model || "" : o.model_set ? o.ran || o.model_set : unsetModel(m.cli, o.ran);
 // A menu's [value, name] pairs: alias or id, a member's own value on top if it is neither. An exact id beside the alias that
 // means the same model today reads "pinned": the id stays at the next release, the alias moves.
 function modelChoices(cli, set) {
   const models = modelList.cli?.[cli]?.models || [], list = models.map(x => [x.alias || x.id, x.name]);
-  if (set && !list.some(([v]) => v === set)) list.unshift([set, modelEntry(cli, set)?.name || modelName(set)]);
+  if (set && !list.some(([v]) => v === set)) list.unshift([set, modelLabel(cli, set)]);
   return list.map(([v, n]) => [v, models.some(x => x.alias && x.alias !== v && x.name === n) ? `${n} · pinned` : n]);
 }
+// A model <select>'s options: none (value "", nothing set), then modelChoices.
+const modelOptions = (cli, set, none) => [h("option", { value: "" }, none), ...modelChoices(cli, set).map(([v, n]) => h("option", { value: v, selected: v === set }, n))];
 const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });

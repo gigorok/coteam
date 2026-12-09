@@ -768,9 +768,9 @@ function syncBox() {
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
   if (!row) return closePanels();
-  const set = row.model_set, efforts = effortList[row.cli] || [], dflt = modelList.cli?.[row.cli]?.default;
+  const set = row.model_set, efforts = effortList[row.cli] || [], unset = unsetModel(row.cli, !set && row.ran);
   const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
-  const names = [dflt?.name || "", ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
+  const names = [unset && modelLabel(row.cli, unset), ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
   const sig = JSON.stringify([row.display, set, row.effort, names, efforts]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;

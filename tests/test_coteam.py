@@ -63,7 +63,7 @@ def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
 
-def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, shownModel, modelChoices
+def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions
     return src[src.index("// Model names come from"):src.index("const badge = ")]
 
 
@@ -596,12 +596,12 @@ const tick = () => new Promise(r => setTimeout(r));
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page = page_text()
-        code = page[page.index("const cliOk = "):page.index("async function loadTemplates")] + 'tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude" }];\n'
+        code = page_model_names(page) + page[page.index("const cliOk = "):page.index("async function loadTemplates")] + 'tplMembers = [{ name: "c", cli: "codex" }, { name: "k", cli: "claude", model: "claude-opus-5-5" }];\n'
         js = """
 const box = { kids: [], replaceChildren(...k) { this.kids = k; }, append(...k) { this.kids.push(...k); } }, $ = () => box;
 const h = (tag, p, ...k) => k.flat().filter(x => x != null && x !== false).map(x => typeof x === "string" ? x : x.join ? x.join("") : x).join(""), el = (t, c, x) => x;
 const permTag = () => "", first = r => r || "";
-let cfg;
+let cfg, modelList = { cli: {} };
 """ + code + """
 const out = [];
 for (const c of [{ codex: { on: false }, claude: { on: true } }, { codex: { on: true, installed: false }, claude: { on: true, installed: true } }, { codex: { on: true } },
@@ -611,12 +611,13 @@ console.log(JSON.stringify(out));
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         mark = "codex → Claude (off)"
         self.assertIn(mark, out[0][0]); self.assertNotIn("→", out[0][1])  # only the codex member
+        self.assertIn("claude Opus 5.5", out[0][1])  # the name, not the id
         self.assertIn("codex → Claude (not installed)", out[1][0])  # on but its binary missing: new_team moves it too
         for o in out[2:]:  # codex on, both off or claude not installed (creation refused), config not loaded: no mark
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
         load = page[page.index("async function loadCfg"):page.index("function hireClis")]
-        js2 = js.split("const out = [];")[0] + "let modelList, effortList;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
+        js2 = js.split("const out = [];")[0] + "let effortList;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
 cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
 """
         before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
@@ -1485,15 +1486,14 @@ const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the te
 let tplMembers = null;
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
-let modelList = {cli: {}}, effortList = {claude: [], codex: []}, shown = 0;
-const showModels = () => shown++;
+let modelList = {cli: {}}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
 const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
-    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
     + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
@@ -1528,12 +1528,13 @@ $("h-cli").value = "claude";
   calls.length = 0;
   const box = $("cfg-codex-newmodel"), add = v => { box.value = v; box.onkeydown({key: "Enter"}); }, saved = ids => ({...cfg, models: {codex: ids}});
   const reloaded = async ids => { answer("/api/models", {cli: {claude: models(), codex: models("gpt-a", ...ids)}}); await tick(); };
-  const was = shown, sent = [], post = async ids => { sent.push(calls[0].body); calls.shift().ok(saved(ids)); await tick(); await reloaded(ids); };
+  $("h-cli").value = "codex";  // Hire is on the CLI whose list changes
+  const sent = [], post = async ids => { sent.push(calls[0].body); calls.shift().ok(saved(ids)); await tick(); await reloaded(ids); };
   add(" gpt-b "); add("gpt-c"); await tick(); o.queued = calls.length;
   await post(["gpt-b"]); await post(["gpt-b", "gpt-c"]);
   o.field = box.value;
   all(form[3], e => e.attrs["aria-label"] === "Remove gpt-b")[0].onclick(); await tick(); await post(["gpt-c"]);
-  o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), shown - was];
+  o.own = [sent, all(form[3], e => e.tag === "li").map(text), $("cfg-codex-model").kids.map(o => o.attrs.value), $("h-model").kids.map(o => o.attrs.value)];
   add("a b"); await tick(); answer("/api/config", "bad model id", true); await tick();
   o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
@@ -1553,7 +1554,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
         self.assertEqual((out["queued"], out["field"]), (1, ""))
         self.assertEqual(out["own"][0], [{"models": {"codex": ids}} for ids in (["gpt-b"], ["gpt-b", "gpt-c"], ["gpt-c"])])
-        self.assertEqual(out["own"][1:], [["gpt-c Remove"], ["", "gpt-a", "gpt-c"], 3])  # the default-model menu and Hire's list follow
+        self.assertEqual(out["own"][1:], [["gpt-c Remove"], ["", "gpt-a", "gpt-c"], ["", "gpt-a", "gpt-c"]])  # the default-model menu and Hire's list follow
         self.assertEqual(out["bad"], [["bad model id", "a CLI path must be absolute"], "a b", 0])  # refused: what was typed stays
         self.assertEqual(out["none"], [True, False])
         self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
@@ -1565,7 +1566,7 @@ $("h-cli").value = "claude";
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)
         self.assertIn('effort: $("h-effort").value || "default"', members)  # "CLI default" beats the app default
-        self.assertIn('model: $("h-model").value.trim() || "default"', members)
+        self.assertIn('model: $("h-model").value || "default"', members)
 
     def test_page_composer_grows_to_show_its_whole_placeholder(self):
         # checked in headless Chrome: scrollHeight ignores a placeholder, so fit() measures it in a hidden copy
@@ -1687,7 +1688,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             [[plain, "Opus 5.5[1m]", opus, sonnet], "model:opus[1m]"],  # until a turn says what it is
             [[plain, "Fable 5.2", opus, sonnet], "model:claude-fable-5-2"],
             "seg",
-            ["Default", "Opus 5.5[1m]", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button
+            ["Opus 5.4", "Opus 5.5[1m]", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button: with no default, what it last ran
         ])
         self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
@@ -1725,13 +1726,14 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         js = """const team = "t", modelList = {cli: {claude: {models: [{id: "claude-sonnet-5-5", alias: "sonnet", name: "Sonnet 5.5"}], default: null}}}, effortList = {};
 const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f => f;
 """ + page_model_names(src) + fn + """
-const go = (key, set, dflt) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude"}, key, set);
+const go = (key, set, dflt, ran) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude", ran}, key, set);
   return [s.kids.map(o => o.kids[0]), s.a.title.split(". A change")[0]]; };
-console.log(JSON.stringify([go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null)]));"""
+console.log(JSON.stringify([go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null), go("model", null, null, "claude-opus-5-4"), go("model", "sonnet", null, "claude-opus-5-4")]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [[["Opus 5.5 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-5)"], [["default model", "Sonnet 5.5"], "Model: default model"],
                                [["default model", "Sonnet 5.5"], "Model: sonnet"], [["default model", "my-model", "Sonnet 5.5"], "Model: my-model"],
-                               [["auto effort"], "Effort: default effort"]])
+                               [["auto effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
+                               [["default model", "Sonnet 5.5"], "Model: sonnet"]])
         self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
         self.assertIn("-webkit-line-clamp: 2;", src)
         # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto

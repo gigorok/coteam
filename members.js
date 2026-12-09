@@ -30,10 +30,10 @@ function drawMembersTab(t) {
 }
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default).
 function picker(m, key, set) {
-  const t = team, model = key === "model", dflt = model && modelList.cli?.[m.cli]?.default, efforts = effortList[m.cli] || [];
+  const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran), efforts = effortList[m.cli] || [];
   const choices = model ? modelChoices(m.cli, set) : [...(set && !efforts.includes(set) ? [set] : []), ...efforts].map(x => [x, x]);
-  const label = dflt ? `${dflt.name} (default)` : model ? "default model" : "auto effort";
-  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (dflt ? `default (${dflt.id})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
+  const label = unset ? `${modelLabel(m.cli, unset)} (default)` : model ? "default model" : "auto effort";
+  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset ? `default (${unset})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
     h("option", { value: "" }, label),
     choices.map(([v, n]) => h("option", { value: v, selected: v === set }, n)));
   sel.onchange = guard(async () => {
@@ -117,13 +117,13 @@ $("hire-cancel").onclick = () => showHire(false);
 // "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value.trim() || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
+  const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
   showHire(false);
   wantMember = r.note;  // hire answers with the new member's id
   location.hash = `#/teams/${team}/chat/${r.note}`;
   await loadMembers(); poll(loadOverview)();
 });
-function showModels() { $("models").replaceChildren(...modelChoices($("h-cli").value).map(([v, n]) => h("option", { value: v }, n))); }
+function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
 let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
@@ -142,7 +142,7 @@ function hireClis(first) {  // only the CLIs that are on; the human's picks stay
   $("h-submit").disabled = !on.length; $("h-off").hidden = !!on.length;
   if (first || !keep) hireDefaults();
 }
-function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(); showEfforts(); $("h-model").value = c.model || ""; $("h-effort").value = c.effort || ""; }
+function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.model || ""); showEfforts(); $("h-effort").value = c.effort || ""; }
 $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
 guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them

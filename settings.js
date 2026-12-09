@@ -217,7 +217,7 @@ function drawTplMembers() {
   box.hidden = !tplMembers;
   box.replaceChildren(...(tplMembers || []).map(m => h("li", null,
     h("span", null, h("b", null, m.name), permTag(m), " ", el("span", "muted", first(m.role))),
-    el("span", "muted", [m.cli, m.model].filter(Boolean).join(" ") + (m.cli in cfg && m.cli !== "claude" && !cliOk(m.cli) && cliOk("claude") ? ` → Claude (${cfg[m.cli].on ? "not installed" : "off"})` : "")),  // new_team's rule: it hires it on Claude
+    el("span", "muted", [m.cli, m.model && modelLabel(m.cli || "claude", m.model)].filter(Boolean).join(" ") + (m.cli in cfg && m.cli !== "claude" && !cliOk(m.cli) && cliOk("claude") ? ` → Claude (${cfg[m.cli].on ? "not installed" : "off"})` : "")),  // new_team's rule: it hires it on Claude
     h("button", { type: "button", class: "small", "aria-label": `Remove ${m.name}`, onclick: () => { tplMembers = tplMembers.filter(x => x !== m); drawTplMembers(); } }, "×"))));
   if (tplMembers && !tplMembers.length) box.append(el("li", "muted", "No members besides the lead."));
 }
@@ -353,13 +353,16 @@ const tplWrite = job => (tplQ = tplQ.then(() => job(), () => job()));  // every 
 function memRow(m = {}) {  // one editable member; read back by tplMem
   const role = h("textarea", { "data-k": "role", rows: 3, required: true, placeholder: "What this member does" });
   role.value = m.role || "";
+  const cli = h("select", { "data-k": "cli" }, ["claude", "codex"].map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))), model = h("select", { "data-k": "model" });
+  const showModel = () => { const set = cli.value === (m.cli || "claude") && m.model || ""; model.replaceChildren(...modelOptions(cli.value, set, "CLI default")); model.value = set; };  // a model makes no sense for the other CLI
+  cli.onchange = showModel; showModel();
   const r = h("div", { class: "tpl-row" },
     h("div", { class: "two" },
       h("label", null, "Name", h("input", { "data-k": "name", value: m.name || "", required: true, pattern: "[A-Za-z0-9][A-Za-z0-9 _\\-]{0,47}", placeholder: "e.g. dev" })),
-      h("label", null, "CLI", h("select", { "data-k": "cli" }, ["claude", "codex"].map(c => h("option", { value: c, selected: c === (m.cli || "claude") }, c))))),
+      h("label", null, "CLI", cli)),
     h("label", null, "Role", role),
     h("div", { class: "two" },
-      h("label", null, "Model", h("input", { "data-k": "model", value: m.model || "", placeholder: "CLI default" })),
+      h("label", null, "Model", model),
       h("label", null, "Effort", h("input", { "data-k": "effort", value: m.effort || "", placeholder: "CLI default" }))),
     h("div", { class: "two" },
       h("label", null, "Groups", el("small", "", "Comma-separated."), h("input", { "data-k": "groups", value: (m.groups || []).join(", "), placeholder: "e.g. backend" })),
@@ -405,7 +408,7 @@ async function openTpl(name) {  // name null: a new, empty one
   $("tpl-title").textContent = name || "New template";
   await tplQ.catch(() => {});  // load what the writes before it leave
   if (n !== tplOpen) return;
-  const t = name ? await api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] };
+  const [t] = await Promise.all([name ? api("/api/template?name=" + encodeURIComponent(name), undefined, null) : { settings: {}, members: [] }, poll(loadCfg)()]);  // the model menus need /api/models
   if (n !== tplOpen) return;
   ed = { old: name, settings: t.settings, busy: false, next: null };
   $("tpl-ed").reset(); $("tpl-err").textContent = ""; clearTimeout(tplTimer); $("tpl-ed").querySelector(".primary").textContent = "Save template"; disarm("tpl-ed-del");
