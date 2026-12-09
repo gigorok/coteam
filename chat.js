@@ -309,7 +309,7 @@ $("log").onscroll = ev => {
   // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
   if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
   else if (pinned && dist >= 1) toBottom();
-  askSoon(); turnsSoon();
+  askSoon(); markSoon();
 };
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
@@ -404,6 +404,9 @@ function foldPeer(box, log) {
 // The member's seen ts when the chat was opened or shown again (catchUp), until the next load is drawn; null = nothing armed.
 let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier open's answer is told apart
 // Draws log entries into `log` (the real log, or a wrapper for older ones being put above): asks, answer tags and tool groups follow the order they come in.
+// Turn ticks (end of file): a turn starts at an entry the log marks `incoming` (a coteam notice or the member's own message to itself among them); older
+// entries have no mark, there it is anyone else's message. Its answer is the first thing the member says after it (_said).
+const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
     const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
@@ -428,6 +431,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       box._ask = { who: nameOf(e.from), text: (q[1] || q[0].textContent || q[0]).trim() };
       asks.push(box);
     }
+    if (startsTurn(e, from)) box._turn = e;  // for the turn ticks
     if (from !== "" && ["msg", "reply"].includes(e.kind)) { box._in = e; lastIn = box; }  // an incoming entry waits for the member's first own entry
     else if (e.kind === "msg" && e.from === name && lastIn) {  // only the first own entry of a turn answering someone is tagged
       const src = lastIn, words = src._ask ? src._ask.text : src._in.text.trim();
@@ -896,21 +900,23 @@ const options = list => list.map(x => h("option", { value: x }));
 // Turn ticks in the log's right gutter, one per message sent to this member that is drawn (Show older adds more): the one in
 // view is longer, hover or focus shows the message and the start of the answer, a click scrolls the message to the top.
 // shortcut: past a couple of hundred turns the shrunk ticks run together; group them if that becomes a complaint.
-// A turn: a message in (_in) and the first thing the member said after it (_said), as the answer tags go.
 function turnsOf(nodes) {
   const out = [];
   for (const n of nodes) {
-    if (n._in) out.push({ box: n, from: n._in.from, text: (n._ask ? n._ask.text : n._in.text).trim(), reply: "" });
+    if (n._turn) out.push({ box: n, from: n._turn.from, text: (n._ask ? n._ask.text : n._turn.text).trim(), reply: "" });
     else if (n._said && out.length && !out.at(-1).reply) out.at(-1).reply = n._said.trim();
   }
   return out;
 }
 const MIN_TURNS = 3;
-let turns = [], turnShown = null, turnFrame = 0;  // turnShown: the message box whose popover is up
+// turns: the drawn log's, read again only when it changes; turnShown: the message box whose popover is up;
+// curTick: the tick in view (aria-current); tabTick: the gutter's one Tab stop.
+let turns = [], turnShown = null, curTick = null, tabTick = null, turnFrame = 0, markFrame = 0;
 const turnsSoon = () => { turnFrame ||= requestAnimationFrame(drawTurns); };
+const markSoon = () => { markFrame ||= requestAnimationFrame(markTurn); };
 function turnTick(t) {
   const words = t.text.replace(/\s+/g, " ");
-  return h("button", { type: "button", class: "tick", "aria-label": `${nameOf(t.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`,
+  return h("button", { type: "button", class: "tick", tabindex: "-1", "aria-label": `${nameOf(t.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`,
     onpointerenter: () => showTurn(t.box), onfocus: () => showTurn(t.box), onclick: () => jumpTurn(t.box) });
 }
 function drawTurns() {
@@ -928,11 +934,25 @@ function drawTurns() {
     map.replaceChildren(...ticks);
     if (ticks.includes(at)) at.focus({ preventScroll: true });
   }
-  // in view: the last message at or above the top; the last one at the very bottom
-  let cur = 0;
-  if (l.scrollHeight - l.scrollTop - l.clientHeight < 2) cur = turns.length - 1;
-  else while (cur + 1 < turns.length && turns[cur + 1].box.offsetTop - l.offsetTop <= l.scrollTop + 60) cur++;
-  ticks.forEach((b, i) => i === cur ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"));
+  markTurn();
+  if (turnShown) showTurn(turnShown);  // its answer may have arrived
+}
+function setTab(b) {
+  if (tabTick) tabTick.tabIndex = -1;
+  tabTick = b;
+  if (b) b.tabIndex = 0;
+}
+// Also on every scroll: the last message at or above the top is in view, the last one at the very bottom.
+function markTurn() {
+  markFrame = 0;
+  const l = $("log"), map = $("turnmap");
+  if (map.hidden) return;
+  let lo = 1, hi = turns.length;
+  if (l.scrollHeight - l.scrollTop - l.clientHeight < 2) lo = hi;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (turns[m].box.offsetTop - l.offsetTop <= l.scrollTop + 60) lo = m + 1; else hi = m; }
+  const tick = turns[lo - 1].box._tick;
+  if (tick !== curTick) { curTick?.removeAttribute("aria-current"); tick.setAttribute("aria-current", "true"); curTick = tick; }
+  if (!map.contains(document.activeElement)) setTab(curTick);  // inside, the focused tick keeps it
 }
 function showTurn(box) {
   const t = turns.find(t => t.box === box), p = $("turnpop"), map = $("turnmap");
@@ -952,7 +972,16 @@ function jumpTurn(box) {
   l.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 $("turnmap").onpointerleave = hideTurn;
-$("turnmap").onfocusout = ev => { if (!$("turnmap").contains(ev.relatedTarget)) hideTurn(); };
-$("turnmap").onkeydown = ev => { if (ev.key === "Escape") hideTurn(); };
+$("turnmap").addEventListener("focusin", ev => setTab(ev.target));
+$("turnmap").addEventListener("focusout", ev => { if (!$("turnmap").contains(ev.relatedTarget)) { hideTurn(); setTab(curTick); } });  // no onfocusin/onfocusout properties in browsers
+$("turnmap").onkeydown = ev => {  // arrows, Home and End move between the ticks; Enter is the button's click
+  if (ev.key === "Escape") return hideTurn();
+  const ticks = [...$("turnmap").children], i = ticks.indexOf(ev.target), to = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: ticks.length - 1 }[ev.key];
+  if (to === undefined) return;
+  ev.preventDefault();
+  ticks[Math.max(0, Math.min(to, ticks.length - 1))].focus();
+};
+// the ticks are beside the log, not in it: a wheel over one must still scroll it (deltaMode 1: lines)
+$("turnmap").addEventListener("wheel", ev => $("log").scrollBy(0, ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY), { passive: true });
 new MutationObserver(turnsSoon).observe($("log"), { childList: true });
 new ResizeObserver(turnsSoon).observe($("log"));  // shown again, or a new height
