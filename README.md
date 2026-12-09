@@ -258,7 +258,8 @@ pauses, resumes and removes them.
 ./coteam restore "Web team"        # bring an archived team back with a new lead
 ./coteam model rita sonnet         # from rita's next turn; `default` goes back to the CLI's default
 ./coteam effort rita low           # low, medium, high, xhigh or max, from rita's next turn; hire takes --effort too
-./coteam cli rita codex            # or claude: a new session on that CLI, with its default model and effort
+./coteam cli rita codex            # or claude: a new session (the conversation doesn't carry over), with the model and
+                                   # effort a new hire on it gets; refused while rita is working or if that CLI is off
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
                                    # (edit those files, or add one, in the page's Settings tab under Groups)
 ./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`
