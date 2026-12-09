@@ -419,14 +419,30 @@ def _context_use(m):
     return None
 
 
-def default_model(cli):
-    """The model a member without one runs on before its first turn, from the CLI's user config."""
-    # shortcut: ignores project-level settings and Codex profiles; the label corrects itself after the first turn
+def claude_settings():
+    """Claude Code's user settings and the environment it runs with: the settings' "env" wins over the shell's."""
     try:
-        if cli == "codex":
-            top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]  # top-level keys only
-            found = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
-            return found[1] if found else "default"
-        return os.environ.get("ANTHROPIC_MODEL") or json.loads((core.CLAUDE_DIR / "settings.json").read_text()).get("model") or "default"
+        s = json.loads((core.CLAUDE_DIR / "settings.json").read_text())
+        env = s.get("env")
+        return s, {**os.environ, **{k: v for k, v in env.items() if isinstance(v, str)}} if isinstance(env, dict) else os.environ
     except (OSError, ValueError, AttributeError):
-        return "default"
+        return {}, os.environ
+
+
+def default_model(cli):
+    """The model a member without one runs on before its first turn (coteam passes no --model then), from the CLI's user config."""
+    # shortcut: ignores project and managed settings, an organization default and Codex profiles; the label corrects itself after the first turn
+    if cli == "codex":
+        try:
+            top = (core.CODEX_DIR / "config.toml").read_text().split("\n[", 1)[0]  # top-level keys only
+        except (OSError, ValueError):
+            return "default"
+        found = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
+        return found[1] if found else "default"
+    # Claude Code's order: ANTHROPIC_MODEL, the settings' model, then ANTHROPIC_DEFAULT_MODEL (which it ignores for the four below)
+    s, env = claude_settings()
+    for m in (env.get("ANTHROPIC_MODEL"), s.get("model")):
+        if isinstance(m, str) and m not in ("", "default"):
+            return m
+    m = env.get("ANTHROPIC_DEFAULT_MODEL")
+    return m if m and m not in ("default", "inherit", "opusplan", "haiku") else "default"

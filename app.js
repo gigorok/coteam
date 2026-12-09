@@ -76,11 +76,12 @@ const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ?
 const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";
 // The model the chat shows for a member: a live one (o, its overview row) by what its next turn runs, else what it ran.
 const shownModel = (m, o) => !o ? m.model || "" : o.model_set ? o.ran || o.model_set : modelList.cli?.[m.cli]?.default?.id || "";
-// A menu's [value, name] pairs: alias or id; a member's own value takes its entry's place (a full id for "opus") or goes on top.
+// A menu's [value, name] pairs: alias or id, a member's own value on top if it is neither. An exact id beside the alias that
+// means the same model today reads "pinned": the id stays at the next release, the alias moves.
 function modelChoices(cli, set) {
-  const models = modelList.cli?.[cli]?.models || [], own = set && models.find(x => x.alias === set || x.id === set);
-  const list = models.map(x => [x === own ? set : x.alias || x.id, x.name]);
-  return set && !own ? [[set, modelName(set)], ...list] : list;
+  const models = modelList.cli?.[cli]?.models || [], list = models.map(x => [x.alias || x.id, x.name]);
+  if (set && !list.some(([v]) => v === set)) list.unshift([set, modelEntry(cli, set)?.name || modelName(set)]);
+  return list.map(([v, n]) => [v, models.some(x => x.alias && x.alias !== v && x.name === n) ? `${n} · pinned` : n]);
 }
 const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
