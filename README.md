@@ -122,8 +122,11 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- **Keep awake** (`awake` in `config.json`, set with `POST /api/config`): `on` stops idle sleep while `coteam ui` runs, `agent` only while a member is working, `off` (default) never. macOS, and Linux with `systemd-inhibit`. The page's bottom status bar shows the mode and changes it.
 - The CLI and Terminal settings are stored in `config.json` in the data folder; the theme in the browser.
+
+**Keep computer awake** is set from the ☾ Awake item in the page's bottom status bar, not on this page, and is stored in
+`config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
+while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
 ### Sandbox
 
@@ -194,6 +197,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Attach files with the paperclip button, or paste or drop them on the message box (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path).
+- A click on an image link or thumbnail opens it in a viewer; its × button, Escape or a click outside it closes it.
 - Files & links lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
   files, video, zip, csv; not source code) and work links (pull/merge requests, issues, commits, CI runs, releases,
   Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Files & links and Activity show the newest 50 with a
@@ -233,8 +237,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 `schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
 while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
 
-The Automations page (`#/automations`) lists every live team's schedules and creates, edits, pauses, resumes and
-removes them, with each one's next run.
+The Automations page (`#/automations`) lists every live team's schedules with their next run, and creates, edits,
+pauses, resumes and removes them.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
