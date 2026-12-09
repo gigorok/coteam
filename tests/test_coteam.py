@@ -1602,12 +1602,15 @@ show(); row = { ...row, effort: "low" }; show(); show(); menu.push([pressed(), p
 const named = (r, rows = [], dflt = "default") => { row = r; over = { teams: [{ members: rows }, {}] }; modelList.default.claude = dflt; pop.hidden = true; $("runbtn").onclick();
   return buttons().map(label).slice(0, 4); }, was = row;
 const ran = (id, set = null, worked = "2026-12-01") => ({ cli: "claude", ran: id, model_set: set, worked });
-const peers = [ran("claude-opus-5-4", "opus", "2026-11-01"), ran("claude-opus-5-5", null), ran("claude-sonnet-5-5", "sonnet"), ran("claude-opus-4-1", "claude-opus-4-1", "2026-12-09")];
-const labels = [named(was), named(was, peers), named(was, peers, "sonnet"), named({ ...was, ran: "claude-haiku-4-5-20251001" }),
-  named({ ...was, model_set: "sonnet", ran: "claude-sonnet-5" }, peers), named({ ...was, model_set: "claude-fable-5-2" }, [], "opus"), named(was, [], "claude-opus-5-5[1m]")[0]];
+// the unset member is on a pinned default and newer than the one that ran the "opus" alias
+const peers = [ran("claude-opus-5-5", "opus", "2026-11-01"), ran("claude-opus-5-4"), ran("claude-sonnet-5-5", "sonnet"), ran("claude-opus-4-1", "claude-opus-4-1", "2026-12-09")];
+const labels = [named(was), named(was, peers), named({ ...was, ran: "claude-opus-5-5" }, peers, "claude-opus-5-4"), named(was, peers, "sonnet"),
+  named({ ...was, ran: "claude-haiku-4-5-20251001" }), named({ ...was, model_set: "sonnet", ran: "claude-sonnet-5" }, peers), named({ ...was, model_set: "claude-fable-5-2" }, [], "opus"),
+  named(was, [ran("claude-opus-5-4")], "opus"), named(was, [], "claude-opus-5-5[1m]")[0]];
+const shows = rows => rows.map(([model, ran]) => (drawTools({ ...was, model, ran }, { members: [was] }), $("runbtn").textContent.split(" · ")[0]));
 over = { teams: [{ members: peers }] }; modelList.default.claude = "default";
-const button = [["claude-opus-5-5", null], ["opus", "claude-opus-5-5"], ["opus", null], ["default", null], ["haiku", null], ["gpt-6.2-sol", "gpt-6.2-sol"]].map(([model, ran]) =>
-  (drawTools({ ...was, model, ran }, { members: [was] }), $("runbtn").textContent.split(" · ")[0]));
+const button = shows([["claude-opus-5-5", null], ["opus", "claude-opus-5-5"], ["opus", null], ["default", null], ["haiku", null], ["gpt-6.2-sol", "gpt-6.2-sol"]]);
+over = { teams: [{ members: [ran("claude-opus-5-4")] }] }; modelList.default.claude = "opus"; button.push(...shows([["opus", null]])); modelList.default.claude = "default";
 over = { teams: [] }; row = was; named(was); labels.push(pop.kids[3].a.class, button); pop.hidden = true; $("runbtn").onclick();
 current = "lead"; show({ ...dev, name: "lead" }); menu.push(see());
 for (const close of [() => { team = "u"; show(); team = "t"; }, () => show(dev, { members: [dev], archived: true }), () => on["window hashchange"](), () => on["window click"]({ composedPath: () => [] }),
@@ -1626,7 +1629,6 @@ const ctx = $("ctxpop"), compact = () => ctx.kids.find(k => k.a.onclick), text =
 const openCtx = (m = dev, extra = {}) => { members = [m]; current = "dev"; show(m, { members: [dev], ...extra }); ctx.hidden = true; $("ctxring").onclick(); };
 pop.hidden = false; openCtx(); const panel = [[pop.hidden, ctx.hidden, $("ctxring").attrs["aria-expanded"]], text(), [compact().text, !!compact().a.disabled]];
 members = [{ ...dev, context: { tokens: 20000, window: 200000 } }]; show(members[0]); panel.push(text()[1]);
-compact().a.onclick(); const sent = calls.pop(); done.pop(); panel.push([ctx.hidden, sent]);
 openCtx({ ...dev, cli: "codex" }); panel.push([text()[3], compact() ?? null]);
 openCtx({ ...dev, state: "fired" }); panel.push(!!compact().a.disabled);
 openCtx(dev, { archived: true }); panel.push(!!compact().a.disabled);
@@ -1634,28 +1636,38 @@ openCtx(); show({ ...dev, context: null }); panel.push(ctx.hidden);
 openCtx(); on["document keydown"]({ key: "Escape", preventDefault() {} }); panel.push(ctx.hidden);
 openCtx(); current = "lead"; show({ ...dev, name: "lead" }); panel.push(ctx.hidden);
 current = "dev";
+// the model menu closed by the context button still holds the focus: its focusout leaves the new panel; an open one closes
+openCtx(); on["runpop focusout"]({ relatedTarget: "compact" }); panel.push(ctx.hidden);
+ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "elsewhere" }); panel.push(pop.hidden);
 // the saves go one after another, a failed one included: the last pick wins
 (async () => {
   const tick = () => new Promise(r => setTimeout(r));
   const first = saveRun("effort", "dev", "low", "t"); saveRun("effort", "dev", "medium", "t"); await tick();
   const before = calls.slice(); done[0].fail(new Error("no")); await first.catch(() => {}); await tick();
-  console.log(JSON.stringify([out, menu, before, calls, labels, arrows, panel]));
+  done[1].ok(); await tick();
+  // Compact now waits for a pending save, so it can't run with the old settings
+  const n = calls.length; saveRun("effort", "dev", "max", "t"); openCtx(); compact().a.onclick(); await tick();
+  const compacted = [ctx.hidden, calls.slice(n)]; done.at(-1).ok(); await tick(); compacted.push(calls.slice(n + 1));
+  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after, labels, arrows, panel = out
+        out, menu, before, after, labels, arrows, panel, compacted = out
+        self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
         self.assertEqual(labels, [
             ["Default", "opus", "sonnet", "auto"],  # nothing ran yet, no configured default
-            ["Opus 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],  # no config: what an unset member ran last; a newer pinned id isn't "opus"
+            # no config: what an unset member ran last; only members set to "opus" say what it is (not that one, nor a pinned id)
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5.5", "auto"],  # the configured default beats the member's last turn
             ["Sonnet 5.5 · default", "Opus 5.5", "Sonnet 5.5", "auto"],
             ["Haiku 4.5 · default", "opus", "sonnet", "auto"],
-            ["Opus 5.5 · default", "Opus 5.5", "Sonnet 5", "auto"],  # the member's own turn beats others' for its alias
+            ["Opus 5.4 · default", "Opus 5.5", "Sonnet 5", "auto"],  # the member's own turn beats others' for its alias
             ["opus · default", "Fable 5.2", "opus", "sonnet"],
-            "Opus 5.5[1m] · default", "seg", ["Opus 5.5", "Opus 5.5", "Opus 5.5", "Opus 5.5", "haiku", "gpt-6.2-sol"]])
+            ["Opus 5.4 · default", "opus", "sonnet", "auto"],  # a configured alias, only unset turns to go by: the default reads them, "opus" doesn't
+            "Opus 5.5[1m] · default", "seg", ["Opus 5.5", "Opus 5.5", "Opus 5.5", "Opus 5.4", "haiku", "gpt-6.2-sol", "Opus 5.4"]])
         self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
         self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
-                                 [True, ["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]],
-                                 ["The context window.", None], True, True, True, True, True])
+                                 ["The context window.", None], True, True, True, True, True, False, True])
         shut = [True, "false"]
         self.assertEqual(menu, [[[False, "true"], ["model:", "effort:high"]], [["model:", "effort:low"], 2], shut, shut, shut, shut, shut, shut, [False, "true"], False, False, True, True])
         self.assertEqual((before, after), (["low"], ["low", "medium"]))

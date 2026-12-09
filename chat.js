@@ -726,12 +726,16 @@ const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?
 const lastRan = want => (over?.teams || []).flatMap(t => t.members || []).filter(r => r.ran && want(r))
   .sort((a, b) => (b.worked || "").localeCompare(a.worked || ""))[0]?.ran;
 // shortcut: no CLI says what version an alias is before a turn runs it, so an alias is looked up in the members' last turns: it
-// shows bare until one ran it (the unset entry reads plain "Default" if nothing says), and the old version after a release until the next turn
-const exactModel = v => lastRan(r => (!r.model_set || r.model_set === v) && r.ran.startsWith(`claude-${v}-`)) || v;
+// shows bare until a member set to it ran (an unset member's turn may be on a pinned default, so it says nothing about the
+// alias), and the old version after a release until the next turn. The unset entry reads plain "Default" if nothing says.
+const exactModel = v => lastRan(r => r.model_set === v && r.ran.startsWith(`claude-${v}-`)) || v;
 // What no model set runs: the CLI's configured default, else what such a member's last turn ran ("" if neither is known).
+// shortcut: a configured alias no member is set to reads from unset members' turns, which may predate a config change
 function defaultModel(cli) {
-  const d = modelList.default?.[cli];
-  return d && d !== "default" ? exactModel(d) : lastRan(r => r.cli === cli && !r.model_set) || "";
+  const d = modelList.default?.[cli], unsetRan = alias => lastRan(r => r.cli === cli && !r.model_set && (!alias || r.ran.startsWith(`claude-${alias}-`)));
+  if (!d || d === "default") return unsetRan() || "";
+  const id = exactModel(d);
+  return id !== d ? id : unsetRan(d) || d;
 }
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
 function drawTools(m, ot) {
@@ -739,7 +743,7 @@ function drawTools(m, ot) {
   run.hidden = !m; ring.hidden = !c;
   if (m) {
     run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
-    const id = m.ran || (m.model === "default" ? defaultModel(m.cli) : exactModel(m.model));
+    const id = m.ran || (m.model === "default" || m.model === modelList.default?.[m.cli] ? defaultModel(m.cli) : exactModel(m.model));
     run.textContent = `${id ? modelName(id) : "default model"} · ${m.effort || "auto effort"}`;
     run.title = `Model: ${id || "default"} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
   }
@@ -782,7 +786,9 @@ function drawRuns() {
   if (!row) return closePanels();
   const models = modelList[row.cli] || [], efforts = effortList[row.cli] || [];
   const set = row.model_set, listed = ["", ...(set && !models.includes(set) ? [set] : []), ...models];
-  const unset = (!set && row.ran) || defaultModel(row.cli);  // what the unset entry runs
+  // what the unset entry will run: a configured default beats the member's last turn, which may be on an older one
+  const configured = modelList.default?.[row.cli];
+  const unset = (!set && (!configured || configured === "default") && row.ran) || defaultModel(row.cli);
   const names = listed.map(v => v ? modelName(v === set && row.ran ? row.ran : exactModel(v)) : unset ? modelName(unset) : "");
   const sig = JSON.stringify([row.display, set, row.effort, names, efforts]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
@@ -812,7 +818,7 @@ function drawCtx() {
     note && el("p", "muted", `${note}.`), m.cli !== "codex" && h("button", { type: "button", disabled: off,
       title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
         closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
-        await api("/api/say", { name, text: "/compact", files: [] }, t);
+        await inRunQ(() => api("/api/say", { name, text: "/compact", files: [] }, t));
         loadLog(); loadMembers();
       }) }, "Compact now")].filter(Boolean));
   if (had) pop.querySelector("button")?.focus();
@@ -847,7 +853,8 @@ for (const [id, btn, draw] of PANELS) {
     ev.preventDefault(); list[(list.indexOf(at) + step + list.length) % list.length].focus();
   });
   $(id).addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
-    if (ev.relatedTarget && ev.relatedTarget !== $(btn) && !$(id).contains(ev.relatedTarget)) closePanels();
+    // an already closed panel has no say: Safari leaves focus in it when the other button is clicked, and it moves on from there
+    if (!$(id).hidden && ev.relatedTarget && ev.relatedTarget !== $(btn) && !$(id).contains(ev.relatedTarget)) closePanels();
   });
 }
 // They close like the status bar's panels: Escape, a click or tap outside, focus moving out, and (their place being measured
