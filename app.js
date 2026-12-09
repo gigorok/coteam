@@ -70,6 +70,7 @@ const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce(
 const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
+const shortModel = v => v.startsWith("claude-") ? v.slice(7).replace(/-\d[\d-]*/, "") : v;  // "claude-opus-5-5" -> "opus"
 const badge = m => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (m.model ? ` ${m.model}` : "") + (m.effort ? ` · ${m.effort}` : ""));
 const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });

@@ -158,12 +158,11 @@ function render() {
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
-  const c = m?.context, band = ctxBand(c), cut = c?.limit || c?.window;
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
-  const front = m ? [[m.branch || (m.repo ? m.workdir : "team folder"), m.groups.length ? `groups: ${m.groups.join(", ")}` : ""].filter(Boolean).join("   "), usage].filter(Boolean).join("   ") : "";
-  $("where").replaceChildren(...[front && el("span", "", front), c && h("span", { class: "tail" }, front ? ", " : "", h("span", { class: band && `ctx-${band}`,
-    title: cut ? (m.cli === "codex" ? `Context window ${tok(cut)}` : `Compacts automatically at ${tok(cut)}`) : null },
-    `ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : ""}`))].filter(Boolean));
+  // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
+  const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
+  $("where").replaceChildren(...(front ? [el("span", "", front)] : []));
+  drawTools(m, ot);
   // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash
   // command (one with an id) gets its own Stop. A task's node stays put while it runs (a replaced button loses its click); times update in place.
   // shortcut: a task listed before the pressed Stop that ends mid-click still shifts it, so that click is lost; pin positions if it bites.
@@ -722,11 +721,71 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
 }
 
+// The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
+function drawTools(m, ot) {
+  const run = $("runbtn"), ring = $("ctxring"), c = m?.context, cut = c?.limit || c?.window;
+  run.hidden = !m; ring.hidden = !c;
+  if (m) {
+    run.disabled = m.state === "fired" || !!ot?.archived || !ot?.members.some(x => x.name === m.name);
+    run.textContent = `${m.model === "default" ? "default model" : shortModel(m.model)} · ${m.effort || "auto effort"} ⌄`;
+    run.title = `Model: ${m.model} · effort: ${m.effort || "auto"}. A change applies from ${m.display}'s next turn`;
+  }
+  if (c) {
+    const pct = cut ? Math.min(100, Math.round(c.tokens / cut * 100)) : 0, n = x => x.toLocaleString("en-US");
+    ring.className = ctxBand(c) && `ctx-${ctxBand(c)}`;
+    ring.style.setProperty("--p", pct);
+    ring.title = cut ? `ctx ${tok(c.tokens)} of ${tok(cut)}: ${n(c.tokens)} of ${n(cut)} tokens (${pct}%). ${m.cli === "codex" ? "The context window" : "Compacts automatically at this size"}` : `ctx ${n(c.tokens)} tokens`;
+    ring.setAttribute("aria-label", ring.title);
+  }
+  $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, m.branch ? "worktree" : m.repo ? m.workdir : "team folder"), m.branch && h("span", { title: m.branch }, m.branch),
+    ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
+}
+const syncSend = () => { $("send").disabled = !$("msg").value.trim() && !pending.length; };
+
+// Model and effort of the member being chatted with, in a popover above its button; the browser closes it on Escape or a
+// click outside. The same calls as the Members tab's pickers.
+function drawRuns() {
+  const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
+  if (!row) return pop.togglePopover(false);
+  const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const runs = row.model && row.model !== "default" ? `${shortModel(row.model)} (default)` : "default model";
+  const group = (key, title, set, list, dflt) => [h("h3", { id: `run-${key}` }, title), h("div", { role: "group", "aria-labelledby": `run-${key}` },
+    ["", ...(set && !list.includes(set) ? [set] : []), ...list].map(v => h("button", { type: "button", "data-key": `${key}:${v}`, "aria-pressed": String(v === (set || "")),
+      onclick: guard(async () => {
+        await api(`/api/${key}`, { name, [key]: v }, t);
+        await poll(loadOverview)(); await loadMembers();
+        if (pop.matches(":popover-open") && pop._name === name) drawRuns();
+      }) }, v || dflt)))];
+  pop.replaceChildren(...group("model", "Model", row.model_set, modelList[row.cli] || [], row.model_set ? "default model" : runs),
+    ...group("effort", "Effort", row.effort, effortList[row.cli] || [], "auto effort"), el("p", "", `Applies from ${row.display}'s next turn.`));
+  if (had) pop.querySelector(`[data-key="${had}"]`)?.focus();
+}
+$("runpop").addEventListener("beforetoggle", ev => {
+  if (ev.newState !== "open") return;
+  const pop = $("runpop"), r = $("runbtn").getBoundingClientRect();
+  pop._name = current; pop._team = team;
+  pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
+  pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+  drawRuns();
+});
+$("runpop").addEventListener("toggle", ev => { if (ev.newState === "open") $("runpop").querySelector('[aria-pressed="true"]')?.focus(); });
+$("runpop").addEventListener("keydown", ev => {
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+  const all = [...$("runpop").querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  ev.preventDefault(); all[(i + (ev.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+});
+$("runpop").addEventListener("focusout", ev => {  // tabbed away; a redraw removing the focused button has no relatedTarget
+  if (ev.relatedTarget && ev.relatedTarget !== $("runbtn") && !$("runpop").contains(ev.relatedTarget)) $("runpop").togglePopover(false);
+});
+// its place was measured once, and it belongs to the page it was opened on
+for (const type of ["resize", "hashchange"]) window.addEventListener(type, () => $("runpop").togglePopover(false));
+
 // Attachments: picked, pasted or dropped files wait as chips and go with the next message.
 let pending = [];
 const size = n => n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 function addFiles(list) { pending.push(...list); showChips(); }
 function showChips() {
+  syncSend();
   $("chips").replaceChildren(...pending.map((f, i) => h("span", { class: "chip" }, `${f.name}, ${size(f.size)}`,
     h("button", { type: "button", "aria-label": `Remove ${f.name}`, onclick: () => { pending.splice(i, 1); showChips(); $("msg").focus(); } }, "×"))));
 }
@@ -783,11 +842,12 @@ function pickCmd(c) {
   m.value = m.value.slice(0, c.start) + text + rest;
   m.setSelectionRange(pos, pos); fit(); $("cmds").hidden = true; m.removeAttribute("aria-activedescendant"); m.focus();
 }
-// The composer is one line and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
+// The textarea is two rows and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
 let ghost;
 const hint = () => suggestion || ($("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT);  // the hint has a short form when narrow
 function fit() {
   const m = $("msg");
+  syncSend();
   if (!m.offsetParent) return;  // chat tab hidden: nothing to measure
   m.placeholder = hint();
   if (m.value) { m.style.height = "auto"; m.style.height = `${m.scrollHeight + m.offsetHeight - m.clientHeight}px`; }

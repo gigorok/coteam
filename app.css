@@ -259,7 +259,7 @@
   #bg .out { flex: 0 0 100%; margin: 4px 0; font: 11px/1.45 var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-weight: normal; }
   #bg .out .cmd:not(:empty) { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 4.35em; overflow: auto; }
   #bg .out pre { margin: 0; padding: 6px 8px; max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-  #where > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #where > .tail { flex: none; }  /* the front truncates, ctx stays */
+  #where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* the fills are for backgrounds; mixed with the text colour they stay readable as 12px text in both themes */
   .ctx-done { color: color-mix(in srgb, var(--done) 75%, var(--text)); } .ctx-queue { color: color-mix(in srgb, var(--queue) 75%, var(--text)); }
   .ctx-work { color: color-mix(in srgb, var(--work) 75%, var(--text)); } .ctx-block { color: color-mix(in srgb, var(--block) 75%, var(--text)); }
@@ -411,11 +411,32 @@
   .mbadge { justify-self: end; padding: 0 7px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; white-space: nowrap; }
   .sbx { display: inline-block; margin-left: 7px; padding: 0 5px; border: 1px solid var(--line, currentColor); border-radius: 8px; font-size: 10px; font-weight: 400; font-style: normal; color: var(--muted, gray); vertical-align: 1px; white-space: nowrap; }
   nav .bdot { flex: none; display: inline-block; width: 8px; height: 8px; margin-left: 7px; border-radius: 50%; background: var(--work); vertical-align: 1px; }
-  #say { --one: 41px; font-size: 15px; position: relative; display: flex; align-items: flex-end; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+  #say { font-size: 15px; position: relative; display: flex; flex-direction: column; gap: 4px; padding: 10px 18px 6px; border-top: 1px solid var(--line); }
   #say.drop { outline: 2px dashed var(--focus); outline-offset: -6px; }
-  #compose { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  #msg { display: block; height: var(--one); max-height: 30vh; resize: none; } /* fit() grows it with the text */
-  #say > button { height: var(--one); }
+  #compose { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 18px; }
+  #compose:has(#msg:focus) { border-color: var(--focus); outline: 1px solid var(--focus); }  /* the outline stays in forced colors */
+  /* not #msg: fit() measures the empty box in a copy without the id. The card is the frame; the text grows with fit() */
+  #compose textarea { display: block; max-height: 30vh; padding: 2px 4px; resize: none; background: none; border: 0; outline: 0; }
+  #tools { display: flex; align-items: center; gap: 8px; }
+  #say .round { flex: none; justify-content: center; width: 30px; height: 30px; padding: 0; font-size: 18px; line-height: 1; border-radius: 50%; }
+  #runbtn { min-width: 0; margin-left: auto; padding: 3px 10px; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
+  #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+  #runbtn[hidden] { display: none; }
+  #ctxring { flex: none; display: grid; margin-left: auto; border-radius: 50%; }
+  #runbtn:not([hidden]) ~ #ctxring { margin-left: 0; }
+  #ctxring[hidden] { display: none; }
+  #ctxring i { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(currentColor calc(var(--p, 0) * 1%), var(--line) 0); mask: radial-gradient(farthest-side, #0000 calc(100% - 4px), #000 calc(100% - 3px)); }
+  #under { display: flex; gap: 14px; min-width: 0; padding: 0 12px; font: 11px/16px var(--mono); color: var(--muted); white-space: nowrap; }
+  #under span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #under span:last-child { flex: none; }
+  #under:empty { display: none; }
+  /* in the top layer, so the chat's clipped box doesn't cut it; drawn upward from its button (placed by script) */
+  #runpop { position: fixed; inset: auto; width: 220px; max-height: min(440px, 70vh); margin: 0; padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
+  #runpop h3 { margin: 0; padding: 4px 12px 2px; font-size: 11px; font-weight: 500; color: var(--muted); }
+  #runpop button { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 3px 12px; overflow-wrap: anywhere; cursor: pointer; }
+  #runpop button:hover { background: color-mix(in srgb, var(--focus) 25%, transparent); }
+  #runpop button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  #runpop button[aria-pressed="true"] { font-weight: 600; } #runpop button[aria-pressed="true"]::after { content: "✓"; }
+  #runpop p { margin: 4px 0 0; padding: 6px 12px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
   #chips { display: flex; flex-wrap: wrap; gap: 6px; }
   #chips:empty { display: none; }
   .chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
@@ -519,7 +540,7 @@
     body { padding-top: env(safe-area-inset-top); }
     body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); z-index: 10; background: var(--panel); }
     nav { padding-left: max(12px, env(safe-area-inset-left)); }
-    input, textarea, select { font-size: 16px; } #say { --one: 42px; } /* iOS zooms the page in when a field under 16px gets focus, and leaves it zoomed: the right edge (Send) falls off screen */
+    input, textarea, select { font-size: 16px; } /* iOS zooms the page in when a field under 16px gets focus, and leaves it zoomed: the right edge (Send) falls off screen */
     #v-team[data-tab="chat"] { display: block; height: auto; min-height: 0; }
     .thead { gap: 0 12px; }
     .tname { flex: 1 1 0; padding: 4px 0; } .thead .actions { order: 2; }
@@ -596,6 +617,7 @@
   /* narrow screens: one line that scrolls sideways */
   @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { left: 0; padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
   @media (forced-colors: active) { #turnmap .tick::after, .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
+    #ctxring i { forced-color-adjust: none; background: conic-gradient(CanvasText calc(var(--p, 0) * 1%), GrayText 0); }
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
     .st.failed { forced-color-adjust: none; border-color: transparent transparent CanvasText; } }  /* else the triangle's clear sides are painted: a square */
 

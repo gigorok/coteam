@@ -1302,8 +1302,8 @@ console.log(JSON.stringify(out));"""
         self.assertIn('const other = m?.name === "lead" ? null : m;', page)
 
     def test_page_ctx_shows_the_compaction_limit(self):
-        page = page_text()  # "ctx 48k of 200k", no percent
-        self.assertIn("`ctx ${tok(c.tokens)}${cut ? ` of ${tok(cut)}` : \"\"}`", page)
+        page = page_text()  # the composer's ring; "ctx 48k of 200k" in its tooltip
+        self.assertIn("`ctx ${tok(c.tokens)} of ${tok(cut)}: ", page)
         self.assertNotIn("c.tokens / c.window", page)
 
     def test_page_turns_member_names_into_mention_chips(self):
@@ -1562,6 +1562,37 @@ $("h-cli").value = "claude";
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
 
+    def test_page_composer_shows_the_members_model_context_and_folder(self):
+        # checked in headless Chrome: one card, popover upward (keyboard, Escape, outside click), ring colours, light and dark
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = "\n".join([src[src.index("const shortModel"):src.index("const badge = m =>")],
+                          src[src.index("const ctxBand"):src.index("const stateOf")],
+                          src[src.index("// The composer's tool row"):src.index("// Model and effort of the member being chatted with")]])
+        js = """const els = {}, $ = id => els[id] ||= { value: "", style: { setProperty(k, v) { this[k] = v; } }, setAttribute() {}, replaceChildren(...k) { this.kids = k; } };
+const h = (tag, a, ...kids) => ({ a: a || {}, text: kids.join("") }), tok = n => `${Math.round(n / 1000)}k`;
+let pending = [];
+""" + part + """
+const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
+const draw = (m, ot) => { drawTools(m, ot); const r = $("runbtn"), c = $("ctxring");
+  return [r.textContent, !!r.disabled, c.hidden ? null : [c.className, c.style["--p"], c.title.split(". ")[0]], $("under").kids.map(k => k.text)]; };
+const out = [draw(dev, { members: [dev], allow_domains: null }), draw({ ...dev, model: "default", effort: null, branch: null, repo: null, context: null }, { members: [dev], allow_domains: [] }),
+  draw(dev, { members: [dev], archived: true, allow_domains: null })[1], draw({ ...dev, state: "fired" }, { members: [dev], allow_domains: null })[1]];
+for (const [text, files] of [["", 0], ["  ", 0], ["hi", 0], ["", 1]]) { $("msg").value = text; pending = Array(files).fill({}); syncSend(); out.push($("send").disabled); }
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [
+            ["opus · high ⌄", False, ["ctx-queue", 70, "ctx 139k of 200k: 139,000 of 200,000 tokens (70%)"], ["worktree", "b/dev", "no sandbox"]],
+            ["default model · auto effort ⌄", False, None, ["team folder", "sandbox on"]],
+            True, True, True, True, False, False])
+        html = (ROOT / "index.html").read_text()
+        card = html[html.index('<div id="compose">'):html.index('<div id="under">')]
+        for id in ("replyto", "chips", "msg", "files", "attach", "runbtn", "ctxring", "send"):
+            self.assertIn(f'id="{id}"', card)
+        self.assertIn('id="runpop" popover', html)
+
     def test_page_members_tab_rows_are_compact(self):
         # checked in headless Chrome: one line for badge and pickers, two lines of role, light and dark
         import shutil
@@ -1569,9 +1600,10 @@ $("h-cli").value = "claude";
             self.skipTest("node not installed")
         src = page_text()
         fn = src[src.index("function picker"):src.index("// Redraws only the cells")]
+        short = src[src.index("const shortModel"):src.index("const badge = m =>")]
         js = """const team = "t", modelList = {claude: ["sonnet"]};
 const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f => f;
-""" + fn + """
+""" + short + fn + """
 const go = (key, set, runs) => { const s = picker({name: "a", display: "A", cli: "claude"}, key, set, {claude: []}, runs); return [s.kids[0].kids[0], s.a.title.split(". A change")[0]]; };
 console.log(JSON.stringify([go("model", null, "claude-opus-5-5"), go("model", null, "claude-opus-5-5[1m]"), go("model", null, "gpt-5.2-codex"), go("model", null, "default"), go("model", "sonnet", "sonnet"), go("effort", null)]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1814,7 +1846,7 @@ const out = {};
         match = page[page.index("function cmdMatches()"):page.index("function showCmds()")]
         self.assertIn(r"/(^|\s)@(\S*)$/.exec(v.slice(0, m.selectionStart))", match)
         self.assertIn("members.filter", match)
-        pick = page[page.index("function pickCmd("):page.index("// The composer is one line")]
+        pick = page[page.index("function pickCmd("):page.index("// The textarea is two rows")]
         self.assertIn("m.value.slice(0, c.start) + text + rest", pick)
         self.assertIn("setSelectionRange", pick)
         self.assertIn(r"/^\s/.test(rest)", pick)

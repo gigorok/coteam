@@ -33,7 +33,7 @@ function picker(m, key, set, lists, runs) {
   const list = lists[m.cli] || [], t = team;
   const known = !set && runs && runs !== "default";
   const dflt = known ? `default (${runs})` : `default ${key}`;  // in full, for the title; the option's label is short
-  const label = known ? `${runs.startsWith("claude-") ? runs.slice(7).replace(/-\d[\d-]*/, "") : runs} (default)` : key === "effort" ? "auto effort" : "default model";
+  const label = known ? `${shortModel(runs)} (default)` : key === "effort" ? "auto effort" : "default model";
   const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || dflt}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
     h("option", { value: "" }, label),
     [...(set && !list.includes(set) ? [set] : []), ...list].map(x => h("option", { value: x, selected: x === set }, x)));  // a full model id set from the CLI stays listed
