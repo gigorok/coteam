@@ -808,7 +808,7 @@ let nxt = null, now = 0; Date.now = () => now;
         self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
         self.assertIn("go|A · Lead · daily · 09:00", text)
         self.assertIn("Could not load: boom", text)
-        self.assertIn("paused|Edit|Resume|Remove", text)
+        self.assertIn("paused|Run now|Edit|Resume|Remove", text)
         self.assertNotIn("Nothing scheduled", text)
 
     def test_page_automation_name_comes_from_the_prompt(self):
@@ -3403,6 +3403,27 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("schedule", "resume", sid)
         self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], False)
         mod.schedule_rm(sid)
+
+    def test_schedule_run(self):
+        mod = load_coteam("coteam_srun")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.coteam("hire", "rita", "--role", "r")
+        sid, gone = mod.schedule_add("lead", "09:00", "daily", "ping"), mod.schedule_add("rita", "09:00", "daily", "x")
+        mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
+        self.background_api()
+        sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead"}))
+        self.wait_for(lambda: len(sent()) == 1, "the run")
+        self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
+        self.assertIn("sent to lead", self.coteam("schedule", "run", sid).stdout)
+        self.wait_for(lambda: len(sent()) == 2, "the CLI run")
+        self.assertEqual((mod.schedules()[0]["last"], mod.schedules()[0]["paused"]), ("2026-01-01", True))
+        self.coteam("fire", "rita")
+        for bad, why in (("nope", "no schedule nope"), (gone, "no active member named rita")):
+            status, body = self.post("/api/schedule-run", {"id": bad})
+            self.assertEqual((status, body["error"]), (400, why))
+        self.coteam("schedule", "run", "nope", ok=False)
 
     def test_schedule_next_run(self):
         from datetime import datetime

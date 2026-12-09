@@ -438,6 +438,10 @@ async function drawAutomations() {
       h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
+      h("button", { type: "button", class: "small", disabled: !g.t.members.some(m => m.name === x.to), "aria-label": `Run now: ${x.name || first(x.text)}`, onclick: guard(async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { const r = await api("/api/schedule-run", { id: x.id }, g.t.id); toast(g.t, { name: r.to, answer: { text: `Sent to ${r.to}` } }); } finally { b.disabled = false; }
+      }) }, "Run now"),
       h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))

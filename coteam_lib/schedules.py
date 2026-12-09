@@ -180,9 +180,29 @@ def schedule_due(sc, at_time):
             and sc.get("last") != at_time.date().isoformat())
 
 
+def post(to, text):
+    """A schedule's message. It goes like a human's (a sender like "schedule" would get the member's answer routed to it),
+    with a "[schedule] " prefix to show where it came from. False: queued, but no drainer started."""
+    return send(to, "[schedule] " + text, "you")
+
+
+def schedule_run(sid):
+    """Send a schedule's message now, paused or not. `last` stays: today's run still happens. Returns the member."""
+    sc = next((x for x in schedules() if x.get("id") == sid), None)
+    if sc is None:
+        raise Err(f"no schedule {sid}")
+    to, text = sc.get("to"), sc.get("text")
+    member(to)
+    if not isinstance(text, str) or not text.strip():
+        raise Err(f"schedule {sid} has no message")
+    # team.json is written only to mark a failed start: a sandboxed member can't write it, and an error after the send would repeat it
+    if post(to, text) is False:  # run_schedules retries the kick
+        edit_schedules(lambda lst: [x.update(kick=to) for x in lst if x.get("id") == sid])
+    return to
+
+
 def run_schedules(at_time=None):
-    """Send what is due, in every team that isn't archived. It goes like a human's message (a sender like "schedule" would get
-    the member's answer routed to it), with a "[schedule] " prefix to show where it came from."""
+    """Send what is due, in every team that isn't archived."""
     from .teams import use_team
     at_time = at_time or datetime.now()
     for t in teams():
@@ -208,7 +228,7 @@ def run_schedules(at_time=None):
                     # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
                     # marked if and only if it was queued: a failed queue write leaves team.json as it was and retries next minute
                     # shortcut: if team.json can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
-                    if send(cur["to"], "[schedule] " + cur["text"], "you") is False:
+                    if post(cur["to"], cur["text"]) is False:
                         cur["kick"] = cur["to"]
                     cur["last"] = at_time.date().isoformat()
                 edit_schedules(claim)

@@ -222,6 +222,8 @@ def serve(port):
                 if self.path == "/api/schedule-pause":
                     schedule_pause(s("id"), b.get("paused"))
                     return self.reply(200, {"ok": True})
+                if self.path == "/api/schedule-run":
+                    return self.reply(200, {"ok": True, "to": schedule_run(s("id"))})
                 if self.path == "/api/schedule-rm":
                     return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
                 if self.path == "/api/archive":
