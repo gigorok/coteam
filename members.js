@@ -13,7 +13,7 @@ function drawMembersTab(t) {
     const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
     return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
       h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
-      h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set), picker(m, "effort", m.effort)) : badge(m)),
+      h("td", null, live ? runsOn(t.id, m) : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
         : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
       el("td", "num", String(u?.turns ?? 0)),
@@ -27,6 +27,40 @@ function drawMembersTab(t) {
           loadMembers(); poll(loadOverview)();
         }) }, "Stop")));
   }).concat(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
+}
+// Moving a member between claude and codex starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
+// The composer's menu and the Members rows both offer it, only to a CLI that is on and installed.
+const CLI_NAMES = { claude: "Claude", codex: "Codex" };
+// The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
+const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || (cfg[k]?.on && cfg[k]?.installed)); return to.length > 1 ? to : []; };
+let cliArm = null;  // {key: "team/member", to, timer}
+function dropCliArm() { clearTimeout(cliArm?.timer); cliArm = null; }
+function armCli(t, name, to, redraw) {  // to: null disarms
+  dropCliArm();
+  if (to) cliArm = { key: `${t}/${name}`, to, timer: setTimeout(() => { cliArm = null; redraw(); }, 8000) };
+  redraw();
+}
+// The CLI armed for member m, while the switch can still be made.
+const armedCli = (t, m) => { const to = cliArm?.key === `${t}/${m.name}` ? cliArm.to : null; return m.state !== "working" && to !== m.cli && cliChoices(m.cli).includes(to) ? to : null; };
+const cliBusy = m => m.state === "working" ? `${m.display} is working; stop them first` : null;
+const cliWarning = m => `Starts a new session: ${m.display} won't remember this conversation.`;
+// In the queue of the model and effort saves. Read again after, so the menus take the new CLI's models and levels.
+async function switchCli(t, name, cli, redraw) {
+  armCli(t, name, null, redraw);
+  try { await inRunQ(() => api("/api/cli", { name, cli }, t)); }
+  finally { await poll(loadOverview)(); await loadMembers(); }
+  if (t === team && name === current) await poll(loadCommands)();  // the old session's slash commands are gone
+}
+// The Members row's "Runs on": the badge, a picker where there is somewhere to go, and the armed switch's confirmation.
+function cliPicker(t, m) {
+  const to = cliChoices(m.cli);
+  if (!to.length) return [badge({ cli: m.cli }), null];
+  const arm = armedCli(t, m), redraw = () => { const now = t === team && teamOf(t); if (now) drawMembersTab(now); };
+  const sel = h("select", { class: `badge ${m.cli}`, "data-focus": "cli", disabled: !!cliBusy(m), "aria-label": `CLI for ${m.display}`, title: cliBusy(m) || "Switching starts a new session" },
+    to.map(k => h("option", { value: k, selected: k === (arm || m.cli) }, CLI_NAMES[k])));
+  sel.onchange = () => armCli(t, m.name, sel.value === m.cli ? null : sel.value, redraw);
+  return [sel, arm && h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(m)),
+    h("button", { type: "button", class: "small primary", "data-focus": "cligo", onclick: guard(() => switchCli(t, m.name, arm, redraw)) }, "Switch"))];
 }
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default).
 function picker(m, key, set) {
@@ -45,6 +79,10 @@ function picker(m, key, set) {
     finally { loadMembers(); await poll(loadOverview)(); }
   });
   return sel;
+}
+function runsOn(t, m) {
+  const [cli, confirm] = cliPicker(t, m);
+  return [h("div", { class: "runs" }, cli, picker(m, "model", m.model_set), picker(m, "effort", m.effort)), confirm];
 }
 // Redraws only the cells that changed: polls must not close an open picker or take focus (or a click) from a button.
 function setRows(body, rows) {

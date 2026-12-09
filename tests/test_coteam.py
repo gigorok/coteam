@@ -1607,6 +1607,7 @@ $("h-cli").value = "claude";
         part = "\n".join([page_model_names(src),
                           src[src.index("const ctxBand"):src.index("const stateOf")],
                           src[src.index("// a member's model or effort (the composer"):src.index("\n});\n", src.index("const saveRun =")) + 4],
+                          src[src.index("const CLI_NAMES"):src.index("// A row's model or effort choice.")],
                           src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
 const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
@@ -1618,6 +1619,7 @@ const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
+let cfg = {}, reloaded = 0; const drawMembersTab = () => {}, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
 const calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
@@ -1656,6 +1658,9 @@ const keys = ["model:", "model:opus", "effort:", "effort:low", "effort:high"].ma
 pop.querySelectorAll = () => keys; pop.hidden = false;
 const walk = (from, ...arrows) => { document.activeElement = keys.find(b => b.dataset.key === from); return arrows.map(key => (on["runpop keydown"]({ key, preventDefault() {} }), document.activeElement.dataset.key)); };
 const arrows = [walk("model:opus", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowLeft", "ArrowDown"), walk("model:", "ArrowUp", "ArrowUp"), walk("model:opus", "ArrowRight")];
+// the CLI row is a stop of its own, with its own Left/Right
+keys.unshift(...["claude", "codex"].map(k => ({ dataset: { key: `cli:${k}` }, getAttribute: () => String(k === "claude"), focus() { document.activeElement = this; } })));
+arrows.push(walk("model:", "ArrowUp", "ArrowRight", "ArrowDown"), walk("cli:codex", "ArrowLeft", "ArrowUp"));
 // the context panel: what the ring says, and Compact now sends /compact as the message box would; one panel at a time
 const ctx = $("ctxpop"), compact = () => ctx.kids.find(k => k.a.onclick), text = () => ctx.kids.filter(k => !k.a.onclick).map(k => k.text);
 const openCtx = (m = dev, extra = {}) => { members = [m]; current = "dev"; show(m, { members: [dev], ...extra }); ctx.hidden = true; $("ctxring").onclick(); };
@@ -1697,10 +1702,32 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   done.at(-1).ok(); await tick();  // the oks above run one behind (Compact now's say): the last save is still pending
   switched = "codex"; const kept = calls.length; let said = "";
   await levels()[0].a.onclick().catch(e => { said = e.message; }); efforts.push([said, calls.length - kept]);
-  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts]));
+  // the CLI switch: only with somewhere to go; one press arms it, Switch posts it in the saves' queue; not while working
+  switched = null;
+  const clis = () => buttons().filter(b => b.a["data-key"].startsWith("cli")).map(b => [b.a["data-key"], b.a["aria-pressed"] ?? null, b.a.class ?? null, !!b.a.disabled]);
+  const press = k => buttons().find(b => b.a["data-key"] === k).a.onclick(), open = (set = {}) => { row = { ...was, ...set }; pop.hidden = true; $("runbtn").onclick(); }, sw = [], from = calls.length;
+  cfg = { claude: { on: true, installed: true }, codex: { on: true, installed: false } }; open(); sw.push(clis());
+  cfg.codex.installed = true; open(); sw.push(clis());
+  press("cli:codex"); sw.push(clis(), calls.length - from);
+  press("cli:claude"); sw.push(clis().length);
+  press("cli:codex"); open(); sw.push(clis().length);  // reopened: unarmed
+  press("cli:codex"); const going = press("cli-go"); await tick(); done.at(-1).ok(); await going; sw.push(calls.slice(from), reloaded, clis().length);
+  open({ state: "working" }); sw.push(clis(), buttons().find(b => b.a["data-key"] === "cli:codex").a.title);
+  members = [{ name: "dev", busy: true }]; open(); sw.push(clis()); members = [];  // the chat's poll is ahead of the overview
+  // the Members row: a picker in the badge's place, and the same confirmation under it
+  const cell = m => { const [s, c] = cliPicker("t", m); return [s.a.class, !!s.a.disabled, s.kids.flat().filter(o => o.a.selected).map(o => o.a.value), c ? [c.kids[0].text, c.kids[1].text] : null]; };
+  const [pick] = cliPicker("t", was); sw.push(cell(was)); pick.value = "codex"; pick.onchange(); sw.push(cell(was), cell({ ...was, state: "working" })); dropCliArm();
+  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts, sw]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after, labels, arrows, panel, compacted, efforts = out
+        out, menu, before, after, labels, arrows, panel, compacted, efforts, sw = out
+        idle = [["cli:claude", "true", None, False], ["cli:codex", "false", None, False]]
+        warning = "Starts a new session: Dev won't remember this conversation."
+        self.assertEqual(sw, [[], idle, [idle[0], ["cli:codex", "false", "armed", False], ["cli-go", None, "go", False]], 0, 2, 2,
+                              [["/api/cli", {"name": "dev", "cli": "codex"}, "t"]], 1, 2,
+                              [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]], "Dev is working; stop them first",
+                              [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]],
+                              ["badge claude", False, ["claude"], None], ["badge claude", False, ["codex"], [warning, "Switch"]], ["badge claude", True, ["claude"], None]])
         mid = "medium default"
         self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
                                    "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
@@ -1718,7 +1745,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             "seg",
             ["Opus 5.4", "Opus 5.4", "Opus 5.5", "Opus 5.5", "haiku", "Opus 4.1"],  # the button: what it last ran, over the configured default
         ])
-        self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"]])
+        self.assertEqual(arrows, [["effort:low", "effort:high", "effort:low", "effort:", "model:"], ["effort:low", "model:opus"], ["model:opus"], ["cli:claude", "cli:codex", "model:"], ["cli:claude", "effort:low"]])
         shown = ["Context", "70% used", "139,000 of 200,000 tokens", "Compacts automatically at this size."]
         self.assertEqual(panel, [[True, False, "true"], shown, ["Compact now", False], "10% used",
                                  ["The context window.", None], True, True, True, True, True, False, True])
