@@ -3420,17 +3420,16 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual((sc["text"], sc["at"], sc["to"]), ("api", "23:59", "lead"))
         for body in ({"id": "nope", "text": "x"}, {"id": sid, "at": "bad"}, {"id": sid, "to": "ghost"}, {"id": sid, "text": " "}, {"id": sid, "days": "x"}):
             self.assertEqual(self.post("/api/schedule-edit", body)[0], 400)
-        self.coteam("schedule", "edit", sid, "--at", "23:58", "--days", "daily", "--to", "lead", "cli", "text")
+        self.coteam("schedule", "edit", sid, "--at", "23:58", "--days", "daily", "--to", "lead", "--text", "cli text")
         sc = mod.schedules()[0]
         self.assertEqual((sc["at"], sc["days"], sc["text"]), ("23:58", "daily", "cli text"))
         self.coteam("schedule", "edit", sid, "--at", "bad", ok=False)
-        self.coteam("schedule", "edit", "nope", "x", ok=False)
-        self.coteam("schedule", "edit", sid, "--", "- Check Sentry")
+        self.coteam("schedule", "edit", "nope", "--text", "x", ok=False)
+        self.coteam("schedule", "edit", sid, "--text", "- Check Sentry")
         self.assertEqual(mod.schedules()[0]["text"], "- Check Sentry")
-        self.coteam("schedule", "edit", sid, "--at", "23:57", "--", "-x", "y")
+        self.coteam("schedule", "edit", sid, "--at", "23:57", "--text=-x y")
         self.assertEqual((mod.schedules()[0]["at"], mod.schedules()[0]["text"]), ("23:57", "-x y"))
-        self.coteam("schedule", "edit", sid, "-x", ok=False)
-        self.coteam("say", "lead", "--", "hi")
+        self.coteam("schedule", "edit", sid, "stray", ok=False)
 
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")
