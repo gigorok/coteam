@@ -586,3 +586,4 @@
   .autodlg .muted { font-size: 12px; margin: 6px 0 0; } .autodlg .autoerr { margin: 0 20px 12px; color: var(--block); } .autodlg .autoerr:empty { display: none; }
   @media (max-width: 700px) { .autobody { grid-template-columns: 1fr; } }
   .autos li.paused > span:first-child { opacity: .55; } .autos .ptag { flex: none; font-size: 11px; padding: 0 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
+  .autodlg input.autoname { margin-bottom: 12px; padding: 4px 0; font-size: 20px; font-weight: 600; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }

@@ -424,15 +424,20 @@ async function drawAutomations() {
     h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
       el("p", "lede", total ? `${total} automation${total > 1 ? "s" : ""}, sent while coteam runs.` : "Nothing scheduled.")), make),
     shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", { class: x.paused ? "paused" : false },
-      h("span", null, h("b", null, first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
+      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
       el("span", "muted", x.last ? "last run " + x.last : "not yet"),
       x.paused ? el("span", "ptag", "paused") : null,
       h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
-      h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
+      h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
 // The dialog keeps its text when Create fails; the member list follows the team.
+// The name an automation gets from its prompt: the first line, markdown marks stripped, cut at a word boundary near 50 characters.
+function autoName(text) {
+  const t = first(text.trim()).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/, "").replace(/[*_`~#]/g, "").replace(/\s+/g, " ").trim();
+  return t.length <= 50 ? t : t.slice(0, 50).replace(/\s+\S*$/, "") || t.slice(0, 50);
+}
 function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of a schedule of teams[0]
   if (!autoBox) {
     autoBox = h("dialog", { class: "modal autodlg", "aria-labelledby": "auto-h" });
@@ -440,6 +445,9 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
     document.body.append(autoBox);
   }
   const text = h("textarea", { id: "auto-text", required: true, placeholder: "What the member should do" }), err = h("p", { class: "autoerr", role: "alert" });
+  let typed = false;  // the human wrote a name: the prompt stops filling it
+  const name = h("input", { class: "autoname", placeholder: "Automation name", "aria-label": "Automation name", oninput: () => { typed = true; } });
+  text.oninput = () => { if (!typed) name.value = autoName(text.value); };
   const tsel = h("select", null, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select"), at = h("input", { type: "time", value: "09:00", required: true });
   const kind = h("select", null, [["daily", "Daily"], ["mon-fri", "Weekdays (mon-fri)"], ["sat-sun", "Weekends (sat-sun)"], ["", "Custom"]].map(([v, l]) => h("option", { value: v }, l)));
   const days = h("input", { placeholder: "mon,wed or mon-fri", "aria-label": "Custom days", hidden: true });
@@ -447,7 +455,7 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
   const fillMembers = () => msel.replaceChildren(...teamOf(tsel.value).members.map(m => h("option", { value: m.name }, m.display)));
   tsel.onchange = fillMembers; fillMembers();
   if (edit) {  // a schedule stays in its team
-    tsel.disabled = true; text.value = edit.text; at.value = edit.at; msel.value = edit.to;
+    tsel.disabled = true; text.value = edit.text; name.value = edit.name ?? ""; typed = name.value !== autoName(edit.text); at.value = edit.at; msel.value = edit.to;
     const known = ["daily", "mon-fri", "sat-sun"].includes(edit.days);
     kind.value = known ? edit.days : ""; days.value = known ? "" : edit.days; days.hidden = known;
   }
@@ -456,7 +464,7 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
   const form = h("form", { method: "dialog" },
     h("header", null, h("h2", { id: "auto-h" }, edit ? "Edit automation" : "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
     h("div", { class: "autobody" },
-      h("div", null, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
+      h("div", null, name, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
       h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
     h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
@@ -464,12 +472,12 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
   form.onsubmit = async ev => {
     ev.preventDefault(); err.textContent = "";
     try {
-      const body = { to: msel.value, at: at.value, days: kind.value || days.value, text: text.value };
+      const body = { name: name.value, to: msel.value, at: at.value, days: kind.value || days.value, text: text.value };
       await api(edit ? "/api/schedule-edit" : "/api/schedule-add", edit ? { id: edit.id, ...body } : body, tsel.value);
       autoBox.close();
       await drawAutomations();
     } catch (e) { err.textContent = e.message; }
   };
   autoBox.replaceChildren(form);
-  autoBox.showModal(); text.focus();
+  autoBox.showModal(); (edit ? text : name).focus();
 }

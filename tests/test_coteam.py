@@ -780,6 +780,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         page = page_text()
         self.assertIn('href="#/automations"', page)
         self.assertIn("/api/schedule-edit", page)
+        self.assertIn("x.name || first(x.text)", page)
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more
         code = page[page.index("let autoSeq = 0"):page.index("// The dialog keeps its text")]
         js = """
@@ -799,6 +800,18 @@ const api = async (url, body, t) => { asked.push(t); if (t === "b") throw new Er
         self.assertIn("Could not load: boom", text)
         self.assertIn("paused|Edit|Resume|Remove", text)
         self.assertNotIn("Nothing scheduled", text)
+
+    def test_page_automation_name_comes_from_the_prompt(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function autoName"):page.index("function openAutomation")]
+        js = "const first = s => (s || '').split('\\n')[0];" + code + """
+console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), autoName("- [Sentry](http://x) sweep"), autoName("  "),
+  autoName("Summarize everything that happened across the team today and post it to the channel"), autoName("x".repeat(80)).length]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["Check the dashboard", "Sentry sweep", "", "Summarize everything that happened across the", 50])
 
     def test_page_settings_drops_loads_older_than_a_save_and_errors_of_other_teams(self):
         import shutil
