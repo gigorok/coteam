@@ -101,9 +101,12 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   newer), `CLAUDE_EFFORT` (hand-kept defaults), capped by `maxEffortLevel`. Codex: config.toml `model_reasoning_effort`,
   else the cached model's `default_reasoning_level`; `ultra` is left out of `efforts`.
 - Templates live in `$COTEAM_HOME/templates/<id>.json` (global, not per team). API: `GET /api/templates`, `GET /api/template?name=X`, `POST /api/template-save` (from the team in use), `/api/template-put` (`put_template`: a whole template from the page, `old_name` is the one edited and renames it, without it a save only creates; a hand-written `repo`/`base` is checked as for a new team and kept as given, but a `base` without `repo` is kept unchecked (new_team checks it against the repo given then); `save_template` leaves out repo, base, folder and name; a member's CLI needn't be on here: `check_hire(here=False)`; the page runs all its template writes one after another (`tplWrite`), and an MCP name it refuses blocks Save) and `/api/template-delete`, and `POST /api/teams` takes `template` and `members` and answers `moved`: members on a CLI that is off or not installed, hired on claude with its defaults (`app_defaults`, in roster.py) when claude is on and installed; `new-team` prints them. Validate names with `to_id` like any path. Every write there (seeding, save, put, delete) holds `templates/.lock` (`templates_lock`); reads go through `open_safe` (`read_template`).
+- Switching CLI (`set_cli` in roster.py; `coteam cli`, `POST /api/cli` with `name`, `cli`): a new session with the app's
+  new-hire model and effort. It is saved while holding the member's run lock, so it refuses a working member and no turn
+  starts half-switched.
 - Spend: each turn appends to the team's `usage.jsonl`. Claude's `$` is the API list price
   (an estimate on a subscription); rows carry the session id, so a rehired name's new session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or model taken from the roster: `price_model`, which `set_cli` keeps when a member leaves codex, else their current one) and the page shows `~$`.
-- Models, spend history and the skills list come from the CLIs' own output and session files
+- Spend history, the skills list and Codex's model list come from the CLIs' own output and files
   (`~/.claude/projects/*/<id>.jsonl` with `cost-state` records, `~/.codex/sessions/**/rollout-*-<id>.jsonl`
   with `token_count`). These formats are not public APIs: keep the readers tolerant and fall back
   quietly.
