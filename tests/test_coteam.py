@@ -6409,6 +6409,22 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["done", "queue", "queue", "work", "work", "block", "block", "block", "queue", "", "", "", "done"])
 
+    def test_page_turn_ticks_list(self):
+        # turnsOf() from chat.js under node: a turn is a message to the member and the first thing it said after it
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        fn = src[src.index("function turnsOf"):src.index("const MIN_TURNS")]
+        js = fn + """
+const msg = (from, text, ask) => ({_in: {from, text}, _ask: ask && {text: ask}}), said = t => ({_said: t});
+const out = turnsOf([said("before any message"), msg("you", "> old\\nnew q", "new q"), {}, said(" first answer "), said("more"),
+  msg("qa", "unanswered"), msg("you", "last"), {}, said("done")]);
+console.log(JSON.stringify(out.map(t => [t.from, t.text, t.reply])));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["you", "new q", "first answer"], ["qa", "unanswered", ""], ["you", "last", "done"]])
+
     def test_page_plan_limits_strip(self):
         # limLvl()/limitWins()/limItem() from app.js under node: one colour rule by unrounded % left, stale windows, no data, reset time
         # and usage known independently (no resets: not "reset"; used unknown: the reset still shows), the

@@ -308,7 +308,19 @@
   #askbar { position: absolute; top: 0; left: 8px; right: 18px; z-index: 1; display: block; padding: 5px 12px; text-align: left; font: 400 12px var(--sans); white-space: normal; background: var(--panel); border-radius: 0 0 8px 8px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
   #askbar span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   #askbar b { color: var(--muted); font-weight: 600; }
-  #log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px; }
+  #log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 36px 18px 18px; }  /* right: the turn ticks' gutter */
+  /* one tick per turn, centred beside the log, under the ask bar; many of them shrink to fit */
+  #turnmap { position: absolute; top: 52px; bottom: 12px; width: 22px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; pointer-events: none; }
+  #turnmap[hidden], #turnpop[hidden] { display: none; }
+  #turnmap .tick { all: unset; flex: 0 1 10px; min-height: 0; display: flex; align-items: center; justify-content: flex-end; cursor: pointer; pointer-events: auto; }
+  #turnmap .tick::after { content: ""; width: 10px; height: 2px; max-height: 100%; border-radius: 1px; background: color-mix(in srgb, var(--muted) 55%, transparent); }
+  #turnmap .tick:hover::after { background: var(--text); }
+  #turnmap .tick[aria-current]::after { width: 20px; background: var(--text); }
+  #turnmap .tick:focus-visible { outline: 2px solid var(--focus); }
+  #turnpop { position: absolute; z-index: 3; box-sizing: border-box; width: max-content; max-width: min(360px, calc(100% - 60px)); padding: 8px 12px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; background: #1a1f27; color: #fff; border: 1px solid #3a4250; border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / .3); pointer-events: none; }  /* dark in both themes */
+  #turnpop div { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  #turnpop .q { -webkit-line-clamp: 2; font-weight: 600; }
+  #turnpop .a { -webkit-line-clamp: 3; margin-top: 4px; color: #a9b3c2; }
   #log > .older { align-self: center; flex: none; }
   .unread-line { flex: none; display: flex; align-items: center; gap: 8px; font: 600 11px/16px var(--sans); color: var(--block); }
   .unread-line::before { content: ""; flex: 1; border-top: 1px solid; }  /* the line, with the label at its right end */
@@ -583,7 +595,7 @@
   .awakeopt:hover b { text-decoration: underline; }
   /* narrow screens: one line that scrolls sideways */
   @media (max-width: 1000px) { .limrow, .limtool { flex-wrap: nowrap; } #lims { left: 0; padding-left: 20px; padding-right: 20px; } .limrow { gap: 16px; overflow-x: auto; scrollbar-width: none; } .limhead { display: none; } }
-  @media (forced-colors: active) { .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
+  @media (forced-colors: active) { #turnmap .tick::after, .awakeopt[aria-pressed=true] i, .st.done, .st.queued, .st.unread, .st.needs, .dot, nav .bdot { background: CanvasText; }  /* background-only marks would be painted over */
     .st.working { forced-color-adjust: none; border-color: CanvasText; background: conic-gradient(CanvasText 0 50%, transparent 0); }
     .st.failed { forced-color-adjust: none; border-color: transparent transparent CanvasText; } }  /* else the triangle's clear sides are painted: a square */
 

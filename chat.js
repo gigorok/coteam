@@ -309,7 +309,7 @@ $("log").onscroll = ev => {
   // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
   if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
   else if (pinned && dist >= 1) toBottom();
-  askSoon();
+  askSoon(); turnsSoon();
 };
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
@@ -443,7 +443,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     else log.append(box);
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
     if (e.kind === "msg" && e.from === name) {
-      box._answer = e.ts;
+      box._answer = e.ts; box._said = e.text;  // _said: for the turn ticks
       if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
     }
   }
@@ -892,3 +892,67 @@ $("restore").onclick = guard(async () => { await api("/api/restore", {}); await 
 
 let modelList = { claude: [], codex: [] };
 const options = list => list.map(x => h("option", { value: x }));
+
+// Turn ticks in the log's right gutter, one per message sent to this member that is drawn (Show older adds more): the one in
+// view is longer, hover or focus shows the message and the start of the answer, a click scrolls the message to the top.
+// shortcut: past a couple of hundred turns the shrunk ticks run together; group them if that becomes a complaint.
+// A turn: a message in (_in) and the first thing the member said after it (_said), as the answer tags go.
+function turnsOf(nodes) {
+  const out = [];
+  for (const n of nodes) {
+    if (n._in) out.push({ box: n, from: n._in.from, text: (n._ask ? n._ask.text : n._in.text).trim(), reply: "" });
+    else if (n._said && out.length && !out.at(-1).reply) out.at(-1).reply = n._said.trim();
+  }
+  return out;
+}
+const MIN_TURNS = 3;
+let turns = [], turnShown = null, turnFrame = 0;  // turnShown: the message box whose popover is up
+const turnsSoon = () => { turnFrame ||= requestAnimationFrame(drawTurns); };
+function turnTick(t) {
+  const words = t.text.replace(/\s+/g, " ");
+  return h("button", { type: "button", class: "tick", "aria-label": `${nameOf(t.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`,
+    onpointerenter: () => showTurn(t.box), onfocus: () => showTurn(t.box), onclick: () => jumpTurn(t.box) });
+}
+function drawTurns() {
+  turnFrame = 0;
+  const l = $("log"), map = $("turnmap");
+  turns = turnsOf(l.children);
+  map.hidden = turns.length < MIN_TURNS || !l.offsetParent;
+  if (map.hidden || !turns.some(t => t.box === turnShown)) hideTurn();
+  if (map.hidden) return;
+  // clear of the scrollbar, an overlay one (no width of its own) included
+  map.style.right = `${Math.max(11, l.offsetWidth - l.clientWidth) + 1}px`;
+  const ticks = turns.map(t => t.box._tick ||= turnTick(t));
+  if (ticks.length !== map.children.length || ticks.some((b, i) => map.children[i] !== b)) {  // else left alone: focus stays
+    const at = document.activeElement;
+    map.replaceChildren(...ticks);
+    if (ticks.includes(at)) at.focus({ preventScroll: true });
+  }
+  // in view: the last message at or above the top; the last one at the very bottom
+  let cur = 0;
+  if (l.scrollHeight - l.scrollTop - l.clientHeight < 2) cur = turns.length - 1;
+  else while (cur + 1 < turns.length && turns[cur + 1].box.offsetTop - l.offsetTop <= l.scrollTop + 60) cur++;
+  ticks.forEach((b, i) => i === cur ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current"));
+}
+function showTurn(box) {
+  const t = turns.find(t => t.box === box), p = $("turnpop"), map = $("turnmap");
+  if (!t) return;
+  turnShown = box;
+  p.replaceChildren(el("div", "q", t.text.slice(0, 300)), ...(t.reply ? [el("div", "a", t.reply.slice(0, 400))] : []));
+  p.hidden = false;
+  p.style.right = `${parseFloat(map.style.right) + map.offsetWidth + 6}px`;
+  const mid = map.offsetTop + box._tick.offsetTop + box._tick.offsetHeight / 2;
+  p.style.top = `${Math.max(4, Math.min(mid - p.offsetHeight / 2, $("logbox").clientHeight - p.offsetHeight - 4))}px`;
+}
+function hideTurn() { turnShown = null; $("turnpop").hidden = true; }
+function jumpTurn(box) {
+  const l = $("log"), room = asks.some(a => a !== box && a.offsetTop < box.offsetTop) ? 48 : 6;  // the ask bar may show over the top
+  const top = box.offsetTop - l.offsetTop - room;
+  if (top < l.scrollHeight - l.clientHeight - 4) pin(false);  // a poll must not pull the log back down meanwhile
+  l.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+$("turnmap").onpointerleave = hideTurn;
+$("turnmap").onfocusout = ev => { if (!$("turnmap").contains(ev.relatedTarget)) hideTurn(); };
+$("turnmap").onkeydown = ev => { if (ev.key === "Escape") hideTurn(); };
+new MutationObserver(turnsSoon).observe($("log"), { childList: true });
+new ResizeObserver(turnsSoon).observe($("log"));  // shown again, or a new height
