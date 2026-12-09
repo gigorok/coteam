@@ -949,21 +949,21 @@ console.log(JSON.stringify(out));"""
         js = """
 const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
   get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
-const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, jumps = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
-const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++;
+const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, unseen = false, jumps = 0, shown = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
+const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++, drawJump = () => shown++;
 """ + fn + """
 const kinds = () => log.children.map(c => c.cls).join(), out = [];
 drawDraft({text: "Hel", ts: "t"}); out.push(kinds(), jumps);              // shown, and follows the bottom
 const box = draftBox; drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box && jumps === 1);  // same text: the same node, untouched (focus stays)
 box.remove(); log.append(mk("answer")); drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box, kinds());  // loadLog drew an entry: the same node goes back last
 drawDraft({text: "Hello", ts: "t"}); out.push(draftBox !== box, kinds());  // new text: a new node, last
-pinned = false; const j = jumps; log.append(mk("answer")); drawDraft({text: "Hello!", ts: "t"}); out.push(jumps === j, kinds());  // a reader who is up isn't scrolled
+pinned = false; const j = jumps; log.append(mk("answer")); drawDraft({text: "Hello!", ts: "t"}); out.push(jumps === j, kinds(), unseen, shown);  // a reader who is up isn't scrolled, but "New messages" shows: the draft is below the view
 draftBox.remove(); log.append(mk("answer")); drawDraft(null); out.push(kinds(), draftBox);  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
 drawDraft({text: "x", ts: "t"}); current = "bob"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox._who);  // another member's chat: its own node, never rita's
 current = "bob"; tab = "members"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox);  // not the chat tab
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["draft", 1, True, True, "answer,draft", True, "answer,draft", True, "answer,answer,draft", "answer,answer,answer", None, "answer,answer,answer,draft", "t/bob", "answer,answer,answer", None])
+        self.assertEqual(out, ["draft", 1, True, True, "answer,draft", True, "answer,draft", True, "answer,answer,draft", True, 1, "answer,answer,answer", None, "answer,answer,answer,draft", "t/bob", "answer,answer,answer", None])
 
     def test_overview_serves_the_full_status_text_of_the_lead_only(self):
         self.coteam("hire", "rita", "--role", "x")

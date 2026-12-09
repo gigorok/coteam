@@ -27,7 +27,11 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
     draftBox = h("div", { class: "entry msg draft", style: nameColor(hueOf(m)) }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
   }
-  if (draftBox.parentNode !== log || draftBox.nextSibling) { log.append(draftBox); if (pinned) toBottom(); }  // a reader who scrolled up is left where they are
+  if (draftBox.parentNode !== log || draftBox.nextSibling) {
+    log.append(draftBox);
+    if (pinned) toBottom();
+    else if (!unseen) { unseen = true; drawJump(); }  // a reader who scrolled up is left where they are, but told: the draft is below the view
+  }
 }
 // Opened background commands (by [team, member, task id]) show their output's last lines, fetched with each members poll.
 const bgOpen = new Set(), tails = new Map();
