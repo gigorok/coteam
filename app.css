@@ -309,7 +309,7 @@
   #askbar span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   #askbar b { color: var(--muted); font-weight: 600; }
   #log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 36px 18px 18px; }  /* right: the turn ticks' gutter */
-  /* one tick per turn, centred beside the log, under the ask bar; many of them shrink to fit */
+  /* one tick per message of yours, centred beside the log, under the ask bar; many of them shrink to fit */
   #turnmap { position: absolute; top: 52px; bottom: 12px; width: 22px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; pointer-events: none; }
   #turnmap[hidden], #turnpop[hidden] { display: none; }
   #turnmap { opacity: .35; }  /* quiet until used; the popover is outside it */

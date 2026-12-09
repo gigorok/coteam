@@ -897,13 +897,14 @@ $("restore").onclick = guard(async () => { await api("/api/restore", {}); await 
 let modelList = { claude: [], codex: [] };
 const options = list => list.map(x => h("option", { value: x }));
 
-// Turn ticks in the log's right gutter, one per message sent to this member that is drawn (Show older adds more): the one in
+// Turn ticks in the log's right gutter, one per message of the human's that is drawn (Show older adds more): the one in
 // view is longer, hover or focus shows the message and the start of the answer, a click scrolls the message to the top.
 // shortcut: past a couple of hundred turns the shrunk ticks run together; group them if that becomes a complaint.
 function turnsOf(nodes) {
   const out = [];
   for (const n of nodes) {
-    if (n._turn) out.push({ box: n, from: n._turn.from, text: (n._ask ? n._ask.text : n._turn.text).trim(), reply: "" });
+    // other incoming entries (peers, coteam, a message to itself) get no tick and are no answer
+    if (n._turn) { if (n._turn.from === "you") out.push({ box: n, from: "you", text: (n._ask ? n._ask.text : n._turn.text).trim(), reply: "" }); }
     else if (n._said && out.length && !out.at(-1).reply) out.at(-1).reply = n._said.trim();
   }
   return out;

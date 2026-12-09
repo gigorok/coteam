@@ -6410,8 +6410,8 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         self.assertEqual(out, ["done", "queue", "queue", "work", "work", "block", "block", "block", "queue", "", "", "", "done"])
 
     def test_page_turn_ticks_list(self):
-        # the turn ticks of chat.js under node: a turn is an incoming entry (older ones without the mark: anyone else's message)
-        # and the first thing the member said after it; one tick is tabbable; an open popover gets the answer that arrives
+        # the turn ticks of chat.js under node: a tick is a message of the human's; peers', coteam's and the member's
+        # own incoming entries get none and don't take the answer, the first thing the member says after it; one tick is tabbable; an open popover gets the answer that arrives
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -6428,11 +6428,12 @@ const pop = {style: {}, replaceChildren(...k) { this.shown = k.map(x => x.text);
 const $ = id => ({log, turnmap: map, turnpop: pop, logbox: {clientHeight: 500}})[id];
 const document = {activeElement: null}, nameOf = n => n;
 """ + code + """
-const msg = (top, e, from, ask) => ({offsetTop: top, ...startsTurn(e, from) && {_turn: e}, ...ask && {_ask: {text: ask}}, ...e.from === "me" && !e.incoming && {_said: e.text}});
+const msg = (top, e, from, ask) => ({offsetTop: top, ...startsTurn(e, from) && {_turn: e}, ...ask && {_ask: {text: ask}}, ...e.from === "me" && {_said: e.text}});  // as draw() marks them
 const into = (from, text, more) => ({kind: "msg", from, text, ...more});
-log.children = [msg(0, into("me", "before any message"), ""), msg(10, into("you", "> old\\nnew q"), " you", "new q"), msg(20, into("me", " first answer "), ""),
-  msg(30, into("me", "more"), ""), msg(300, into("coteam", "task stopped", {incoming: true}), ""), msg(600, into("me", "note to self", {incoming: true}), ""),
-  msg(900, into("qa", "old log, no mark"), " peer")];
+log.children = [msg(0, into("me", "before any message"), ""), msg(10, into("you", "> old\\nnew q"), " you", "new q"),
+  msg(20, into("coteam", "task stopped", {incoming: true}), ""), msg(30, into("qa", "peer, no mark"), " peer"),
+  msg(40, into("me", "note to self", {incoming: true}), ""), msg(50, into("me", " first answer "), ""), msg(60, into("me", "more"), ""),
+  msg(300, into("you", "unanswered", {incoming: true}), " you"), msg(600, into("you", "third"), " you")];
 const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])];
 const tabs = () => map.children.map(b => [b.tabIndex, b.attr["aria-current"] || ""].join());
 drawTurns(); out.push(tabs());
@@ -6442,10 +6443,10 @@ log.children = [...log.children, msg(950, into("me", "done"), "")]; drawTurns();
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out[0], [["you", "new q", "first answer"], ["coteam", "task stopped", ""], ["me", "note to self", ""], ["qa", "old log, no mark", ""]])
-        self.assertEqual(out[1], ["0,true", "-1,", "-1,", "-1,"])  # at the top
-        self.assertEqual(out[2], ["-1,", "-1,", "0,true", "-1,"])  # scrolled: one tick in view, the one Tab stop
-        self.assertEqual(out[3:], [["old log, no mark"], ["old log, no mark", "done"]])
+        self.assertEqual(out[0], [["you", "new q", "first answer"], ["you", "unanswered", ""], ["you", "third", ""]])
+        self.assertEqual(out[1], ["0,true", "-1,", "-1,"])  # at the top
+        self.assertEqual(out[2], ["-1,", "-1,", "0,true"])  # scrolled: one tick in view, the one Tab stop
+        self.assertEqual(out[3:], [["third"], ["third", "done"]])
 
     def test_page_plan_limits_strip(self):
         # limLvl()/limitWins()/limItem() from app.js under node: one colour rule by unrounded % left, stale windows, no data, reset time
