@@ -21,18 +21,56 @@ from .teams import *
 from .turns import read_pid, run_file
 
 
-# shortcut: claude has no command that lists models; these are the aliases from `claude --help`, update by hand
-CLAUDE_MODELS = ["sonnet", "opus", "haiku", "fable"]
+# Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
+# shortcut: what the aliases mean on the Anthropic API; on Bedrock or Vertex some are older, set ANTHROPIC_DEFAULT_*_MODEL there
+CLAUDE_MODELS = {"opus": ("claude-opus-5-5", "Opus 5.5"), "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
+                 "haiku": ("claude-haiku-5-5", "Haiku 5.5"), "fable": ("claude-fable-5-2", "Fable 5.2")}
+
+
+def claude_env():
+    """What Claude Code resolves aliases with: the "env" of its settings.json wins over the shell's."""
+    try:
+        env = json.loads((core.CLAUDE_DIR / "settings.json").read_text())["env"]
+        return {**os.environ, **{k: v for k, v in env.items() if isinstance(v, str)}}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return os.environ
+
+
+def claude_model(model, env):
+    """An alias or an id -> {id, alias, name}. "opus[1m]" keeps its suffix on all three."""
+    word, bracket, ctx = model.partition("[")
+    alias = word if word in CLAUDE_MODELS else None
+    mid = alias and env.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL") or (CLAUDE_MODELS[alias][0] if alias else word)
+    if "[" not in mid:
+        mid += bracket + ctx
+    base, bracket, ctx = mid.partition("[")
+    found = re.fullmatch(r"claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?", base)  # claude-opus-5-6 -> Opus 5.6
+    name = dict(CLAUDE_MODELS.values()).get(base) or (f"{found[1].capitalize()} {found[2].replace('-', '.')}" if found else base)
+    return {"id": mid, "alias": model if alias else None, "name": name + bracket + ctx}
 
 
 def models():
-    """Model suggestions for the hire form. Codex's come from the list the codex CLI caches."""
+    """GET /api/models. cli: per CLI, `models` to offer (built-in, then the human's own from config.json) and `default`, what no
+    model set runs (None if unknown), each {id, alias, name}. Codex's come from the list the codex CLI caches."""
     try:
         cache = json.loads((core.CODEX_DIR / "models_cache.json").read_text())["models"]
-        codex = [m["slug"] for m in sorted(cache, key=lambda m: m.get("priority", 99)) if m.get("visibility") == "list"]
+        slugs = [m["slug"] for m in sorted(cache, key=lambda m: m.get("priority", 99)) if m.get("visibility") == "list"]
+        names = {m["slug"]: m.get("display_name") or m["slug"] for m in cache}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        codex = []
-    return {"claude": CLAUDE_MODELS, "codex": codex, "default": {c: default_model(c) for c in ("claude", "codex")}}  # what no model set means
+        slugs, names = [], {}
+    env, mine = claude_env(), config().get("models", {})
+    resolve = {"claude": lambda m: claude_model(m, env), "codex": lambda m: {"id": m, "alias": None, "name": names.get(m, m)}}
+    default = {c: default_model(c) for c in CLIS}
+    out = {}
+    for cli, built in (("claude", CLAUDE_MODELS), ("codex", slugs)):
+        offered = [resolve[cli](m) for m in built]
+        for m in mine.get(cli, []):
+            if not any(m in (x["id"], x["alias"]) for x in offered):
+                offered.append(resolve[cli](m))
+        d = default[cli]
+        out[cli] = {"models": offered, "default": resolve[cli](d) if isinstance(d, str) and d != "default" else None}
+    # shortcut: the page still reads the string lists and `default`; drop them once it reads `cli`
+    return {**{c: [m["alias"] or m["id"] for m in v["models"]] for c, v in out.items()}, "default": default, "cli": out}
 
 
 def mcp_available():
@@ -43,10 +81,11 @@ def mcp_available():
 
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
-    for hires that name none ("" = the CLI's default)."""
+    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
-                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off")}
+                  "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
+                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
@@ -121,15 +160,22 @@ def keep_awake():
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?}, any subset; checked whole, then only the given keys are saved."""
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}}, any subset; checked whole,
+    then only the given keys are saved (a CLI's model list is replaced)."""
     term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
     awake = None
     if isinstance(changes, dict) and "awake" in changes:
         awake = changes["awake"]
         if awake not in AWAKE_MODES:
             raise Err(f"unknown awake mode {awake!r}; one of {', '.join(AWAKE_MODES)}")
+    mine = {}
+    if isinstance(changes, dict) and "models" in changes:
+        mine = changes["models"]
+        if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) for x in v)
+                                               for cli, v in mine.items())):
+            raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80")
     if isinstance(changes, dict):
-        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake")}
+        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models")}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
     if term is not False and term != "" and term not in TERMINALS:
@@ -156,6 +202,8 @@ def save_config(changes):
             c = {k: x for k, x in c.items() if k != "terminal"} | ({"terminal": term} if term else {})
         if awake:
             c["awake"] = awake
+        if mine:
+            c["models"] = {**c.get("models", {}), **{cli: list(dict.fromkeys(v)) for cli, v in mine.items()}}
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 

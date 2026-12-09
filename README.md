@@ -121,6 +121,8 @@ Settings in the side list applies to every team and saves as you change it. Its 
   `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members
   already on it keep running, and every team still gets its lead. With neither on, Hire is disabled.
+- **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, put its id in
+  `config.json`: `"models": {"claude": ["claude-opus-5-6"], "codex": []}`.
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
 - The CLI and Terminal settings are stored in `config.json` in the data folder; the theme in the browser.
 

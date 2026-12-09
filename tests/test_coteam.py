@@ -2956,7 +2956,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off"})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -3036,12 +3036,53 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off"})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
         (self.root / "config.json").write_text(json.dumps({"claude": {"path": "/x/cl\u0000aude"}}))
         self.assertEqual(self.get_json("/api/config")["claude"]["path"], "")
+
+    def test_models_table_env_override_and_own_models(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env.update(ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-1-0", ANTHROPIC_DEFAULT_HAIKU_MODEL="vendor.haiku:1")
+        self.background_api()
+        m = lambda mid, alias, name: {"id": mid, "alias": alias, "name": name}  # noqa: E731
+        sonnet, fable = m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5"), m("claude-fable-5-2", "fable", "Fable 5.2")
+        haiku = m("vendor.haiku:1", "haiku", "vendor.haiku:1")  # the shell's override; an id that says no version stays as it is
+        got = self.get_json("/api/models")["cli"]
+        self.assertEqual(got["claude"], {"models": [m("claude-opus-1-0", "opus", "Opus 1.0"), sonnet, haiku, fable], "default": None})
+        self.assertEqual(got["codex"], {"models": [], "default": None})
+
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "settings.json").write_text(json.dumps(
+            {"model": "opus[1m]", "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"}}))  # wins over the shell's
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-a", "display_name": "GPT-A", "visibility": "list"}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        status, body = self.post("/api/config", {"models": {"claude": ["claude-opus-5-7", "claude-new-9-1-20270101[1m]", "sonnet", "claude-opus-5-7"],
+                                                            "codex": ["gpt-z", "gpt-a"]}})
+        self.assertEqual((status, body["models"]["codex"]), (200, ["gpt-z", "gpt-a"]))
+        got = self.get_json("/api/models")
+        opus = m("claude-opus-5-6", "opus", "Opus 5.6")
+        self.assertEqual(got["cli"]["claude"]["models"], [opus, sonnet, haiku, fable, m("claude-opus-5-7", None, "Opus 5.7"),
+                                                          m("claude-new-9-1-20270101[1m]", None, "New 9.1[1m]")])  # own ones last, none twice
+        self.assertEqual(got["cli"]["claude"]["default"], m("claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6[1m]"))
+        self.assertEqual(got["cli"]["codex"], {"models": [m("gpt-a", None, "GPT-A"), m("gpt-z", None, "gpt-z")],
+                                               "default": m("gpt-old", None, "GPT Old")})  # a hidden model still has its name
+        self.assertEqual(got["claude"], ["opus", "sonnet", "haiku", "fable", "claude-opus-5-7", "claude-new-9-1-20270101[1m]"])  # what the page reads
+        self.assertEqual((got["codex"], got["default"]), (["gpt-a", "gpt-z"], {"claude": "opus[1m]", "codex": "gpt-old"}))
+
+        before = (self.root / "config.json").read_text()
+        for bad in (["claude-x"], {"gemini": []}, {"claude": "claude-x"}, {"claude": ["a b"]}, {"claude": [5]}, {"codex": ["x" * 81]}, None):
+            self.assertEqual(self.post("/api/config", {"models": bad, "awake": "on"})[0], 400, bad)
+        self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a refused save is kept
+        self.assertEqual(self.post("/api/config", {"claude": {"model": "claude-opus-5-7"}})[1]["models"]["codex"], ["gpt-z", "gpt-a"])  # other saves keep them
+        self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"]})
+        (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3], "codex": "x"}}))  # hand-edited
+        self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": []})
 
     def test_app_config_saves_under_a_lock(self):
         import fcntl
@@ -6327,7 +6368,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
                 return e.code, e.read()
 
         models = json.loads(call("/api/models")[1])
-        self.assertEqual((models["claude"][0], models["codex"]), ("sonnet", []))  # no codex cache yet
+        self.assertEqual((models["claude"][0], models["codex"]), ("opus", []))  # no codex cache yet
         self.assertEqual(set(models["default"]), {"claude", "codex"})  # what a member with no model set runs
         (self.tmp / "codex").mkdir()
         (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [

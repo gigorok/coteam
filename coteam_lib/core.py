@@ -207,7 +207,8 @@ def home_of(tid):
     return ROOT / "teams" / tid
 
 def config():
-    """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}, terminal, awake}, only the keys the human set; {} when missing or bad."""
+    """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}, terminal, awake, models: {cli: [id]}}, only the keys the
+    human set; {} when missing or bad."""
     try:
         c = json.loads((ROOT / "config.json").read_text())
     except (OSError, ValueError):
@@ -216,7 +217,10 @@ def config():
         return {}
     # a value of the wrong type (or a path a turn would resolve in the member's workdir) reads as unset
     ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
-    return {**{cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)},
+    own = c.get("models") if isinstance(c.get("models"), dict) else {}  # model ids offered besides the built-in ones
+    own = {cli: ids for cli in CLIS if isinstance(v := own.get(cli), list) and (ids := [x for x in v if isinstance(x, str) and MODEL.fullmatch(x)])}
+    return {**({"models": own} if own else {}),
+            **{cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)},
             **({"terminal": c["terminal"]} if c.get("terminal") in TERMINALS else {}),  # the Terminal button's app; unset: Auto
             **({"awake": c["awake"]} if c.get("awake") in AWAKE_MODES else {})}
 
