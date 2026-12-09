@@ -4115,12 +4115,12 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
-    def stub(self, bindir, exe, code=0, err=""):
+    def stub(self, bindir, exe, code=0, err="", wait=0):
         """An executable that records [argv, cwd] in <bindir>/<exe>.json (written whole, then renamed) and exits with code."""
         bindir.mkdir(exist_ok=True)
         rec = bindir / f"{exe}.json"
-        (bindir / exe).write_text(f'#!{sys.executable}\nimport json, os, sys\njson.dump([sys.argv, os.getcwd()], open({str(rec)!r} + ".tmp", "w"))\n'
-                                  f'os.rename({str(rec)!r} + ".tmp", {str(rec)!r})\nsys.stderr.write({err!r})\nsys.exit({code})\n')
+        (bindir / exe).write_text(f'#!{sys.executable}\nimport json, os, sys, time\njson.dump([sys.argv, os.getcwd()], open({str(rec)!r} + ".tmp", "w"))\n'
+                                  f'os.rename({str(rec)!r} + ".tmp", {str(rec)!r})\ntime.sleep({wait})\nsys.stderr.write({err!r})\nsys.exit({code})\n')
         (bindir / exe).chmod(0o755)
         return rec
 
@@ -4155,6 +4155,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         """open_terminal's own code, as on `platform`, with PATH and a member whose workdir is `folder`."""
         mod = load_coteam("coteam_mod_terminal")
         g = mod.open_terminal.__globals__
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
         folder = folder or self.tmp / "folder"
         folder.mkdir(exist_ok=True)
         old = g["member"], g["sys"], dict(os.environ)
@@ -4182,6 +4183,21 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.stub(bindir, "osascript", 41, "boom: no such app")  # a launcher that fails is reported, with what it said
         with self.assertRaisesRegex(Exception, "can't open a terminal: boom: no such app"):
             self.terminal_call("darwin", str(bindir), folder)
+
+    def test_terminal_on_macos_never_holds_the_request_for_a_slow_osascript(self):
+        # e.g. the first Automation prompt: the request answers after 2 s, a later failure lands in the member's chat
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        bindir = self.tmp / "sbin"
+        self.stub(bindir, "osascript", wait=3)
+        t0 = time.monotonic()
+        self.terminal_call("darwin", str(bindir))
+        self.assertLess(time.monotonic() - t0, 2.9)
+        self.stub(bindir, "osascript", 41, "not allowed", wait=3)
+        t0 = time.monotonic()
+        self.terminal_call("darwin", str(bindir))
+        self.assertLess(time.monotonic() - t0, 2.9)
+        self.wait_for(lambda: any(e["kind"] == "error" and "not allowed" in e["text"] for e in self.log("rita")), "the late failure in the chat")
+        self.assertFalse([e for e in self.log("rita") if e["kind"] == "error" and e["text"] != "can't open a terminal: not allowed"])  # the slow success logged nothing
 
     def test_terminal_on_linux_launches_the_absolute_path_and_reports_a_quick_failure(self):
         mine = self.tmp / "lbin"
