@@ -72,9 +72,28 @@ def schedule_rm(sid):
     edit_schedules(rm)
 
 
+def schedule_pause(sid, paused, at_time=None):
+    """Pause or resume. Resuming after today's time must not fire the run missed meanwhile: mark today done, as schedule_add does."""
+    if not isinstance(paused, bool):
+        raise Err("paused must be true or false")
+    at_time = at_time or datetime.now()
+
+    def go(lst):
+        cur = next((x for x in lst if x.get("id") == sid), None)
+        if cur is None:
+            raise Err(f"no schedule {sid}")
+        if paused:
+            cur["paused"] = True
+            return
+        cur.pop("paused", None)
+        if schedule_due({"at": cur.get("at"), "days": cur.get("days") or "daily", "last": None}, at_time):
+            cur["last"] = at_time.date().isoformat()
+    edit_schedules(go)
+
+
 def schedules():
     lst = team_info(core.HOME).get("schedules")
-    return [x for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
+    return [{**x, "paused": x.get("paused") is True} for x in lst if isinstance(x, dict)] if isinstance(lst, list) else []
 
 
 def schedule_due(sc, at_time):
@@ -101,7 +120,7 @@ def run_schedules(at_time=None):
                         elif not busy(cur["to"]):  # busy (a drainer, or fire holding the lock): keep it for the next tick
                             kick(cur["to"])
                             del cur["kick"]
-                    if cur is None or not schedule_due(cur, at_time):
+                    if cur is None or cur.get("paused") is True or not schedule_due(cur, at_time):
                         return
                     try:
                         member(cur["to"])

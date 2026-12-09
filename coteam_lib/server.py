@@ -213,6 +213,9 @@ def serve(port):
                     return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
                 if self.path == "/api/schedule-add":
                     return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"))})
+                if self.path == "/api/schedule-pause":
+                    schedule_pause(s("id"), b.get("paused"))
+                    return self.reply(200, {"ok": True})
                 if self.path == "/api/schedule-rm":
                     return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
                 if self.path == "/api/archive":

@@ -93,6 +93,8 @@ def main():
     sa.add_argument("text", nargs="+")
     sc.add_parser("ls", help="list the team's schedules")
     sc.add_parser("rm", help="remove a schedule").add_argument("id")
+    sc.add_parser("pause", help="skip a schedule until resumed").add_argument("id")
+    sc.add_parser("resume", help="resume a paused schedule (a run missed meanwhile isn't sent)").add_argument("id")
     sub.add_parser("ui", help="serve the web UI").add_argument("--port", type=int, default=7777)
     sub.add_parser("shutdown", help="stop every running turn in all teams; queued messages stay")
     sub.add_parser("resume", help="start every member with queued messages, in all teams")
@@ -167,9 +169,12 @@ def main():
             elif a.sub == "rm":
                 schedule_rm(a.id)
                 print(f"removed {a.id}")
+            elif a.sub in ("pause", "resume"):
+                schedule_pause(a.id, a.sub == "pause")
+                print(f"{a.sub}d {a.id}")
             else:
                 for x in schedules():
-                    print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {first_line(x['text'])[:50]}")
+                    print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {'PAUSED  ' if x['paused'] else ''}{first_line(x['text'])[:50]}")
         elif a.cmd == "stop":
             stop(a.name)
             print(f"stopped {a.name}")

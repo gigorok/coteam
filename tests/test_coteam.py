@@ -3316,6 +3316,42 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("schedule", "rm", sid)
         self.assertNotIn(sid, self.coteam("schedule", "ls").stdout)
 
+    def test_schedule_pause(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_pause")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        mon = datetime(2026, 11, 9, 8, 0)  # a Monday
+        sid = mod.schedule_add("lead", "09:00", "mon,tue", "ping", mon)
+        self.assertFalse(mod.schedules()[0]["paused"])
+        self.coteam("schedule", "pause", sid)
+        self.assertIn("PAUSED", self.coteam("schedule", "ls").stdout)
+        n = len(self.calls_list())
+        mod.run_schedules(mon.replace(hour=9, minute=5))  # paused: nothing sent, nothing marked
+        self.assertIsNone(mod.schedules()[0]["last"])
+        self.assertEqual(len(self.calls_list()), n)
+        mod.schedule_pause(sid, False, mon.replace(hour=12))  # resumed after today's time: today counts as done
+        sc = mod.schedules()[0]
+        self.assertEqual((sc["paused"], sc["last"]), (False, "2026-11-09"))
+        self.assertNotIn("PAUSED", self.coteam("schedule", "ls").stdout)
+        self.assertFalse(mod.schedule_due(sc, mon.replace(hour=13)))
+        self.assertTrue(mod.schedule_due(sc, datetime(2026, 11, 10, 9, 0)))  # next listed day runs
+        # resumed before its time: still due today
+        mod.schedule_pause(sid, True)
+        mod.schedule_pause(sid, False, datetime(2026, 11, 10, 8, 0))
+        self.assertTrue(mod.schedule_due(mod.schedules()[0], datetime(2026, 11, 10, 9, 0)))
+        # API validation (the server stays quiet: it checks schedules only once a minute, and this one is paused)
+        self.background_api()
+        self.assertEqual(self.post("/api/schedule-pause", {"id": sid, "paused": True}), (200, {"ok": True}))
+        self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], True)
+        for body in ({"id": "nope", "paused": True}, {"id": sid, "paused": "yes"}, {"id": sid}):
+            self.assertEqual(self.post("/api/schedule-pause", body)[0], 400)
+        self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], True)
+        self.coteam("schedule", "pause", "nope", ok=False)
+        self.coteam("schedule", "resume", sid)
+        self.assertIs(self.get_json("/api/schedules?team=main")[0]["paused"], False)
+        mod.schedule_rm(sid)
+
     def test_schedule_claims_and_shared_lock(self):
         import threading
         from datetime import datetime
