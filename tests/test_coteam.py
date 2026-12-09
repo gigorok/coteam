@@ -3806,6 +3806,68 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         mod.apply_settings({"name": None})  # never wipes it
         self.assertEqual(json.loads((self.home / "team.json").read_text())["name"], "Fancy Team")
 
+    def test_switch_cli(self):
+        (self.root / "config.json").write_text(json.dumps({"claude": {"model": "sonnet"}, "codex": {"effort": "high"}}))
+        self.coteam("hire", "bob", "--role", "x", "--model", "opus", "--effort", "max", "--groups", "backend")
+        one = lambda: json.loads((self.home / "roster.json").read_text())["bob"]  # noqa: E731
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1 and one().get("last_model"), "claude turn")
+        self.wait_idle("bob")
+        old = one()
+        commands = self.home / "logs" / "bob.commands.json"
+        self.assertTrue(commands.exists())
+
+        mod, _ = self.in_process()
+        with mod.locked("bob.run"):
+            self.assertIn("bob is working", self.coteam("cli", "bob", "codex", ok=False).stderr)
+        self.assertEqual(one(), old)
+
+        self.assertIn("new session", self.coteam("cli", "bob", "codex").stdout)
+        new = one()
+        self.assertEqual({k: new[k] for k in ("cli", "model", "effort", "last_model", "session_id", "started")},
+                         {"cli": "codex", "model": None, "effort": "high", "last_model": "", "session_id": None, "started": False})
+        self.assertNotIn("window", new)
+        for k in ("workdir", "branch", "groups", "hue", "hired_at", "state"):
+            self.assertEqual(new[k], old[k], k)
+        self.assertFalse(commands.exists())
+        self.assertIn("cli set to codex by you; starts a new session", [e["text"] for e in self.log("bob")])
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: one().get("context_hash") and one()["session_id"], "codex turn")
+        call = self.calls_list()[-1]
+        self.assertNotIn("resume", call["argv"])
+        self.assertIn("<coteam-instructions>", call["prompt"])
+        self.wait_idle("bob")
+
+        self.background_api()
+        self.wait_for(lambda: self.post("/api/cli", {"name": "bob", "cli": "claude"})[0] == 200, "switch back")
+        back = one()
+        self.assertEqual((back["cli"], back["model"], back["effort"], back["started"]), ("claude", "sonnet", None, False))
+        self.assertNotIn(back["session_id"], (None, old["session_id"]))
+        self.assertNotIn("context_hash", back)
+        self.coteam("say", "bob", "three")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "claude again")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--session-id") + 1], back["session_id"])
+
+    def test_switch_cli_refused(self):
+        self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
+        conf = self.root / "config.json"
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("hire", "eve", "--role", "x")
+        self.coteam("fire", "eve")
+        before = (self.home / "roster.json").read_text()
+        self.background_api()
+        for on, name, cli, err in ((True, "bob", "claude", "bob already runs on claude"), (True, "bob", "gemini", "cli must be one of"),
+                                   (True, "bob", "codex", "codex CLI not found"), (False, "bob", "codex", "codex is turned off"),
+                                   (True, "eve", "claude", "no active member"), (True, "nobody", "claude", "no active member")):
+            conf.write_text(json.dumps({"codex": {"on": on}}))
+            self.assertIn(err, self.coteam("cli", name, cli, ok=False).stderr)
+            status, body = self.post("/api/cli", {"name": name, "cli": cli})
+            self.assertEqual(status, 400)
+            self.assertIn(err, body["error"])
+        self.assertEqual(self.post("/api/cli", {"name": "bob"})[1]["error"], "no cli given")
+        self.assertEqual((self.home / "roster.json").read_text(), before)
+
     def test_effort(self):
         self.coteam("hire", "bob", "--role", "x", "--effort", "low")
         self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--effort", "high")

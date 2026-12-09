@@ -161,6 +161,19 @@ def check_groups(groups):
         check_name(g)
 
 
+def check_cli(cli, here=True, lead=False):
+    if cli not in CLIS:
+        raise Err(f"cli must be one of {', '.join(CLIS)}")
+    missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
+               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
+    if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
+        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
+                  if config().get(cli, {}).get("on") is False else missing)
+    # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
+    if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
+        raise Err(missing)
+
+
 def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=True):
     """Validate a member's fields; returns the effort to store. lead: every team gets one, so a Claude turned off doesn't block it.
     here=False: for a template, which may be used on another machine, so the CLI needn't be on or installed here."""
@@ -175,16 +188,7 @@ def check_hire(role, groups, cli, model, effort, icon=None, lead=False, here=Tru
     check_groups(groups)
     if not role.strip():
         raise Err("a role is required")
-    if cli not in CLIS:
-        raise Err(f"cli must be one of {', '.join(CLIS)}")
-    missing = {"codex": "codex CLI not found: install Codex (https://github.com/openai/codex) or hire with --cli claude",
-               "claude": "claude CLI not found: install Claude Code or set its path in the app settings"}[cli]
-    if here and not lead and not cli_on(cli):  # the same answer /api/config gives; members already on it keep running
-        raise Err(f"{cli} is turned off in the app settings: turn it on there or hire with another --cli"
-                  if config().get(cli, {}).get("on") is False else missing)
-    # shortcut: a relative COTEAM_CODEX/COTEAM_CLAUDE is resolved against the server's cwd here, the member's workdir in the turn; use an absolute path
-    if here and not lead and not cli_installed(cli):  # turned on in the settings but its binary is gone: every turn would fail
-        raise Err(missing)
+    check_cli(cli, here=here, lead=lead)
     return effort
 
 
@@ -279,6 +283,30 @@ def set_effort(name, effort):
         effort = check_effort(member(name, r)["cli"], effort)
         member(name, r)["effort"] = effort
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
+
+
+def set_cli(name, cli):
+    """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's."""
+    check_cli(cli)
+    model, effort = app_defaults(cli, None, None)
+    if model and not MODEL.fullmatch(model):
+        raise Err(f"bad model {model!r}")
+    effort = check_effort(cli, effort)
+    with locked("roster"):
+        r = roster()
+        m = member(name, r)
+        if m.get("cli", "claude") == cli:
+            raise Err(f"{name} already runs on {cli}")
+        with locked(f"{name}.run", block=False) as free:  # saved while held, so no turn starts on a half-switched member
+            if not free:
+                raise Err(f"{name} is working; stop them first")
+            m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="",
+                     session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False)
+            # the old session's: its window size, and the instructions codex has already been given
+            m.pop("window", None), m.pop("context_hash", None)
+            write_json(path("roster.json"), r, indent=2)
+            unlink_safe(path("logs", f"{name}.commands.json"))  # claude's slash commands, as of the old session
+    log(name, "coteam", f"cli set to {cli} by {who()}; starts a new session", "event")
 
 
 def set_groups(name, groups):
