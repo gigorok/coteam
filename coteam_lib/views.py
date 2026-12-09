@@ -92,7 +92,7 @@ def background(name):
         return []
 
 
-DRAFT_MAX = 64 * 1024  # bytes of the draft file read; a longer one is the member's, not coteam's (it writes at most 20000 characters)
+DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
 
 
 def draft(name):

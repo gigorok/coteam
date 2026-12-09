@@ -2948,7 +2948,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         good = json.dumps({"text": "x" * 30000, "ts": "t"})
         f.write_text(good)
         self.assertEqual(len(member()["draft"]["text"]), 20000)  # the tail
-        for bad in (json.dumps({"text": "x" * 70000, "ts": "t"}),  # bigger than a turn writes: not read whole
+        for text in ("Привет " * 3000, "😀" * 20000):  # json.dumps writes 6 and 12 bytes a character: the file is far over 64 KiB, and still a draft
+            f.write_text(json.dumps({"text": text, "ts": "t"}))
+            self.assertEqual(member()["draft"]["text"], text[-20000:])
+        for bad in (json.dumps({"text": "x" * 300000, "ts": "t"}),  # bigger than a turn writes: not read whole
                     "[" * 100000,  # nested deeper than the parser's stack
                     json.dumps({"text": "x", "ts": "t" * 100}), json.dumps({"text": "x", "ts": 5})):
             f.write_text(bad)
