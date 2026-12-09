@@ -345,7 +345,12 @@ function drawAppSettings() {
         h("label", null, "Default effort", el("small", "", "For new hires."), choose("effort", effortList[k], c.effort))),
       err);
   };
-  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme),
+  const termErr = el("span", "ferr", "");
+  const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
+    h("select", { id: "cfg-terminal", onchange: async e => {
+      try { cfg = await api("/api/config", { terminal: e.target.value }, null); termErr.textContent = ""; } catch (x) { termErr.textContent = x.message; e.target.value = cfg.terminal || ""; }
+    } }, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
+  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }

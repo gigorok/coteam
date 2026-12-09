@@ -38,6 +38,7 @@ ROOT = Path(os.environ.get("COTEAM_HOME", Path.home() / "coteam")).expanduser().
 TEAM, HOME = None, None
 AUTOCOMPACT = 400_000  # tokens: where Claude members compact on their own (the page colours ctx against it)
 CLIS = ("claude", "codex")
+TERMINALS = ("Terminal", "iTerm", "Ghostty", "Alacritty")  # the Terminal button's app (macOS); unset: Auto
 # shortcut: effort levels per CLI, from `claude --help` and codex's models_cache.json (every cached model takes these); update by hand
 EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"), "codex": ("low", "medium", "high", "xhigh", "max")}
 # USD per 1M tokens (input, cached input, output) at OpenAI API list prices; Codex reports tokens only, so its $ comes from here.
@@ -205,7 +206,7 @@ def home_of(tid):
     return ROOT / "teams" / tid
 
 def config():
-    """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}}, only the keys the human set; {} when missing or bad."""
+    """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}, terminal}, only the keys the human set; {} when missing or bad."""
     try:
         c = json.loads((ROOT / "config.json").read_text())
     except (OSError, ValueError):
@@ -214,7 +215,8 @@ def config():
         return {}
     # a value of the wrong type (or a path a turn would resolve in the member's workdir) reads as unset
     ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
-    return {cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)}
+    return {**{cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)},
+            **({"terminal": c["terminal"]} if c.get("terminal") in TERMINALS else {})}  # the Terminal button's app; unset: Auto
 
 
 def good_path(x):

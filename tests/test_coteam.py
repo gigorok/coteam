@@ -1462,7 +1462,7 @@ $("h-cli").value = "claude";
   o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   // two saves, the older answer last: it is ignored
-  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[2], e => e.className === "ferr")[0];
+  const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr")[0];
   path.value = "/new/codex"; path.onchange({target: path});
   on.checked = false; on.onchange({target: on});
   $("cfg-claude-path").value = "typing";  // unsaved typing elsewhere
@@ -1481,9 +1481,9 @@ $("h-cli").value = "claude";
         self.assertEqual(out["failed"], [["Appearance theme for this browser  Auto  Light  Dark", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance theme for this browser", "Claude Code off", "Codex on, not found"])
+        self.assertEqual(out["sums"], ["Appearance theme for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
-        self.assertEqual(out["sel"], [["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -2763,7 +2763,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False)})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": ""})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -2791,9 +2791,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                if not any((Path(d) / c).exists() for c in ("claude", "codex")))  # a fallback to the bare name finds nothing
         self.env.update(PATH=path, COTEAM_CLAUDE="", COTEAM_CODEX="")
         self.background_api()
-        self.assertEqual([c["installed"] for c in self.get_json("/api/config").values()], [False, False])
+        self.assertEqual([c["installed"] for k, c in self.get_json("/api/config").items() if k != "terminal"], [False, False])
         cfg = self.post("/api/config", {"claude": {"path": str(bin_dir / "myclaude")}, "codex": {"path": str(bin_dir / "mycodex")}})[1]
-        self.assertEqual([(c["path"], c["installed"], c["on"]) for c in cfg.values()],
+        self.assertEqual([(c["path"], c["installed"], c["on"]) for k, c in cfg.items() if k != "terminal"],
                          [(str(bin_dir / "myclaude"), True, True), (str(bin_dir / "mycodex"), True, True)])  # no restart needed
         self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")  # the installed check uses the path
         self.coteam("hire", "rita", "--role", "x")
@@ -2843,7 +2843,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": ""})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
@@ -4151,7 +4151,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(code, 400)
         self.assertIn("doesn't exist", body["error"])
 
-    def terminal_call(self, platform, path, folder=None, **env):
+    def terminal_call(self, platform, path, folder=None, opener=None, **env):
         """open_terminal's own code, as on `platform`, with PATH and a member whose workdir is `folder`."""
         mod = load_coteam("coteam_mod_terminal")
         g = mod.open_terminal.__globals__
@@ -4160,6 +4160,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         folder.mkdir(exist_ok=True)
         old = g["member"], g["sys"], dict(os.environ)
         g["member"], g["sys"] = (lambda n: {"workdir": str(folder)}), types.SimpleNamespace(platform=platform)
+        g["OPEN"] = opener or g["OPEN"]
         os.environ.update(PATH=path, **env)
         try:
             mod.open_terminal("rita")
@@ -4203,6 +4204,38 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertLess(time.monotonic() - t0, 2.9)
         self.wait_for(lambda: any(e["kind"] == "error" and "not allowed" in e["text"] for e in self.log("rita")), "the late failure in the chat")
         self.assertFalse([e for e in self.log("rita") if e["kind"] == "error" and e["text"] != "can't open a terminal: not allowed"])  # the slow success logged nothing
+
+    def test_terminal_setting_is_validated_and_picks_ghostty_or_alacritty_through_open(self):
+        post = lambda body: self.post("/api/config", body)
+        self.background_api()
+        self.assertEqual(post({"terminal": "Ghostty"})[1]["terminal"], "Ghostty")
+        self.assertEqual(json.loads((self.root / "config.json").read_text())["terminal"], "Ghostty")
+        code, body = post({"terminal": "xterm"})
+        self.assertEqual(code, 400)
+        self.assertIn("unknown terminal", body["error"])
+        self.assertEqual(post({"claude": {"on": True}})[1]["terminal"], "Ghostty")  # other saves keep it
+        self.assertEqual(post({"terminal": ""})[1]["terminal"], "")  # Auto: not stored
+        self.assertNotIn("terminal", json.loads((self.root / "config.json").read_text()))
+        (self.root / "config.json").write_text('{"terminal": "xterm"}')
+        self.assertEqual(self.get_json("/api/config")["terminal"], "")  # a hand-edited unknown one reads as unset
+        # the argv: a fixed list through `open`, the folder only an item of it, no osascript
+        bindir = self.tmp / "obin"
+        rec = self.stub(bindir, "open")
+        folder = self.tmp / "my folder"
+        for app, want in (("Ghostty", ["-na", "Ghostty", "--args", f"--working-directory={folder}"]),
+                          ("Alacritty", ["-na", "Alacritty", "--args", "--working-directory", str(folder)])):
+            (self.root / "config.json").write_text(json.dumps({"terminal": app}))
+            self.terminal_call("darwin", "/nonexistent", folder, opener=str(bindir / "open"))
+            self.assertEqual(json.loads(rec.read_text())[0][1:], want)
+            rec.unlink()
+        self.stub(bindir, "open", 1, "Unable to find application named 'Ghostty'")  # not installed: the human sees it
+        (self.root / "config.json").write_text('{"terminal": "Ghostty"}')
+        with self.assertRaisesRegex(Exception, "Unable to find application"):
+            self.terminal_call("darwin", "/nonexistent", folder, opener=str(bindir / "open"))
+        (self.root / "config.json").write_text('{"terminal": "iTerm"}')  # a choice beats TERM_PROGRAM
+        osa = self.stub(bindir, "osascript")
+        self.terminal_call("darwin", str(bindir), folder, TERM_PROGRAM="Apple_Terminal")
+        self.assertIn('tell application "iTerm"', json.loads(osa.read_text())[0][2])
 
     def test_terminal_on_linux_launches_the_absolute_path_and_reports_a_quick_failure(self):
         mine = self.tmp / "lbin"
