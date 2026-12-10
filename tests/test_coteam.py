@@ -7240,6 +7240,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.coteam("restore", "main")
         self.assertEqual((star(False), stars()["main"]), (200, False))
         self.assertNotIn("favorite", json.loads((self.home / "team.json").read_text()))
+        # nor can a malformed value switch the sandbox off
+        sand = lambda v: self.post("/api/settings", {"team": "main", "sandbox": v})[0]
+        self.assertEqual(sand(True), 200)
+        for bad in ([], {}, None, 0):
+            self.assertEqual(sand(bad), 400, bad)
+        self.assertEqual(json.loads((self.home / "team.json").read_text())["sandbox"], "true")
+        self.assertEqual(sand(False), 200)
+        self.assertNotIn("sandbox", json.loads((self.home / "team.json").read_text()))
 
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
