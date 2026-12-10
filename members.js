@@ -197,19 +197,26 @@ let journal = [], journalTeam = "", journalSig = null, journalSeq = 0;
 const teamsSig = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
 const allTeams = () => byFolder(over.teams).flatMap(([, list]) => list);
 const teamName = t => t.archived ? `${t.name} (archived)` : t.name;
+// loads each team with one(t) and shows what there is as each arrives, so a slow team holds up only itself; old: kept on screen until replaced
+async function loadTeams(old, one, show) {
+  const teams = allTeams(), got = teams.map(t => old.find(x => x.t.id === t.id)), put = () => show(got.filter(Boolean));
+  await Promise.all(teams.map(async (t, i) => { got[i] = await one(t); put(); }));
+  put();  // with no teams nothing above did
+}
 // fills the team select from what is loaded ([{t, err}]); id: the filter ("" = all). picked: the entries to show; note: what is wrong; loading: not there yet
 function teamPick(select, loaded, id) {
+  loaded = loaded.filter(x => over.teams.some(t => t.id === x.t.id));  // a team deleted since it was loaded is gone at once
   const one = loaded.find(x => x.t.id === id), unknown = id && !over.teams.some(t => t.id === id);
   $(select).replaceChildren(h("option", { value: "" }, "All teams"), ...loaded.map(x => h("option", { value: x.t.id, selected: x === one }, teamName(x.t))));
   const picked = id && !unknown ? loaded.filter(x => x === one) : loaded, bad = picked.filter(x => x.err);
   const note = [unknown && `No team "${id}": showing all teams.`, bad.length && `Not loaded: ${bad.map(x => `${x.t.name} (${x.err})`).join(", ")}`].filter(Boolean).join(" ");
-  return { picked, note, loading: !loaded.length || (id && !unknown && !one) };
+  return { picked, note, loading: id && !unknown ? !one : loaded.length < over.teams.length };
 }
 const teamInUrl = (page, id) => history.replaceState(null, "", id ? `#/${page}/${id}` : `#/${page}`);  // a reload keeps the filter
 async function loadJournal() {
   const seq = ++journalSeq;
   journalSig = teamsSig();
-  const got = await Promise.all(allTeams().map(async t => {
+  await loadTeams(journal, async t => {
     // an unreadable team has no member list: its lines still show, without author chips
     const [log, list] = await Promise.allSettled(["/api/journal", "/api/members"].map(u => api(u, undefined, t.id)));
     // an entry is a dated line, a bullet or a heading, with the other lines under it; one without a date has the day above it
@@ -221,10 +228,11 @@ async function loadJournal() {
       else lines.push({ l, day: day = d || day });
     }
     return { t, members: list.value || [], lines: lines.reverse(), err: log.reason?.message };
-  }));
-  if (seq !== journalSeq) return;  // a newer load started meanwhile
-  journal = got;
-  drawJournal();
+  }, got => {
+    if (seq !== journalSeq) return;  // a newer load started meanwhile
+    journal = got;
+    drawJournal();
+  });
 }
 // a route change within the page draws at once from what is loaded; opening the page, or other teams, loads
 function showJournal(opening) {
@@ -286,14 +294,15 @@ let artifacts = [], artTeam = "", artSig = null, artSeq = 0;
 async function loadArtifacts() {
   const seq = ++artSeq;
   artSig = teamsSig();
-  const got = await Promise.all(allTeams().map(async t => {
+  await loadTeams(artifacts, async t => {
     const [files, links] = await Promise.allSettled(["/api/files", "/api/links"].map(u => api(u, undefined, t.id)));
     return { t, err: (files.reason || links.reason)?.message,
       items: [...(files.value || []).map(f => ({ ...f, kind: "files" })), ...(links.value || []).filter(l => /^https?:\/\//.test(l.url)).map(l => ({ ...l, kind: "links" }))] };
-  }));
-  if (seq !== artSeq) return;
-  artifacts = got;
-  drawArtifacts();
+  }, got => {
+    if (seq !== artSeq) return;
+    artifacts = got;
+    drawArtifacts();
+  });
 }
 function showArtifacts(opening) {
   drawArtifacts();

@@ -1399,8 +1399,9 @@ const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev
 const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
 const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => ts, viewImage = null, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
+let gate;  // holds team c's replies
 const api = async (url, body, t) => {
-  if (t === "c") throw new Error("boom");
+  if (t === "c") { await gate; throw new Error("boom"); }
   if (url === "/api/files") return t === "a" ? [{path: "/x/a.png", exists: true, size: 3, by: "dev", ts: "2026-01-01"}] : [];
   return t === "a" ? [{url: "javascript:1", label: "bad", by: "dev", ts: "2026-01-09"}] : [{url: "https://b/pr/1", label: "PR 1", by: "gone", ts: "2026-01-02"}];
 };
@@ -1420,6 +1421,13 @@ const shown = () => $("f-list").kids.map(text);
   $("f-team").value = "a"; $("f-team").onchange(); out.push(shown(), location.hash);
   artTeam = "nope"; drawArtifacts(); out.push($("f-note").textContent.split(". ")[0], shown().length);
   location.hash = "#/teams/a/chat"; route(); out.push($("nav-artifacts").href);
+  let release; gate = new Promise(r => release = r); artifacts = [];
+  const loading = loadArtifacts(); await new Promise(r => setTimeout(r));
+  artTeam = "a"; drawArtifacts(); out.push(shown());  // a team shows while another is still loading
+  artTeam = "c"; drawArtifacts(); out.push(shown());
+  release(); await loading;
+  over.teams = over.teams.filter(t => t.id !== "b"); artTeam = "b"; drawArtifacts();  // deleted, not yet reloaded
+  out.push($("f-team").kids.map(text), shown());
   console.log(JSON.stringify(out));
 })();
 """
@@ -1431,7 +1439,9 @@ const shown = () => $("f-list").kids.map(text);
             [link, file], "Not loaded: C (boom)",  # newest first; a javascript: URL is dropped
             [file], "#/artifacts/a",
             'No team "nope": showing all teams', 2,
-            "#/artifacts/a"])
+            "#/artifacts/a",
+            [file], ["Loading…"],
+            ["All teams", "A", "C"], [file]])
 
     def test_page_shows_the_logo_and_wordmark_inline_and_keeps_its_title(self):
         page = page_text()
