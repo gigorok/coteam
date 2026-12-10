@@ -223,7 +223,7 @@ function drawRail() {
     out.push(h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" },
       h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH || f === FAVS ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, "data-k": `f:${f}`, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
         el("span", "chev", shut ? "▸" : "▾"), h("span", "", f === ARCH ? `Archived (${list.length})` : f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
-      f === FAVS ? (shut ? [] : list.map(t => teamNode(t, "fav:"))) : list.filter(t => !shut || (view === "team" && team === t.id && !copyOpen(t))).map(t => teamNode(t))));
+      f === FAVS ? (shut ? [] : list.map(t => teamNode(t, "fav:"))) : list.filter(t => !shut || (view === "team" && team === t.id && (tab !== "chat" || !copyOpen(t)))).map(t => teamNode(t))));
   }
   const rt = $("rail-teams");  // redrawn by a toggle and by the 3 s poll
   keepFocus(rt, () => rt.replaceChildren(...out));
