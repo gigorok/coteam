@@ -97,7 +97,7 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
         // shortcut: the badge and notifications can lag 10 s (more if App Nap slows the timer) while the window isn't
         // visible; upgrade if that matters.
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
-            if NSApp.isHidden || !self.window.occlusionState.contains(.visible) { self.web.evaluateJavaScript("loadOverview()") }
+            if !self.stopping && (NSApp.isHidden || !self.window.occlusionState.contains(.visible)) { self.web.evaluateJavaScript("loadOverview()") }
         }
         titleWatch = web.observe(\.title) { web, _ in
             let n = web.title?.range(of: "^\\(\\d+\\) ", options: .regularExpression).map { String(web.title![$0].dropFirst().dropLast(2)) }
@@ -264,7 +264,8 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
     // The page's toasts, as {title, body, hash}. The reply says whether macOS took it: if not, the page draws its own card.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, let post = message.body as? [String: Any], let title = post["title"] as? String,
+        let from = message.frameInfo.securityOrigin  // only our server's page
+        guard message.frameInfo.isMainFrame, from.protocol == base.scheme, from.host == base.host, from.port == base.port, let post = message.body as? [String: Any], let title = post["title"] as? String,
               let body = post["body"] as? String, let hash = post["hash"] as? String else { return replyHandler(false, nil) }
         func reply(_ shown: Bool, _ error: Error?) {
             if let error = error { NSLog("coteam: notification not shown: %@", String(describing: error)) }
@@ -277,7 +278,10 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
             content.title = title
             content.body = body
             content.userInfo = ["hash": hash]
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { reply($0 == nil, $0) }
+            DispatchQueue.main.async {  // stopping is the main thread's
+                if self.stopping { return reply(false, nil) }
+                center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { reply($0 == nil, $0) }
+            }
         }
     }
 

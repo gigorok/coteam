@@ -291,14 +291,17 @@ function markSeen(teamId, name, ts) {
 // Toast when another team's lead answers. Last answer ts per team is kept in memory; the first poll that sees a team only records.
 // In the Mac app a toast is a native notification (app/main.swift), sent while the page is hidden too; in a browser, a card.
 const leadTs = Object.create(null);  // team ids are keys: "constructor" is a valid one
-let appRefused = false;  // the app couldn't show the last one (not allowed): cards, as in a browser
 const appNotify = () => window.webkit?.messageHandlers?.notify;
-function toast(t, m) {
+function toast(t, m, prev) {
   const app = appNotify();
   if (!app) return toastCard(t, m);
-  // shortcut: a card for one refused while hidden may expire unseen; upgrade if people run with notifications off
   app.postMessage({ title: t.name, body: first(m.answer.text), hash: `#/teams/${t.id}/chat/${m.name}` })
-    .catch(() => false).then(shown => { appRefused = !shown; if (!shown) toastCard(t, m); });
+    .catch(() => false).then(shown => {
+      if (shown) return;
+      if (!document.hidden) return toastCard(t, m);
+      // not allowed, and a card would expire unseen: as if not toasted, so the next poll asks again or shows the card
+      if (leadTs[t.id] === m.answer.ts) leadTs[t.id] = prev;
+    });
 }
 function toastCard(t, m) {
   const card = h("div", { class: "toast" });
@@ -319,9 +322,9 @@ function toastLeads() {
     if (t.unreadable) continue;  // no members to read: an empty baseline would toast the old answer on recovery
     const m = t.members.find(m => m.name === "lead"), prev = leadTs[t.id], ts = m?.answer?.ts;
     // hidden (the app's 10 s refresh): a card would expire unseen, so the poll on return toasts; a notification waits
-    if (document.hidden && prev !== undefined && (!appNotify() || appRefused)) continue;
+    if (document.hidden && prev !== undefined && !appNotify()) continue;
     leadTs[t.id] = ts || prev || "";  // a baseline for every team seen, so a first answer later still toasts
-    if (ts && prev !== undefined && ts > prev && !(!document.hidden && view === "team" && team === t.id)) toast(t, m);  // a hidden page isn't looked at
+    if (ts && prev !== undefined && ts > prev && !(!document.hidden && view === "team" && team === t.id)) toast(t, m, prev);  // a hidden page isn't looked at
   }
 }
 
