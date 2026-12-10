@@ -78,7 +78,7 @@ the lead in its chat what you want done.
 
 - No team exists until you create one. Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder).
 - Every team lives in `teams/<id>` there; the root keeps only what is global (templates, app settings, plan limits,
-  the shutdown marker).
+  schedules, the shutdown marker).
 - `--team` (or `$COTEAM_TEAM`; with neither, the only team there is) picks a team. Members run with `COTEAM_TEAM` set,
   so they stay in their team, and see only their own team's folder.
 - Teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id derived from it (`Web team` →
