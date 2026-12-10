@@ -626,7 +626,7 @@ def overview():
                      for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them under the team
             rows = list(usage_rows())
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
-            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "cap_usd": None, "cap_tokens": None,
+            out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_usd": None, "cap_tokens": None,
                         "over": False, "total": {}, "by_member": {}, "members": [], "fired": [], "last": None})
             continue
         spent, guessed = None, False  # this team's spend this week; None: no turns (the dashboard leaves it out)
@@ -656,7 +656,7 @@ def overview():
                                  "who": m["display"], "kind": "answer" if answer else e["kind"], "text": first_line(e["text"])[:200], "n": 1})
         context = read("shared.md")
         out.append({**t, "week_usd": spent, "week_estimate": guessed, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
-                    "base": info.get("base"), "folder": info.get("folder"), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
+                    "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true", "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
