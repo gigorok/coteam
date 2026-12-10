@@ -1203,7 +1203,7 @@ console.log(JSON.stringify([time(today), time(today, true), time("2020-01-05T15:
         page = page_text()
         rail, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
         line = lambda a: page[page.index(a):page.index("\n", page.index(a)) + 1]  # noqa: E731
-        js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+        js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => ({...h(tag, {class: cls}, text), textContent: text});
 let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, seen = new Set(["bob"]), saved = "";
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
@@ -1227,16 +1227,18 @@ treeShut.old = false; out.push(rows(T("old", {archived: "1", members: []})));
 const stopped = {status: "working: y", status_ts: "T"};  // the lead's holds while anyone in the team is at work
 out.push(tips(T("web", {members: [m("lead", stopped), m("bob", stopped)]})), tips(T("web", {members: [m("lead", stopped), m("bob", {state: "working"})]})));
 out.push([teamNode(web).a.class, teamNode(T("new")).a.class]);  // the CSS rules off an open team only (no :has in the Mac app's WebKit)
+out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", last: "2000-01-01", queued: 2})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck = out
         self.assertEqual(classes, ["team open", "team"])
+        self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
         self.assertEqual(alone, ["working: y · as of T ago"] * 2)
         self.assertEqual(busy[0], "working: y")  # bob is at work
         self.assertEqual(web, [["#/teams/web/chat/lead", "av lead"], ["#/teams/web/chat/bob", "av bob 4 min · 2 queued"],
                                ["#/teams/web/hire", "+ Hire"], ["button", "▸ Fired (1)"]])
         self.assertEqual((ops, current, shut), ([], ["#/teams/web/chat/lead"], []))  # only the open team is expanded
-        self.assertEqual(tip, "bob\nOpus, Bash: ls\nworking: x")
+        self.assertEqual(tip, "bob\n4 min · 2 queued\nOpus, Bash: ls\nworking: x")
         self.assertEqual((saved, opened), ({"ops": False}, 4))
         self.assertEqual(unfolded[-2:], ["button", "#/teams/web/chat/ann"])
         self.assertEqual(archived, [["#/teams/old/chat/ann", "av ann"]])  # everybody is fired: no + Hire, no fold

@@ -79,10 +79,11 @@
 
   main { min-width: 0; padding: 14px 16px calc(14px + var(--limh, 0px)); }  /* --limh: the status bar's height (app.js), so nothing ends under it */
   h1 { margin: 0; font-size: 15px; font-weight: 600; }
-  h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+  h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
   .lede { margin: 0; color: var(--muted); }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-  .head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }  /* the lede on the title's line */
+  .head > div { display: flex; flex-wrap: wrap; align-items: baseline; margin-left: -12px; }  /* the lede on the title's line */
+  .head > div > * { margin-left: 12px; }  /* not gap: Safari 14.0 has none for flex */
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   #err { margin: 0 0 16px; padding: 10px 14px; color: var(--block); border: 1px solid var(--block); border-radius: 8px; white-space: pre-wrap; }
   #err:empty { display: none; }
@@ -106,7 +107,7 @@
   .primary { color: var(--on-focus); background: var(--focus); border-color: var(--focus); }
   .danger { color: var(--block); }
   .small { padding: 2px 8px; font-size: 12px; }
-  input, textarea, select { width: 100%; padding: 8px 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  input, textarea, select { width: 100%; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
   #toasts { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 340px; max-width: calc(100vw - 32px); }
   .toast { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 12px 12px 14px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .toast .go { all: unset; min-width: 0; cursor: pointer; display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; }
@@ -239,7 +240,7 @@
   #v-team.missing > [data-panel], #v-team.missing :is(#t-back, #t-gear) { display: none !important; }
   .modal { max-width: min(460px, calc(100vw - 32px)); padding: 20px 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
-  .modal h2 { margin: 0 0 10px; font-size: 16px; }
+  .modal h2 { margin: 0 0 10px; font-size: 14px; }
   .modal p { margin: 0 0 8px; line-height: 1.45; }
   .modal .actions { justify-content: flex-end; margin-top: 18px; }
   /* quick switcher (Cmd+K): near the top, so it doesn't jump as the list shrinks */
@@ -587,7 +588,7 @@
   .grp > summary::-webkit-details-marker { display: none; }
   .grp > summary::before { content: "▸"; width: 12px; flex: none; color: var(--muted); font-size: 13px; }
   .grp[open] > summary::before { content: "▾"; }
-  .grp > summary b { font-weight: 600; font-size: 15px; white-space: nowrap; }
+  .grp > summary b { font-weight: 600; font-size: 13px; white-space: nowrap; }
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   .ownbox { display: grid; gap: 6px; }
@@ -704,8 +705,8 @@
   .autodlg header, .autodlg footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; }
   .autodlg header h2 { margin: 0; } .autodlg footer { border-top: 1px solid var(--line); } .autodlg footer .actions { margin: 0; }
   .autobody { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 0 20px 16px; }
-  .autodlg label { display: grid; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-  .autodlg label > :is(input, select, textarea) { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text); font-size: 13px; }
+  .autodlg label { display: grid; gap: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .autodlg label > :is(input, select, textarea) { font-weight: 400; color: var(--text); font-size: 13px; }
   .autodlg label > select + input { margin-top: 6px; }
   .autodlg textarea { min-height: 280px; resize: vertical; } .autoside { display: grid; align-content: start; gap: 14px; }
   .autodlg .muted { font-size: 12px; margin: 6px 0 0; } .autodlg .autoerr { margin: 0 20px 12px; color: var(--block); } .autodlg .autoerr:empty { display: none; }
