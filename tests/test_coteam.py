@@ -1,5 +1,4 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
-import colorsys
 import contextlib
 import json
 import os
@@ -483,25 +482,15 @@ class CoteamTest(unittest.TestCase):
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page, css = page_text(), (ROOT / "app.css").read_text()
-        js = page[page.index("const HUES"):page.index("// Yellow to cyan")] + page[page.index("const nameColor"):page.index("// The member's emoji")] + """
+        js = page[page.index("const HUES"):page.index("// The member's emoji")] + """
 const hues = [...HUES.keys()].map(i => hueOf({name: "qa", hue: i}));
-console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.map(nameColor)]));"""
-        hues, hashed, styles = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12]]));"""
+        hues, hashed = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual((len(set(hues)), hashed), (12, True))  # the given slot, else the name hash, over the same 12
         self.assertIn('const author = e.from !== "coteam" && members.find(', page)  # system entries stay uncoloured
-        self.assertIn("`entry ${e.kind}${from}`, style: author && nameColor(hueOf(author))", page)
+        self.assertIn("`entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },", page)
         self.assertIn(".entry.peer .body { padding-left: 10px; border-left: 2px solid var(--who, var(--queue)); }", css)
-        # every name passes 4.5:1 on the chat bubble (--raise) in both themes
-        def lum(rgb):
-            r, g, b = (c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in rgb)
-            return .2126 * r + .7152 * g + .0722 * b
-        raised = re.findall(r"--raise: #(\w{6})", css)  # dark, light
-        sat, dark = re.search(r"--who: hsl\(var\(--hue\) (\d+)% (\d+)%", css).groups()
-        light_sat = re.search(r"hsl\(var\(--hue\) (\d+)% var\(--light\)", css)[1]
-        for hue, style in zip(hues, styles):
-            for bg, s, lit in ((raised[0], sat, dark), (raised[1], light_sat, re.search(r"--light: (\d+)%", style)[1])):
-                a, b = sorted((lum(colorsys.hls_to_rgb(hue / 360, int(lit) / 100, int(s) / 100)), lum([int(bg[i:i + 2], 16) / 255 for i in (0, 2, 4)])))
-                self.assertGreaterEqual((b + .05) / (a + .05), 4.5, (hue, bg))
+        self.assertNotIn("color: var(--who)", css)  # names are in the text colour
 
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
@@ -1164,7 +1153,7 @@ console.log(JSON.stringify(out));"""
 const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
   get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
 const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, unseen = false, jumps = 0, shown = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
-const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, nameColor = () => "", toBottom = () => jumps++, drawJump = () => shown++;
+const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, toBottom = () => jumps++, drawJump = () => shown++;
 """ + fn + """
 const kinds = () => log.children.map(c => c.cls).join(), out = [];
 drawDraft({text: "Hel", ts: "t"}); out.push(kinds(), jumps);              // shown, and follows the bottom
@@ -1349,7 +1338,9 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
             self.skipTest("node not installed")
         rail = (ROOT / "rail.js").read_text()
         js = r"""
-const els = {}, $ = id => els[id] ||= {attrs: {}, dataset: {}, classList: {toggle(c, on) { this[c] = on; }}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; }};
+const els = {}, $ = id => els[id] ||= {id, attrs: {}, dataset: {}, classList: {toggle(c, on) { this[c] = on; }}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; },
+  contains(n) { return n === this; }, append(n) { n.parentNode = this; }, before(n) { n.parentNode = $("conv-head"); }};
+const docked = () => false;
 const document = {activeElement: null}, location = {hash: ""}, window = {scrollTo() {}};
 const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
 let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
@@ -1361,7 +1352,7 @@ const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
-const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("main").classList.chat, $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
+const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("main").classList.chat, $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href, $("t-actions").parentNode.id]; };
 const out = ["#/teams/t/chat", "#/teams/t/settings", "#/teams/t/hire", "#/teams/t/members", "#/teams/t/files-links"].map(at);
 const landed = () => document.activeElement === $("t-gear") ? "t-gear" : document.activeElement === hireLink ? "+ Hire" : document.activeElement === chevron ? "chevron" : "";
 for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hire", "hire-cancel"]]) {
@@ -1375,13 +1366,13 @@ at("#/artifacts"); out.push($("main").classList.chat);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        chat_view = ["chat", "chat", True, True, "false", "#/teams/t/settings"]
+        chat_view = ["chat", "chat", True, True, "false", "#/teams/t/settings", "conv-head"]  # one header line: the gear is in it
         self.assertEqual(out, [
-            chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings"], ["hire", "hire", False, False, "false", "#/teams/t/settings"],
+            chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings", "t-head"], ["hire", "hire", False, False, "false", "#/teams/t/settings", "t-head"],
             chat_view, chat_view,  # old tab names are just the chat
             "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
-        css = (ROOT / "app.css").read_text()  # Safari 14 (the Mac app on macOS 11) has no :has(), so the chat's layout hangs off a class
-        self.assertNotIn("main:has(", css)
+        css = (ROOT / "app.css").read_text()
+        self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over)) { display: none; }', css)  # a reached cap still shows
         self.assertIn("main.chat { display: flex; flex-direction: column; height: calc(100 * var(--vh));", css)
         self.assertIn('<main id="main">', page)
         self.assertRegex(css, r"#title \{ flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;")  # a long name leaves the buttons alone
@@ -2014,7 +2005,7 @@ $("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
 // a window resize docks and folds the panel: the composer is measured again, and focus stays on what moved
 const status = $("lead-status"), toggle = status.appendChild(new N("toggle"));
 const resize = (small, on) => { on.focus(); const fits = calls.fit; innerWidth = small ? 900 : 1100; listen(); return [document.activeElement.id || document.activeElement.classes[0], calls.fit - fits]; };
-out.moved = [resize(true, toggle), resize(false, toggle), resize(true, $("insp-set"))]; innerWidth = 1100; listen();
+out.moved = [resize(true, toggle), resize(false, toggle), resize(true, $("insp-set")), resize(false, $("t-gear"))]; innerWidth = 1100; listen();
 const pinned = () => $("pins").querySelectorAll("li"), focused = () => { const e = document.activeElement; return [pinned().findIndex(li => li.contains(e)), e.classes?.[0] || e.id]; };
 out.folds = resize(true, pinned()[0].querySelector(".small"))[0] === "pinbtn"; innerWidth = 1100; listen();
 // Unpin goes on to the next pin, else the previous one, else the composer
@@ -2038,7 +2029,7 @@ console.log(JSON.stringify(out));
                                          [True, False, False, True, False, "true"]])  # pins listed, no pin button
         self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
         self.assertEqual(out["folded"], [True, [False, True, True, False, False, "false"], "0", 2])
-        self.assertEqual(out["moved"], [["toggle", 1], ["toggle", 1], ["t-gear", 1]])
+        self.assertEqual(out["moved"], [["toggle", 1], ["toggle", 1], ["t-gear", 1], ["insp-set", 1]])
         self.assertTrue(out["folds"])  # a focused pin that folds away leaves focus on the pin button
         self.assertEqual(out["unpin"], [[0, "small"], [0, "small"], [-1, "msg"]])
         self.assertEqual(out["again"], [True, "1"])
@@ -2385,7 +2376,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             self.assertIn(f'id="{id}"', card)
         for id in ("attach", "send"):  # drawn, not a "+" or arrow character: a glyph sits off the circle's centre
             self.assertRegex(card, f'id="{id}"[^>]*><svg [^>]*aria-hidden="true">')
-        # the menu is shown with `hidden`: the Mac app's oldest WebKit (macOS 11) has no popover API
+        # the menu is shown with `hidden`, not the popover API
         self.assertIn('id="runpop" role="dialog" aria-label="Model and effort" hidden>', html)
         self.assertNotRegex(part, r"togglePopover|showPopover|:popover-open")
         self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
@@ -2431,6 +2422,8 @@ class N {
   get childNodes() { return [...this.kids]; } get firstChild() { return this.kids[0]; } get lastElementChild() { return this.children.at(-1) || null; }
   get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
   set textContent(v) { this.kids = [v]; }
+  get parentNode() { return this.parent; }
+  contains(n) { while (n && n !== this) n = n.parent; return n === this; }
   get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
   get offsetTop() { return boxes().indexOf(this) * 50; }
   get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
@@ -2457,11 +2450,12 @@ const boxes = () => { const out = []; const walk = n => n.children.forEach(k => 
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
 let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = {};
+$("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
 let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
@@ -7527,7 +7521,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.skipTest("node not installed")
         src = page_text()
         start = src.index("// @name of a team member")
-        end = src.index("function quoteParts")
+        end = src.index("// The composer's tool row")  # md() and, after it, quoteParts()
         js = """
 const document = { createElement: tag => ({ tag, kids: [], className: "", style: {}, setAttribute() {}, append(...k) { this.kids.push(...k); } }) };
 const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
@@ -7540,7 +7534,8 @@ console.log(JSON.stringify([
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
   t("```\\n| a |\\n**no** <i>\\n```"), t("<img src=x onerror=1> **open\\n| not | table"),
   t("@qa, @lead; @nobody a@qa.com @qaz `@qa` **@web-dev** x@lead"),
-  ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf)]));
+  ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf),
+  ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest"].map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""]))]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -7550,6 +7545,8 @@ console.log(JSON.stringify([
         self.assertEqual(out[4], "&lt;img src=x onerror=1> **open\n| not | table")
         self.assertEqual(out[5], "<button>@qa</button>, <button>@lead</button>; @nobody a@qa.com @qaz <code>@qa</code> <b><button>@web-dev</button></b> x@lead")
         self.assertEqual(out[6], ["working", "done", "blocked", "idle", "", "", ""])
+        # a Reply's quote is drawn as one line, the full text on hover; one typed or pasted by hand keeps its lines
+        self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""]])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
