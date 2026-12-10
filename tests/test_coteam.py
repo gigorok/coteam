@@ -4385,6 +4385,19 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                       call["argv"][call["argv"].index("--append-system-prompt") + 1])
         self.coteam("hire", "Bad/Name", "--role", "x", ok=False)
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_page_permanent_is_a_labelled_lock_not_a_word(self):
+        src = page_text()
+        at = src.index("function permTag")
+        js = """const document = { createElementNS: (ns, tag) => ({ tag, a: {}, kids: [], setAttribute(k, v) { this.a[k] = v; }, append(k) { this.kids.push(k); } }) };
+const h = (tag, a, ...kids) => ({ tag, a, kids });
+""" + src[at:src.index("\n}", at) + 2] + """
+console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
+        none, tag = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(none, "")
+        self.assertEqual((tag["a"]["role"], tag["a"]["title"], tag["a"]["aria-label"]), ("img",) + ("Permanent: can't be fired without --force",) * 2)
+        self.assertEqual([k["tag"] for k in tag["kids"]], ["svg"])  # no text: the word cut the tree row
+
     def test_permanent(self):
         roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
         self.coteam("hire", "qa", "--role", "x", "--permanent")

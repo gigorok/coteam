@@ -187,7 +187,7 @@ async function drawSettings(t, stale) {
   tplNames = tpls.map(x => x.name); tplLabel();
   const off = new Set([...$("tpl-members").querySelectorAll("input:not(:checked)")].map(i => i.value));
   $("tpl-members").replaceChildren(...list.filter(m => m.name !== "lead" && m.state === "active").map(m =>
-    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: !off.has(m.name) }), m.display, permTag(m))));
+    h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: !off.has(m.name) }), h("span", null, m.display, permTag(m)))));
   lock(false, "tpl-form");
 }
 $("tpl-form").onsubmit = guard(async ev => {
