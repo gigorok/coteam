@@ -12,7 +12,6 @@ async function loadMembers() {
     render();
     if (tab === "members" && ot) drawMembersTab(ot);
   }
-  if (tab === "activity" && journalFor !== journalMembers()) drawJournal();  // only on a change: polls must not close the open filter
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -617,12 +616,12 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
 // Links: [text](http(s) url) and bare http(s) URLs; anything else stays text.
 // shortcut: no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
 // @name of a team member (only at a word start, whole names) becomes a chip that opens their chat.
-// The chip itself; off the chat tab (Activity) selecting alone would show nothing, so it goes to the chat.
-const mention = (name, text) => h("button", { type: "button", class: "mention", onclick: () => tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`) }, text);
-function mentions(p) {
+// The chip itself; outside the team's chat (the Activity page) selecting alone would show nothing, so it goes to the chat.
+const mention = (name, text, t) => h("button", { type: "button", class: "mention", onclick: () => view === "team" && tab === "chat" ? select(name) : (location.hash = `#/teams/${t || team}/chat/${name}`) }, text);
+function mentions(p, list = members, id) {  // list, id: another team's members and id
   return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
-    const m = t[0] === "@" && members.find(x => x.name === t.slice(1));
-    return m ? mention(m.name, t) : t;
+    const m = t[0] === "@" && list.find(x => x.name === t.slice(1));
+    return m ? mention(m.name, t, id) : t;
   });
 }
 function link(href, text) { return h("a", { class: "ext", href, target: "_blank", rel: "noopener noreferrer" }, text); }

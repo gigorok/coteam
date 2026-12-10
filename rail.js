@@ -14,6 +14,7 @@ async function loadOverview() {
   toastLeads();
   drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show
   if (view === "automations" && autoStale()) poll(drawAutomations)();  // not on every poll: only when the live teams changed or a shown next run passed
+  if (view === "activity" && journalSig !== journalTeams()) poll(loadJournal)();  // the journals load on opening, not on every poll
   if (unchanged("over", d.teams.some(t => t.members.some(m => m.state === "working")), { ...d, now: 0 }, view, tab, team, current, seen, blkGone)) return;  // now: the server clock, every answer has a new one; route, member, read marks and dismissed blocks are in the key
   $("ver").replaceChildren(h("span", {}, d.version || ""));
   paintBlocks();  // allow_domains may have changed elsewhere (Settings, another client)
@@ -305,8 +306,10 @@ function route() {
   const hash = location.hash.slice(1);
   if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : "dash";
-  for (const v of ["dash", "teams", "new", "settings", "automations", "team"]) $(`v-${v}`).hidden = v !== view;
+  if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);  // links from before: Activity was a team tab
+  const opening = view !== "activity";
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -317,14 +320,16 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
+  $("nav-activity").href = view === "team" ? `#/activity/${id}` : "#/activity";  // from a team, its own lines first
+  if (view === "activity") journalTeam = id || "";
   if (view === "new") drawNewTeam();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
-  if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
+  if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "activity") showJournal(opening); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
 
-const TABS = ["chat", "members", "files", "activity", "settings"];
+const TABS = ["chat", "members", "files", "settings"];
 const tabName = x => x === "members" && teamOf(team) ? `Members (${teamOf(team).members.length})` : x === "files" ? "Files & links" : x[0].toUpperCase() + x.slice(1);  // active members only
 function drawTabs() {
   $("tabs").replaceChildren(...TABS.map(x =>
@@ -332,7 +337,6 @@ function drawTabs() {
   for (const x of TABS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
   if (tab === "chat") { fit(); restoreScroll(); }
-  if (tab === "activity") poll(loadJournal)();
   if (tab === "files") poll(loadFiles)();
   if (tab === "settings") poll(fillSettings)();
   if (tab === "members") { const t = teamOf(team); if (t) drawMembersTab(t); }
@@ -344,7 +348,6 @@ function switchTeam(t) {
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
   pins = []; drawPins();  // nor its pins
-  $("journal").replaceChildren(); $("a-who").replaceChildren(); $("a-mode").value = "by"; $("a-mode").disabled = true;  // the filter resets with the team
   render();
   guard(loadMembers)();
 }

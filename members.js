@@ -214,17 +214,42 @@ $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex:
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
 guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
 
-// ---------- activity tab ----------
-let journal = { team: null, lines: [] }, journalFor;  // journalFor: the members the drawn list and filter were made from
-let journalSeq = 0;
-const journalMembers = () => JSON.stringify(members.map(m => [m.name, m.display, m.state]));
+// ---------- activity page (#/activity[/<team>]): every team's journal, merged by day ----------
+// journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for
+// shortcut: every team's log.md is fetched whole on each open; give /api/journal a line limit when that gets slow
+let journal = [], journalTeam = "", journalSig = null, journalSeq = 0;
+const journalTeams = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
 async function loadJournal() {
-  const t = team, seq = ++journalSeq, { text } = await api("/api/journal");
-  if (t !== team || seq !== journalSeq) return;  // switched team, or a newer load started (A, B, back to A)
-  journal = { team: t, lines: text.split("\n").filter(l => l.trim() && !l.startsWith("# ")).reverse() };
+  const seq = ++journalSeq;
+  journalSig = journalTeams();
+  const got = await Promise.all(byFolder(over.teams).flatMap(([, list]) => list).map(async t => {
+    // an unreadable team has no member list: its lines still show, without author chips
+    const [log, list] = await Promise.allSettled(["/api/journal", "/api/members"].map(u => api(u, undefined, t.id)));
+    // an entry is a dated line, a bullet or a heading, with the other lines under it; one without a date has the day above it
+    const lines = [];
+    let day = "";
+    for (const l of (log.value?.text || "").split("\n").filter(l => l.trim() && !l.startsWith("# "))) {
+      const d = journalLine(l, []).day;
+      if (lines.length && !d && !/^([-*]|#+) /.test(l)) lines[lines.length - 1].l += "\n" + l;
+      else lines.push({ l, day: day = d || day });
+    }
+    return { t, members: list.value || [], lines: lines.reverse(), err: log.reason?.message };
+  }));
+  if (seq !== journalSeq) return;  // a newer load started meanwhile
+  journal = got;
   drawJournal();
 }
+// a route change within the page draws at once from what is loaded; opening the page, or other teams, loads
+function showJournal(opening) {
+  drawJournal();
+  if (opening || journalSig !== journalTeams()) poll(loadJournal)();
+}
 $("a-who").onchange = $("a-mode").onchange = () => drawJournal();
+$("a-team").onchange = () => {
+  journalTeam = $("a-team").value;
+  history.replaceState(null, "", journalTeam ? `#/activity/${journalTeam}` : "#/activity");  // a reload keeps the filter
+  drawJournal();
+};
 function dayLabel(day) {
   const d = new Date(day + "T12:00"), y = new Date(); y.setDate(y.getDate() - 1);
   return d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday"
@@ -232,32 +257,41 @@ function dayLabel(day) {
 }
 // A line's day, the text after it, and for a dated line its author: the longest id or display name ("Build QA") that starts the text and is followed by ":" or a space.
 // shortcut: a space ends an author too (prose like "human spotted ..."), so "QA team: x" counts as QA's; require ":" if log.md ever gets one format
-function journalLine(l) {
-  const [, day, text = l.replace(/^[-*] /, "")] = /^(?:[-*] )?(\d{4}-\d\d-\d\d) (.*)/.exec(l) || [];
-  const [by, len] = !day ? [] : members.flatMap(x => [x.name, x.display].map(n => [x, n.length, n]))
+function journalLine(l, list) {  // list: the members of the line's team
+  const [, day, text = l.replace(/^[-*] /, "")] = /^(?:[-*] )?(\d{4}-\d\d-\d\d) ([^]*)/.exec(l) || [];
+  const [by, len] = !day ? [] : list.flatMap(x => [x.name, x.display].map(n => [x, n.length, n]))
     .filter(([, len, n]) => text.slice(0, len).toLowerCase() === n.toLowerCase() && /[: ]/.test(text.charAt(len)))
     .sort((a, b) => b[1] - a[1])[0] || [];
   return { day, text, by, len };
 }
 function drawJournal() {
-  if (journal.team !== team) return;
-  journalFor = journalMembers();
-  const prev = $("a-who").value;
-  $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"), ...[...members].sort((a, b) => (a.state === "fired") - (b.state === "fired"))
-    .map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
-  const who = $("a-who").value, m = members.find(x => x.name === who), mode = $("a-mode").value;
+  const name = t => t.archived ? `${t.name} (archived)` : t.name, one = journal.find(j => j.t.id === journalTeam);
+  $("a-team").replaceChildren(h("option", { value: "" }, "All teams"), ...journal.map(j => h("option", { value: j.t.id, selected: j === one }, name(j.t))));
+  const unknown = journalTeam && !over.teams.some(t => t.id === journalTeam);
+  const picked = journalTeam && !unknown ? journal.filter(j => j === one) : journal, prev = $("a-who").value, byName = new Map();  // one entry per name across teams, an active one if any
+  for (const m of picked.flatMap(j => j.members).sort((a, b) => (a.state === "fired") - (b.state === "fired"))) if (!byName.has(m.name)) byName.set(m.name, m);
+  $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"),
+    ...[...byName.values()].map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
+  const who = $("a-who").value, mode = $("a-mode").value;
   $("a-mode").disabled = !who;
-  // mentioning: a whole word, so "front" is not named by "front-chatfont" (names are letters, digits, spaces, "-" and "_", so nothing to escape)
-  const named = m && mode === "named" && new RegExp(`(?<![\\w-])(${m.name}|${m.display})(?![\\w-])`, "i");
-  const lines = who ? journal.lines.filter(l => named ? named.test(l) : journalLine(l).by?.name === who) : journal.lines;
+  // mentioning: every picked journal, a team without that member too. A whole word, so "front" is not named by "front-chatfont"
+  // (names are letters, digits, spaces, "-" and "_", so nothing to escape)
+  const names = new Set([who, ...picked.flatMap(j => j.members).filter(m => m.name === who).map(m => m.display)]);
+  const named = who && mode === "named" && new RegExp(`(?<![\\w-])(${[...names].join("|")})(?![\\w-])`, "i");
+  const lines = picked.flatMap(j => j.lines.filter(({ l }) => !who || (named ? named.test(l) : journalLine(l, j.members).by?.name === who)).map(x => ({ ...x, j })))
+    .sort((a, b) => b.day.localeCompare(a.day));  // stable: within a day each team's own order, teams in the rail's
   let last;  // the day of the heading above
-  const draw = l => {
-    const { day, text, by, len } = journalLine(l);
-    const head = day && day !== last && h("li", { class: "day" }, el("h3", "", dayLabel(day)));
-    last = day || last;
-    return [head, h("li", null, by ? [mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text))].filter(Boolean);
+  const draw = ({ l, day, j }) => {
+    const { text, by, len } = journalLine(l, j.members), chips = s => mentions(s, j.members, j.t.id);
+    const head = day !== last && h("li", { class: "day" }, el("h3", "", day ? dayLabel(day) : "No date"));
+    last = day;
+    return [head, h("li", null, h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, name(j.t)),
+      by ? [mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
   };
-  const rows = paged("journal", team + "|" + who + "|" + mode, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  const bad = picked.filter(j => j.err);
+  $("a-note").textContent = [unknown && `No team "${journalTeam}": showing all teams.`,
+    bad.length && `Not loaded: ${bad.map(j => `${j.t.name} (${j.err})`).join(", ")}`].filter(Boolean).join(" ");
   $("journal").replaceChildren(...(lines.length ? rows
-    : [el("li", "muted", who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "The lead hasn't written anything yet.")]));
+    : [el("li", "muted", !over.teams.length ? "No teams yet." : !journal.length || (journalTeam && !unknown && !one) ? "Loading…" : who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "No journal lines yet.")]));
 }
