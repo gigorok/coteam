@@ -254,9 +254,12 @@ def serve(port):
             except Exception as e:  # answer instead of dropping the connection
                 self.reply(500, {"error": f"{type(e).__name__}: {e}"})
 
+    class Server(HTTPServer):
+        request_queue_size = 128  # the default 5 refuses some of a page's parallel fetches ("Failed to fetch")
+
     # Single-threaded on purpose: each request switches the global team. Every request is quick (turns run in drainers).
     try:
-        server = HTTPServer(("127.0.0.1", port), Handler)
+        server = Server(("127.0.0.1", port), Handler)
     except OSError as e:  # a plain message, not a traceback
         raise Err(f"can't listen on 127.0.0.1:{port}: {e}; is another `coteam ui` running?") from None
     resume()  # messages queued before a reboot
