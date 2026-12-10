@@ -79,6 +79,10 @@ class SyntaxTest(unittest.TestCase):
 
 
 class MacAppTest(unittest.TestCase):
+    def test_build_targets_the_plist_minimum(self):
+        self.assertIn('-target "$(uname -m)-apple-macos11.0"', (ROOT / "app" / "build.sh").read_text())
+        self.assertIn("<key>LSMinimumSystemVersion</key><string>11.0</string>", (ROOT / "app" / "Info.plist").read_text())
+
     def test_quit_keeps_window_with_stopping_message(self):
         # Swift can't run here, so check the source: the window must stay up while `coteam shutdown` runs.
         src = (ROOT / "app" / "main.swift").read_text()
