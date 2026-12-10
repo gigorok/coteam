@@ -194,7 +194,9 @@ function drawJournal() {
     return [head, h("li", null, h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, teamName(j.t)),
       by ? [mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
   };
-  const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
+  const links = () => $("journal").querySelectorAll("a.jteam");  // one per line
+  const more = () => { const n = links().length; drawJournal(); links()[n]?.focus(); };  // the pager button was replaced
+  const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, more, "li").flat();  // even when empty: a filter change resets the count
   $("a-note").textContent = note;
   $("journal").replaceChildren(...(lines.length ? rows
     : [el("li", "muted", !over.teams.length ? "No teams yet." : loading ? "Loading…" : who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "No journal lines yet.")]));
@@ -231,7 +233,11 @@ $("f-team").onchange = () => {
   drawArtifacts();
 };
 $("f-when").onclick = () => { artOld = !artOld; drawArtifacts(); };
-$("v-artifacts").onkeydown = e => { if (e.key === "Escape" && artSel) closePreview(); };
+// on the document: WebKit does not focus a clicked button, so the key can come from body. A dialog or a text field keeps its Escape.
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || view !== "artifacts" || $("f-prev").hidden || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]") || e.target.matches?.("input, textarea")) return;
+  e.preventDefault(); closePreview();
+});
 const artKey = f => `${f.t.id} ${f.path || f.url}`;
 const artName = f => f.url ? f.label : f.path.split("/").pop();
 const artBy = f => (f.t.members || []).find(m => m.name === f.by)?.display || f.by;
@@ -273,9 +279,9 @@ function pickArtifact(f) {
   drawPreview(f);
 }
 function closePreview() {
-  const row = artRows.get(artSel), open = !$("f-prev").hidden;
+  const row = artRows.get(artSel);
   pickArtifact(null);
-  if (open) (row?.btn || $("f-when")).focus();  // sorting can move the picked row off the page
+  (row?.btn || $("f-when")).focus();  // sorting can move the picked row off the page
 }
 function drawPreview(f) {
   const key = f ? JSON.stringify([artKey(f), f.ts, f.size, f.exists, teamName(f.t)]) : "";

@@ -509,9 +509,12 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
         js = r"""
 const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }};
 $("a-mode").value = "by";
-const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+let focused;
+const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean), focus() { focused = this; }}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+const document = {addEventListener() {}};
 const over = {teams: [{id: "a", name: "A"}, {id: "b", name: "B", archived: "2026-01-01"}, {id: "c", name: "C"}]};
-const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState() {}};
+let pageN = 99, showMore;
+const byFolder = ts => [["", ts]], paged = (id, key, items, draw, redraw) => (showMore = redraw, items.slice(0, pageN).map(draw)), history = {replaceState() {}};
 const mention = (name, text, team) => `<${team}/${name}>`, mentions = s => s;
 const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontinued\n  - more", b: "- 2026-01-02 lead: b2, ask @qa"};
 let calls = 0;
@@ -533,6 +536,9 @@ const options = id => $(id).kids.map(text);
   showJournal(true); out.push(calls);
   await new Promise(setImmediate); calls = 0; over.teams.push({id: "d", name: "D"}); journalTeam = "d"; showJournal(false);
   out.push(shown(), calls);  // a new team: nothing of another team's meanwhile, and it loads
+  const links = () => $("journal").kids.flat().flatMap(li => li.kids).filter(k => k.props?.class === "jteam");
+  $("journal").querySelectorAll = links;
+  journalTeam = ""; $("a-who").value = ""; pageN = 1; drawJournal(); pageN = 3; showMore(); out.push([links().length, focused === links()[1]]);  // Show more: the first new line
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -547,7 +553,7 @@ const options = id => $(id).kids.map(text);
             ["--", a3, "--", b2],  # mentioning: also in a team that has no such member
             'No team "nope": showing all teams. Not loaded: C (boom)', 6,
             ["--", b2], 0, 6,
-            ["Loading…"], 8])
+            ["Loading…"], 8, [3, True]])
 
     def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
         page = page_text()
@@ -1493,6 +1499,10 @@ const node = (tag, props, kids) => ({tag, props: {...props}, kids: kids.flat(Inf
 const h = (tag, props, ...kids) => node(tag, props || {}, kids), el = (tag, cls, text) => h(tag, {class: cls}, text);
 const els = {}, $ = id => els[id] ||= node("div", {}, []);
 $("f-prev").hidden = true;  // as in index.html
+let dialog = null;
+const keys = [], document = {addEventListener: (type, f) => keys.push(f), querySelector: () => dialog};
+// Escape as the page gets it: from body unless a target is given
+const esc = more => { const e = {key: "Escape", target: {matches: () => false}, preventDefault() { this.defaultPrevented = true; }, ...more}; keys.forEach(f => f(e)); return !!e.defaultPrevented; };
 let pageN = 50, showMore;
 const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, redraw) => (showMore = redraw, items.slice(0, pageN).map(draw)), history = {replaceState(s, t, url) { location.hash = url; }};
 const location = {hash: ""}, window = {scrollTo() {}};
@@ -1586,11 +1596,15 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
   const kept = $("f-prev").kids; drawArtifacts(); out.kept = $("f-prev").kids === kept;  // a redraw leaves the panel as it is
   $("f-kind").value = "links"; $("f-kind").onchange(); out.filtered = $("f-prev").hidden;
   $("f-kind").value = ""; $("f-kind").onchange(); out.back = $("f-prev").hidden;
-  $("v-artifacts").onkeydown({key: "Escape"}); out.closed = [$("f-prev").hidden, marked(), focused === artRows.get("a /w/docs/huge.html").btn];
+  dialog = {}; out.kept_open = [esc()]; dialog = null;  // a dialog, a text field or a handler before this one keeps its Escape
+  out.kept_open.push(esc({target: {matches: s => s.includes("input")}}), esc({defaultPrevented: true}) && $("f-prev").hidden);
+  view = "team"; out.kept_open.push(esc()); view = "artifacts";
+  esc(); out.closed = [$("f-prev").hidden, marked(), focused === artRows.get("a /w/docs/huge.html").btn];
+  out.kept_open.push(esc());  // nothing open: nothing taken
   out.asked = [...asked]; await pick("notes.md"); out.slim = [slim]; asked.length = 0;
   showArtifacts(false); await tick(); out.stayed = asked.length;
   size = 2 ** 21; showArtifacts(true); await tick(); out.reopened = [asked.length, cancelled, text($("f-prev"))];
-  pageN = 1; drawArtifacts(); $("v-artifacts").onkeydown({key: "Escape"});  // the picked row is past the page
+  pageN = 1; drawArtifacts(); esc();  // the picked row is past the page
   out.offPage = [focused === $("f-when"), slim]; out.slim.push(slim);
   drawArtifacts(); pageN = 3; showMore(); out.more = focused === [...artRows.values()][1].btn;
   console.log(JSON.stringify(out));
@@ -1617,6 +1631,7 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
         self.assertEqual(out["asked"], ["a:/w/docs/notes.md", "a:/w/docs/lost.csv"])  # only text files that exist and aren't huge
         self.assertEqual((out["kept"], out["filtered"], out["back"]), (True, True, False))
         self.assertEqual(out["closed"], [True, [], True])
+        self.assertEqual(out["kept_open"], [False] * 5)
         self.assertEqual(out["slim"], [True, False])  # narrow windows drop columns only beside the preview
         self.assertEqual(out["stayed"], 0)
         self.assertEqual(out["reopened"][:2], [1, 1])  # opening the page fetches again, and a file that grew is dropped
