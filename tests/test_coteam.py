@@ -2097,6 +2097,21 @@ $("h-cli").value = "claude";
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
 
+    def test_page_working_dot_turns_in_step_with_the_clock(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        line = lambda a: page[page.index(a):page.index("\n", page.index(a)) + 1]  # noqa: E731
+        js = """const h = (tag, a) => a.style, Date = { now: () => 10000000 + t }; let t = 0;
+""" + line("const spin") + line("const st =") + """
+console.log(JSON.stringify([st("working"), (t = 700, st("working")), st("idle"), spin(0)]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # a dot made 0.7 s later starts 0.7 s further into the 2.4 s turn, so both show the same angle
+        self.assertEqual(out, ["animation-delay: -1600ms", "animation-delay: -2300ms", False, False])
+        turn = re.search(r"\.st\.working \{ animation: spin ([\d.]+)s linear infinite", page).group(1)
+        self.assertIn(f"Date.now() % {int(float(turn) * 1000)}", page)
+
     def test_page_details_panel_dates_the_status_marks_members_and_lists_the_team_facts(self):
         import shutil
         if not shutil.which("node"):
@@ -2108,9 +2123,9 @@ $("h-cli").value = "claude";
 const text = n => typeof n === "string" ? n : (n.kids || []).map(text).join(""), all = n => typeof n === "string" ? [] : [n, ...n.kids.flatMap(all)];
 const find = (n, c) => all(n).find(x => x.cls === c);
 const ago = () => "4 min ago", isOpen = {}, document = { activeElement: null }, progress = () => null, md = () => [], needsOf = () => "";
-const st = s => ({ tag: "i", cls: `st ${s}`, kids: [], setAttribute(k, v) { this[k] = v; } });
+const st = s => ({ tag: "i", cls: `st ${s}`, kids: [], "aria-label": s, getAttribute(k) { return this[k]; } });
 // a status row's label: what mateIcons reads and writes
-const label = textContent => ({ textContent, icon: null, querySelector() { return this.icon; }, prepend(i) { this.icon = i; i.remove = () => { this.icon = null; }; } });
+const label = textContent => ({ textContent, icon: null, querySelector() { return this.icon; }, prepend(i) { this.put(i); }, put(i) { this.icon = i; i.remove = () => { this.icon = null; }; i.replaceWith = n => this.put(n); } });
 const rows = ["Back", "@qa (reviews)", "Branch"].map(label);
 const box = { dataset: {}, kids: [], parentNode: { id: "insp" }, contains: () => false, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => rows, querySelector(s) { return find({ kids: this.kids }, s.slice(1)); } };
 let ov = { members: [{ name: "back", display: "Back", state: "working" }, { name: "qa", display: "QA", state: "queued" }] };
@@ -7948,7 +7963,7 @@ console.log(JSON.stringify(out));
         js = """let time = x => 'T'; let over = null;
 const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "")});
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
-const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s);
+const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s), spin = () => false;
 const calls = [], guard = fn => fn; let api = async (...a) => { calls.push(a); }; const loadOverview = async () => { calls.push("overview"); };
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 """ + src[start:src.index("// the bar covers the bottom", start)] + """

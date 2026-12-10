@@ -111,6 +111,7 @@
   /* state glyphs: shape and color, so they read without color too */
   .st { display: inline-flex; flex: none; width: 10px; height: 10px; }
   .st.working { border-radius: 50%; border: 1.5px solid var(--work); background: conic-gradient(var(--work) 0 50%, transparent 0); }
+  @media (prefers-reduced-motion: no-preference) { .st.working { animation: spin 2.4s linear infinite; } @keyframes spin { to { rotate: 1turn; } } }  /* 2.4s: spin() in app.js */
   .st.done { border-radius: 50%; background: var(--done); }
   .st.blocked { border: solid var(--block); border-width: 0 3.5px; }  /* a pause: waiting, not broken. Borders, so it shows in forced colors too */
   .st.failed { width: 0; height: 0; border: 6px solid transparent; border-top: 0; border-bottom: 10px solid var(--block); }

@@ -101,7 +101,9 @@ function permTag(m) {
   icon.append(svg("path", { d: "M2.5 6h9v6.5h-9zM4.5 6V4.5a2.5 2.5 0 0 1 5 0V6" }));
   return h("span", { class: "perm", role: "img", title: label, "aria-label": label }, icon);
 }
-const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
+// A working dot turns (app.css). A redraw replaces its node, so each is set to the clock's phase and goes on where the old one was; 2400 is the turn's length there.
+const spin = s => s === "working" && `animation-delay: ${-(Date.now() % 2400)}ms`;
+const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s, style: spin(s) });
 const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids
 const teamOf = id => over?.teams.find(t => t.id === id);
 // 24-hour clock, whatever the locale. stamp: date and time in full, for tooltips
@@ -159,7 +161,7 @@ let limOpen = null, limSig = "", limHeld = false;  // what shows above the bar: 
 function workingItem(who) {
   return h("button", { type: "button", class: who.length ? "limwork" : "limwork muted", "data-lim": "working", "aria-expanded": String(limOpen === "working"), "aria-controls": limOpen === "working" && "limpanel",
     onclick: () => { limOpen = limOpen === "working" ? null : "working"; drawLimits(); } },
-    h("span", { class: `st ${who.length ? "working" : "idle"}`, "aria-hidden": "true" }), el("span", "", `${who.length} working`));
+    h("span", { class: `st ${who.length ? "working" : "idle"}`, "aria-hidden": "true", style: spin(who.length && "working") }), el("span", "", `${who.length} working`));
 }
 function workingPanel(who) {
   return h("div", { class: "limnote limpanel", id: "limpanel", role: "region", "aria-label": "Who is working" }, who.length ? who.map(w => h("a", { href: `#/teams/${w.team}/chat/${w.name}`, "data-lim": `working ${w.team}/${w.name}`,
