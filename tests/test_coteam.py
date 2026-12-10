@@ -494,7 +494,7 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
-        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", journalTeam + "|" + who + "|" + mode, lines'):
+        for call in ('paged("files", artTeam + "|" + kind', 'paged("journal", journalTeam + "|" + who + "|" + mode, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
         self.assertIn("if (seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
@@ -504,9 +504,7 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
         if not shutil.which("node"):
             self.skipTest("node not installed")
         rail = (ROOT / "rail.js").read_text()
-        self.assertIn('if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);', rail)
-        self.assertIn('const opening = view !== "activity";', rail)
-        self.assertIn("showJournal(opening)", rail)
+        self.assertIn("showJournal(was !== view)", rail)  # opening the page loads, a filter change within it doesn't
         src = (ROOT / "members.js").read_text()
         js = r"""
 const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }};
@@ -1385,14 +1383,65 @@ console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [[1, ""], [1, " · as of 2 min ago"], [1, " · as of 4 min ago"], [2, None]])
 
-    def test_page_merges_files_and_links_into_one_tab(self):
+    def test_page_artifacts_merges_every_teams_files_and_links(self):
         page = page_text()
-        self.assertIn('const TABS = ["chat", "members", "files", "settings"]', page)
-        self.assertIn('"Files & links"', page)
-        self.assertIn('{ files: "files", links: "links", "files-links": "" }[tb]', page)  # old routes open it with the kind preselected
-        self.assertIn('const who = $("f-who").value, items = all.filter(', page)  # who is read after the options are rebuilt, so a stale member can't empty the list
-        for gone in ("tab-links", "l-who", "loadLinks", "drawLinks"):
+        self.assertIn('const TABS = ["chat", "members", "settings"]', page)
+        for gone in ("tab-files", "Files & links</", '"Files & links"', "loadFiles", "teamFiles"):
             self.assertNotIn(gone, page)
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        rail = (ROOT / "rail.js").read_text()
+        members = (ROOT / "members.js").read_text()
+        js = r"""
+const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }, classList: {add() {}, remove() {}}};
+const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev"}]}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
+const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
+const location = {hash: ""}, window = {scrollTo() {}};
+const poll = fn => () => fn(), ago = ts => ts, viewImage = null, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
+let gate;  // holds team c's replies
+const api = async (url, body, t) => {
+  if (t === "c") { await gate; throw new Error("boom"); }
+  if (url === "/api/files") return t === "a" ? [{path: "/x/a.png", exists: true, size: 3, by: "dev", ts: "2026-01-01"}] : [];
+  return t === "a" ? [{url: "javascript:1", label: "bad", by: "dev", ts: "2026-01-09"}] : [{url: "https://b/pr/1", label: "PR 1", by: "gone", ts: "2026-01-02"}];
+};
+""" + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
+let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawTabs = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
+const TABS = ["chat", "members", "settings"];
+""" + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
+const shown = () => $("f-list").kids.map(text);
+(async () => {
+  location.hash = "#/artifacts/b"; $("f-kind").value = "links"; route();
+  const out = [artTeam, view];
+  await loadArtifacts();
+  out.push(shown(), $("f-team").kids.map(text), $("nav-artifacts").href);
+  location.hash = "#/artifacts"; $("f-kind").value = ""; route(); out.push(shown(), $("f-note").textContent);
+  $("f-team").value = "a"; $("f-team").onchange(); out.push(shown(), location.hash);
+  artTeam = "nope"; drawArtifacts(); out.push($("f-note").textContent.split(". ")[0], shown().length);
+  location.hash = "#/teams/a/chat"; route(); out.push($("nav-artifacts").href);
+  let release; gate = new Promise(r => release = r); artifacts = [];
+  const loading = loadArtifacts(); await new Promise(r => setTimeout(r));
+  artTeam = "a"; drawArtifacts(); out.push(shown());  // a team shows while another is still loading
+  artTeam = "c"; drawArtifacts(); out.push(shown());
+  release(); await loading;
+  over.teams = over.teams.filter(t => t.id !== "b"); artTeam = "b"; drawArtifacts();  // deleted, not yet reloaded
+  out.push($("f-team").kids.map(text), shown());
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        link, file = "PR 1 https://b/pr/1 B (archived) gone, 2026-01-02", " /x/a.png A Dev, 3 B, 2026-01-01"
+        self.assertEqual(out, [
+            "b", "artifacts",
+            [link], ["All teams", "A", "B (archived)", "C"], "#/artifacts",
+            [link, file], "Not loaded: C (boom)",  # newest first; a javascript: URL is dropped
+            [file], "#/artifacts/a",
+            'No team "nope": showing all teams', 2,
+            "#/artifacts/a",
+            [file], ["Loading…"],
+            ["All teams", "A", "C"], [file]])
 
     def test_page_shows_the_logo_and_wordmark_inline_and_keeps_its_title(self):
         page = page_text()
@@ -2006,7 +2055,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, name
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, loadFiles = noop, fillSettings = noop, drawMembersTab = noop, closePanels = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, drawMembersTab = noop, closePanels = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -2157,8 +2206,8 @@ const out = {};
         self.assertIn("e.metaKey || e.ctrlKey || e.shiftKey", view)  # modified clicks keep the link's own behaviour
         self.assertNotIn("innerHTML", view)
         self.assertIn('ev.target.className === "stage"', view)  # a click beside the image closes, one on the bar doesn\'t
-        self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Files preview
-        self.assertIn("onclick: IMG.test(f.path) ? viewImage : null", page)  # Files path link, images only
+        self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Artifacts preview
+        self.assertIn("onclick: IMG.test(f.path) ? viewImage : null", page)  # Artifacts path link, images only
 
     def test_page_at_mentions_reuse_the_command_list(self):
         # checked in headless Chrome: @ at the start or after whitespace lists members (not me@example.com), a pick replaces

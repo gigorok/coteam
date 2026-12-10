@@ -31,6 +31,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   <a href="#/" data-view="dash">Dashboard</a>
   <a href="#/teams" data-view="teams">Teams</a>
   <a href="#/activity" data-view="activity" id="nav-activity">Activity</a>
+  <a href="#/artifacts" data-view="artifacts" id="nav-artifacts">Artifacts</a>
   <a href="#/settings" data-view="settings">Settings</a>
   <a href="#/automations" data-view="automations">Automations</a>
   <div class="group" id="rail-group">Your teams</div>
@@ -54,6 +55,13 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
     <label>Lines <select id="a-mode"><option value="by">by this member</option><option value="named">mentioning this member</option></select></label>
     <p class="muted" id="a-note" role="status"></p>
     <ol class="journal" id="journal"></ol>
+  </section>
+  <section id="v-artifacts" hidden>
+    <div class="head"><div><h1>Artifacts</h1><p class="lede">Files the teams made and links from their chats, newest first.</p></div></div>
+    <label>Team <select id="f-team"></select></label>
+    <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
+    <p class="muted" id="f-note" role="status"></p>
+    <div id="f-list"></div>
   </section>
   <section id="v-settings" hidden>
     <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
@@ -153,12 +161,6 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
         <thead><tr><th>Member</th><th>Runs on</th><th>Now</th><th class="num">Turns</th><th class="num">Spend</th><th>Works in</th><th></th></tr></thead>
         <tbody id="m-rows"></tbody>
       </table>
-    </div>
-
-    <div id="tab-files" role="tabpanel" hidden>
-      <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
-      <label>From <select id="f-who"></select></label>
-      <div id="f-list"></div>
     </div>
 
     <div id="tab-settings" role="tabpanel" hidden>

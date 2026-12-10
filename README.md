@@ -188,8 +188,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
-- The dashboard, the teams list, each team's chat, members, files and links and settings, and Activity: every team's
-  journal (the lead's `log.md`) merged by day, filtered by team and member.
+- The dashboard, the teams list, each team's chat, members and settings; Artifacts: every team's files and links,
+  newest first, filtered by team and kind; Activity: every team's journal (the lead's `log.md`) merged by day,
+  filtered by team and member.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
@@ -205,9 +206,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path).
 - A click on an image link or thumbnail opens it in a viewer; its × button, Escape or a click outside it closes it.
-- Files & links lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
+- Artifacts lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
   files, video, zip, csv; not source code) and work links (pull/merge requests, issues, commits, CI runs, releases,
-  Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Files & links and Activity show the newest 50 with a
+  Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Artifacts and Activity show the newest 50 with a
   Show more button.
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
