@@ -188,7 +188,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
-- The dashboard, the teams list, and each team's chat, members, files and links, activity and settings.
+- The dashboard, the teams list, each team's chat, members, files and links and settings, and Activity: every team's
+  journal (the lead's `log.md`) merged by day, filtered by team and member.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:

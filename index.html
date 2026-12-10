@@ -30,6 +30,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   </div>
   <a href="#/" data-view="dash">Dashboard</a>
   <a href="#/teams" data-view="teams">Teams</a>
+  <a href="#/activity" data-view="activity" id="nav-activity">Activity</a>
   <a href="#/settings" data-view="settings">Settings</a>
   <a href="#/automations" data-view="automations">Automations</a>
   <div class="group" id="rail-group">Your teams</div>
@@ -46,6 +47,14 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   <section id="v-dash" hidden></section>
   <section id="v-teams" hidden></section>
   <section id="v-automations" hidden></section>
+  <section id="v-activity" hidden>
+    <div class="head"><div><h1>Activity</h1><p class="lede">Each lead's journal (log.md in the team folder), newest first.</p></div></div>
+    <label>Team <select id="a-team"></select></label>
+    <label>Member <select id="a-who"></select></label>
+    <label>Lines <select id="a-mode"><option value="by">by this member</option><option value="named">mentioning this member</option></select></label>
+    <p class="muted" id="a-note" role="status"></p>
+    <ol class="journal" id="journal"></ol>
+  </section>
   <section id="v-settings" hidden>
     <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
     <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>
@@ -150,13 +159,6 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
       <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
       <label>From <select id="f-who"></select></label>
       <div id="f-list"></div>
-    </div>
-
-    <div id="tab-activity" role="tabpanel" hidden>
-      <p class="muted">The lead's journal (log.md in the team folder), newest first.</p>
-      <label>Member <select id="a-who"></select></label>
-      <label>Lines <select id="a-mode"><option value="by">by this member</option><option value="named">mentioning this member</option></select></label>
-      <ol class="journal" id="journal"></ol>
     </div>
 
     <div id="tab-settings" role="tabpanel" hidden>

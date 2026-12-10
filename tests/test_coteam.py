@@ -491,11 +491,44 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
-        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", team + "|" + who + "|" + mode, lines'):
+        for call in ('paged("files", team + "|" + who + "|" + kind', 'paged("journal", journalTeam + "|" + who + "|" + mode, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
-        self.assertIn("if (t !== team || seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
+        self.assertIn("if (seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
         self.assertIn('const rows = paged("journal"', page)  # drawn even for no lines, so the count resets
+
+    def test_page_activity_merges_every_teams_journal(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        self.assertIn('if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);', (ROOT / "rail.js").read_text())
+        src = (ROOT / "members.js").read_text()
+        js = r"""
+const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }};
+$("a-mode").value = "by";
+const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+const over = {teams: [{id: "a", name: "A"}, {id: "b", name: "B", archived: "2026-01-01"}, {id: "c", name: "C"}]};
+const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState() {}};
+const mention = (name, text, team) => `<${team}/${name}>`, mentions = s => s;
+const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontinued", b: "- 2026-01-02 lead: b2"};
+const api = async (url, body, t) => { if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
+""" + src[src.index("// ---------- activity page"):] + r"""
+const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
+const shown = () => $("journal").kids.flat().map(li => li.props.class === "day" ? "--" : text(li));
+const options = id => $(id).kids.map(text);
+(async () => {
+  await loadJournal();
+  const out = [options("a-team"), shown(), options("a-who"), $("a-note").textContent];
+  $("a-who").value = "lead"; drawJournal(); out.push(shown());
+  journalTeam = "b"; $("a-who").value = ""; drawJournal(); out.push(shown(), options("a-who"));
+  console.log(JSON.stringify(out));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [
+            ["All teams", "A", "B (archived)", "C"],
+            ["--", "Acontinued", "A<a/qa>: a3", "--", "B (archived)<b/lead>: b2", "--", "A<a/lead>: a1"],  # by day; an undated line stays with its entry
+            ["Everyone", "qa", "lead (fired)"], "Not loaded: C (boom)",
+            ["--", "B (archived)<b/lead>: b2", "--", "A<a/lead>: a1"],  # one "lead" for all teams
+            ["--", "B (archived)<b/lead>: b2"], ["Everyone", "lead (fired)"]])
 
     def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
         page = page_text()
@@ -1333,7 +1366,7 @@ console.log(JSON.stringify(out));"""
 
     def test_page_merges_files_and_links_into_one_tab(self):
         page = page_text()
-        self.assertIn('const TABS = ["chat", "members", "files", "activity", "settings"]', page)
+        self.assertIn('const TABS = ["chat", "members", "files", "settings"]', page)
         self.assertIn('"Files & links"', page)
         self.assertIn('{ files: "files", links: "links", "files-links": "" }[tb]', page)  # old routes open it with the kind preselected
         self.assertIn('const who = $("f-who").value, items = all.filter(', page)  # who is read after the options are rebuilt, so a stale member can't empty the list
@@ -1363,15 +1396,14 @@ console.log(JSON.stringify(out));"""
     def test_page_turns_member_names_into_mention_chips(self):
         page = page_text()
         fn = page[page.index("const mention = "):page.index("function inline")]
-        self.assertIn("members.find(x => x.name === t.slice(1))", fn)  # only real members
+        self.assertIn("list.find(x => x.name === t.slice(1))", fn)  # only real members
         self.assertIn("(?<=\\W)", fn)  # word start only: a@qa.com stays text
         self.assertIn('class: "mention"', fn)
-        self.assertIn("mention(m.name, t)", fn)
-        self.assertIn('tab === "chat" ? select(name) : (location.hash = `#/teams/${team}/chat/${name}`)', fn)  # from Activity too
+        self.assertIn("mention(m.name, t, id)", fn)
+        self.assertIn('view === "team" && tab === "chat" ? select(name) : (location.hash = `#/teams/${t || team}/chat/${name}`)', fn)  # from Activity too
         journal = page[page.index("function drawJournal"):]
-        self.assertIn("[mention(by.name, text.slice(0, len)), mentions(text.slice(len))] : mentions(text)", journal)  # Activity lines use the same chips
-        self.assertIn("named ? named.test(l) : journalLine(l).by?.name === who", journal)  # by author, unless "mentioning" is picked
-        self.assertIn('$("a-mode").disabled = true;', page)  # a team switch disables Lines before the new journal loads
+        self.assertIn("[mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text)", journal)  # Activity lines use the same chips
+        self.assertIn("named ? named.test(l) : journalLine(l, j.members).by?.name === who", journal)  # by author, unless "mentioning" is picked
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
@@ -2903,8 +2935,8 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [[1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8], 11])  # toasts are checked on every poll
         chat = (ROOT / "chat.js").read_text()
         i = chat.index("let memSeq")
-        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, journalFor, out = [], modelList = {cli: {}};
-const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {}, journalMembers = () => "", drawJournal = () => {};
+        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
+const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
 const drawDraft = () => {}, render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
