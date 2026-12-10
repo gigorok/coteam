@@ -478,7 +478,7 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
         self.assertEqual((len(set(hues)), hashed), (12, True))  # the given slot, else the name hash, over the same 12
         self.assertIn('const author = e.from !== "coteam" && members.find(', page)  # system entries stay uncoloured
         self.assertIn("`entry ${e.kind}${from}`, style: author && nameColor(hueOf(author))", page)
-        self.assertIn(".entry.peer[style]:not(.error) { border-left-color: var(--who); }", css)
+        self.assertIn(".entry.peer .body { padding-left: 10px; border-left: 2px solid var(--who, var(--queue)); }", css)
         # every name passes 4.5:1 on the chat bubble (--raise) in both themes
         def lum(rgb):
             r, g, b = (c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in rgb)
@@ -1002,12 +1002,12 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         page = page_text()
         self.assertIn('const sbx = t => t.allow_domains && !t.unreadable ?', page)  # null allow_domains = sandbox off
         self.assertIn('"aria-label": "sandbox on: network only to allowed domains"', page)
-        self.assertIn("t.name, sbx(t), mark)", page)  # rail
+        self.assertIn('el("span", "nm", t.name), sbx(t), mark)', page)  # tree
         self.assertIn('h("h3", null, t.name, sbx(t))', page)  # Teams page
         head = page[page.index("function drawTeamHead"):]
         self.assertLess(head.index('"no sandbox"'), head.index('"No default repo"'))  # first fact: survives truncation on a phone
-        self.assertRegex(page, r"nav \.bdot \{ flex: none;")  # the dots keep their size beside a long name and the pill
-        self.assertRegex(page, r"nav \.attn \{ flex: none;")
+        self.assertRegex(page, r"#tree \.bdot \{ flex: none;")  # the dots keep their size beside a long name and the pill
+        self.assertRegex(page, r"#tree \.attn \{ flex: none;")
 
     def test_page_marks_teams_that_need_you_in_the_rail_and_the_title_counts_unread_lead_answers(self):
         import shutil
@@ -1134,49 +1134,47 @@ console.log(JSON.stringify(out));"""
         o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
         self.assertIsNone({m["name"]: m["status_ts"] for m in o["teams"][0]["members"]}["rita"])
 
-    def test_page_chat_member_row_is_three_lines_with_the_status_last(self):
-        import shutil
+    def test_page_tree_lists_each_teams_members_and_a_row_opens_that_chat(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        src = page_text()
-        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
-        row = src[src.index("function memberRow"):src.index("\n}\n", src.index("function memberRow")) + 3]
-        js = """let current = "lead", blocked = 0, isUnread = true;
-const h = (tag, a, ...kids) => ({ cls: a?.class || tag, kids: kids.filter(Boolean) }), el = (tag, cls, text) => ({ cls, kids: [text] });
-const st = s => "st " + s, avatar = () => "av", permTag = m => m.permanent ? "perm" : "", progress = () => null, first = s => s, asOf = () => null, headline = s => s, select = () => {};
-const ago = ts => ts + " ago", rowProgress = () => null;
-const nBlocked = () => blocked, unread = () => isUnread, badge = () => { throw new Error("model badge in a row"); };
-const modelList = { cli: { claude: { models: [{ id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5" }], default: { id: "claude-sonnet-5-5", alias: "sonnet", name: "Sonnet 5.5" } } } };
-""" + page_model_names(src) + line("const liveState") + line("const teamState") + "const members = [];\n" + line("const subs") + row + """
-const flat = n => typeof n === "string" ? n : n.cls + "(" + n.kids.map(flat).join("|") + ")";
-const go = (m, o = { model_set: "sonnet" }) => flat(memberRow({ name: "rita", display: "Rita", cli: "claude", model: "sonnet", status: "done: x", queued: 0, ...m }, {}, o).kids[0]);
-const out = [go({ queued: 2, background: [{}, { agent: true }], subagents: 1, permanent: true }), go({})];
-blocked = 1; out.push(go({}));
-out.push(go({ effort: "medium" }, { model_set: "opus", ran: "claude-opus-5-5" }), go({ model: "claude-opus-5-5" }, { model_set: null, ran: "claude-opus-5-5" }));
-blocked = 0; isUnread = false;
-const when = (m, o) => flat(memberRow({ name: "rita", display: "Rita", cli: "claude", model: "sonnet", status: "", queued: 0, ...m }, {}, o).kids[0].kids[3]);
-console.error(JSON.stringify([when({}, { state: "idle", worked: "T" }), when({}, { state: "working", worked: "T" }), when({ busy: true }), when({}, { state: "idle", worked: null }), when({}), when({ worked: "F" })]));
+        page = page_text()
+        rail, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
+        line = lambda a: page[page.index(a):page.index("\n", page.index(a)) + 1]  # noqa: E731
+        js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, seen = new Set(["bob"]), saved = "";
+const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
+const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
+const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
+""" + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + \
+            rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
+const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
+const m = (name, o) => ({name, display: name, cli: "claude", state: "idle", queued: 0, status: "", status_text: "", ...o});
+const T = (id, o) => ({id, name: id, members: [m("lead"), m("bob", {state: "working", since: {ts: 1}, queued: 2, status: "working: x", step: "Bash: ls"})], fired: [{name: "ann", display: "ann"}], ...o});
+const rows = t => all(teamNode(t), n => ["m", "m un", "act"].includes(n.a.class)).map(n => [n.a.href || "button", text(n)]);
+const web = T("web"), out = [rows(web), rows(T("ops"))];
+out.push(all(teamNode(web), n => n.a["aria-current"] === "page").map(n => n.a.href));  // the member on screen
+out.push(all(teamNode(web), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
+all(teamNode(T("ops")), n => n.a.class === "tw")[0].a.onclick(); out.push(JSON.parse(saved));  // opening another team is remembered
+out.push(rows(T("ops")).length);
+all(teamNode(web), n => n.a["data-k"] === "x:web")[0].a.onclick(); out.push(rows(web).map(r => r[0]));  // Fired unfolds
+out.push(rows(T("old", {archived: "1", members: []})));  // folded: not the one on screen
+treeShut.old = false; out.push(rows(T("old", {archived: "1", members: []})));
 console.log(JSON.stringify(out));"""
-        res = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(res.stderr), ["mdl(span(Sonnet 5.5)|wk(worked T ago))", "mdl(span(Sonnet 5.5)|wk(working now))",
-                                                  "mdl(span(Sonnet 5.5)|wk(working now))", "mdl(span(Sonnet 5.5))", "mdl(span(Sonnet 5.5))",
-                                                  "mdl(span(Sonnet 5.5)|wk(worked F ago))"])  # no overview row: an archived team's member
-        out = json.loads(res.stdout)
-        head = "button(st idle|b(av|nm(Rita))|"
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Opus 5.5))|s(done: x))")  # unset: what it last ran, over the configured default
-        self.assertEqual(out.pop(), head + "r(mbadge(⛔ 1))|mdl(span(Opus 5.5 · medium))|s(done: x))")
-        self.assertEqual(out, ["button(st queued|b(av|nm(Rita)|perm)|r(tg(2 queued · 1 bg · 1 subagent)|dot())|mdl(span(Sonnet 5.5))|s(done: x))",
-                               head + "r(dot())|mdl(span(Sonnet 5.5))|s(done: x))", head + "r(mbadge(⛔ 1))|mdl(span(Sonnet 5.5))|s(done: x))"])
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        web, ops, current, tip, saved, opened, unfolded, shut, archived = out
+        self.assertEqual(web, [["#/teams/web/chat/lead", "av lead"], ["#/teams/web/chat/bob", "av bob 4 min · 2 queued"],
+                               ["#/teams/web/hire", "+ Hire"], ["button", "▸ Fired (1)"]])
+        self.assertEqual((ops, current, shut), ([], ["#/teams/web/chat/lead"], []))  # only the open team is expanded
+        self.assertEqual(tip, "bob\nOpus, Bash: ls\nworking: x")
+        self.assertEqual((saved, opened), ({"ops": False}, 4))
+        self.assertEqual(unfolded[-2:], ["button", "#/teams/web/chat/ann"])
+        self.assertEqual(archived, [["#/teams/old/chat/ann", "av ann"]])  # everybody is fired: no + Hire, no fold
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):
             self.assertRegex(css, rf"\n  \.st\.{state} \{{")
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
-        # crowded rows: the name's side keeps its room, the live tags give way
-        self.assertIn("grid-template-columns: 14px minmax(7.5rem, 1fr) minmax(0, auto)", css)
-        self.assertRegex(css, r"#members \.mdl > :first-child \{[^}]*text-overflow: ellipsis")  # the model cuts, the time doesn't
-        self.assertIn("#members .wk { flex: none;", css)
-        self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
 
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
@@ -1265,29 +1263,25 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
         self.assertIn('id="t-gear" aria-label="Team settings" title="Team settings"', page)
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        rail, chat = (ROOT / "rail.js").read_text(), (ROOT / "chat.js").read_text()
+        rail = (ROOT / "rail.js").read_text()
         js = r"""
 const els = {}, $ = id => els[id] ||= {attrs: {}, dataset: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; }};
 const document = {activeElement: null}, location = {hash: ""}, window = {scrollTo() {}};
 const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
 let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
-let members = [{name: "lead"}, {name: "ann", fired: true}, {name: "bob", fired: true}];
+const hireLink = {focus() { document.activeElement = this; }};
+$("rail-teams").querySelector = q => q === `[data-k="h:t"]` ? hireLink : null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
 const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
-            chat[chat.index("let firedOpen"):chat.index("function render()")] + r"""
+            r"""
 const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
 const out = ["#/teams/t/chat", "#/teams/t/settings", "#/teams/t/hire", "#/teams/t/members", "#/teams/t/files-links"].map(at);
 for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hire", "hire-cancel"]]) {
   at("#/teams/t/" + panel); document.activeElement = $(button); at("#/teams/t/chat");
-  out.push(["t-gear", "hire-toggle"].find(id => document.activeElement === $(id)));
+  out.push(document.activeElement === $("t-gear") ? "t-gear" : document.activeElement === hireLink ? "+ Hire" : "");
 }
-const rows = () => extraRows(m => m.name).map(r => typeof r === "string" ? r : r.kids[0].text || r.kids[0].kids.join(""));
-out.push(rows());
-extraRows(m => m)[1].kids[0].props.onclick(); out.push(rows());
-firedOpen = false; current = "bob"; out.push(rows());
-members = [{name: "lead"}]; out.push(rows());
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1295,8 +1289,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [
             chat_view, ["settings", "settings", False, "page", "#/teams/t/settings"], ["hire", "hire", False, "false", "#/teams/t/settings"],
             chat_view, chat_view,  # old tab names are just the chat
-            "t-gear", "hire-toggle", "hire-toggle",
-            ["+ Hire", "▸Fired (2)"], ["+ Hire", "▾Fired (2)", "ann", "bob"], ["+ Hire", "▸Fired (2)", "bob"], ["+ Hire"]])
+            "t-gear", "+ Hire", "+ Hire"])
 
     def test_page_late_hire_answer_leaves_another_team_alone(self):
         if not shutil.which("node"):
@@ -1318,22 +1311,6 @@ const hire = async then => {
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         left = ["#before", None, 0, 0]
         self.assertEqual(out, [["#/teams/demo/chat/ann", "ann", 1, 1], left, left])
-
-    def test_page_chat_member_list_sets_the_lead_apart(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        fn = src[src.index("function memberRows"):src.index("\n}\n", src.index("function memberRows")) + 3]
-        js = """const h = (tag, a, ...kids) => `${a.class} ${a["aria-hidden"]} ${kids}`;
-""" + fn + """
-const go = (...n) => memberRows(n.map(name => ({ name })), m => m.name);
-console.log(JSON.stringify([go("lead", "a", "b"), go("lead"), go("a", "b"), go()]));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [["lead", "cap true Team", "a", "b"], ["lead"], ["a", "b"], []])
-        css = (ROOT / "app.css").read_text()  # the lead's tint comes first, so hover and the selected row win
-        self.assertLess(css.index("#members button.lead {"), css.index("#members button:hover"))
-        self.assertLess(css.index("#members button.lead {"), css.index('#members button[aria-current="true"]'))
 
     def test_page_stale_working_headline(self):
         import shutil
@@ -1503,11 +1480,10 @@ const shown = () => $("f-list").kids.map(text);
             [file], ["Loading…"],
             ["All teams", "A", "C"], [file]])
 
-    def test_page_shows_the_logo_and_wordmark_inline_and_keeps_its_title(self):
+    def test_page_shows_the_logo_inline_and_keeps_its_title(self):
         page = page_text()
         brand = page[page.index('<div class="brand" role="img" aria-label="coteam">'):]  # named once, on the group
         brand = brand[:brand.index("</div>")]
-        self.assertIn("<b>co</b>team", brand)
         for line in (ROOT / "logo" / "coteam.svg").read_text().splitlines():  # same drawing as the logo file
             if line.lstrip().startswith(("<rect", "<path")):
                 self.assertIn(line.strip(), brand)
@@ -1615,7 +1591,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
 
     def test_page_sidebar_fold_is_a_button_remembered_before_first_paint(self):
         page = page_text()
-        self.assertIn('<button id="fold" type="button" aria-label="Fold the sidebar" aria-expanded="true">', page)
+        self.assertIn('<button id="fold" type="button" aria-label="Fold the teams tree" aria-expanded="true">', page)
         self.assertLess(page.index('localStorage.getItem("coteam.fold")'), page.index("</head>"))  # no flash on reload
         self.assertIn('localStorage.setItem("coteam.fold"', page)
 
@@ -1624,15 +1600,15 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('["folder", "Folder"', page)  # a settings field, so the new-team form has it too
         self.assertIn('"aria-expanded": String(!shut)', page)
         self.assertIn('localStorage.setItem(FOLDED', page)
-        self.assertIn("find(e => id(e) === id(had))?.focus()", page)  # a redraw keeps keyboard focus in the rail
-        self.assertIn('id = e => e.tagName + ":" + (e.dataset.folder', page)  # a folder named "#/teams/a" isn't team a's link
+        self.assertIn("find(e => e.dataset.k === had)?.focus()", page)  # a redraw keeps keyboard focus in the rail
+        self.assertIn('"data-k": `f:${f}`', page)  # a folder named "t:a" isn't team a's link
         self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
-        self.assertIn('h("div", { class: "fgroup" }', page)  # a folder's heading and its teams are one group
-        self.assertIn("nav .fgroup > a { margin-left:", page)  # rows under a folder hang off the guide line
+        self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : "fgroup" }', page)  # a folder's heading and its teams are one group
+        self.assertIn("#tree .fgroup .team { padding-left:", page)  # teams under a folder are indented
         self.assertIn("folded = Object.create(null)", page)  # a folder named __proto__ must work
         self.assertNotIn("list.map(row)", page)  # map would pass the index as a second argument
         self.assertNotIn("infolder", page)  # the old indent rule is gone
-        self.assertEqual(page.count("byFolder(teams)"), 4)  # rail, teams page and quick switcher
+        self.assertEqual(page.count("byFolder(teams)"), 4)  # tree, teams page and quick switcher
 
     def test_page_answers_are_tagged_with_what_they_reply_to(self):
         page = page_text()
@@ -1657,14 +1633,14 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         # iOS Safari zooms in on focus when a field's font is under 16px and stays zoomed: Send falls off the right edge.
         # The suite can't lay out a page, so this checks the rule sits in the phone media query (the layout was checked in headless Chrome)
         page = page_text()
-        phone = page[page.index("@media (max-width: 1000px) {"):page.index("@media (max-width: 389px)")]
+        phone = page[page.index("@media (max-width: 1000px) {"):page.index("/* plan limits")]
         self.assertIn("input, textarea, select { font-size: 16px; }", phone)
 
     def test_page_phone_keeps_clear_of_the_status_bar_and_home_indicator(self):
         # layout checked in headless Chrome with safe-area insets; here: the viewport opts in and the phone rules use the insets
         page = page_text()
         self.assertIn("viewport-fit=cover", page)
-        phone = page[page.index("@media (max-width: 1000px) {"):page.index("@media (max-width: 389px)")]
+        phone = page[page.index("@media (max-width: 1000px) {"):page.index("/* plan limits")]
         for rule in ("body { padding-top: env(safe-area-inset-top); }", "height: env(safe-area-inset-top); z-index: 10; background: var(--panel);", "env(safe-area-inset-bottom)"):
             self.assertIn(rule, phone)
 
@@ -1761,7 +1737,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["theirs"], {"models": {"codex": ["gpt-c", "theirs", "gpt-d"]}})
         self.assertEqual(out["bad"], [["bad model id", "a CLI path must be absolute"], "a b", 0])  # refused: what was typed stays
         self.assertEqual(out["none"], [True, False])
-        self.assertIn('<a href="#/settings" data-view="settings">Settings</a>', html)
+        self.assertIn('<a href="#/settings" data-view="settings">', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
         # two tabs, General and Templates; the editor has a route of its own and a way back to the list
@@ -2051,7 +2027,7 @@ const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, name
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -3094,7 +3070,12 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
         self.assertEqual((len(step), step[:22], step[-1]), (80, "Bash: npm test && xxxx", "…"))
         (self.home / "logs" / "rita.background.json").write_text(json.dumps([{"description": "d", "since": "2026-01-01T00:00:00+00:00"}]))
         self.assertTrue(rita()["bg_running"])
+        self.assertEqual(rita()["bg"], 1)  # a command; a subagent counts as one of those, not here
         self.coteam("stop", "rita")
+        self.coteam("fire", "rita")  # the page's tree lists fired members from the overview too
+        o = json.loads(subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([(m["name"], m["display"], m["cli"]) for m in o["teams"][0]["fired"]], [("rita", "rita", "claude")])
+        self.assertNotIn("rita", [m["name"] for m in o["teams"][0]["members"]])
 
     def test_page_a_working_member_shows_its_step_and_a_stall_after_ten_quiet_minutes(self):
         if not shutil.which("node"):
@@ -3104,11 +3085,9 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
         js = """const el = (tag, cls, text) => cls + ":" + text, span = ts => Math.round((Date.now() - ts) / 60000) + " min";
 """ + fns + """
 const at = min => Date.now() - min * 60000, w = { state: "working", since: { ts: at(20) }, last: at(14), step: "Bash: npm test" };
-console.log(JSON.stringify([rowProgress(w), rowProgress({ ...w, bg_running: true }), rowProgress({ ...w, last: at(9) }).length && !!stalled({ ...w, last: at(9) }),
-  rowProgress({ ...w, step: null }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })]));"""
+console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })]));"""
         got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(got, [["step:Bash: npm test", "stall:no step for 14 min"], ["step:Bash: npm test", ":14 min ago"], False,
-                               ["step:working for 20 min", "stall:no step for 14 min"], ["working for 20 min", ", ", "stall:no step for 14 min"],
+        self.assertEqual(got, [False, ["working for 20 min", ", ", "stall:no step for 14 min"],
                                ["working for 20 min", ", ", "last step 2 min ago"], None, None])
 
     def test_page_header_spend_warns_with_what_is_left_from_70_percent_of_a_cap(self):
@@ -3117,7 +3096,7 @@ console.log(JSON.stringify([rowProgress(w), rowProgress({ ...w, bg_running: true
         src = page_text()
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
         js = """const usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => b ? [b.class, a] : a;
-""" + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the sidebar") + cut("function spendFact", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
+""" + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("function spendFact", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
 const t = (cost, o) => spendFact({ id: "a", total: { cost_usd: cost, tokens_in: 900, tokens_out: 50 }, cap_usd: 100, cap_tokens: null, ...o });
 console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: "$100.00 of $100.00" }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null }),
   t(10, { cap_tokens: 1000 }), t(80, { cap_tokens: 10000 }), t(99.6)]));

@@ -53,7 +53,7 @@ async function loadTails() {
     if (e && t0 === team && name === current) drawTail(e, t, k);
   }));
 }
-// /api/members lists fired members too; the chat list shows active ones, with the fired folded under them, except in an archived team where everyone is fired.
+// /api/members lists fired members too (their chats are read-only); the one opened by default is an active one, except in an archived team where everyone is fired.
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
@@ -125,46 +125,15 @@ function paintBlock(box) {
 const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
-// A member's row in the chat list, three lines: icon, name and what's live (tags, blocked badge or unread dot), then model and effort with when it last worked, then the status.
-function memberRow(m, ot, o) {
-  const bg = m.background?.filter(t => !t.agent).length, nb = ot && o ? nBlocked(ot, o) : 0;
-  const tags = [m.queued && `${m.queued} queued`, bg && `${bg} bg`, subs(m)].filter(Boolean).join(" · ");
-  const model = [modelLabel(m.cli, shownModel(m, o)), m.effort].filter(Boolean).join(" · ");
-  const worked = liveState(m, o) === "working" ? "working now" : (o || m).worked && `worked ${ago((o || m).worked)}`;
-  return h("li", null, h("button", { class: m.name === "lead" ? "lead" : "", "data-name": m.name, "aria-current": String(m.name === current), onclick: () => select(m.name) },
-    st(liveState(m, o)), h("b", null, avatar(m), h("span", { class: "nm", title: m.display }, m.display), permTag(m)),
-    h("span", { class: "r" }, tags && h("span", { class: "tg", title: tags }, tags),
-      nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`)
-        : ot && o && m.name !== current && unread(ot, o) ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null),
-    h("span", { class: "mdl" }, h("span", { title: model }, model), worked && h("span", { class: "wk" }, worked)),
-    o?.state === "working" ? h("span", { class: "s run", title: o.step || false }, rowProgress(o))
-      : h("span", { class: "s" }, headline(first(m.status), asOf(first(m.status), teamState(m.name, liveState(m, o), ot?.members || members), m.status_ts)))));
-}
-// A "Team" caption sets the lead's row apart from the others. Decoration only (aria-hidden), so the list still counts members.
-function memberRows(list, row) {
-  const rows = list.map(m => row(m)), i = list.findIndex(m => m.name === "lead");
-  if (i >= 0 && list.length > i + 1) rows.splice(i + 1, 0, h("li", { class: "cap", "aria-hidden": "true" }, "Team"));
-  return rows;
-}
-// Under the members: + Hire, then the fired ones (their chats are read-only), folded. A folded list still shows the open one.
-let firedOpen = false;
-function extraRows(row) {
-  const fired = members.filter(m => !listed(m));
-  return [h("li", { class: "hire" }, h("button", { type: "button", id: "hire-toggle", "data-name": "+hire", onclick: () => { location.hash = `#/teams/${team}/hire`; } }, "+ Hire")),
-    ...fired.length ? [h("li", { class: "fired" }, h("button", { type: "button", "data-name": "+fired", "aria-expanded": String(firedOpen), onclick: () => { firedOpen = !firedOpen; render(); } },
-      el("span", "chev", firedOpen ? "▾" : "▸"), `Fired (${fired.length})`)),
-      ...fired.filter(m => firedOpen || m.name === current).map(row)] : []];
-}
 function render() {
-  const focused = document.activeElement?.dataset?.name;
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
-  const row = m => memberRow(m, ot, state(m.name));
-  $("members").replaceChildren(...memberRows(members.filter(listed), row), ...extraRows(row));
-  if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = m?.state === "fired" || ot?.archived || ot?.unreadable;
   $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
+  $("cstate").className = now;
+  $("cstate").textContent = now === "working" && o?.since ? `working ${span(o.since.ts)}` : now;
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
@@ -225,6 +194,7 @@ function select(name) {
   if (stale) { stale.remove(); if ($("log").offsetParent) lastTop = $("log").scrollTop; }
   since = null; openSeq++; lineWait = null;
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
+  drawRail();  // the tree marks the member on screen
   render();
   fit();  // the restored draft's height
   restoreScroll();  // after render, which can resize the log; if the log is hidden, drawPanel gets here once it shows
@@ -374,8 +344,8 @@ function foldTool(log, box, text) {
 
 // A long message from another member shows its first lines and a Show more button.
 function foldPeer(box, log) {
-  const body = h("div", { class: "body fold" }, ...[...box.childNodes].filter(n => !n.classList?.contains("meta") && !n.classList?.contains("thumbs")));
-  box.querySelector(".meta").after(body);
+  const body = h("div", { class: "body fold" }, ...[...box.childNodes].filter(n => !n.classList?.contains("meta") && !n.classList?.contains("acts") && !n.classList?.contains("thumbs")));
+  box.querySelector(".acts").after(body);
   log.append(box);  // measured in place; the caller's append of a node already here just moves it to the same spot
   const line = parseFloat(getComputedStyle(body).lineHeight) || 20;  // hide only when the rest is worth a click: more than a line
   if (body.scrollHeight <= body.clientHeight + line) return body.classList.remove("fold");
@@ -406,9 +376,9 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
     const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && nameColor(hueOf(author)) },
-      h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts),
-        ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
-        ["msg", "reply", "error"].includes(e.kind) && h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
+      h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
+        h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...(e.from === "you" ? quoteParts(e.text) : [e.text]).map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k) : k), thumbs);
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
@@ -419,7 +389,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from !== "" && ["msg", "reply"].includes(e.kind)) { box._in = e; lastIn = box; }  // an incoming entry waits for the member's first own entry
     else if (e.kind === "msg" && e.from === name && lastIn) {  // only the first own entry of a turn answering someone is tagged
       const src = lastIn, words = src._ask ? src._ask.text : src._in.text.trim();
-      if (!src._open) box.querySelector(".meta").append(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
+      if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
     box._key = pinKey(e);
