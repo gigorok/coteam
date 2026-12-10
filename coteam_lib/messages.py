@@ -49,6 +49,16 @@ def attach(name, text, files):
     return text.strip() + "\n\nAttached files:\n" + "\n".join(f"- {p}" for p in paths) if paths else text
 
 
+def brief_message(text):
+    """For a one-line notice: the first 200 characters of the words, then attach()'s list as bare file names. Only a list of
+    upload names counts, so a typed one stays as it is."""
+    m = re.search(r"\n\nAttached files:\n((?:- [^\n]*/uploads/[^/\n]+/\d{8}-\d{6}-[0-9a-f]{6}-[^/\n]+(?:\n|\Z))+)\Z", text)
+    if not m:
+        return text[:200]
+    names = ", ".join(line.rsplit("/", 1)[1].split("-", 3)[3] for line in m[1].rstrip("\n").split("\n"))  # not splitlines(): a path may hold U+2028
+    return f"{text[:m.start()][:200]} [{names}]".lstrip()
+
+
 def send(name, text, frm=None, kind="msg", first=False, held=False):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started."""
@@ -175,7 +185,7 @@ def drop(name, id, ts, frm, text):
                 break
         else:
             raise Err("already started or gone")
-    log(name, "coteam", f"removed from queue ({e['from']}): {str(e['text'])[:200]}", "event")
+    log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event")
 
 
 def tell_sender(name, msg, text):
