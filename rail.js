@@ -372,7 +372,7 @@ function drawTeamHead() {
     $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = true;  // not the last team's
     return;
   }
-  $("t-name").textContent = $("t-name").title = t.name; setTitle(`${t.name} · coteam`);
+  $("t-name").textContent = $("t-name").title = $("c-team").textContent = $("c-team").title = t.name; setTitle(`${t.name} · coteam`);
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
   const spendFocused = document.activeElement?.id === "t-spend";
   $("t-facts").replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : [
@@ -430,21 +430,28 @@ if (!history.state) history.replaceState({}, "");  // the one the page was loade
 window.addEventListener("hashchange", e => { if (!history.state) history.replaceState({ from: new URL(e.oldURL).hash }, ""); });
 
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
+// The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
   const from = document.activeElement, was = $("v-team").dataset.tab;
   $("t-gear").href = $("insp-set").href = `#/teams/${team}/settings`;
+  $("c-team").href = `#/teams/${team}/chat/lead`;
   $("t-gear").setAttribute("aria-current", tab === "settings" ? "page" : "false");
   back.href = chat; back.hidden = tab === "chat";
   for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
+  const acts = $("t-actions");
+  if ((acts.parentNode === $("conv-head")) !== (tab === "chat")) {  // only on a change: a moved node loses focus
+    tab === "chat" ? $("inspbtn").before(acts) : $("t-head").append(acts);
+    if (acts.contains(from)) from.focus();
+  }
   drawInsp();
   // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
   // (then its chevron), and nothing in a folded tree takes focus (then the gear).
   if (tab === "chat" && (from === back || from === $("hire-cancel"))) {
     const link = was === "hire" && ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${team}"]`)).find(e => e?.getClientRects().length);
-    (link || $("t-gear")).focus();
+    (link || $(docked() ? "insp-set" : "t-gear")).focus();  // docked: the gear gives way to the panel's Settings link
   }
   if (tab === "chat") { fit(); restoreScroll(); }
   if (tab === "settings") poll(fillSettings)();

@@ -108,24 +108,26 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
   </section>
 
   <section id="v-team" hidden>
-    <div class="thead">
+    <div class="thead" id="t-head">
       <div class="tname"><h1 id="t-name"></h1><div class="facts" id="t-facts"></div></div>
-      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button>
+      <div class="actions" id="t-actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button>
         <a class="btn" id="t-back" hidden>← Chat</a>
-        <a class="btn" id="t-gear" aria-label="Team settings" title="Team settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M10.3 2h3.4l.5 2.7 1.9.8 2.3-1.6 2.4 2.4-1.6 2.3.8 1.9 2.7.5v3.4l-2.7.5-.8 1.9 1.6 2.3-2.4 2.4-2.3-1.6-1.9.8-.5 2.7h-3.4l-.5-2.7-1.9-.8-2.3 1.6-2.4-2.4 1.6-2.3-.8-1.9L1.3 13.7v-3.4l2.7-.5.8-1.9-1.6-2.3 2.4-2.4 2.3 1.6 1.9-.8z"/></svg></a></div>
+        <a class="btn small" id="t-gear" aria-label="Team settings" title="Team settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M10.3 2h3.4l.5 2.7 1.9.8 2.3-1.6 2.4 2.4-1.6 2.3.8 1.9 2.7.5v3.4l-2.7.5-.8 1.9 1.6 2.3-2.4 2.4-2.3-1.6-1.9.8-.5 2.7h-3.4l-.5-2.7-1.9-.8-2.3 1.6-2.4-2.4 1.6-2.3-.8-1.9L1.3 13.7v-3.4l2.7-.5.8-1.9-1.6-2.3 2.4-2.4 2.3 1.6 1.9-.8z"/></svg></a></div>
     </div>
 
     <div id="tab-chat" data-panel>
-      <div id="lead-status" class="status" hidden></div>
       <div class="conv">
         <div id="conv-head">
-          <div class="grow"><h2 id="title"></h2><span id="cstate"></span><div id="where"></div></div>
-          <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
-          <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
-          <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
-          <button class="small danger" id="fire" type="button">Fire</button>
-          <button class="small" id="inspbtn" type="button" aria-controls="insp" title="Show or hide the details panel">Details</button>
+          <div class="grow"><a class="muted" id="c-team"></a><span class="muted" aria-hidden="true">/</span><h2 id="title"></h2><span id="cstate"></span><div id="where"></div></div>
+          <div class="hbtns">
+            <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
+            <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
+            <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
+            <button class="small danger" id="fire" type="button">Fire</button>
+            <button class="small" id="inspbtn" type="button" aria-controls="insp" title="Show or hide the details panel">Details</button>
+          </div>
         </div>
+        <div id="lead-status" class="status" hidden></div>
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
         <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="log" role="log" aria-live="off"></div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>

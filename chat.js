@@ -20,7 +20,7 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
   if (!dr || !m || tab !== "chat") return gone();
   if (draftBox?._who !== who || draftBox._text !== dr.text) {
     gone();
-    draftBox = h("div", { class: "entry msg draft", style: nameColor(hueOf(m)) }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
+    draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
   }
   if (draftBox.parentNode !== log || draftBox.nextSibling) {
@@ -103,12 +103,14 @@ function drawInsp() {
   if (on === docked()) return;  // only on a change: a moved node loses focus
   $("tab-chat").classList.toggle("docked", on);
   if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); $("insp-team").append($("t-facts")); }
-  else { $("tab-chat").prepend($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
+  else { $("conv-head").after($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
   pinsOpen = false; drawPins();
   if (!on && at === $("insp-set")) $("t-gear").focus();  // the panel's Settings link hid with it
+  else if (on && at === $("t-gear")) $("insp-set").focus();  // and the gear hides when docked
   else if (at && at !== document.activeElement && at.isConnected) {
     at.focus({ preventScroll: true });  // before render(): drawStatus keeps the focus it finds
     if (at !== document.activeElement && $("pins").contains(at)) $("pinbtn").focus({ preventScroll: true });  // the pins folded into their button
+    else if (at !== document.activeElement && $("t-facts").contains(at)) $("t-gear").focus({ preventScroll: true });  // the facts hid with the team's header
   }
   render(); fit();  // fit: the composer's width changed (on a window resize, after the resize handler measured)
 }
@@ -424,7 +426,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
     if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
     const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
-    const box = h("div", { class: `entry ${e.kind}${from}`, style: author && nameColor(hueOf(author)) },
+    const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
@@ -635,6 +637,8 @@ async function jumpPin(p) {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text) {
+  const [old, own] = who ? quoteParts(text) : [];  // a reply to a reply quotes its own words, not the older quote
+  if (old?.className === "quote reply" && own) text = own;
   replyTo = who ? { who, text } : null;
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(text).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
@@ -747,11 +751,15 @@ function md(text, labels) {
   flush();
   return out.flat();
 }
-function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines
+function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines; a Reply's ("> [who]" first, a name Reply writes) is drawn as one line
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  return [el("div", "quote", lines.slice(0, n).map(l => l.slice(2)).join("\n")), lines.slice(n).join("\n").replace(/^\n/, "")];
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const words = q.slice(1).filter(l => l && !l.startsWith("> "));  // a reply to a reply: its own words, not what it had quoted
+  const quote = el("div", who ? "quote reply" : "quote", who ? `${who}: ${(words.length ? words : q.slice(1)).join(" ")}` : q.join("\n"));
+  if (who) quote.title = q.slice(1).join("\n");  // the line is cut with an ellipsis
+  return [quote, lines.slice(n).join("\n").replace(/^\n/, "")];
 }
 
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
@@ -798,7 +806,6 @@ function syncBox() {
 }
 
 // Model and effort of the member being chatted with, in a menu above its button; saved through the same API as the command line.
-// It and the context panel are shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);
   if (!row) return closePanels();

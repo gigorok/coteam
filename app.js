@@ -66,8 +66,6 @@ const ESTIMATE = "includes estimates for older Codex turns";
 // 12 hues, closer together where the eye tells them apart better; listed 5 steps round the wheel at a time, so slots 0, 1, 2... look far apart.
 const HUES = [212, 25, 165, 320, 95, 245, 45, 188, 0, 135, 280, 62];
 const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % HUES.length];
-// Yellow to cyan are bright at a given lightness, so on the light theme their names need darker text.
-const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
 // The member's emoji, no tint behind it.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true" }, m.icon || "👤");
 // Model names come from the table in /api/models (modelList, chat.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
