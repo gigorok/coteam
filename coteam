@@ -102,6 +102,7 @@ def main():
     se.add_argument("--days")
     se.add_argument("--text", help="the new message (starting with - and no space: --text=-x)")
     se.add_argument("--name", dest="title", help="'' goes back to the title made from the message")
+    se.add_argument("--team", dest="new_team", help="move it to another team (--to, or its member, must be in that team)")
     sc.add_parser("ls", help="list the team's schedules")
     sc.add_parser("rm", help="remove a schedule").add_argument("id")
     sc.add_parser("pause", help="skip a schedule until resumed").add_argument("id")
@@ -148,6 +149,20 @@ def main():
             restore()
             print(f"restored {a.name} with a new lead")
             return
+        if a.cmd == "schedule" and a.sub not in ("add", "ls"):  # by id alone: no team needed
+            if a.sub == "rm":
+                schedule_rm(a.id)
+                print(f"removed {a.id}")
+            elif a.sub == "run":
+                to, started = schedule_run(a.id, who())  # the sender `say` uses: a member gets the answer back
+                print(f"sent to {to}" if started else f"Queued for {to}; couldn't start them")
+            elif a.sub == "edit":
+                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title, team=a.new_team)
+                print(f"edited {a.id}")
+            else:
+                schedule_pause(a.id, a.sub == "pause")
+                print(f"{a.sub}d {a.id}")
+            return
         use_team(a.team or only_team())
         if a.cmd == "template-save":
             names = None if a.members is None else [n for n in a.members.split(",") if n.strip()]
@@ -178,20 +193,8 @@ def main():
         elif a.cmd == "schedule":
             if a.sub == "add":
                 print(f"schedule {schedule_add(a.name, a.at, a.days, ' '.join(a.text), name=a.title)}: {a.name} at {a.at} {a.days}")
-            elif a.sub == "rm":
-                schedule_rm(a.id)
-                print(f"removed {a.id}")
-            elif a.sub == "run":
-                to, started = schedule_run(a.id, who())  # the sender `say` uses: a member gets the answer back
-                print(f"sent to {to}" if started else f"Queued for {to}; couldn't start them")
-            elif a.sub == "edit":
-                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title)
-                print(f"edited {a.id}")
-            elif a.sub in ("pause", "resume"):
-                schedule_pause(a.id, a.sub == "pause")
-                print(f"{a.sub}d {a.id}")
             else:
-                for x in schedules():
+                for x in schedules(team=core.TEAM):
                     print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {'PAUSED  ' if x['paused'] else ''}{x['name']}")
         elif a.cmd == "stop":
             stop(a.name)

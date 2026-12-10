@@ -1,4 +1,5 @@
-"""Scheduled messages (team.json 'schedules'), run by the server once a minute."""
+"""Automations (scheduled messages), all teams' in ROOT/automations.json, run by the server once a minute."""
+import json
 import re
 import secrets
 import unicodedata
@@ -64,32 +65,144 @@ def edit_info(fn):
         return res
 
 
+def store():
+    return core.ROOT / "automations.json"
+
+
+def load_store():
+    """The automations, read as they are on disk; FileNotFoundError before the first use. A bad file raises: taking it as
+    empty would lose them all on the next write."""
+    with open_safe(store(), "r") as f:
+        try:
+            lst = json.loads(f.read())
+        except ValueError:
+            lst = None
+    if not isinstance(lst, list):
+        raise Err(f"{store()} can't be read; fix or remove it")
+    return lst
+
+
+def migrate():
+    """Automations used to live in each team's team.json "schedules": all of them, archived teams' too, with their team, ids
+    (a clash gets a new one), paused and last. Only reads: the store's one write makes it all happen or nothing."""
+    # shortcut: a team.json unreadable at this moment has its schedules left behind; re-run by removing automations.json if that bites
+    out, ids = [], set()
+    for t in teams(with_archived=True):
+        lst = team_info(home_of(t["id"])).get("schedules")
+        for x in lst if isinstance(lst, list) else []:
+            if isinstance(x, dict):
+                x = {**x, "team": t["id"]}
+                while not isinstance(x.get("id"), str) or x["id"] in ids:
+                    x["id"] = secrets.token_hex(3)
+                ids.add(x["id"])
+                out.append(x)
+    return out
+
+
+def drop_legacy():
+    """Once the store is written, take "schedules" out of every team.json, so a still-running old coteam stops sending them."""
+    # shortcut: until a team's list is cleared (a crash here, or a team.json that can't be written, leaves it) an old process
+    # still running can send from it too; nothing else reads it. Restart old processes after upgrading
+    for t in teams(with_archived=True):
+        home = home_of(t["id"])
+        try:
+            with locked(None, at=home / "locks" / "team.json"):  # the lock its writers take
+                info = json.loads((home / "team.json").read_text())
+                if info.pop("schedules", None) is not None:
+                    write_json(home / "team.json", info)
+        except (Err, OSError, ValueError, TypeError, AttributeError):
+            pass
+
+
 def edit_schedules(fn):
-    def go(info):
-        if not isinstance(info.get("schedules"), list):
-            info["schedules"] = []
-        return fn(info["schedules"])
-    return edit_info(go)
+    """Read-modify-write the automations under their one lock (two servers and the CLI write them); the first use migrates.
+    fn changes the list in place; the file is written only if it changed."""
+    with locked(None, at=core.ROOT / "automations.json.lock"):
+        try:
+            lst = load_store()
+            before = json.dumps(lst)
+        except FileNotFoundError:
+            lst, before = migrate(), None
+        res = fn(lst)
+        if json.dumps(lst) != before:
+            write_json(store(), lst)
+            if before is None:
+                drop_legacy()
+        return res
 
 
-def schedule_add(to, at, days, text, at_time=None, name=None):
-    """Added after its time today: it first runs on the next listed day, not at once (last = today)."""
-    member(to)
+def automations():
+    try:
+        return load_store()
+    except FileNotFoundError:
+        return edit_schedules(lambda lst: list(lst))
+
+
+def live_team(team):
+    """The id and roster of a team that is there, readable and not archived; else Err."""
+    tid = to_id(team, True)
+    home = home_of(tid)
+    if not (home / "roster.json").exists():
+        raise Err(f"no team named {tid}")
+    got = {}
+    for f in ("team.json", "roster.json"):  # a bad team.json can't say it isn't archived
+        try:
+            got[f] = json.loads((home / f).read_text())
+            if not isinstance(got[f], dict):
+                raise ValueError
+        except FileNotFoundError:
+            got[f] = {}
+        except (OSError, ValueError):
+            raise Err(f"team {tid}'s {f} can't be read") from None
+    if got["team.json"].get("archived") or got["team.json"].get("disbanded"):
+        raise Err(f"team {tid} is archived")
+    return tid, got["roster.json"]
+
+
+def target(team, to):
+    """The team's id, if it is a live team where `to` is an active member; else Err."""
+    tid, r = live_team(team)
+    member(to, r)
+    return tid
+
+
+def problem(sc):
+    """Why the runner skips it (its team or member), or None."""
+    try:
+        target(sc.get("team"), sc.get("to"))
+    except (Err, TypeError, AttributeError) as e:
+        return str(e)
+
+
+def find(lst, sid):
+    cur = next((x for x in lst if isinstance(x, dict) and x.get("id") == sid), None)
+    if cur is None:
+        raise Err(f"no schedule {sid}")
+    return cur
+
+
+def schedule_add(to, at, days, text, at_time=None, name=None, team=None):
+    """In `team` (default: the current one). Added after its time today: it first runs on the next listed day, not at once (last = today)."""
+    tid = target(team or core.TEAM, to)
     check_at(at), check_days(days)
     if not (text or "").strip():
         raise Err("empty message")
     name = check_label(name) if name is not None else ""
-    sid = secrets.token_hex(3)
     at_time = at_time or datetime.now()
     last = at_time.date().isoformat() if schedule_due({"at": at, "days": days or "daily", "last": None}, at_time) else None
-    edit_schedules(lambda lst: lst.append({"id": sid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last, **({"name": name} if name else {})}))
-    return sid
+
+    def add(lst):
+        sid, ids = secrets.token_hex(3), {x.get("id") for x in lst if isinstance(x, dict)}
+        while sid in ids:  # unique across all teams
+            sid = secrets.token_hex(3)
+        lst.append({"id": sid, "team": tid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last, **({"name": name} if name else {})})
+        return sid
+    return edit_schedules(add)
 
 
-def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None):
-    """Change only the given fields, checked as in schedule_add. A new time/days follows the add rule: already past today = today done."""
-    if to is not None:
-        member(to)
+def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None, team=None):
+    """Change only the given fields, checked as in schedule_add. A new team or member is checked together: the member must
+    be in the (new) team, which must be live. A changed time/days follows the add rule: already past today = today done."""
     if at is not None:
         check_at(at)
     if days is not None:
@@ -101,17 +214,25 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
     at_time = at_time or datetime.now()
 
     def go(lst):
-        cur = next((x for x in lst if x.get("id") == sid), None)
-        if cur is None:
-            raise Err(f"no schedule {sid}")
+        cur = find(lst, sid)
+        if team is not None or to is not None:
+            tid = target(cur.get("team") if team is None else team, cur.get("to") if to is None else to)
+            if tid != cur.get("team"):  # paused and last go along, so a run done today isn't sent again
+                k = cur.get("kick")
+                if k and not isinstance(k, dict):  # a message queued in the old team still needs its drainer: retried there
+                    cur["kick"] = {"team": cur.get("team"), "who": k if isinstance(k, str) else cur.get("to")}
+                cur["team"] = tid
         if name == "":
             cur.pop("name", None)
         elif name:
             cur["name"] = name
-        for k, v in (("to", to), ("at", at), ("days", days and days.strip().lower()), ("text", text)):
+        # the page sends both on every save: the same value again must not skip a run that is due but not sent yet
+        new_at = None if at == cur.get("at") else at
+        new_days = None if days is None or days.strip().lower() == cur.get("days") else days.strip().lower()
+        for k, v in (("to", to), ("at", new_at), ("days", new_days), ("text", text)):
             if v is not None:
                 cur[k] = v
-        if at is not None or days is not None:
+        if new_at is not None or new_days is not None:
             due = schedule_due({"at": cur["at"], "days": cur.get("days") or "daily", "last": None}, at_time)
             if due:  # a run already done today (last) is never cleared: moving the time must not fire it twice
                 cur["last"] = at_time.date().isoformat()
@@ -120,7 +241,7 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
 
 def schedule_rm(sid):
     def rm(lst):
-        keep = [x for x in lst if x.get("id") != sid]
+        keep = [x for x in lst if not (isinstance(x, dict) and x.get("id") == sid)]
         if len(keep) == len(lst):
             raise Err(f"no schedule {sid}")
         lst[:] = keep
@@ -134,9 +255,7 @@ def schedule_pause(sid, paused, at_time=None):
     at_time = at_time or datetime.now()
 
     def go(lst):
-        cur = next((x for x in lst if x.get("id") == sid), None)
-        if cur is None:
-            raise Err(f"no schedule {sid}")
+        cur = find(lst, sid)
         if paused:
             cur["paused"] = True
             return
@@ -155,7 +274,7 @@ def next_run(sc, at_time):
         return None
     try:
         days, at = check_days(sc["days"]), check_at(sc["at"])
-        member(sc["to"])
+        target(sc["team"], sc["to"])
         sc["id"], "" + sc["text"]  # run_schedules needs both
     except (Err, OSError, KeyError, TypeError, AttributeError):
         return None
@@ -166,12 +285,11 @@ def next_run(sc, at_time):
             return datetime.fromisoformat(f"{d.isoformat()}T{at}").astimezone().isoformat(timespec="minutes")
 
 
-def schedules(at_time=None):
-    lst = team_info(core.HOME).get("schedules")
-    if not isinstance(lst, list):
-        return []
+def schedules(at_time=None, team=None):
+    """Every team's automations (or one team's), with their label, next run and `error`: why the runner skips one, or None."""
     at_time = at_time or datetime.now()
-    return [{**x, "paused": x.get("paused") is True, "name": label(x), "next": next_run(x, at_time)} for x in lst if isinstance(x, dict)]
+    return [{**x, "paused": x.get("paused") is True, "name": label(x), "next": next_run(x, at_time), "error": problem(x)}
+            for x in automations() if isinstance(x, dict) and (team is None or x.get("team") == team)]
 
 
 def schedule_due(sc, at_time):
@@ -192,10 +310,10 @@ def schedule_run(sid, frm):
     whether it was started. team.json isn't written: an error after the send would make a retry send it twice. Not started,
     it stays queued and goes with the member's next message, `coteam resume`, the server's next start, or when another
     turn in the team ends."""
-    sc = next((x for x in schedules() if x.get("id") == sid), None)
-    if sc is None:
-        raise Err(f"no schedule {sid}")
+    from .teams import use_team
+    sc = find(automations(), sid)
     to, text = sc.get("to"), sc.get("text")
+    use_team(live_team(sc.get("team"))[0])
     member(to)
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
@@ -203,40 +321,51 @@ def schedule_run(sid, frm):
 
 
 def run_schedules(at_time=None):
-    """Send what is due, in every team that isn't archived."""
+    """Send what is due. One whose team is missing, archived or unreadable is skipped and kept."""
     from .teams import use_team
     at_time = at_time or datetime.now()
-    for t in teams():
-        use_team(t["id"])
-        for sc in schedules():
-            try:
-                def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
-                    cur = next((x for x in lst if x.get("id") == sc["id"]), None)
-                    if cur and cur.get("kick"):  # queued on an earlier tick, but no drainer started: retry just the kick
-                        who = cur["kick"] if isinstance(cur["kick"], str) else cur["to"]  # the member it was queued for, even if `to` was edited since
+    for sc in schedules():
+        try:
+            def claim(lst):  # re-read inside the lock: removed or already run by another server means no send
+                cur = next((x for x in lst if isinstance(x, dict) and x.get("id") == sc["id"]), None)
+                if cur is None:
+                    return
+                k = cur.get("kick")
+                if k:  # queued on an earlier tick, but no drainer started: retry just the kick, where and for whom it was queued
+                    team, who = (k["team"], k["who"]) if isinstance(k, dict) else (cur["team"], k if isinstance(k, str) else cur["to"])
+                    try:
+                        use_team(live_team(team)[0])
+                    except (Err, OSError, ValueError):
+                        pass  # kept for when that team can be read again
+                    else:
                         if roster().get(who, {}).get("state") != "active" or not queued(who):
                             del cur["kick"]  # fired, or drained since
                         elif not busy(who):  # busy (a drainer, or fire holding the lock): keep it for the next tick
                             kick(who)
                             del cur["kick"]
-                    if cur is None or cur.get("paused") is True or not schedule_due(cur, at_time):
-                        return
-                    try:
-                        member(cur["to"])
-                    except Err:  # fired: skip it today, a retry every minute won't help
-                        cur["last"] = at_time.date().isoformat()
-                        return
-                    # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
-                    # marked if and only if it was queued: a failed queue write leaves team.json as it was and retries next minute
-                    # shortcut: if team.json can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
-                    if post(cur["to"], cur["text"]) is False:
-                        cur["kick"] = cur["to"]
-                    cur["last"] = at_time.date().isoformat()
-                edit_schedules(claim)
-            except (KeyError, TypeError, AttributeError):  # a broken entry must not stop the others
-                pass
-            except (Err, OSError) as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
                 try:
-                    log(check_name(sc["to"]), "coteam", f"schedule {sc.get('id')}: {e}; retrying next minute", "error")
-                except (Err, OSError, KeyError, TypeError):
-                    pass
+                    use_team(live_team(cur["team"])[0])
+                except (Err, OSError, ValueError):
+                    return
+                if cur.get("paused") is True or not schedule_due(cur, at_time):
+                    return
+                try:
+                    member(cur["to"])
+                except Err:  # fired: skip it today, a retry every minute won't help
+                    cur["last"] = at_time.date().isoformat()
+                    return
+                # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
+                # marked if and only if it was queued: a failed queue write leaves the store as it was and retries next minute
+                # shortcut: if the store can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
+                if post(cur["to"], cur["text"]) is False:
+                    cur["kick"] = cur["to"]
+                cur["last"] = at_time.date().isoformat()
+            edit_schedules(claim)
+        except (KeyError, TypeError, AttributeError):  # a broken entry must not stop the others
+            pass
+        except (Err, OSError) as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
+            try:
+                use_team(sc["team"])
+                log(check_name(sc["to"]), "coteam", f"schedule {sc.get('id')}: {e}; retrying next minute", "error")
+            except (Err, OSError, KeyError, TypeError):
+                pass

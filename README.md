@@ -260,15 +260,18 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Schedules
 
 `schedule add` sends a member a message at a local time (daily by default, or on the days you give). It is checked
-while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
+while `coteam ui` runs: if the server was down, the message goes late, at most once a day. All teams' schedules
+live in one file, `automations.json` in the coteam home; the team is one of a schedule's fields. One whose team is
+archived or gone, or whose member was fired, isn't sent and is kept.
 
-The Automations page (`#/automations`) lists every live team's schedules with their next run, and creates, edits,
-pauses, resumes and removes them. The dashboard shows the next five runs
+The Automations page (`#/automations`) lists every team's schedules with their next run (or why one won't run), and
+creates, edits, moves, pauses, resumes and removes them. The dashboard shows the next five runs
 across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
-- `schedule edit ID [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one. A new text that starts
+- `schedule edit ID [--team T] [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one; `--team`
+  moves it (its member, or `--to`, must be in that team). `schedule add` and `ls` use the current team. A new text that starts
   with `-` and has no space needs `--text=-x`.
 - A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
 

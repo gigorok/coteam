@@ -920,7 +920,60 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
                                "loading": ["", True, True, 0], "older": ["b typed", False], "noTemplates": ["c", False, True],
                                "groups": ["kept", "new other"]})
 
-    def test_page_automations_list_every_live_team_and_one_failing_team_keeps_the_rest(self):
+    def test_page_edit_automation_picks_its_team(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function autoName"):page.index("\n}\n", page.index("function openAutomation")) + 3]
+        js = """
+let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [];
+const h = (tag, a, ...kids) => {
+  const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", isConnected: true, append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
+  if (tag === "select") {  // as a real one: only a listed value sticks, a refill selects the first
+    let v = n.kids[0]?.a.value ?? "";
+    Object.defineProperty(n, "value", {get: () => v, set: x => v = n.kids.some(o => o.a.value === x) ? x : ""});
+    n.replaceChildren = (...k) => { n.kids = k; v = k[0]?.a.value ?? ""; };
+  }
+  made.push(n); return n;
+};
+const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}}, page_ = {}, $ = () => page_;
+const T = (id, ...m) => ({id, name: id, members: m.map(name => ({name, display: name}))});
+const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob")], teamOf = id => teams.find(t => t.id === id);
+const api = async (url, body, t) => { calls.push([url.slice(14), t, body.to]); if (fail) throw new Error("no"); };
+const drawAutomations = async () => drawn++;
+""" + code + """
+const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
+  const [tsel, msel] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
+  return {tsel, msel, err, form, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
+(async () => {
+  const out = [];
+  let d = open(); out.push([d.tsel.a.disabled ?? false, d.tsel.a.required, d.msel.a.required, d.picked()]);
+  d.go("c"); const other = d.msel.value; d.go("b"); out.push([other, d.msel.value]);  // not there: the first; back where there is one: kept
+  d.go("a"); await d.submit(); out.push(calls);
+  d = open(); d.go("b"); await d.submit(); out.push([calls, d.box.closed, drawn]);
+  fail = true; d = open(); d.go("b"); await d.submit(); out.push([d.err.textContent, !!d.box.closed]); fail = false;
+  // a team that isn't live, or a fired member: nothing is picked for the human, and the reason shows
+  d = open({team: "gone", error: "no team named gone"}); out.push([d.picked(), d.err.textContent]); d.go("b"); out.push(d.picked());
+  out.push(open({to: "olga"}).picked());
+  // the answer to a Save arrives after its dialog is gone (closed, or another one open): that one stays, the list still redraws
+  d = open(); d.form.isConnected = false; await d.submit(); out.push([!!d.box.closed, drawn]);
+  fail = true; d = open(); d.form.isConnected = false; await d.submit(); out.push([d.err.textContent, page_.textContent]);
+  console.log(JSON.stringify(out));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        enabled, members, same, moved, failed, gone, then, fired, late, late_failed = out
+        self.assertEqual((late, late_failed), ([False, 1], ["", "Automation not saved: no"]))
+        self.assertEqual(enabled, [False, True, True, ["a", "rita"]])
+        self.assertEqual(members, ["lead", "rita"])
+        self.assertEqual(same, [["edit", "a", "rita"]])
+        self.assertEqual(moved, [[["edit", "b", "rita"]], True, 1])  # the picked team goes as `team` (api's third argument)
+        self.assertEqual(failed, ["no", False])
+        self.assertEqual(gone, [["", ""], "no team named gone"])
+        self.assertEqual(then, ["b", "rita"])
+        self.assertEqual(fired, ["a", ""])
+
+    def test_page_automations_list_every_team_from_one_request(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -932,13 +985,17 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more
         code = page[page.index("let autoSeq = 0"):page.index("// The dialog keeps its text")]
         js = """
-const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f, openAutomation = () => {};
-const toasts = [], toast = (t, m) => toasts.push(m.answer.text); let release;
+const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f;
+const opened = [], openAutomation = (teams, x) => opened.push([teams.map(t => t.id), x.id]);
+const toasts = [], toasted = [], toast = (t, m) => { toasts.push(m.answer.text); toasted.push(t.id); }; let release;
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
-const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }, { id: "d", name: "D", members: [] }] };
-const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true, next: nxt }] : []; };
+const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [{ name: "lead", display: "Chief" }] }, { id: "d", name: "D", members: [] }] };
+const teamOf = id => over.teams.find(t => t.id === id);
+let fail = false;
+const sc = (id, team, error, o) => ({ id, team, to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, next: null, error, ...o });
+const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push([url, t]); if (fail) throw new Error("boom"); return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
 let nxt = null, now = 0; Date.now = () => now;
 """ + code + """
 (async () => {
@@ -947,23 +1004,42 @@ let nxt = null, now = 0; Date.now = () => now;
   nxt = "2026-12-09T09:00"; await drawAutomations(); stale.push(autoStale());
   now = Date.parse(nxt); stale.push(autoStale());  // it passed: redraw
   await drawAutomations(); stale.push(autoStale()); now += 3e4; stale.push(autoStale());  // not sent yet: again in 30 s, not on every poll
+  nxt = null; await drawAutomations(); const hired = [autoStale()];  // a hire or a rehire, then a fire
+  over.teams[1].members.push({ name: "bob", display: "Bob" }); hired.push(autoStale()); await drawAutomations();
+  over.teams[1].members.pop(); hired.push(autoStale()); nxt = "2026-12-09T09:00";
   // Run now in flight: a redraw draws its button disabled; the answer enables the new one
   const find = n => n?.p?.["aria-label"]?.startsWith("Run now") ? n : (n?.kids || []).map(find).find(Boolean), off = [find(drawn).p.disabled];
   const run = find(drawn).p.onclick({ currentTarget: { isConnected: false } });
   await drawAutomations(); off.push(find(drawn).p.disabled);
   release({ to: "lead", started: false }); await run; off.push(find(drawn).p.disabled);
-  console.log(JSON.stringify([...first_, stale, off, toasts]));
+  // moved elsewhere meanwhile: the toast (and its chat link) take the team from the answer, and the list is read again
+  const before = asked.length, again = find(drawn).p.onclick({ currentTarget: {} }); release({ to: "lead", started: true, team: "b" }); await again;
+  const ran = [toasted, asked.length - before]; asked.length = 1;
+  const all = (n, f) => [...(f(n) ? [n] : []), ...(n.kids || []).flatMap(k => all(k, f))];
+  const runs = all(drawn, n => n.p?.["aria-label"]?.startsWith("Run now")).map(n => n.p.disabled);
+  all(drawn, n => n.tag === "button" && txt(n) === "Edit")[1].p.onclick();
+  const heads = all(drawn, n => n.tag === "h2").map(txt);
+  fail = true; await drawAutomations();
+  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn), hired, ran]));
 })();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text, stale, off, toasts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale, off, toasts, runs, opened, heads, failed, hired, ran = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(stale, [False, False, True, False, True])
-        self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them"]))
-        self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
-        self.assertIn("go|A · Lead · daily · 09:00", text)
-        self.assertIn("Could not load: boom", text)
+        self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them", "Sent to lead"]))
+        self.assertEqual(hired, [False, True, True])
+        self.assertEqual(ran, [["a", "b"], 1])  # no `team` in the answer: the row's; then the answer's, and one reload
+        self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
+        self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
+        self.assertIn("3 automations", text)
+        self.assertIn("go|A · Lead · daily · 09:00|", text)
         self.assertIn("paused|Run now|Edit|Resume|Remove", text)
-        self.assertNotIn("Nothing scheduled", text)
+        self.assertIn("C · Chief · daily · 09:00|team c is archived|", text)  # why it won't run
+        self.assertIn("gone · lead · daily · 09:00|no team named gone|", text)
+        self.assertEqual(runs, [False, True, True])
+        self.assertEqual(opened, [[["a", "b", "d"], "3"]])  # one of a missing team can be edited: moved to a live one
+        self.assertIn("Could not load: boom", failed)
+        self.assertNotIn("Nothing scheduled", failed)
 
     def test_page_automation_name_comes_from_the_prompt(self):
         import shutil
@@ -4593,7 +4669,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         time.sleep(0.5)
         self.assertEqual(len(self.calls_list()), 2)
         self.assertEqual([e["text"] for e in self.log("lead") if e["from"] == "you"], ["[schedule] check Sentry"])
-        self.assertEqual(json.loads((self.home / "team.json").read_text())["schedules"][0]["last"], "2026-11-09")
+        self.assertEqual(json.loads((self.root / "automations.json").read_text())[0]["last"], "2026-11-09")
         # archived teams don't run
         self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "later")
         self.wait_idle("lead", self.root / "teams" / "other")
@@ -4656,7 +4732,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
         self.background_api()
         sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
-        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True}))
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "main"}))
         self.wait_for(lambda: len(sent()) == 1, "the run")
         self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
         self.assertIn("sent to lead", self.coteam("schedule", "run", sid).stdout)
@@ -4760,25 +4836,26 @@ now = D.parse("2026-12-09T12:00");
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("");
 const all = (n, cls) => [...(n.p?.class === cls ? [n] : []), ...(n.kids || []).flatMap(k => all(k, cls))];
-let card = null, swaps = 0, asked = [], lists;
+let card = null, swaps = 0, asked = [], list;
 const dash = { contains: () => false }, document = { activeElement: null };
 const $ = id => id === "v-dash" ? dash : card && { textContent: txt(card), replaceWith: c => { card = c; swaps++; } };
-const api = async (url, body, t) => { asked.push(t); if (lists[t] === "boom") throw new Error("boom"); return lists[t] || []; };
+const api = async (url, body, t) => { asked.push(t); if (list === "boom") throw new Error("boom"); return list; };
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }] };
+const teamOf = id => over.teams.find(t => t.id === id);
 """ + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("function keepFocus", "function drawRail") + cut("// Next automations:", "// What the bottom status bar shows") + """
-const sc = (name, next, to = "lead") => ({ id: name, name, to, next });
+const sc = (team, name, next, to = "lead") => ({ id: name, team, name, to, next });
 const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").filter(n => n.tag === "p").map(txt);
 (async () => {
   const out = {};
   card = nextCard(); out.loading = notes();
-  lists = { a: [sc("week", "2026-12-14T09:00+00:00"), sc("paused", null), sc("hour", "2026-12-09T09:00-05:00"), sc("due", "2026-12-09T11:59+00:00", "gone")],
-            b: [sc("soon", "2026-12-09T12:30+00:00"), sc("tomorrow", "2026-12-10T09:00+00:00"), sc("far", "2026-12-20T09:00+00:00")] };
+  list = [sc("a", "week", "2026-12-14T09:00+00:00"), sc("a", "paused", null), sc("a", "hour", "2026-12-09T09:00-05:00"), sc("a", "due", "2026-12-09T11:59+00:00", "gone"),
+          sc("b", "soon", "2026-12-09T12:30+00:00"), sc("b", "tomorrow", "2026-12-10T09:00+00:00"), sc("b", "far", "2026-12-20T09:00+00:00")];
   await loadNext(); out.rows = rows(); out.asked = asked.splice(0); out.links = all(card, "nx").every(n => n.p.href === "#/automations"); out.keys = all(card, "nx").map(n => n.p["data-k"]);
   await loadNext(); now += 59e3; await loadNext(); out.early = asked.splice(0);  // not on every poll
   now += 2e3; await loadNext(); out.minute = [asked.splice(0), swaps];
-  lists.b = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
-  lists = { a: [sc("paused", null)] }; now += 61e3; await loadNext(); out.allPaused = [rows(), notes()];
-  lists = {}; now += 61e3; await loadNext(); out.none = notes();
+  list = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
+  list = [sc("a", "paused", null)]; now += 61e3; await loadNext(); out.allPaused = [rows(), notes()];
+  list = []; now += 61e3; await loadNext(); out.none = notes();
   asked.splice(0); over.teams.pop(); over.teams.pop(); await loadNext(); out.teamsChanged = asked;
   console.log(JSON.stringify(out));
 })();
@@ -4788,12 +4865,12 @@ const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").fi
         self.assertEqual(out["loading"], ["Loading…"])
         self.assertEqual(out["rows"], ["11:59dueto gone, Adue now", "12:30soonto lead, Bin 30 min",
                                        "14:00hourto Lead, Ain 2 h", "09:00tomorrowto lead, Bin 21 h", "Monweekto Lead, Ain 5 d"])  # 5 at most, no paused one
-        self.assertEqual((out["asked"], out["links"], out["early"]), (["a", "b"], True, []))  # the archived team isn't asked
-        self.assertEqual(out["minute"], [["a", "b"], 2])  # asked again; the card is replaced only when its text changed
-        self.assertEqual(out["failed"], [3, ["Could not load B"]])
+        self.assertEqual((out["asked"], out["links"], out["early"]), ([None], True, []))  # one request, no team
+        self.assertEqual(out["minute"], [[None], 2])  # asked again; the card is replaced only when its text changed
+        self.assertEqual(out["failed"], [0, ["Could not load automations"]])
         self.assertEqual(out["allPaused"], [[], ["Nothing coming up. See automations"]])
         self.assertEqual(out["none"], ["No automations yet. Create one"])
-        self.assertEqual(out["teamsChanged"], ["a"])
+        self.assertEqual(out["teamsChanged"], [None])
 
     def test_page_dashboard_redraw_keeps_focus_and_a_reopened_one_drops_old_automations(self):
         import shutil
@@ -4923,10 +5000,13 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
             mod.run_schedules(datetime(2026, 11, 9, 9, 1))
         self.assertEqual(mod.schedules()[0]["kick"], "lead")
         mod.schedule_edit(sid, to="rita")  # edited before the retry: the retry is still for lead's queued message
+        self.coteam("new-team", "Other")
+        mod.schedule_edit(sid, team="other", to="lead")  # and moved: the retry is still in the old team
         mod.run_schedules(datetime(2026, 11, 9, 9, 2))
         self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
         self.assertNotIn("kick", mod.schedules()[0])
         self.assertEqual([e["text"] for e in self.log("rita") if e["from"] == "you"], [])
+        self.assertFalse((self.root / "teams" / "other" / "queue" / "lead.jsonl").exists())
 
     def test_schedule_edit(self):
         from datetime import datetime
@@ -4981,6 +5061,165 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual((mod.schedules()[0]["at"], mod.schedules()[0]["text"]), ("23:57", "-x y"))
         self.coteam("schedule", "edit", sid, "stray", ok=False)
 
+    def test_automations_store(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_autostore")
+        mod.core.ROOT = self.root
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "hire", "olga", "--role", "x")
+        old = {"main": [{"id": "abc123", "to": "lead", "at": "09:00", "days": "daily", "text": "one", "last": "2026-11-09", "paused": True, "kick": "lead"},
+                        {"id": "def456", "to": "lead", "at": "10:00", "days": "mon", "text": "two", "last": None, "paused": True}],
+               "other": [{"id": "abc123", "to": "olga", "at": "11:00", "days": "daily", "text": "three", "last": None, "name": "Three"}]}
+        for t, lst in old.items():  # where older code kept them
+            f = self.root / "teams" / t / "team.json"
+            f.write_text(json.dumps({**json.loads(f.read_text()), "schedules": lst}))
+        store = self.root / "automations.json"
+        # migration: a crash before the store is written migrates nothing, so the next use starts over
+        sched = sys.modules["coteam_lib.schedules"]
+        with unittest.mock.patch.object(sched, "write_json", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            mod.schedules()
+        self.assertFalse(store.exists())
+        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
+        # two processes at once: one migrates, the other finds the store; ls lists the current team's
+        procs = [subprocess.Popen([sys.executable, str(COTEAM), "--team", "main", "schedule", "ls"], env=self.env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        for out in [p.communicate(timeout=30)[0] for p in procs]:
+            self.assertEqual([ln.split()[-1] for ln in out.splitlines()], ["one", "two"])
+        self.assertEqual([p.returncode for p in procs], [0, 0])
+        got = {x["text"]: x for x in json.loads(store.read_text())}
+        self.assertEqual(sorted(got), ["one", "three", "two"])
+        self.assertEqual(got["one"], {**old["main"][0], "team": "main"})  # id, paused, last (and a pending kick) kept
+        self.assertEqual(got["two"]["id"], "def456")
+        three = got["three"]["id"]
+        self.assertNotIn(three, ("abc123", "def456"))  # the clash got a new id
+        self.assertEqual({**got["three"], "id": "abc123"}, {**old["other"][0], "team": "other"})
+        before = store.read_text()
+        mod.schedules()  # migrated once
+        self.assertEqual(store.read_text(), before)
+        for t in old:  # the old lists are gone, so an old coteam still running stops sending them
+            info = json.loads((self.root / "teams" / t / "team.json").read_text())
+            self.assertEqual((info.get("schedules"), "name" in info), (None, True))
+        # a move checks the member in the new team; anything wrong changes nothing
+        self.coteam("--team", "main", "hire", "rita", "--role", "x")
+        for kw in ({"team": "other", "to": "rita"}, {"team": "nowhere"}, {"team": "other", "to": "olga", "at": "9:00"}, {"team": "bad/name"}):
+            with self.assertRaises(mod.Err):
+                mod.schedule_edit("abc123", **kw)
+        self.assertEqual(store.read_text(), before)
+        mon = datetime(2026, 11, 9, 12, 0)
+        mod.schedule_edit("abc123", team="Other", to="olga", at_time=mon)
+        moved = next(x for x in mod.schedules() if x["id"] == "abc123")
+        self.assertEqual({k: moved[k] for k in ("team", "to", "at", "days", "text", "paused", "last", "error")},
+                         {"team": "other", "to": "olga", "at": "09:00", "days": "daily", "text": "one", "paused": True, "last": "2026-11-09", "error": None})
+        self.assertEqual(moved["kick"], {"team": "main", "who": "lead"})  # a message queued in the old team is retried there
+        self.assertFalse(mod.schedule_due(moved, mon.replace(hour=13)))  # done today: not sent again after the move
+        # the CLI: edit --team, under the global --team
+        self.assertEqual(self.coteam("--team", "other", "schedule", "ls").stdout.count("\n"), 2)
+        self.coteam("--team", "other", "schedule", "edit", "abc123", "--team", "lead-team", ok=False)
+        self.coteam("--team", "other", "schedule", "edit", "abc123", "--team", "main", "--to", "lead")
+        self.assertIn("one", self.coteam("--team", "main", "schedule", "ls").stdout)
+        # an archived team's automation is listed with why it won't run, skipped by the runner and kept
+        self.coteam("archive", "other")
+        mod.run_schedules(datetime(2026, 11, 10, 11, 30))
+        lst = {x["text"]: x for x in mod.schedules()}
+        self.assertEqual((lst["three"]["error"], lst["three"]["next"], lst["three"]["last"]), ("team other is archived", None, None))
+        self.assertFalse((self.root / "teams" / "other" / "queue" / "olga.jsonl").exists())
+        # the API isn't team-scoped: the body's team is the automation's own (an edit's: where it moves), the list is every team's or ?team='s
+        self.background_api()
+        self.assertEqual({x["id"]: (x["team"], x["error"]) for x in self.get_json("/api/schedules")},
+                         {"abc123": ("main", None), "def456": ("main", None), three: ("other", "team other is archived")})
+        self.assertEqual([x["text"] for x in self.get_json("/api/schedules?team=other")], ["three"])
+        code, res = self.post("/api/schedule-edit", {"team": "other", "id": "abc123", "to": "olga"})
+        self.assertEqual((code, res["error"]), (400, "team other is archived"))
+        self.assertEqual(self.post("/api/schedule-edit", {"team": 5, "id": "abc123"})[0], 400)
+        self.assertEqual(self.post("/api/schedule-edit", {"team": "main", "id": three, "to": "rita"}), (200, {"ok": True}))  # out of an archived team
+        code, res = self.post("/api/schedule-add", {"team": "main", "to": "rita", "at": "08:00", "text": "four"})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post("/api/schedule-pause", {"team": "other", "id": res["id"], "paused": True}), (200, {"ok": True}))  # team ignored
+        self.assertEqual({x["id"]: x["team"] for x in self.get_json("/api/schedules")}, {"abc123": "main", "def456": "main", three: "main", res["id"]: "main"})
+        self.assertEqual(self.post("/api/schedule-add", {"to": "lead", "at": "08:00", "text": "x", "team": ""})[0], 400)
+
+    def test_automations_migration_keeps_what_it_cannot_clear(self):
+        mod = load_coteam("coteam_autoleft")
+        mod.core.ROOT = self.root
+        self.coteam("new-team", "Other")
+        for t in ("main", "other"):
+            f = self.root / "teams" / t / "team.json"
+            f.write_text(json.dumps({**json.loads(f.read_text()), "schedules": [{"id": t, "to": "lead", "at": "09:00", "days": "daily", "text": t, "last": None}]}))
+        sched = sys.modules["coteam_lib.schedules"]
+        real = sched.write_json
+        def fail_main(p, data, *a):
+            if p == self.home / "team.json":
+                raise OSError("disk full")
+            real(p, data, *a)
+        with unittest.mock.patch.object(sched, "write_json", fail_main):
+            self.assertEqual([x["id"] for x in mod.schedules()], ["main", "other"])
+        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
+        self.assertNotIn("schedules", json.loads((self.root / "teams" / "other" / "team.json").read_text()))
+        self.assertEqual([x["id"] for x in mod.schedules()], ["main", "other"])  # the leftover list is never read again
+
+    def test_automation_bad_team_json_skips_the_team(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_autobad")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        patch = unittest.mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        sid = mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
+        good = (self.home / "team.json").read_text()
+        for bad in ("{", "[]"):  # it may say archived: don't guess
+            (self.home / "team.json").write_text(bad)
+            with unittest.mock.patch.object(mod.messages, "kick") as kick:
+                mod.run_schedules(datetime(2026, 11, 9, 9, 1))
+            kick.assert_not_called()
+            self.assertFalse((self.home / "queue" / "lead.jsonl").exists())
+            got = mod.schedules()[0]
+            self.assertEqual((got["error"], got["next"], got["last"]), ("team main's team.json can't be read", None, None))
+            with self.assertRaises(mod.Err):
+                mod.schedule_add("lead", "09:00", "daily", "no", team="main")
+            with self.assertRaises(mod.Err):
+                mod.schedule_run(sid, "you")
+        (self.home / "team.json").write_text(good)
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 2))
+        self.assertIn("[schedule] go", (self.home / "queue" / "lead.jsonl").read_text())
+
+    def test_schedule_commands_by_id_need_no_team(self):
+        self.coteam("schedule", "add", "lead", "--at", "09:00", "go")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+        self.coteam("new-team", "Other")
+        self.assertIn("no team given", self.coteam("schedule", "ls", ok=False).stderr)
+        for args in (("pause",), ("resume",), ("edit", "--at", "10:00"), ("run",), ("rm",)):
+            self.coteam("schedule", args[0], sid, *args[1:])
+        self.assertEqual(json.loads((self.root / "automations.json").read_text()), [])
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
+
+    def test_schedule_edit_same_time_keeps_todays_run(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_ssame")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.coteam("new-team", "Other")
+        sid = mod.schedule_add("lead", "09:00", "mon-fri", "go", datetime(2026, 11, 9, 8, 0))
+        late = datetime(2026, 11, 9, 9, 0, 10)  # due, and the runner hasn't been by yet
+        # the page sends every field on each save, also on a move to another team
+        mod.schedule_edit(sid, team="other", to="lead", at="09:00", days="Mon-Fri", text="go", at_time=late)
+        got = mod.schedules()[0]
+        self.assertEqual((got["team"], got["days"], got["last"]), ("other", "mon-fri", None))
+        self.assertTrue(mod.schedule_due(got, late))
+        for kw in ({"at": "08:00", "days": "mon-fri"}, {"at": "08:00", "days": "daily"}):  # a changed one still counts today as done
+            mod.schedule_edit(sid, at_time=late, **kw)
+            self.assertEqual(mod.schedules()[0]["last"], "2026-11-09", kw)
+            mod.core.write_json(self.root / "automations.json", [{**mod.schedules()[0], "last": None}])
+
+    def test_schedule_run_replies_with_the_automations_team(self):
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "schedule", "add", "lead", "--at", "09:00", "go")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+        self.background_api()
+        # a tab opened before it moved still says main
+        self.assertEqual(self.post("/api/schedule-run", {"team": "main", "id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "other"}))
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "the turn")
+
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")
         mod.core.ROOT = self.root
@@ -4995,7 +5234,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(lab("a" * 50), "a" * 50)
         sid = mod.schedule_add("lead", "09:00", "daily", "# Plain *text*")
         self.assertEqual(mod.schedules()[0]["name"], "Plain text")
-        self.assertNotIn("name", json.loads((self.home / "team.json").read_text())["schedules"][0])  # generated, not saved
+        self.assertNotIn("name", json.loads((self.root / "automations.json").read_text())[0])  # generated, not saved
         mod.schedule_edit(sid, name="  Morning  ")
         self.assertEqual(mod.schedules()[0]["name"], "Morning")
         mod.schedule_edit(sid, text="other")  # the saved name stays
@@ -5050,8 +5289,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
             with unittest.mock.patch.object(mod, "schedules", lambda: stale):
                 mod.run_schedules(mon)  # removed after the snapshot: no send
             self.assertEqual(len(sent), 1)
-        # every team.json writer takes the schedules' lock, so a settings save can't erase a schedule added meanwhile
-        mod.schedule_add("lead", "09:00", "daily", "keep", mon)
+        # every team.json writer takes its lock, so two saves can't erase each other's change
         done = []
         with mod.locked("team.json"):
             for fn in (lambda: mod.apply_settings({"folder": "x"}), ):
@@ -5062,7 +5300,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         t.join(5)
         self.assertEqual(done, [1])
         info = json.loads((self.home / "team.json").read_text())
-        self.assertEqual((info["folder"], [x["text"] for x in info["schedules"]]), ("x", ["keep"]))
+        self.assertEqual(info["folder"], "x")
 
     def test_rename_team(self):
         self.coteam("settings", "--folder", "Work", "--cap-usd", "5")
