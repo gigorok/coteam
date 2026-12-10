@@ -89,7 +89,7 @@ the lead in its chat what you want done.
 
 ### Team settings
 
-Set them with `new-team` flags, the `settings` command or the page's team settings (the gear in the team header). They are read on every turn, so
+Set them with `new-team` flags, the `settings` command or the page's team settings (the gear in the team header, or Settings in a chat's Details panel). They are read on every turn, so
 changes apply to existing members from their next turn.
 
 - **Context:** the team's `shared.md`, included in every member's instructions.
@@ -117,6 +117,8 @@ changes apply to existing members from their next turn.
 Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds:
 
 - **Theme:** auto, light or dark, for this browser.
+- **Interface size** (the whole page; also ⌘+, ⌘− and ⌘0, Ctrl off Mac) and **Chat text** (messages and the message
+  box), for this browser.
 - **Chat background:** none (the default), dots, grid, plus or fade behind the messages, for this browser.
 - **Claude Code and Codex:** each can be turned on or off, given a path (absolute, or a bare name looked up on
   `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
@@ -125,7 +127,7 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- The CLI and Terminal settings are stored in `config.json` in the data folder; the theme in the browser.
+- The CLI and Terminal settings are stored in `config.json` in the data folder; the theme, text sizes and chat background in the browser.
 
 **Keep computer awake** is set from the ☾ Awake item in the page's bottom status bar, not on this page, and is stored in
 `config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
@@ -191,9 +193,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 - An icon rail (Dashboard, Teams, Activity, Artifacts, Automations; Settings at the bottom) and next to it the
   Teams tree: every live team, in its folders, with its members under it (state, how long they have worked, unread
-  dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; the button at the bottom
-  of the rail hides the tree.
-- The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: a table of every team's files and links,
+  dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; drag the tree's right
+  edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
+  and forward.
+- Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header; with Details open on a chat, the Settings link there); Artifacts: a table of every team's files and links,
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
@@ -202,7 +205,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
 - Right of a chat, the Details panel has the lead's status, the member's model, effort, context, folder and spend,
   their background tasks, the pinned messages and the team's facts. Its button folds it, and they show above the chat
-  and in the team's header instead, as they do in a window narrower than 1000 px.
+  and in the team's header instead, as they do in a window narrower than 1000 px (more at a larger Interface size: about 1231 px at 16).
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
