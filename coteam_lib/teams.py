@@ -155,7 +155,7 @@ def save_template(name, names=None):
         mems.append({"name": m["display"], "role": read(f"roles/{n}.md").strip(), "cli": m["cli"], "model": m.get("model"),
                      "effort": m.get("effort"), "groups": m.get("groups") or [], "permanent": bool(m.get("permanent")),
                      **({"icon": m["icon"]} if m.get("icon") else {})})
-    st = {k: v for k, v in settings().items() if k not in ("repo", "base", "folder", "name")}
+    st = {k: v for k, v in settings().items() if k not in ("repo", "base", "folder", "favorite", "name")}
     ship_templates()  # first, so it can't land on this save; it takes the same lock
     with templates_lock():
         write_json(p, {"settings": st, "members": mems}, indent=2)

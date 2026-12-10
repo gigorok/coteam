@@ -7201,6 +7201,28 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         (self.repo / "x.json").write_text(json.dumps({"mcpServers": {"linked": {}}}))
         self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "claude.ai Staging", "source": "claude.ai"}])
 
+    def test_favorite_team_setting(self):
+        self.background_api()
+        stars = lambda: {t["id"]: t["favorite"] for t in self.get_json("/api/overview")["teams"]}
+        star = lambda v: self.post("/api/settings", {"team": "main", "favorite": v})[0]
+        self.assertEqual(stars(), {"main": False})
+        self.assertEqual((star(True), stars()), (200, {"main": True}))
+        for bad in ("maybe", 2, [True]):
+            self.assertEqual(star(bad), 400, bad)
+        self.assertEqual(stars(), {"main": True})
+        # a template, and a team made from it, don't start starred
+        self.assertEqual(self.post("/api/template-save", {"team": "main", "name": "kit"})[0], 200)
+        self.assertNotIn("favorite", json.loads((self.root / "templates" / "kit.json").read_text())["settings"])
+        self.assertEqual(self.post("/api/teams", {"name": "copy", "template": "kit"})[0], 200)
+        self.assertEqual(stars(), {"main": True, "copy": False})
+        (self.root / "teams" / "copy" / "roster.json").write_text("[")  # unreadable: still has the key
+        self.assertEqual(stars(), {"main": True, "copy": False})
+        self.coteam("archive", "main")  # an archived team keeps its star
+        self.assertEqual(stars()["main"], True)
+        self.coteam("restore", "main")
+        self.assertEqual((star(False), stars()["main"]), (200, False))
+        self.assertNotIn("favorite", json.loads((self.home / "team.json").read_text()))
+
     def test_sandbox_setting(self):
         def last(name, text):  # one turn for the member, then its recorded call
             n = len(self.calls_list())

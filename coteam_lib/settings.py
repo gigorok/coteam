@@ -10,7 +10,7 @@ from . import core
 from .core import *
 
 
-SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "name")
+SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "favorite", "name")
 MCP_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # what Claude takes as an allowlist serverName
 
 
@@ -34,9 +34,9 @@ def clean_settings(changes, stored_repo=None):
                 raise Err(f"{k} can't be negative")
             if k == "autocompact" and not 50_000 <= v <= 1_000_000:
                 raise Err("autocompact must be between 50000 and 1000000 tokens")
-        if k == "sandbox":  # on/off; stored as "true" or not at all
+        if k in ("sandbox", "favorite"):  # on/off; stored as "true" or not at all
             if v.lower() not in ("", "on", "off", "true", "false", "yes", "no", "1", "0"):
-                raise Err("sandbox must be on or off")
+                raise Err(f"{k} must be on or off")
             v = "true" if v.lower() in ("on", "true", "yes", "1") else ""
         if k in ("allow_domains", "unsandboxed"):  # one per line or comma-separated; stored one per line
             # shortcut: a comma always splits, so an excluded command can't contain one; quote it differently if that bites
