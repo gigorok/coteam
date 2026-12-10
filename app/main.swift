@@ -1,5 +1,6 @@
 // The coteam Mac app: starts `coteam ui`, shows the page in its own window, stops everything on quit.
 import AppKit
+import UserNotifications
 import WebKit
 
 let env = ProcessInfo.processInfo.environment
@@ -73,7 +74,8 @@ func openInBrowser(_ url: URL?) {
     if let url = url, ["http", "https"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
 }
 
-class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDelegate, WKUIDelegate, WKNavigationDelegate {
+class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDelegate, WKUIDelegate, WKNavigationDelegate,
+           WKScriptMessageHandlerWithReply, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process?
@@ -83,14 +85,19 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = menuBar()
-        web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        UNUserNotificationCenter.current().delegate = self
+        let config = WKWebViewConfiguration()
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "notify")
+        web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
         // The page puts the unread count in its title as "(N) ..."; show it as the Dock badge.
-        // The page stops polling while it's hidden (covered, minimized, Cmd-H), so refresh the overview every 10 s then.
-        // shortcut: the badge can lag up to 10 s while the window isn't visible; upgrade if that matters.
+        // The page stops polling while it's hidden (covered, minimized, Cmd-H), so refresh the overview every 10 s then:
+        // that also sends its notifications.
+        // shortcut: the badge and notifications can lag 10 s (more if App Nap slows the timer) while the window isn't
+        // visible; upgrade if that matters.
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
-            if NSApp.isHidden || !self.window.occlusionState.contains(.visible) { self.web.evaluateJavaScript("loadOverview()") }
+            if !self.stopping && (NSApp.isHidden || !self.window.occlusionState.contains(.visible)) { self.web.evaluateJavaScript("loadOverview()") }
         }
         titleWatch = web.observe(\.title) { web, _ in
             let n = web.title?.range(of: "^\\(\\d+\\) ", options: .regularExpression).map { String(web.title![$0].dropFirst().dropLast(2)) }
@@ -252,6 +259,52 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
         if response.canShowMIMEType { return decisionHandler(.allow) }
         openInBrowser(response.response.url)
         decisionHandler(.cancel)
+    }
+
+    // The page's toasts, as {title, body, hash}. The reply says whether macOS took it: if not, the page draws its own card.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let from = message.frameInfo.securityOrigin  // only our server's page
+        guard message.frameInfo.isMainFrame, from.protocol == base.scheme, from.host == base.host, from.port == base.port, let post = message.body as? [String: Any], let title = post["title"] as? String,
+              let body = post["body"] as? String, let hash = post["hash"] as? String else { return replyHandler(false, nil) }
+        func reply(_ shown: Bool, _ error: Error?) {
+            if let error = error { NSLog("coteam: notification not shown: %@", String(describing: error)) }
+            DispatchQueue.main.async { replyHandler(shown, nil) }
+        }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, error in  // asks only the first time
+            guard granted else { return reply(false, error) }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.userInfo = ["hash": hash]
+            DispatchQueue.main.async {  // stopping is the main thread's
+                if self.stopping { return reply(false, nil) }
+                center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { reply($0 == nil, $0) }
+            }
+        }
+    }
+
+    // Without this nothing is shown while coteam is the active app.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    // A click on a notification. shortcut: one clicked after coteam quit only reopens it; upgrade if anyone misses that.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let hash = response.notification.request.content.userInfo["hash"] as? String
+        DispatchQueue.main.async {
+            if !self.stopping {
+                NSApp.activate(ignoringOtherApps: true)
+                self.window.deminiaturize(nil)
+                self.window.makeKeyAndOrderFront(nil)
+                // an argument, never pasted into the script
+                if let hash = hash { self.web.callAsyncJavaScript("location.hash = hash", arguments: ["hash": hash], in: nil, in: .page) }
+            }
+            completionHandler()
+        }
     }
 
     @objc func reload() { web.reload() }
