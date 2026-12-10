@@ -456,9 +456,9 @@ $("tpl-ed-del").onclick = () => {
   });
 };
 
-// ---------- Automations (#/automations): the schedules of every live team; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
+// ---------- Automations (#/automations): every team's, from one store; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
 let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the live teams the list was drawn for; autoDue: when a shown next run passes
-const running = new Set();  // "team/id" of the Run now requests in flight: a redrawn button stays disabled
+const running = new Set();  // ids of the Run now requests in flight: a redrawn button stays disabled
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
 const autoStale = () => liveIds() !== autoSig || Date.now() >= autoDue;
 // "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" in the browser's time, from the API's "YYYY-MM-DDTHH:MM+HH:MM"
@@ -470,28 +470,31 @@ function nextRun(next) {
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
   autoSig = liveIds(); autoDue = Infinity;
-  const got = await Promise.all(teams.map(t => api("/api/schedules", undefined, t.id).then(list => ({ t, list }), e => ({ t, err: e.message }))));
+  const { list = [], err } = await api("/api/schedules", undefined, null).then(list => ({ list }), e => ({ err: e.message }));
   if (n !== autoSeq || view !== "automations") return;
-  const due = got.flatMap(g => g.list || []).filter(x => x.next).map(x => Date.parse(x.next));
+  const due = list.filter(x => x.next).map(x => Date.parse(x.next));
   if (due.length) autoDue = Math.max(Math.min(...due), Date.now() + 3e4);  // a due run goes within a minute: look again, but not on every poll
-  const shown = got.filter(g => g.err || g.list.length), total = got.reduce((k, g) => k + (g.list?.length || 0), 0);
+  // by team: the live ones in their order, then archived and missing ones that still have some
+  const groups = [...new Set([...teams.map(t => t.id), ...list.map(x => x.team)])]
+    .map(id => ({ t: teamOf(id) ?? { id, name: id, members: [] }, mine: list.filter(x => x.team === id) })).filter(g => g.mine.length);
   const make = h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation");
   $("v-automations").replaceChildren(
     h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
-      el("p", "lede", total ? `${total} automation${total > 1 ? "s" : ""}, sent while coteam runs.` : "Nothing scheduled.")), make),
-    shown.length ? h("div", { class: "autos" }, shown.flatMap(g => [el("h2", "folder-h", g.t.name), g.err ? el("p", "muted", `Could not load: ${g.err}`) : h("ul", { class: "tpl-members" }, g.list.map(x => h("li", { class: x.paused ? "paused" : false },
-      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`)),
+      el("p", "lede", list.length ? `${list.length} automation${list.length > 1 ? "s" : ""}, sent while coteam runs.` : err ? "" : "Nothing scheduled.")), make),
+    err ? el("p", "muted", `Could not load: ${err}`) : groups.length ? h("div", { class: "autos" }, groups.flatMap(g => [el("h2", "folder-h", g.t.name), h("ul", { class: "tpl-members" }, g.mine.map(x => h("li", { class: x.paused ? "paused" : false },
+      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}`),
+        x.error ? el("span", "muted", x.error) : null),  // why it won't run
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
       // shortcut: a member fired while the page is open stays clickable until a redraw (the server answers 400)
-      h("button", { type: "button", class: "small", disabled: running.has(`${g.t.id}/${x.id}`) || !g.t.members.some(m => m.name === x.to), "aria-label": `Run now: ${x.name || first(x.text)}`, onclick: guard(async e => {
-        const b = e.currentTarget, key = `${g.t.id}/${x.id}`; b.disabled = true; running.add(key);
-        try { const r = await api("/api/schedule-run", { id: x.id }, g.t.id); toast(g.t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } }); }
-        finally { running.delete(key); b.disabled = false; if (!b.isConnected) await drawAutomations(); }  // redrawn meanwhile: enable the new button
+      h("button", { type: "button", class: "small", disabled: running.has(x.id) || !!x.error, "aria-label": `Run now: ${x.name || first(x.text)}`, onclick: guard(async e => {
+        const b = e.currentTarget; b.disabled = true; running.add(x.id);
+        try { const r = await api("/api/schedule-run", { id: x.id }); toast(g.t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } }); }
+        finally { running.delete(x.id); b.disabled = false; if (!b.isConnected) await drawAutomations(); }  // redrawn meanwhile: enable the new button
       }) }, "Run now"),
-      h("button", { type: "button", class: "small", onclick: () => openAutomation([g.t], x) }, "Edit"),
-      h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }, g.t.id); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
-      h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }, g.t.id); await drawAutomations(); }) }, "Remove"))))]))
+      h("button", { type: "button", class: "small", disabled: !teams.length, onclick: () => openAutomation(teams, x) }, "Edit"),
+      h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
+      h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
 // The dialog keeps its text when Create fails; the member list follows the team.
@@ -500,7 +503,7 @@ function autoName(text) {
   const t = first(text.trim()).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/, "").replace(/[*_`~#]/g, "").replace(/\s+/g, " ").trim();
   return t.length <= 50 ? t : t.slice(0, 50).replace(/\s+\S*$/, "") || t.slice(0, 50);
 }
-function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of a schedule of teams[0]
+function openAutomation(teams, edit) {  // teams: the live ones; edit: an automation as /api/schedules serves it
   if (!autoBox) {
     autoBox = h("dialog", { class: "modal autodlg", "aria-labelledby": "auto-h" });
     autoBox.onclose = () => autoBox.replaceChildren();
@@ -510,14 +513,20 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
   let typed = false;  // the human wrote a name: the prompt stops filling it
   const name = h("input", { class: "autoname", placeholder: "Automation name", "aria-label": "Automation name", oninput: () => { typed = true; } });
   text.oninput = () => { if (!typed) name.value = autoName(text.value); };
-  const tsel = h("select", null, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select"), at = h("input", { type: "time", value: "09:00", required: true });
+  const tsel = h("select", { required: true }, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select", { required: true }), at = h("input", { type: "time", value: "09:00", required: true });
   const kind = h("select", null, [["daily", "Daily"], ["mon-fri", "Weekdays (mon-fri)"], ["sat-sun", "Weekends (sat-sun)"], ["", "Custom"]].map(([v, l]) => h("option", { value: v }, l)));
   const days = h("input", { placeholder: "mon,wed or mon-fri", "aria-label": "Custom days", hidden: true });
   if (teamOf(team) && !teamOf(team).archived) tsel.value = team;
-  const fillMembers = () => msel.replaceChildren(...teamOf(tsel.value).members.map(m => h("option", { value: m.name }, m.display)));
-  tsel.onchange = fillMembers; fillMembers();
-  if (edit) {  // a schedule stays in its team
-    tsel.disabled = true; text.value = edit.text; name.value = edit.name ?? ""; typed = name.value !== autoName(edit.text); at.value = edit.at; msel.value = edit.to;
+  if (edit) { tsel.value = edit.team; err.textContent = edit.error ?? ""; }  // a team that isn't live has no option: one must be picked
+  let who = edit?.to;  // the member wanted: stays selected across team changes where the team has that name
+  const fillMembers = () => {
+    const list = teamOf(tsel.value)?.members ?? [];
+    msel.replaceChildren(...list.map(m => h("option", { value: m.name }, m.display)));
+    if (list.some(m => m.name === who)) msel.value = who;
+  };
+  tsel.onchange = fillMembers; msel.onchange = () => { who = msel.value; }; fillMembers();
+  if (edit) {
+    text.value = edit.text; name.value = edit.name ?? ""; typed = name.value !== autoName(edit.text); at.value = edit.at; msel.value = edit.to;
     const known = ["daily", "mon-fri", "sat-sun"].includes(edit.days);
     kind.value = known ? edit.days : ""; days.value = known ? "" : edit.days; days.hidden = known;
   }
@@ -535,6 +544,7 @@ function openAutomation(teams, edit) {  // edit: the {id, to, at, days, text} of
     ev.preventDefault(); err.textContent = "";
     try {
       const body = { name: name.value, to: msel.value, at: at.value, days: kind.value || days.value, text: text.value };
+      // the third argument is sent as `team`, the automation's own: another one picked on edit moves it
       await api(edit ? "/api/schedule-edit" : "/api/schedule-add", edit ? { id: edit.id, ...body } : body, tsel.value);
       autoBox.close();
       await drawAutomations();

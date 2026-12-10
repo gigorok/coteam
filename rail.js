@@ -244,7 +244,7 @@ function feedTime(ts) {
   return d.toDateString() === now.toDateString() ? time(ts) : d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-// Next automations: every live team's schedules, as the Automations page reads them. Not on every overview poll: when the
+// Next automations: every team's, as the Automations page reads them. Not on every overview poll: when the
 // dashboard opens, when the live teams change, else once a minute.
 // shortcut: a change made elsewhere (the CLI, a member) shows within a minute
 let nextGot = null, nextSig = null, nextDue = 0, nextSeq = 0;
@@ -253,7 +253,7 @@ async function loadNext() {
   if (sig === nextSig && Date.now() < nextDue) return;
   nextSig = sig; nextDue = Date.now() + 6e4;
   const n = ++nextSeq;
-  const got = await Promise.all(over.teams.filter(t => !t.archived).map(t => api("/api/schedules", undefined, t.id).then(list => ({ t, list }), e => ({ t, err: e.message }))));
+  const got = await api("/api/schedules", undefined, null).then(list => ({ list }), e => ({ err: e.message }));
   if (n !== nextSeq) return;
   nextGot = got;
   const old = $("next-card"); if (!old) return;
@@ -261,21 +261,19 @@ async function loadNext() {
   if (card.textContent !== old.textContent) keepFocus($("v-dash"), () => old.replaceWith(card));
 }
 function nextCard() {
-  const got = nextGot || [], failed = got.filter(g => g.err);
-  const rows = got.flatMap(g => (g.list || []).filter(x => x.next).map(x => ({ x, t: g.t }))).sort((a, b) => Date.parse(a.x.next) - Date.parse(b.x.next)).slice(0, 5);
-  const any = got.some(g => g.list?.length);
+  const { list = [], err } = nextGot || {};  // next is null for one that won't run
+  const rows = list.filter(x => x.next).sort((a, b) => Date.parse(a.next) - Date.parse(b.next)).slice(0, 5);
   return h("section", { class: "panel", id: "next-card", "aria-labelledby": "next-h" },
     h("h2", { id: "next-h" }, "Next automations"),
-    rows.map(({ x, t }) => {
-      const at = new Date(x.next);
-      return h("a", { class: "nx", href: "#/automations", "data-k": `nx:${t.id}/${x.id}`, title: `${nextRun(x.next)}: ${x.name}` },
+    rows.map(x => {
+      const at = new Date(x.next), t = teamOf(x.team);
+      return h("a", { class: "nx", href: "#/automations", "data-k": `nx:${x.team}/${x.id}`, title: `${nextRun(x.next)}: ${x.name}` },
         el("span", "mono", at - Date.now() < 864e5 ? at.toTimeString().slice(0, 5) : at.toLocaleDateString([], { weekday: "short" })),
-        h("span", { class: "what" }, el("b", "", x.name), el("small", "muted", `to ${t.members.find(m => m.name === x.to)?.display ?? x.to}, ${t.name}`)),
+        h("span", { class: "what" }, el("b", "", x.name), el("small", "muted", `to ${t?.members.find(m => m.name === x.to)?.display ?? x.to}, ${t?.name ?? x.team}`)),
         el("span", "muted", at > Date.now() ? `in ${until(at / 1000)}` : "due now"));
     }),
-    !nextGot ? el("p", "muted", "Loading…") : rows.length || failed.length ? null
-      : h("p", { class: "muted" }, any ? "Nothing coming up. " : "No automations yet. ", h("a", { href: "#/automations", "data-k": "nx:all" }, any ? "See automations" : "Create one")),
-    failed.map(g => el("p", "muted", `Could not load ${g.t.name}`)));
+    !nextGot ? el("p", "muted", "Loading…") : err ? el("p", "muted", "Could not load automations") : rows.length ? null
+      : h("p", { class: "muted" }, list.length ? "Nothing coming up. " : "No automations yet. ", h("a", { href: "#/automations", "data-k": "nx:all" }, list.length ? "See automations" : "Create one")));
 }
 
 // What the bottom status bar shows, as a card (limitWins, app.js).

@@ -920,7 +920,56 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
                                "loading": ["", True, True, 0], "older": ["b typed", False], "noTemplates": ["c", False, True],
                                "groups": ["kept", "new other"]})
 
-    def test_page_automations_list_every_live_team_and_one_failing_team_keeps_the_rest(self):
+    def test_page_edit_automation_picks_its_team(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index("function autoName"):page.index("\n}\n", page.index("function openAutomation")) + 3]
+        js = """
+let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [];
+const h = (tag, a, ...kids) => {
+  const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
+  if (tag === "select") {  // as a real one: only a listed value sticks, a refill selects the first
+    let v = n.kids[0]?.a.value ?? "";
+    Object.defineProperty(n, "value", {get: () => v, set: x => v = n.kids.some(o => o.a.value === x) ? x : ""});
+    n.replaceChildren = (...k) => { n.kids = k; v = k[0]?.a.value ?? ""; };
+  }
+  made.push(n); return n;
+};
+const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}};
+const T = (id, ...m) => ({id, name: id, members: m.map(name => ({name, display: name}))});
+const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob")], teamOf = id => teams.find(t => t.id === id);
+const api = async (url, body, t) => { calls.push([url.slice(14), t, body.to]); if (fail) throw new Error("no"); };
+const drawAutomations = async () => drawn++;
+""" + code + """
+const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
+  const [tsel, msel] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
+  return {tsel, msel, err, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
+(async () => {
+  const out = [];
+  let d = open(); out.push([d.tsel.a.disabled ?? false, d.tsel.a.required, d.msel.a.required, d.picked()]);
+  d.go("c"); const other = d.msel.value; d.go("b"); out.push([other, d.msel.value]);  // not there: the first; back where there is one: kept
+  d.go("a"); await d.submit(); out.push(calls);
+  d = open(); d.go("b"); await d.submit(); out.push([calls, d.box.closed, drawn]);
+  fail = true; d = open(); d.go("b"); await d.submit(); out.push([d.err.textContent, !!d.box.closed]); fail = false;
+  // a team that isn't live, or a fired member: nothing is picked for the human, and the reason shows
+  d = open({team: "gone", error: "no team named gone"}); out.push([d.picked(), d.err.textContent]); d.go("b"); out.push(d.picked());
+  out.push(open({to: "olga"}).picked());
+  console.log(JSON.stringify(out));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        enabled, members, same, moved, failed, gone, then, fired = out
+        self.assertEqual(enabled, [False, True, True, ["a", "rita"]])
+        self.assertEqual(members, ["lead", "rita"])
+        self.assertEqual(same, [["edit", "a", "rita"]])
+        self.assertEqual(moved, [[["edit", "b", "rita"]], True, 1])  # the picked team goes as `team` (api's third argument)
+        self.assertEqual(failed, ["no", False])
+        self.assertEqual(gone, [["", ""], "no team named gone"])
+        self.assertEqual(then, ["b", "rita"])
+        self.assertEqual(fired, ["a", ""])
+
+    def test_page_automations_list_every_team_from_one_request(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -932,13 +981,17 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         self.assertNotIn("sch-form", page)  # the team Settings tab has no schedules any more
         code = page[page.index("let autoSeq = 0"):page.index("// The dialog keeps its text")]
         js = """
-const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f, openAutomation = () => {};
+const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f;
+const opened = [], openAutomation = (teams, x) => opened.push([teams.map(t => t.id), x.id]);
 const toasts = [], toast = (t, m) => toasts.push(m.answer.text); let release;
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
-const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }, { id: "d", name: "D", members: [] }] };
-const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push(t); if (t === "b") throw new Error("boom"); return t === "a" ? [{ id: "1", to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, paused: true, next: nxt }] : []; };
+const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [{ name: "lead", display: "Chief" }] }, { id: "d", name: "D", members: [] }] };
+const teamOf = id => over.teams.find(t => t.id === id);
+let fail = false;
+const sc = (id, team, error, o) => ({ id, team, to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, next: null, error, ...o });
+const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push([url, t]); if (fail) throw new Error("boom"); return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
 let nxt = null, now = 0; Date.now = () => now;
 """ + code + """
 (async () => {
@@ -952,18 +1005,29 @@ let nxt = null, now = 0; Date.now = () => now;
   const run = find(drawn).p.onclick({ currentTarget: { isConnected: false } });
   await drawAutomations(); off.push(find(drawn).p.disabled);
   release({ to: "lead", started: false }); await run; off.push(find(drawn).p.disabled);
-  console.log(JSON.stringify([...first_, stale, off, toasts]));
+  const all = (n, f) => [...(f(n) ? [n] : []), ...(n.kids || []).flatMap(k => all(k, f))];
+  const runs = all(drawn, n => n.p?.["aria-label"]?.startsWith("Run now")).map(n => n.p.disabled);
+  all(drawn, n => n.tag === "button" && txt(n) === "Edit")[1].p.onclick();
+  const heads = all(drawn, n => n.tag === "h2").map(txt);
+  fail = true; await drawAutomations();
+  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn)]));
 })();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text, stale, off, toasts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale, off, toasts, runs, opened, heads, failed = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(stale, [False, False, True, False, True])
         self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them"]))
-        self.assertEqual(asked, ["a", "b", "d"])  # the archived team is not asked
-        self.assertIn("go|A · Lead · daily · 09:00", text)
-        self.assertIn("Could not load: boom", text)
+        self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
+        self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
+        self.assertIn("3 automations", text)
+        self.assertIn("go|A · Lead · daily · 09:00|", text)
         self.assertIn("paused|Run now|Edit|Resume|Remove", text)
-        self.assertNotIn("Nothing scheduled", text)
+        self.assertIn("C · Chief · daily · 09:00|team c is archived|", text)  # why it won't run
+        self.assertIn("gone · lead · daily · 09:00|no team named gone|", text)
+        self.assertEqual(runs, [False, True, True])
+        self.assertEqual(opened, [[["a", "b", "d"], "3"]])  # one of a missing team can be edited: moved to a live one
+        self.assertIn("Could not load: boom", failed)
+        self.assertNotIn("Nothing scheduled", failed)
 
     def test_page_automation_name_comes_from_the_prompt(self):
         import shutil
@@ -4760,25 +4824,26 @@ now = D.parse("2026-12-09T12:00");
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("");
 const all = (n, cls) => [...(n.p?.class === cls ? [n] : []), ...(n.kids || []).flatMap(k => all(k, cls))];
-let card = null, swaps = 0, asked = [], lists;
+let card = null, swaps = 0, asked = [], list;
 const dash = { contains: () => false }, document = { activeElement: null };
 const $ = id => id === "v-dash" ? dash : card && { textContent: txt(card), replaceWith: c => { card = c; swaps++; } };
-const api = async (url, body, t) => { asked.push(t); if (lists[t] === "boom") throw new Error("boom"); return lists[t] || []; };
+const api = async (url, body, t) => { asked.push(t); if (list === "boom") throw new Error("boom"); return list; };
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }] };
+const teamOf = id => over.teams.find(t => t.id === id);
 """ + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("function keepFocus", "function drawRail") + cut("// Next automations:", "// What the bottom status bar shows") + """
-const sc = (name, next, to = "lead") => ({ id: name, name, to, next });
+const sc = (team, name, next, to = "lead") => ({ id: name, team, name, to, next });
 const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").filter(n => n.tag === "p").map(txt);
 (async () => {
   const out = {};
   card = nextCard(); out.loading = notes();
-  lists = { a: [sc("week", "2026-12-14T09:00+00:00"), sc("paused", null), sc("hour", "2026-12-09T09:00-05:00"), sc("due", "2026-12-09T11:59+00:00", "gone")],
-            b: [sc("soon", "2026-12-09T12:30+00:00"), sc("tomorrow", "2026-12-10T09:00+00:00"), sc("far", "2026-12-20T09:00+00:00")] };
+  list = [sc("a", "week", "2026-12-14T09:00+00:00"), sc("a", "paused", null), sc("a", "hour", "2026-12-09T09:00-05:00"), sc("a", "due", "2026-12-09T11:59+00:00", "gone"),
+          sc("b", "soon", "2026-12-09T12:30+00:00"), sc("b", "tomorrow", "2026-12-10T09:00+00:00"), sc("b", "far", "2026-12-20T09:00+00:00")];
   await loadNext(); out.rows = rows(); out.asked = asked.splice(0); out.links = all(card, "nx").every(n => n.p.href === "#/automations"); out.keys = all(card, "nx").map(n => n.p["data-k"]);
   await loadNext(); now += 59e3; await loadNext(); out.early = asked.splice(0);  // not on every poll
   now += 2e3; await loadNext(); out.minute = [asked.splice(0), swaps];
-  lists.b = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
-  lists = { a: [sc("paused", null)] }; now += 61e3; await loadNext(); out.allPaused = [rows(), notes()];
-  lists = {}; now += 61e3; await loadNext(); out.none = notes();
+  list = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
+  list = [sc("a", "paused", null)]; now += 61e3; await loadNext(); out.allPaused = [rows(), notes()];
+  list = []; now += 61e3; await loadNext(); out.none = notes();
   asked.splice(0); over.teams.pop(); over.teams.pop(); await loadNext(); out.teamsChanged = asked;
   console.log(JSON.stringify(out));
 })();
@@ -4788,12 +4853,12 @@ const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").fi
         self.assertEqual(out["loading"], ["Loading…"])
         self.assertEqual(out["rows"], ["11:59dueto gone, Adue now", "12:30soonto lead, Bin 30 min",
                                        "14:00hourto Lead, Ain 2 h", "09:00tomorrowto lead, Bin 21 h", "Monweekto Lead, Ain 5 d"])  # 5 at most, no paused one
-        self.assertEqual((out["asked"], out["links"], out["early"]), (["a", "b"], True, []))  # the archived team isn't asked
-        self.assertEqual(out["minute"], [["a", "b"], 2])  # asked again; the card is replaced only when its text changed
-        self.assertEqual(out["failed"], [3, ["Could not load B"]])
+        self.assertEqual((out["asked"], out["links"], out["early"]), ([None], True, []))  # one request, no team
+        self.assertEqual(out["minute"], [[None], 2])  # asked again; the card is replaced only when its text changed
+        self.assertEqual(out["failed"], [0, ["Could not load automations"]])
         self.assertEqual(out["allPaused"], [[], ["Nothing coming up. See automations"]])
         self.assertEqual(out["none"], ["No automations yet. Create one"])
-        self.assertEqual(out["teamsChanged"], ["a"])
+        self.assertEqual(out["teamsChanged"], [None])
 
     def test_page_dashboard_redraw_keeps_focus_and_a_reopened_one_drops_old_automations(self):
         import shutil

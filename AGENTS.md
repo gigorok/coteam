@@ -18,7 +18,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   the Teams tree, team header, routing), `chat.js`, `members.js` (the hire form and the CLI switch, the Activity and Artifacts pages),
   `settings.js` (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its `STATIC` route.
   No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General),
-  `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every live team's schedules, a New automation dialog; the team settings panel has none),
+  `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every team's automations from one `GET /api/schedules`, grouped by team, archived and missing teams' too with why they won't run; a New/Edit dialog, whose Team moves one; the team settings panel has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
@@ -32,7 +32,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
   A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with Details
   shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into `#conv-head`. The dashboard, teams list, tree and
-  team header all draw from one poll of `/api/overview` (the dashboard's Next automations card also reads each live team's
+  team header all draw from one poll of `/api/overview` (the dashboard's Next automations card also reads
   `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own `/api/members`
   and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number). Unread answers are remembered in the browser's localStorage.
   The tree's ‹ › and ⌘[ ⌘] are the browser's history, so only real navigation may add an entry: a rewrite or redirect uses
