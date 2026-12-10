@@ -256,7 +256,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 while `coteam ui` runs: if the server was down, the message goes late, at most once a day.
 
 The Automations page (`#/automations`) lists every live team's schedules with their next run, and creates, edits,
-pauses, resumes and removes them.
+pauses, resumes and removes them. The dashboard shows the next five runs
+across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.

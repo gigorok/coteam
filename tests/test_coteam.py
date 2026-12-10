@@ -3092,7 +3092,7 @@ const out = {};
         i = src.index("let overSeq")
         js = quiet + """let over = null, seen = {}, blkGone = {}, tab, team, current, view = "", toasts = 0, resolvers = [], document = {hidden: false};
 const api = () => new Promise(r => resolvers.push(r)), $ = () => ({replaceChildren() {}}), h = () => 0;
-const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {};
+const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, limitWins = () => [];
 """ + src[i:src.index("\n}\n", i) + 3] + """
 (async () => {
   const a = loadOverview(), b = loadOverview();
@@ -3113,7 +3113,7 @@ const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, 
         js = quiet + """let over = null, seen = {}, blkGone = {}, view = "dash", tab = "", team = null, current = null, document = {hidden: false}, now = 0, toasts = 0, draws = 0, data;
 Date.now = () => now;
 const api = async () => ({...JSON.parse(JSON.stringify(data)), now: String(now + Math.random())}), $ = () => ({replaceChildren() {}}), h = () => 0;
-const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => draws++, drawLimits = () => {}, drawDash = () => {}, drawTeams = () => {};
+const markSeen = () => {}, toastLeads = () => toasts++, paintBlocks = () => {}, drawRail = () => draws++, drawLimits = () => {}, drawDash = () => {}, drawTeams = () => {}, limitWins = () => [], poll = f => f, loadNext = () => {};
 const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, busy = {teams: [{id: "t", members: [{name: "lead", state: "working"}]}]};
 """ + src[i:src.index("\n}\n", i) + 3] + """
 (async () => {
@@ -3148,7 +3148,7 @@ const drawDraft = () => {}, render = () => out.push("render"), loadTails = () =>
         i = src.index("let overSeq")
         js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
 const api = async () => ({teams: []}), $ = () => ({replaceChildren() {}}), h = () => 0, teamOf = () => ({members: [{name: "lead", answer: {ts: "1"}}]});
-const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {};
+const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {}, limitWins = () => [];
 """ + src[i:src.index("\n}\n", i) + 3] + """
 (async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
@@ -4139,6 +4139,51 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T18:30"].map(nextRun)));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30"])
+
+    def test_page_dashboard_next_automations_soonest_first_without_paused_ones(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+let now = 0; const D = Date; Date = class extends D { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } };
+now = D.parse("2026-12-09T12:00");
+const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("");
+const all = (n, cls) => [...(n.p?.class === cls ? [n] : []), ...(n.kids || []).flatMap(k => all(k, cls))];
+let card = null, swaps = 0, asked = [], lists;
+const $ = () => card && { textContent: txt(card), replaceWith: c => { card = c; swaps++; } };
+const api = async (url, body, t) => { asked.push(t); if (lists[t] === "boom") throw new Error("boom"); return lists[t] || []; };
+const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }] };
+""" + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("// Next automations:", "// What the bottom status bar shows") + """
+const sc = (name, next, to = "lead") => ({ id: name, name, to, next });
+const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").filter(n => n.tag === "p").map(txt);
+(async () => {
+  const out = {};
+  card = nextCard(); out.loading = notes();
+  lists = { a: [sc("week", "2026-12-14T09:00"), sc("paused", null), sc("hour", "2026-12-09T14:00"), sc("due", "2026-12-09T11:59", "gone")],
+            b: [sc("soon", "2026-12-09T12:30"), sc("tomorrow", "2026-12-10T09:00"), sc("far", "2026-12-20T09:00")] };
+  await loadNext(); out.rows = rows(); out.asked = asked.splice(0); out.links = all(card, "nx").every(n => n.p.href === "#/automations");
+  await loadNext(); now += 59e3; await loadNext(); out.early = asked.splice(0);  // not on every poll
+  now += 2e3; await loadNext(); out.minute = [asked.splice(0), swaps];
+  lists.b = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
+  lists = { a: [sc("paused", null)] }; now += 61e3; await loadNext(); out.allPaused = [rows(), notes()];
+  lists = {}; now += 61e3; await loadNext(); out.none = notes();
+  asked.splice(0); over.teams.pop(); over.teams.pop(); await loadNext(); out.teamsChanged = asked;
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["loading"], ["Loading…"])
+        self.assertEqual(out["rows"], ["11:59dueto gone, Adue now", "12:30soonto lead, Bin 30 min",
+                                       "14:00hourto Lead, Ain 2 h", "09:00tomorrowto lead, Bin 21 h", "Monweekto Lead, Ain 5 d"])  # 5 at most, no paused one
+        self.assertEqual((out["asked"], out["links"], out["early"]), (["a", "b"], True, []))  # the archived team isn't asked
+        self.assertEqual(out["minute"], [["a", "b"], 2])  # asked again; the card is replaced only when its text changed
+        self.assertEqual(out["failed"], [3, ["Could not load B"]])
+        self.assertEqual(out["allPaused"], [[], ["Nothing coming up. See automations"]])
+        self.assertEqual(out["none"], ["No automations yet. Create one"])
+        self.assertEqual(out["teamsChanged"], ["a"])
 
     def fake_caffeinate(self):
         """A stand-in that records its argv and pid, then stays up; the real caffeinate is never run."""
