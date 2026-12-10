@@ -5035,13 +5035,25 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
         server.stdout.readline()
-        self.api_port = port
+        self.api_port, self.api_server = port, server
 
         def member():
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/members?team=main") as r:
                 return next(m for m in json.loads(r.read()) if m["name"] == "rita")
         self.api_member = member
         return lambda: member()["background"]
+
+    def test_server_takes_a_burst_of_connections(self):
+        self.background_api()
+        self.api_server.send_signal(signal.SIGSTOP)  # it accepts nothing, so only the listen backlog can take them
+        conns = []
+        try:
+            for _ in range(30):
+                conns.append(socket.create_connection(("127.0.0.1", self.api_port), timeout=2))
+        finally:
+            self.api_server.send_signal(signal.SIGCONT)
+            for c in conns:
+                c.close()
 
     def test_model_changed_during_a_turn_keeps_no_old_last_model(self):
         gate = self.bg_turn(model="haiku")  # rita has answered; the turn runs until the gate opens
