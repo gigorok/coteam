@@ -1930,6 +1930,9 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
         self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" }', page)  # a folder's heading and its teams are one group
         self.assertIn("#tree .fgroup .team { padding-left:", page)  # teams under a folder are indented
+        # a current team's bar stands clear of its name, and the link it widens doesn't take the chevron's clicks
+        self.assertIn('#tree .th a[aria-current="page"] { margin-left: -4px; padding-left: 8px; }', page)
+        self.assertRegex(page, r"#tree \.tw \{[^}]*position: relative;")
         self.assertIn("folded = Object.create(null)", page)  # a folder named __proto__ must work
         self.assertNotIn("list.map(row)", page)  # map would pass the index as a second argument
         self.assertNotIn("infolder", page)  # the old indent rule is gone
