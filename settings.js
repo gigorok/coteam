@@ -451,11 +451,11 @@ let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the l
 const running = new Set();  // "team/id" of the Run now requests in flight: a redrawn button stays disabled
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
 const autoStale = () => liveIds() !== autoSig || Date.now() >= autoDue;
-// "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" from the API's local "YYYY-MM-DDTHH:MM"
+// "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" in the browser's time, from the API's "YYYY-MM-DDTHH:MM+HH:MM"
 function nextRun(next) {
   const d = new Date(next), now = new Date(), tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   const [wd, mon, day] = d.toDateString().split(" ");
-  return `${d.toDateString() === now.toDateString() ? "today" : d.toDateString() === tomorrow.toDateString() ? "tomorrow" : `${wd} ${+day} ${mon}`}, ${next.slice(11)}`;
+  return `${d.toDateString() === now.toDateString() ? "today" : d.toDateString() === tomorrow.toDateString() ? "tomorrow" : `${wd} ${+day} ${mon}`}, ${d.toTimeString().slice(0, 5)}`;
 }
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
