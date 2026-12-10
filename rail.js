@@ -190,12 +190,14 @@ const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
   const shut = treeShut[p + t.id] ?? (t.id !== team || (p ? t.id !== favTeam : t.id === keptShut)), fav = !!t.favorite;
+  // its Favorites copy is drawn open, so the member shown is marked there
+  const copyOpen = fav && !t.archived && !folded[FAVS] && !(treeShut["fav:" + t.id] ?? t.id !== favTeam);
   return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
       h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: (p || t.id === keptShut) && (e => openRow(t.id, !!p, e)),
-        // only a team's own row is ever "you are here": its settings or hire form, or its chat with the members folded away
-        "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
+        // only a team's own row is ever "you are here": its settings or hire form, or its chat with the member on show nowhere
+        "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut && !copyOpen) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
       t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${p}${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
     shut ? null : teamRows(t, p));

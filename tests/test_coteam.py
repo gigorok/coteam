@@ -1339,6 +1339,9 @@ team = "a"; on.hashchange(); drawRail(); see.push(bs()[0]); team = "b"; on.hashc
 const kept = [], copy = () => { at("t:fav:b").onclick({}); team = "b"; on.hashchange(); flush(); kept.push(bs()); };
 team = "a"; on.hashchange(); drawRail(); copy(); copy();  // its own row was folded: it stays so, on the next click too
 at("t:b").onclick({metaKey: true}); kept.push(later.length); at("t:b").onclick({}); flush(); kept.push(bs());  // its own name opens it
+const own = () => at("t:b")["aria-current"], press = k => { at(k).onclick(); return own(); };
+const box = [press("c:b")]; tab = "settings"; drawRail(); box.push(own()); tab = "chat"; drawRail();  // own row folded, copy open
+box.push(press("c:fav:b"), press("c:fav:b")); folded[FAVS] = true; drawRail(); box.push(own()); kept.push(box); folded[FAVS] = false;  // no copy on show: boxed
 out.push(see, at("t:b").onclick, kept);
 team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects it
 (async () => {
@@ -1367,9 +1370,10 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         # a copy is never marked, and only a click on its name opens it, until its team is left; the team's own row is as ever
         self.assertEqual(see, [[no, here], [no, ["page", "true"]], [0, ["fav:b"], None], ["false", here, here], no, [here, []], no, [no, here]])
         self.assertFalse(plain)  # an ordinary row's click is the link alone
-        # a click on the copy leaves a folded own row folded (marked, as any folded team on its chat); its own name opens it
-        folded_own = [here, ["page", "false"]]
-        self.assertEqual(kept, [folded_own, folded_own, 0, [here, here]])
+        # a click on the copy leaves a folded own row folded and unmarked (the copy marks the member); its own name opens it
+        folded_own = [here, no]
+        # then, folded by its chevron: unmarked on the chat, marked in settings and once the copy or the group is folded
+        self.assertEqual(kept, [folded_own, folded_own, 0, [here, here], [False, "page", "page", False, "page"]])
         self.assertEqual(shown, [["fgroup favs", ["fav:b"]], ["team", ["a"]], ["team", ["bad"]], ["fgroup", ["b", "c"]], ["fgroup archived", ["old"]]])
         # no star on an archived or unreadable team; the name stays, aria-pressed has the state
         self.assertEqual(stars, [["s:fav:b", "true", "Favorite b", "★"], ["s:a", "false", "Favorite a", "☆"], ["s:b", "true", "Favorite b", "★"], ["s:c", "false", "Favorite c", "☆"]])
