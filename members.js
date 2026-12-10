@@ -137,8 +137,7 @@ function paged(id, key, items, draw, redraw, tag = "div") {
   const more = items.length > n && h("button", { class: "small", onclick: () => { shown[id].n += PAGE; redraw(); } }, `Show ${Math.min(PAGE, items.length - n)} more`);
   return [...items.slice(0, n).map(draw), ...(items.length > PAGE ? [h(tag, { class: "muted pager" }, `Showing ${Math.min(n, items.length)} of ${items.length}`, more)] : [])];
 }
-// ---------- files & links tab: what the team wrote or named in answers, and URLs from the chats (found and labelled by the server, never fetched), newest first ----------
-let teamFiles = [], teamLinks = [];
+// ---------- images and files, for the chat thumbnails and the Artifacts page ----------
 // Image paths a message names, found like the server's named_files: absolute paths only, trailing .,:;) dropped, normalised.
 // A path counts only if it is on the team's list as an existing safe image (no SVG); that list is what the server serves from.
 const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -150,31 +149,7 @@ function chatImages(text, files) {
   }));
   return files.filter(f => f.exists && IMG.test(f.path) && named.has(f.path));
 }
-const fileUrl = f => `/api/file?team=${encodeURIComponent(team)}&path=${encodeURIComponent(f.path)}`;
-async function loadFiles() {
-  const q = encodeURIComponent(team), [f, l] = await Promise.all([api(`/api/files?team=${q}`), api(`/api/links?team=${q}`)]);
-  teamFiles = f; teamLinks = l; drawFiles();
-}
-$("f-who").onchange = $("f-kind").onchange = () => drawFiles();
-function drawFiles() {
-  const names = new Map((teamOf(team)?.members || []).map(m => [m.name, m.display])), prev = $("f-who").value, kind = $("f-kind").value;
-  const all = [...teamFiles.map(f => ({ ...f, kind: "files" })), ...teamLinks.filter(l => /^https?:\/\//.test(l.url)).map(l => ({ ...l, kind: "links" }))]
-    .filter(x => !kind || x.kind === kind).sort((a, b) => new Date(b.ts) - new Date(a.ts));
-  const by = [...new Set(all.map(x => x.by))];
-  $("f-who").replaceChildren(h("option", { value: "" }, "Everyone"), ...by.map(n => h("option", { value: n, selected: n === prev }, names.get(n) || n)));
-  const who = $("f-who").value, items = all.filter(x => !who || x.by === who), url = fileUrl;  // re-read: a member with nothing of this kind is no longer an option
-  $("f-list").replaceChildren(
-    items.length ? [] : el("p", "muted", "Nothing yet. Files show up when a member writes them with an edit tool or names them in an answer; links when someone mentions one in a chat."),
-    ...paged("files", team + "|" + who + "|" + kind, items, f => f.kind === "links" ? h("div", { class: "file" }, h("div", null,
-      h("a", { class: "ext", href: f.url, target: "_blank", rel: "noopener" }, f.label),
-      h("div", { class: "role" }, h("a", { class: "ext mono", href: f.url, target: "_blank", rel: "noopener" }, f.url)),
-      el("div", "role", `${names.get(f.by) || f.by}, ${ago(f.ts)}`))) : h("div", { class: `file${f.exists ? "" : " gone"}` },
-      f.exists && IMG.test(f.path)
-        ? h("a", { href: url(f), target: "_blank", rel: "noopener", onclick: viewImage }, h("img", { src: url(f), alt: f.path.split("/").pop(), loading: "lazy" })) : null,
-      h("div", null,
-        f.exists ? h("a", { class: "mono", href: url(f), target: "_blank", rel: "noopener", onclick: IMG.test(f.path) ? viewImage : null }, f.path) : el("span", "mono", f.path),
-        el("div", "role", `${names.get(f.by) || f.by}, ` + (f.exists ? `${f.size < 1024 ? f.size + " B" : f.size < 2 ** 20 ? Math.round(f.size / 1024) + " kB" : (f.size / 2 ** 20).toFixed(1) + " MB"}, ${ago(f.ts)}` : `missing, last seen ${ago(f.ts)}`)))), drawFiles));
-}
+const fileUrl = (f, t = team) => `/api/file?team=${encodeURIComponent(t)}&path=${encodeURIComponent(f.path)}`;
 function showHire(show) {
   $("hire-panel").hidden = !show; $("hire-toggle").setAttribute("aria-expanded", String(show));
   if (show) $("h-name").focus(); else $("hire").reset();
@@ -218,11 +193,23 @@ guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; lo
 // journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for
 // shortcut: every team's log.md is fetched whole on each open; give /api/journal a line limit when that gets slow
 let journal = [], journalTeam = "", journalSig = null, journalSeq = 0;
-const journalTeams = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
+// shared with the Artifacts page below: both load every team on opening and filter by a team named in the URL
+const teamsSig = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
+const allTeams = () => byFolder(over.teams).flatMap(([, list]) => list);
+const teamName = t => t.archived ? `${t.name} (archived)` : t.name;
+// fills the team select from what is loaded ([{t, err}]); id: the filter ("" = all). picked: the entries to show; note: what is wrong; loading: not there yet
+function teamPick(select, loaded, id) {
+  const one = loaded.find(x => x.t.id === id), unknown = id && !over.teams.some(t => t.id === id);
+  $(select).replaceChildren(h("option", { value: "" }, "All teams"), ...loaded.map(x => h("option", { value: x.t.id, selected: x === one }, teamName(x.t))));
+  const picked = id && !unknown ? loaded.filter(x => x === one) : loaded, bad = picked.filter(x => x.err);
+  const note = [unknown && `No team "${id}": showing all teams.`, bad.length && `Not loaded: ${bad.map(x => `${x.t.name} (${x.err})`).join(", ")}`].filter(Boolean).join(" ");
+  return { picked, note, loading: !loaded.length || (id && !unknown && !one) };
+}
+const teamInUrl = (page, id) => history.replaceState(null, "", id ? `#/${page}/${id}` : `#/${page}`);  // a reload keeps the filter
 async function loadJournal() {
   const seq = ++journalSeq;
-  journalSig = journalTeams();
-  const got = await Promise.all(byFolder(over.teams).flatMap(([, list]) => list).map(async t => {
+  journalSig = teamsSig();
+  const got = await Promise.all(allTeams().map(async t => {
     // an unreadable team has no member list: its lines still show, without author chips
     const [log, list] = await Promise.allSettled(["/api/journal", "/api/members"].map(u => api(u, undefined, t.id)));
     // an entry is a dated line, a bullet or a heading, with the other lines under it; one without a date has the day above it
@@ -242,12 +229,12 @@ async function loadJournal() {
 // a route change within the page draws at once from what is loaded; opening the page, or other teams, loads
 function showJournal(opening) {
   drawJournal();
-  if (opening || journalSig !== journalTeams()) poll(loadJournal)();
+  if (opening || journalSig !== teamsSig()) poll(loadJournal)();
 }
 $("a-who").onchange = $("a-mode").onchange = () => drawJournal();
 $("a-team").onchange = () => {
   journalTeam = $("a-team").value;
-  history.replaceState(null, "", journalTeam ? `#/activity/${journalTeam}` : "#/activity");  // a reload keeps the filter
+  teamInUrl("activity", journalTeam);
   drawJournal();
 };
 function dayLabel(day) {
@@ -265,10 +252,7 @@ function journalLine(l, list) {  // list: the members of the line's team
   return { day, text, by, len };
 }
 function drawJournal() {
-  const name = t => t.archived ? `${t.name} (archived)` : t.name, one = journal.find(j => j.t.id === journalTeam);
-  $("a-team").replaceChildren(h("option", { value: "" }, "All teams"), ...journal.map(j => h("option", { value: j.t.id, selected: j === one }, name(j.t))));
-  const unknown = journalTeam && !over.teams.some(t => t.id === journalTeam);
-  const picked = journalTeam && !unknown ? journal.filter(j => j === one) : journal, prev = $("a-who").value, byName = new Map();  // one entry per name across teams, an active one if any
+  const { picked, note, loading } = teamPick("a-team", journal, journalTeam), prev = $("a-who").value, byName = new Map();  // one entry per name across teams, an active one if any
   for (const m of picked.flatMap(j => j.members).sort((a, b) => (a.state === "fired") - (b.state === "fired"))) if (!byName.has(m.name)) byName.set(m.name, m);
   $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"),
     ...[...byName.values()].map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
@@ -285,13 +269,63 @@ function drawJournal() {
     const { text, by, len } = journalLine(l, j.members), chips = s => mentions(s, j.members, j.t.id);
     const head = day !== last && h("li", { class: "day" }, el("h3", "", day ? dayLabel(day) : "No date"));
     last = day;
-    return [head, h("li", null, h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, name(j.t)),
+    return [head, h("li", null, h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, teamName(j.t)),
       by ? [mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
   };
   const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, drawJournal, "li").flat();  // even when empty: a filter change resets the count
-  const bad = picked.filter(j => j.err);
-  $("a-note").textContent = [unknown && `No team "${journalTeam}": showing all teams.`,
-    bad.length && `Not loaded: ${bad.map(j => `${j.t.name} (${j.err})`).join(", ")}`].filter(Boolean).join(" ");
+  $("a-note").textContent = note;
   $("journal").replaceChildren(...(lines.length ? rows
-    : [el("li", "muted", !over.teams.length ? "No teams yet." : !journal.length || (journalTeam && !unknown && !one) ? "Loading…" : who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "No journal lines yet.")]));
+    : [el("li", "muted", !over.teams.length ? "No teams yet." : loading ? "Loading…" : who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "No journal lines yet.")]));
+}
+
+// ---------- artifacts page (#/artifacts[/<team>]): every team's files and links, newest first ----------
+// what the team wrote or named in answers, and URLs from the chats (found and labelled by the server, never fetched)
+// artifacts: per team {t, items, err}; artTeam, artSig, artSeq: as for the journal
+// shortcut: every open fetches all teams' file and link lists; give the endpoints a limit when that gets slow
+let artifacts = [], artTeam = "", artSig = null, artSeq = 0;
+async function loadArtifacts() {
+  const seq = ++artSeq;
+  artSig = teamsSig();
+  const got = await Promise.all(allTeams().map(async t => {
+    const [files, links] = await Promise.allSettled(["/api/files", "/api/links"].map(u => api(u, undefined, t.id)));
+    return { t, err: (files.reason || links.reason)?.message,
+      items: [...(files.value || []).map(f => ({ ...f, kind: "files" })), ...(links.value || []).filter(l => /^https?:\/\//.test(l.url)).map(l => ({ ...l, kind: "links" }))] };
+  }));
+  if (seq !== artSeq) return;
+  artifacts = got;
+  drawArtifacts();
+}
+function showArtifacts(opening) {
+  drawArtifacts();
+  if (opening || artSig !== teamsSig()) poll(loadArtifacts)();
+}
+$("f-kind").onchange = () => drawArtifacts();
+$("f-team").onchange = () => {
+  artTeam = $("f-team").value;
+  teamInUrl("artifacts", artTeam);
+  drawArtifacts();
+};
+function drawArtifacts() {
+  const { picked, note, loading } = teamPick("f-team", artifacts, artTeam), kind = $("f-kind").value;
+  const items = picked.flatMap(a => a.items.filter(x => !kind || x.kind === kind).map(x => ({ ...x, t: a.t })))
+    .sort((a, b) => new Date(b.ts) - new Date(a.ts));
+  const draw = f => {
+    const by = (f.t.members || []).find(m => m.name === f.by)?.display || f.by;
+    const who = (...text) => h("div", { class: "role" }, h("a", { class: "jteam", href: `#/teams/${f.t.id}` }, teamName(f.t)), ...text);
+    if (f.kind === "links") return h("div", { class: "file" }, h("div", null,
+      h("a", { class: "ext", href: f.url, target: "_blank", rel: "noopener" }, f.label),
+      h("div", { class: "role" }, h("a", { class: "ext mono", href: f.url, target: "_blank", rel: "noopener" }, f.url)),
+      who(`${by}, ${ago(f.ts)}`)));
+    const url = fileUrl(f, f.t.id);
+    return h("div", { class: `file${f.exists ? "" : " gone"}` },
+      f.exists && IMG.test(f.path)
+        ? h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage }, h("img", { src: url, alt: f.path.split("/").pop(), loading: "lazy" })) : null,
+      h("div", null,
+        f.exists ? h("a", { class: "mono", href: url, target: "_blank", rel: "noopener", onclick: IMG.test(f.path) ? viewImage : null }, f.path) : el("span", "mono", f.path),
+        who(`${by}, ` + (f.exists ? `${f.size < 1024 ? f.size + " B" : f.size < 2 ** 20 ? Math.round(f.size / 1024) + " kB" : (f.size / 2 ** 20).toFixed(1) + " MB"}, ${ago(f.ts)}` : `missing, last seen ${ago(f.ts)}`))));
+  };
+  $("f-note").textContent = note;
+  const rows = paged("files", artTeam + "|" + kind, items, draw, drawArtifacts);  // even when empty: a filter change resets the count
+  $("f-list").replaceChildren(...(items.length ? rows
+    : [el("p", "muted", !over.teams.length ? "No teams yet." : loading ? "Loading…" : "Nothing yet. Files show up when a member writes them with an edit tool or names them in an answer; links when someone mentions one in a chat.")]));
 }

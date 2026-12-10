@@ -311,7 +311,6 @@ async function showThumbs() {
   try {
     const files = await api(`/api/files?team=${encodeURIComponent(t)}`);
     if (t !== team) return;
-    teamFiles = files;
     thumbWait = thumbWait.filter(p => {
       const found = chatImages(p.text, files);
       p.box.replaceChildren(...found.map(thumb));
