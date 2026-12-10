@@ -390,7 +390,7 @@ async function tplSave(e) {  // queued by tplWrite; Saves of e meanwhile only up
       try { e.old = (await api("/api/template-put", body, null)).name; }
       catch (x) { if (e === ed && !e.next) $("tpl-err").textContent = x.message; continue; }
       poll(drawTplList)();  // whichever editor is open now
-      if (e === ed && location.hash === at) { $("tpl-title").textContent = e.old; history.replaceState(null, "", tplHash(e.old)); }  // no hashchange: the editor stays as it is
+      if (e === ed && location.hash === at) { $("tpl-title").textContent = e.old; history.replaceState(history.state, "", tplHash(e.old)); }  // no hashchange: the editor stays as it is
       if (e === ed && !e.next) { const b = $("tpl-ed").querySelector(".primary"); $("tpl-ed-del").hidden = false;
         b.textContent = "Saved"; clearTimeout(tplTimer); tplTimer = setTimeout(() => { b.textContent = "Save template"; }, 1500); }
     }
@@ -442,7 +442,8 @@ $("tpl-ed-del").onclick = () => {
   tplWrite(async () => {  // after the saves before it, so e.old is the name they left
     try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
     poll(drawTplList)();
-    if (e === ed) location.replace("#/settings/templates");  // Back must not open the deleted one
+    // Back must not open the deleted one: return to the list it was opened from, else the list takes its place
+    if (e === ed) history.state?.from === "#/settings/templates" ? history.back() : location.replace("#/settings/templates");
   });
 };
 

@@ -397,7 +397,7 @@ function drawTeamHead() {
 const canon = hash => view === "team" && tab === "chat" && current && (hash === `#/teams/${team}` || hash === `#/teams/${team}/chat`) ? `#/teams/${team}/chat/${current}` : hash;
 document.addEventListener("click", e => {
   const href = e.target.closest?.('a[href^="#/"]')?.getAttribute("href");
-  if (href && !e.metaKey && !e.ctrlKey && !e.shiftKey && canon(href) === location.hash) e.preventDefault();
+  if (href && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && canon(href) === location.hash) e.preventDefault();
 });
 
 function route() {
@@ -425,6 +425,9 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+// Each history entry remembers the page it was opened from (settings.js goes Back to a template list only if it is there).
+if (!history.state) history.replaceState({}, "");  // the one the page was loaded with came from nowhere
+window.addEventListener("hashchange", e => { if (!history.state) history.replaceState({ from: new URL(e.oldURL).hash }, ""); });
 
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 const TEAM_PANELS = ["chat", "settings", "hire"];
