@@ -2794,6 +2794,7 @@ class N {
   get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
   get offsetTop() { return boxes().indexOf(this) * 50; }
   get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
+  querySelectorAll() { return []; }  // no ```choice blocks here
   get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
   take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
   before(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
@@ -8206,13 +8207,14 @@ const document = { createElement: tag => ({ tag, kids: [], className: "", attrs:
 """ + app[app.index("function h("):app.index("// Image viewer")] + """
 const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
-let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [];
-const $ = () => ({ children: log }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
+const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
 """ + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
-const bad = ["- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```");
+const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
+  .concat("```choice\\nOpen?\\n- a\\n- b");  // the fence never closes
 const parse = (t, on = true) => { const asks = [], out = md(t, false, on ? asks : null); return { asks, out }; };
 const seen = a => a.map(x => [x.q, x.options.map(o => [o.text, o.rec])]);
 console.log(JSON.stringify([seen(parse(one).asks), seen(parse(two).asks), parse(one).asks[0].buttons.map(text),
@@ -8233,19 +8235,25 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   console.log(JSON.stringify(seq));
   // your next message in the log closes the choices before it, not after it
   const old = entry(two), typed = entry(one), late = entry(one);
-  log = [old, { _mine: "Ship?: Yes\\nTag?: No" }, typed, {}, { _mine: "use 120 a minute, not 1160 a minute" }, late];
+  log = [old, { _mine: "Ship?: Yes\\nTag?: No" }, typed, {}, { _mine: "Which limit? 120 a minute, or not?" }, late];
   settleChoices();
   console.log(JSON.stringify([state(old), state(typed), state(late)]));
-  const pick = (own, ...opts) => pickedIn({ q: "Q", options: opts.map(text => ({ text })) }, own);
-  console.log(JSON.stringify([pick("Yesterday", "Yes", "No"), pick("160 a minute", "60 a minute"), pick("yes, `a+b` (x)", "`a+b` (x)", "c"), pick("Q: No\\nR: Yes", "Yes", "No")]));
+  const pick = (own, one) => pickedIn({ q: "Q", options: ["Yes", "No"].map(text => ({ text })) }, own, one);
+  console.log(JSON.stringify([pick("No", true), pick("Yes and No both have trade-offs. Can you clarify?", true), pick("yes", true),
+    pick("Q: No\\nR: Yes", false), pick("No", false)]));
+  // a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
+  const w = entry(one), other = entry(two);
+  queuedMine = ["hello", w._quote + "120 a minute"]; log = [w, other]; settleChoices();
+  const read = [fields[0].disabled]; ot = { archived: true }; settleChoices(); read.push(fields[0].disabled);
+  console.log(JSON.stringify([state(w), state(other), read]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        parsed, answered, settled, picked = out
+        parsed, answered, settled, picked, queued = out
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])
-        self.assertEqual(parsed[3], [[0, ["codebox"]]] * 6)  # malformed, or not asked for (a draft, a note): an ordinary code block
+        self.assertEqual(parsed[3], [[0, ["codebox"]]] * 8)  # malformed, or not asked for (a draft, a note): an ordinary code block
         quote = "> [lead]\n> ```choice\n> \n> Which limit?\n> - 60 a minute (recommended)\n> - 120 a minute\n> ```\n\n120 a minute"
         off = ["off", "off chosen"]
         self.assertEqual(answered, [
@@ -8254,8 +8262,9 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
             0, False, ["false", "true"],
             [["on", "on"], ["on", "on"]], False,
             "Ship?: Yes, with logs\nTag?: No", [off, off], True])
-        self.assertEqual(settled, [[["off chosen", "off"], off], [off], [["on", "on"]]])
-        self.assertEqual(picked, [[], [], ["`a+b` (x)"], ["No"]])
+        self.assertEqual(settled, [[["off chosen", "off"], off], [["off", "off"]], [["on", "on"]]])  # other words close, nothing marked
+        self.assertEqual(picked, [["No"], [], [], ["No"], []])
+        self.assertEqual(queued, [[off], [["on", "on"], ["on", "on"]], [False, True]])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies

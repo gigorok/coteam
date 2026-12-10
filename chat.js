@@ -194,7 +194,8 @@ function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
-  const noComposer = m?.state === "fired" || ot?.archived || ot?.unreadable;
+  const noComposer = readOnly(m, ot);
+  lockChoices();
   $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("title").title = m?.display || "";  // truncated in a narrow header
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
@@ -249,7 +250,7 @@ function render() {
 function select(name) {
   if (name === current) return;
   stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels();
-  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; thumbWait = []; pin(true); lastIn = null;
+  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
     $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
@@ -383,6 +384,7 @@ async function showThumbs() {
 
 // Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
 let queueOpen = false, qAll = new Set(), qBusy = false;
+let queuedMine = [];  // your messages waiting for the member shown: one that quotes a question answers it
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 function drawQueue(items) {
   const box = $("queue"), name = current, t = team, k = JSON.stringify([items, queueOpen, [...qAll]]);
@@ -403,6 +405,9 @@ function drawQueue(items) {
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
         await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text }, t);
+        queuedMine = queuedMine.filter(x => x !== e.text);  // an answer taken back opens its question
+        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote)) openAsks(b);
+        settleChoices();
         await loadMembers(); await loadQueue();
       }) }, "Remove"));
   }))] : []));
@@ -414,40 +419,35 @@ async function loadQueue() {
   qBusy = true;
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
-    if (name === current && t === team) drawQueue(items);  // a late answer for the member we left is dropped
+    if (name !== current || t !== team) return;  // a late answer for the member we left is dropped
+    queuedMine = items.filter(e => e.from === "you").map(e => e.text);
+    drawQueue(items); settleChoices();
   } finally { qBusy = false; }
 }
 
-// Which options your next message picked: its "question: option" line, else the options it names as whole words (the longer of two that overlap).
-function pickedIn(ask, own) {
-  const texts = ask.options.map(o => o.text), line = own.split("\n").find(l => l.startsWith(`${ask.q}: `))?.slice(ask.q.length + 2).trim();
-  if (texts.includes(line)) return [line];
-  const word = t => new RegExp(`(?<![\\p{L}\\p{N}])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u");
-  const hit = texts.filter(t => word(t).test(own));
-  return hit.filter(t => !hit.some(u => u !== t && u.includes(t)));
-}
+// Which options your message picked: only what the buttons send, the option itself (one block) or its "question: option" line (several).
+const pickedIn = (ask, own, one) => ask.options.map(o => o.text).filter(o => one ? own === o : own.split("\n").includes(`${ask.q}: ${o}`));
 function closeAsks(box, own) {  // box: an entry with ```choice blocks; own: what you wrote
   if (box._send) box._send.hidden = true;
   for (const ask of box._choices) {
-    const picked = pickedIn(ask, own);
+    const picked = pickedIn(ask, own.trim(), box._choices.length === 1);
     ask.buttons.forEach((b, i) => { b.disabled = true; b.classList.toggle("chosen", picked.includes(ask.options[i].text)); });
   }
   box._closed = true;
 }
-function openAsks(box) {  // the send failed
+function openAsks(box) {  // the send failed, or the queued answer was removed
   for (const b of box._choices.flatMap(a => a.buttons)) { b.disabled = false; b.classList.remove("chosen"); }
-  if (box._send) box._send.hidden = false;
+  if (box._send) box._send.hidden = Object.keys(box._picks).length < box._choices.length;
   box._closed = false;
 }
 // Makes the blocks of one message answer it, as a Reply. One block: a click sends the option. Several: a click picks, then Send.
 function wireChoices(box, asks, who, text, name, t) {
-  const picks = [];
+  const picks = box._picks = [];
+  box._quote = quoted(replyRef(who, text), "");  // what an answer to this message starts with
   const answer = async words => {
     if (box._closed) return;
-    // closed at once: a second click must not send twice. shortcut: a busy member's answer waits in the queue, so a chat opened
-    // again before it is delivered shows the buttons open; read the queue too if that bites.
-    closeAsks(box, words);
-    try { await sendTo(t, name, quoted(replyRef(who, text), words)); }
+    closeAsks(box, words);  // at once: a second click must not send twice
+    try { await sendTo(t, name, box._quote + words); }
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();
@@ -466,13 +466,24 @@ function wireChoices(box, asks, who, text, name, t) {
     if (pinned) toBottom();
   })));
 }
-// A message's choices close once you have written after it: your next message in the log marks what it picked.
+// A message's choices close once you have written after it (your next message in the log marks what it picked),
+// or while an answer quoting it is still queued.
 function settleChoices() {
   let mine = null;
   for (const b of [...$("log").children].reverse()) {
     if (b._mine !== undefined) mine = b._mine;
-    else if (b._choices && mine !== null) closeAsks(b, mine);
+    else if (b._choices) {
+      const waiting = queuedMine.find(x => x.startsWith(b._quote));
+      if (mine !== null) closeAsks(b, mine);
+      else if (waiting) closeAsks(b, waiting.slice(b._quote.length));
+    }
   }
+  lockChoices();
+}
+const readOnly = (m, ot) => m?.state === "fired" || !!ot?.archived || !!ot?.unreadable;  // a chat that takes no messages
+function lockChoices() {  // disabled, not only dimmed: Enter on a focused button must not send
+  const ro = readOnly(members.find(m => m.name === current), teamOf(team));
+  for (const f of $("log").querySelectorAll("fieldset.choice")) f.disabled = ro;
 }
 
 // Consecutive tool entries share one <details>; the last group in the log takes the next step. Closed unless the reader opened it.
@@ -739,7 +750,7 @@ async function jumpPin(p) {
 let replyTo = null;
 function setReply(who, text) {
   replyTo = who ? replyRef(who, text) : null;
-  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(brief(text)).slice(0, 120)}`),
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();
 }
@@ -793,18 +804,19 @@ function codeBox(code) {
   };
   return h("div", { class: "codebox" }, h("pre", null, el("code", "", code)), b);
 }
-// An agent's ```choice block: a question, then 2+ "- " options, one may end " (recommended)". null: not that, so it stays a code block.
+// An agent's ```choice block: a question, then 2+ "- " options, at most one ending " (recommended)". null: not that, so it stays a code block.
 function choiceOf(lines) {
   const [q, ...rest] = lines.map(l => l.trim()).filter(Boolean);
   if (!q || q.startsWith("- ") || rest.length < 2 || !rest.every(l => l.startsWith("- "))) return null;
-  return { q, options: rest.map(l => {
+  const options = rest.map(l => {
     const all = l.slice(2).trim(), text = all.replace(/ \(recommended\)$/, "");
     return { text: text.trim(), rec: text !== all };
-  }) };
+  });
+  return options.filter(o => o.rec).length > 1 ? null : { q, options };
 }
 function choiceBox(c) {  // c gets its node and buttons; wireChoices() makes them answer
   c.buttons = c.options.map(o => h("button", { type: "button", class: o.rec && "recommended" }, h("span", null, inline(o.text, true)), o.rec && el("span", "rec", "recommended")));
-  return c.node = h("div", { class: "choice", role: "group", "aria-label": c.q }, h("div", { class: "q" }, inline(c.q)), c.buttons);
+  return c.node = h("fieldset", { class: "choice", "aria-label": c.q }, h("div", { class: "q" }, inline(c.q)), c.buttons);
 }
 // The status file's first line is the state ("working: ...", "done: ..."); anything else gets the plain look.
 const ctxBand = c => { const d = c?.limit || c?.window, r = d ? c.tokens / d : -1; return r < 0 ? "" : r < .5 ? "done" : r < .7 ? "queue" : r < .9 ? "work" : "block"; };
@@ -839,8 +851,8 @@ function md(text, labels, asks) {  // asks: a list that gets the ```choice block
     if (l.startsWith("```")) {
       flush(); const code = [];
       for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
+      const ask = asks && lines[i]?.trim() === "```" && l.slice(3).trim() === "choice" && choiceOf(code);  // an unclosed fence stays code
       i++;
-      const ask = asks && l.slice(3).trim() === "choice" && choiceOf(code);
       if (ask) asks.push(ask);
       out.push(ask ? choiceBox(ask) : codeBox(code.join("\n")));
     } else if (l.includes("|") && isSep(lines[i + 1])) {

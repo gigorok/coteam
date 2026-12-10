@@ -544,7 +544,7 @@
   .entry .copy { position: absolute; top: 4px; right: 6px; padding: 1px 8px; font: 11px/1.5 var(--mono); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; opacity: 0; }
   .entry .codebox:is(:hover, :focus-within) .copy { opacity: 1; }  /* over the first line, so only when wanted */
   /* an agent's question with its options (```choice) */
-  .entry .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 8px 0; white-space: normal; }
+  .entry .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; margin: 8px 0; padding: 0; border: 0; white-space: normal; }
   .entry .choice .q { font-weight: 600; }
   .entry .choice button { max-width: 100%; gap: 8px; padding: 5px 12px; font-size: inherit; line-height: 1.4; text-align: left; white-space: normal; }
   .entry .choice button.recommended { border-color: var(--focus); }
@@ -553,7 +553,6 @@
   .entry .choice button.chosen { opacity: 1; }
   .entry .choice button.chosen::before { content: "✓"; }
   .entry .choice-send:not([hidden]) { display: flex; width: max-content; margin: 0 0 8px; }  /* its own line */
-  :is(#v-team.archived, #v-team.unreadable, .conv.ro) .entry .choice button:not(.chosen) { pointer-events: none; opacity: .4; }
   :is(#v-team.archived, #v-team.unreadable, .conv.ro) .entry .choice-send { display: none; }
   .entry ul, .entry ol { margin: 4px 0; padding-left: 22px; white-space: normal; }
   .entry.peer .body { padding-left: 10px; border-left: 2px solid var(--who, var(--queue)); }  /* --queue stays for non-members, e.g. coteam */
