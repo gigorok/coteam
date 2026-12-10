@@ -132,7 +132,8 @@ function memberRow(t, o) {
   const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.state === "working" && !stall && o.since && span(o.since.ts),
     o.queued && `${o.queued} queued`, o.bg && `${o.bg} bg`, subs(o)].filter(Boolean).join(" · ") || (o.cli === "codex" ? "codex" : "");
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
-  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, tip, o.status].filter(Boolean).join("\n") },
+  const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
+  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, tip, status].filter(Boolean).join("\n") },
     st(o.state || "idle"), avatar(o), h("span", { class: "nm" }, o.display), permTag(o),
     h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
@@ -350,6 +351,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
+  $("main").classList.toggle("chat", view === "team" && tab === "chat");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
   if (view === "artifacts") artTeam = id || "";
@@ -370,8 +372,12 @@ function drawPanel() {
   back.href = chat; back.hidden = tab === "chat";
   for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
-  // ← Chat and Cancel hide with their panel: focus goes back to what opened it
-  if (tab === "chat" && (from === back || from === $("hire-cancel"))) (was === "hire" ? $("rail-teams").querySelector(`[data-k="h:${team}"]`) : $("t-gear"))?.focus();
+  // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
+  // (then its chevron), and nothing in a folded tree takes focus (then the gear).
+  if (tab === "chat" && (from === back || from === $("hire-cancel"))) {
+    const link = was === "hire" && ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${team}"]`)).find(e => e?.getClientRects().length);
+    (link || $("t-gear")).focus();
+  }
   if (tab === "chat") { fit(); restoreScroll(); }
   if (tab === "settings") poll(fillSettings)();
   if (tab === "hire") $("h-name").focus();

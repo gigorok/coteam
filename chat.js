@@ -131,6 +131,7 @@ function render() {
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = m?.state === "fired" || ot?.archived || ot?.unreadable;
   $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  $("title").title = m?.display || "";  // truncated in a narrow header
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   $("cstate").className = now;
   $("cstate").textContent = now === "working" && o?.since ? `working ${span(o.since.ts)}` : now;

@@ -1145,7 +1145,7 @@ let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, se
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
-""" + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + \
+""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
@@ -1153,6 +1153,7 @@ const m = (name, o) => ({name, display: name, cli: "claude", state: "idle", queu
 const T = (id, o) => ({id, name: id, members: [m("lead"), m("bob", {state: "working", since: {ts: 1}, queued: 2, status: "working: x", step: "Bash: ls"})], fired: [{name: "ann", display: "ann"}], ...o});
 const rows = t => all(teamNode(t), n => ["m", "m un", "act"].includes(n.a.class)).map(n => [n.a.href || "button", text(n)]);
 const web = T("web"), out = [rows(web), rows(T("ops"))];
+const tips = t => all(teamNode(t), n => /chat\/(lead|bob)$/.test(n.a.href)).map(n => n.a.title.split("\n").pop());
 out.push(all(teamNode(web), n => n.a["aria-current"] === "page").map(n => n.a.href));  // the member on screen
 out.push(all(teamNode(web), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
 all(teamNode(T("ops")), n => n.a.class === "tw")[0].a.onclick(); out.push(JSON.parse(saved));  // opening another team is remembered
@@ -1160,9 +1161,13 @@ out.push(rows(T("ops")).length);
 all(teamNode(web), n => n.a["data-k"] === "x:web")[0].a.onclick(); out.push(rows(web).map(r => r[0]));  // Fired unfolds
 out.push(rows(T("old", {archived: "1", members: []})));  // folded: not the one on screen
 treeShut.old = false; out.push(rows(T("old", {archived: "1", members: []})));
+const stopped = {status: "working: y", status_ts: "T"};  // the lead's holds while anyone in the team is at work
+out.push(tips(T("web", {members: [m("lead", stopped), m("bob", stopped)]})), tips(T("web", {members: [m("lead", stopped), m("bob", {state: "working"})]})));
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy = out
+        self.assertEqual(alone, ["working: y · as of T ago"] * 2)
+        self.assertEqual(busy[0], "working: y")  # bob is at work
         self.assertEqual(web, [["#/teams/web/chat/lead", "av lead"], ["#/teams/web/chat/bob", "av bob 4 min · 2 queued"],
                                ["#/teams/web/hire", "+ Hire"], ["button", "▸ Fired (1)"]])
         self.assertEqual((ops, current, shut), ([], ["#/teams/web/chat/lead"], []))  # only the open team is expanded
@@ -1265,31 +1270,42 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
             self.skipTest("node not installed")
         rail = (ROOT / "rail.js").read_text()
         js = r"""
-const els = {}, $ = id => els[id] ||= {attrs: {}, dataset: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; }};
+const els = {}, $ = id => els[id] ||= {attrs: {}, dataset: {}, classList: {toggle(c, on) { this[c] = on; }}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; }};
 const document = {activeElement: null}, location = {hash: ""}, window = {scrollTo() {}};
 const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
 let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
-const hireLink = {focus() { document.activeElement = this; }};
-$("rail-teams").querySelector = q => q === `[data-k="h:t"]` ? hireLink : null;
+const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : []; }, focus() { document.activeElement = this; }}), hireLink = link(), chevron = link();
+let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
+$("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
 const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
-const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
+const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("main").classList.chat, $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
 const out = ["#/teams/t/chat", "#/teams/t/settings", "#/teams/t/hire", "#/teams/t/members", "#/teams/t/files-links"].map(at);
+const landed = () => document.activeElement === $("t-gear") ? "t-gear" : document.activeElement === hireLink ? "+ Hire" : document.activeElement === chevron ? "chevron" : "";
 for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hire", "hire-cancel"]]) {
   at("#/teams/t/" + panel); document.activeElement = $(button); at("#/teams/t/chat");
-  out.push(document.activeElement === $("t-gear") ? "t-gear" : document.activeElement === hireLink ? "+ Hire" : "");
+  out.push(landed());
 }
+const cancel = () => { at("#/teams/t/hire"); document.activeElement = $("hire-cancel"); at("#/teams/t/chat"); return landed(); };
+delete links['[data-k="h:t"]']; out.push(cancel());  // the team was folded meanwhile
+chevron.shown = false; out.push(cancel());  // the whole tree is
+at("#/artifacts"); out.push($("main").classList.chat);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        chat_view = ["chat", "chat", True, "false", "#/teams/t/settings"]
+        chat_view = ["chat", "chat", True, True, "false", "#/teams/t/settings"]
         self.assertEqual(out, [
-            chat_view, ["settings", "settings", False, "page", "#/teams/t/settings"], ["hire", "hire", False, "false", "#/teams/t/settings"],
+            chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings"], ["hire", "hire", False, False, "false", "#/teams/t/settings"],
             chat_view, chat_view,  # old tab names are just the chat
-            "t-gear", "+ Hire", "+ Hire"])
+            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
+        css = (ROOT / "app.css").read_text()  # Safari 14 (the Mac app on macOS 11) has no :has(), so the chat's layout hangs off a class
+        self.assertNotIn("main:has(", css)
+        self.assertIn("main.chat { display: flex; flex-direction: column; height: 100vh;", css)
+        self.assertIn('<main id="main">', page)
+        self.assertRegex(css, r"#title \{ flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;")  # a long name leaves the buttons alone
 
     def test_page_late_hire_answer_leaves_another_team_alone(self):
         if not shutil.which("node"):
@@ -1430,7 +1446,7 @@ console.log(JSON.stringify(out));"""
         rail = (ROOT / "rail.js").read_text()
         members = (ROOT / "members.js").read_text()
         js = r"""
-const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }, classList: {add() {}, remove() {}}};
+const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }, classList: {add() {}, remove() {}, toggle() {}}};
 const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev"}]}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
 const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
