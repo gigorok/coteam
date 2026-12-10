@@ -33,9 +33,9 @@ function drawMembersTab(t) {
 const CLI_NAMES = { claude: "Claude", codex: "Codex" };
 // The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
 const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };
-let cliArm = null;  // {team, name, to, who, timer}: the one armed switch, for the menu and the Members row alike
+let cliArm = null;  // {team, name, to, who, session, timer}: the one armed switch, for the menu and the Members row alike
 const cliRow = (t, name) => teamOf(t)?.members.find(x => x.name === name);
-const cliWho = m => JSON.stringify([m.hired, m.cli, m.worked]);  // a rehire, a switch made elsewhere or a turn since: not what was confirmed
+const cliWho = m => JSON.stringify([m.session, m.cli, m.worked]);  // a rehire, a switch made elsewhere or a turn since: not what was confirmed
 const cliWorking = (t, m) => m.state === "working" || t === team && !!members.find(x => x.name === m.name)?.busy;  // the chat's poll may know of a turn before the overview does
 const cliBusy = (t, m) => cliWorking(t, m) ? `${m.display} is working; stop them first` : null;
 const cliWarning = m => `Starts a new session: ${m.display} won't remember this conversation.`;
@@ -58,7 +58,7 @@ function armCli(t, name, to) {  // to: null disarms
   dropCliArm();
   const m = cliRow(t, name);
   if (to && m) {
-    cliArm = { team: t, name, to, who: cliWho(m), timer: setTimeout(() => { dropCliArm(); drawCliArm(); }, 8000) };
+    cliArm = { team: t, name, to, who: cliWho(m), session: m.session, timer: setTimeout(() => { dropCliArm(); drawCliArm(); }, 8000) };
     guard(async () => {  // the config may have changed in another tab
       await loadCfg(); drawCliArm();
       if (!cliOn(to)) throw new Error(`${CLI_NAMES[to]} is off or not installed`);
@@ -66,12 +66,14 @@ function armCli(t, name, to) {  // to: null disarms
   }
   drawCliArm();
 }
-// In the queue of the model and effort saves. Read again after, so the menus take the new CLI's models and levels.
+// In the queue of the model and effort saves; the server checks the session, which can change while the request waits.
+// Read again after, so the menus take the new CLI's models and levels.
+// shortcut: once a CLI turned off has removed a picker, turning it on in another tab doesn't bring the picker back; a reload does.
 async function switchCli(t, name, cli) {
-  const armed = armedCli(t, name) === cli;
+  const arm = armedCli(t, name) === cli && cliArm;
   armCli(t, name, null);
-  if (!armed) return;  // a stale button never sends
-  try { await inRunQ(() => api("/api/cli", { name, cli }, t)); }
+  if (!arm) return;  // a stale button never sends
+  try { await inRunQ(() => api("/api/cli", { name, cli, session: arm.session }, t)); }
   finally { await poll(loadOverview)(); await loadMembers(); }
   if (t === team && name === current) await poll(loadCommands)();  // the old session's slash commands are gone
 }

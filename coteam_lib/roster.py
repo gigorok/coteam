@@ -285,8 +285,9 @@ def set_effort(name, effort):
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
 
 
-def set_cli(name, cli):
-    """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's."""
+def set_cli(name, cli, session=None):
+    """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's.
+    session: the one the page's confirmation was for ("" if it had none); None doesn't check."""
     from .clis import default_model
     from .messages import kick, log_quiet, queued
     from .turns import log_quietly
@@ -298,6 +299,8 @@ def set_cli(name, cli):
     with locked("roster"):
         r = roster()
         m = member(name, r)
+        if session is not None and session != (m.get("session_id") or ""):  # rehired, or switched or started since
+            raise Err(f"{name} has a new session since you confirmed; nothing was switched")
         if m.get("cli", "claude") == cli:
             raise Err(f"{name} already runs on {cli}")
         with locked(f"{name}.run", block=False) as free:  # saved while held, so no turn starts on a half-switched member

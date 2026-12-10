@@ -1616,7 +1616,7 @@ const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: 
 const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
-let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
+let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
 let cfg = {}, reloaded = 0, drew = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
@@ -1725,21 +1725,24 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   const shown = () => !!cliPicker("t", row)[1];
   open(); press("cli:codex"); expire(); ends.push(clis().length, !!armedCli("t", "dev"));  // the menu
   pop.hidden = true; tab = "members"; let go = arm(); let seen = drew; expire(); ends.push(drew - seen, shown()); await go.a.onclick();
-  for (const other of [{ hired: "later" }, { worked: "later" }, { cli: "codex" }]) { row = was; go = arm(); row = { ...was, ...other }; await go.a.onclick(); row = was; ends.push(shown()); }
+  for (const other of [{ session: "later" }, { worked: "later" }, { cli: "codex" }]) { row = was; go = arm(); row = { ...was, ...other }; await go.a.onclick(); row = was; ends.push(shown()); }
   go = arm(); members = [{ name: "dev", busy: true }]; ends.push(shown()); members = []; ends.push(shown());
   open(); press("cli:codex"); closePanels(); ends.push(!!armedCli("t", "dev"));  // closed with its menu
   await tick(); ends.push(calls.length - at); errs.length = 0;
+  // held in the saves' queue, the request still names the session that was confirmed, for the server to check
+  saveRun("effort", "dev", "low", "t", "claude"); await tick(); const held = arm().a.onclick(); row = { ...was, session: "next" };
+  done.at(-1).ok(); await tick(); done.at(-1).ok(); await held; ends.push(calls.at(-1)[1].session); row = was; errs.length = 0;
   pop.hidden = true; elsewhere = () => { cfg = { ...cfg, codex: { on: false, installed: true } }; }; arm(); await tick(); ends.push(shown(), errs.slice());
   globalThis.setTimeout = real;
   console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts, sw, ends]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         out, menu, before, after, labels, arrows, panel, compacted, efforts, sw, ends = out
-        self.assertEqual(ends, [2, False, 1, False, False, False, False, False, False, False, 0, False, ["Codex is off or not installed"]])
+        self.assertEqual(ends, [2, False, 1, False, False, False, False, False, False, False, 0, "s1", False, ["Codex is off or not installed"]])
         idle = [["cli:claude", "true", None, False], ["cli:codex", "false", None, False]]
         warning = "Starts a new session: Dev won't remember this conversation."
         self.assertEqual(sw, [[], idle, [idle[0], ["cli:codex", "false", "armed", False], ["cli-go", None, "go", False]], 0, 2, 2,
-                              [["/api/cli", {"name": "dev", "cli": "codex"}, "t"]], 1, 2,
+                              [["/api/cli", {"name": "dev", "cli": "codex", "session": "s1"}, "t"]], 1, 2,
                               [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]], "Dev is working; stop them first",
                               [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]],
                               ["badge claude", False, ["claude"], None], ["badge claude", False, ["codex"], [warning, "Switch"]], ["badge claude", True, ["claude"], None], ["badge claude", False, ["claude"], None]])
@@ -4157,7 +4160,14 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         self.wait_idle("bob")
 
         self.background_api()
-        self.wait_for(lambda: self.post("/api/cli", {"name": "bob", "cli": "claude"})[0] == 200, "switch back")
+        # the page's confirmation names the session it was for: another one (a rehire, a first turn since) is refused
+        before = (self.home / "roster.json").read_text()
+        for session in ("not-this-one", ""):
+            self.assertEqual(self.post("/api/cli", {"name": "bob", "cli": "claude", "session": session}),
+                             (400, {"error": "bob has a new session since you confirmed; nothing was switched"}))
+        self.assertEqual((self.home / "roster.json").read_text(), before)
+        request = {"name": "bob", "cli": "claude", "session": one()["session_id"]}
+        self.wait_for(lambda: self.post("/api/cli", request)[0] == 200, "switch back")
         back = one()
         self.assertEqual((back["cli"], back["model"], back["effort"], back["started"]), ("claude", "sonnet", None, False))
         self.assertNotIn(back["session_id"], (None, old["session_id"]))
@@ -4166,6 +4176,12 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         self.wait_for(lambda: len(self.calls_list()) == 3, "claude again")
         argv = self.calls_list()[-1]["argv"]
         self.assertEqual(argv[argv.index("--session-id") + 1], back["session_id"])
+
+    def test_switch_cli_of_an_unstarted_codex_member(self):  # the page sends "" for "no session yet"
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+        mod, _ = self.in_process()
+        mod.set_cli("bob", "claude", "")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "claude")
 
     def test_switch_cli_refused(self):
         self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
@@ -6731,7 +6747,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         lead = o["teams"][0]["members"][0]
         self.assertEqual((o["teams"][0]["id"], lead["name"], lead["state"], len(lead["tape"])), ("main", "lead", "idle", 48))
         self.assertEqual(lead["answer"]["text"], "echo: hi")
-        self.assertRegex(lead["hired"], r"^\d{4}-\d\d-\d\dT")  # the page ties a pending CLI switch to the hire
+        self.assertEqual(lead["session"], json.loads((self.home / "roster.json").read_text())["lead"]["session_id"])  # the page ties a pending CLI switch to it
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
         self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
