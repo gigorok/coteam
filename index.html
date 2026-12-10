@@ -36,6 +36,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 </nav>
 <aside id="tree" aria-label="Teams">
   <div id="rail-group"><b>Teams</b><a href="#/new" class="btn small" data-view="new">+ New team</a></div>
+  <button id="kbar" type="button" aria-haspopup="dialog">Go to or message…</button>
   <div id="rail-teams"></div>
   <div id="ver" title="coteam version"></div>
 </aside>
@@ -102,6 +103,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
           <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
           <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
           <button class="small danger" id="fire" type="button">Fire</button>
+          <button class="small" id="inspbtn" type="button" aria-controls="insp" title="Show or hide the details panel">Details</button>
         </div>
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
@@ -130,6 +132,10 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
           <div class="cpop" id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden></div>
         </form>
       </div>
+      <aside id="insp" aria-label="Details" hidden>
+        <section id="insp-member"><h3>This member</h3><dl></dl></section>
+        <section id="insp-team"><h3>Team <a class="btn small" id="insp-set">Settings</a></h3></section>
+      </aside>
     </div>
 
     <div class="panel" id="tab-hire" data-panel hidden>

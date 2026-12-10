@@ -195,8 +195,12 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: every team's files and links,
   newest first, filtered by team and kind; Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
-- Cmd+K (Ctrl+K off Mac) opens a palette to go to a page, a team or a member; before you type, members who need you come first.
+- Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
+  before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
+- Right of a chat, the Details panel has the lead's status, the member's model, effort, context, folder and spend,
+  their background tasks, the pinned messages and the team's facts. Its button folds it, and they show above the chat
+  and in the team's header instead, as they do in a window narrower than 1000 px.
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
