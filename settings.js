@@ -1,4 +1,4 @@
-// ---------- settings: the team's settings tab, and the same fields on the new-team page ----------
+// ---------- settings: the team's settings panel, and the same fields on the new-team page ----------
 const FIELDS = [
   ["context", "Team context", "Every member reads it on every turn.", "textarea", "What the team works on, rules to follow, useful links"],
   ["lead_instructions", "Extra instructions for the lead", "", "textarea", "e.g. keep at most 3 members; ask me before firing anyone"],
@@ -36,7 +36,7 @@ function fields(prefix, name) {
     return d;
   });
 }
-let mcpList = [];  // /api/mcp for the team in the settings tab: [{name, source}]
+let mcpList = [];  // /api/mcp for the team in the settings panel: [{name, source}]
 const MCP_NAME = /^[A-Za-z0-9_-]{1,100}$/;  // the server's rule; other names (claude.ai connectors, spaces) can't be picked one by one
 // The mcp setting as a field: its value ("" every server, "none", or names one per line) lives in the radios and checkboxes,
 // so values(), setField() and a form reset treat it like any input.

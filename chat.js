@@ -8,10 +8,7 @@ async function loadMembers() {
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList)) {  // ot: rows show the overview's state too
-    render();
-    if (tab === "members" && ot) drawMembersTab(ot);
-  }
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList)) render();  // ot: rows show the overview's state too
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -56,7 +53,7 @@ async function loadTails() {
     if (e && t0 === team && name === current) drawTail(e, t, k);
   }));
 }
-// /api/members lists fired members too; the chat list shows only active ones, except in an archived team where everyone is fired.
+// /api/members lists fired members too; the chat list shows active ones, with the fired folded under them, except in an archived team where everyone is fired.
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
@@ -149,10 +146,20 @@ function memberRows(list, row) {
   if (i >= 0 && list.length > i + 1) rows.splice(i + 1, 0, h("li", { class: "cap", "aria-hidden": "true" }, "Team"));
   return rows;
 }
+// Under the members: + Hire, then the fired ones (their chats are read-only), folded. A folded list still shows the open one.
+let firedOpen = false;
+function extraRows(row) {
+  const fired = members.filter(m => !listed(m));
+  return [h("li", { class: "hire" }, h("button", { type: "button", id: "hire-toggle", "data-name": "+hire", onclick: () => { location.hash = `#/teams/${team}/hire`; } }, "+ Hire")),
+    ...fired.length ? [h("li", { class: "fired" }, h("button", { type: "button", "data-name": "+fired", "aria-expanded": String(firedOpen), onclick: () => { firedOpen = !firedOpen; render(); } },
+      el("span", "chev", firedOpen ? "▾" : "▸"), `Fired (${fired.length})`)),
+      ...fired.filter(m => firedOpen || m.name === current).map(row)] : []];
+}
 function render() {
   const focused = document.activeElement?.dataset?.name;
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
-  $("members").replaceChildren(...memberRows(members.filter(listed), m => memberRow(m, ot, state(m.name))));
+  const row = m => memberRow(m, ot, state(m.name));
+  $("members").replaceChildren(...memberRows(members.filter(listed), row), ...extraRows(row));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
@@ -220,7 +227,7 @@ function select(name) {
   if (name && view === "team" && tab === "chat") history.replaceState(null, "", `#/teams/${team}/chat/${name}`);
   render();
   fit();  // the restored draft's height
-  restoreScroll();  // after render, which can resize the log; if the log is hidden, drawTabs gets here once it shows
+  restoreScroll();  // after render, which can resize the log; if the log is hidden, drawPanel gets here once it shows
   poll(loadCommands)();
   loadLog();
 }
@@ -240,7 +247,7 @@ function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) o
   if (logKey) saved.set(logKey, { nodes: [...$("log").childNodes], next, oldest, thumbWait, pinned, lastTop, newmsg: unseen });
   logKey = null;
 }
-// Only once the log is shown and laid out; a no-op while it is hidden, drawTabs tries again when chat shows.
+// Only once the log is shown and laid out; a no-op while it is hidden, drawPanel tries again when chat shows.
 function restoreScroll() {
   const l = $("log");
   if (l.offsetParent) {
@@ -763,7 +770,7 @@ function syncBox() {
   if (show) $("msg").setAttribute("aria-describedby", "sugdesc"); else $("msg").removeAttribute("aria-describedby");
 }
 
-// Model and effort of the member being chatted with, in a menu above its button; the same calls as the Members tab's pickers.
+// Model and effort of the member being chatted with, in a menu above its button; saved through the same API as the command line.
 // It and the context panel are shown with `hidden`, not the popover API: the Mac app runs back to macOS 11, whose WebKit has none.
 function drawRuns() {
   const pop = $("runpop"), name = pop._name, t = pop._team, row = teamOf(t)?.members.find(x => x.name === name);

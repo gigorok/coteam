@@ -89,7 +89,7 @@ the lead in its chat what you want done.
 
 ### Team settings
 
-Set them with `new-team` flags, the `settings` command or the team's Settings tab. They are read on every turn, so
+Set them with `new-team` flags, the `settings` command or the page's team settings (the gear in the team header). They are read on every turn, so
 changes apply to existing members from their next turn.
 
 - **Context:** the team's `shared.md`, included in every member's instructions.
@@ -188,7 +188,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
-- The dashboard, the teams list, each team's chat, members and settings; Artifacts: every team's files and links,
+- The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: every team's files and links,
   newest first, filtered by team and kind; Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
 - Cmd+K (Ctrl+K off Mac) opens a quick switcher to any team or member; before you type, members who need you come first.
@@ -196,9 +196,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
   them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
-- A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
-  and picks their model and effort (from their next turn). There and in the chat's model menu you can also switch a
-  member between Claude and Codex: it starts a new session, so you confirm with Switch.
+- Under a team chat's member list, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose chats
+  are read-only (an archived team lists everyone).
+- A member's chat has a Stop button while they work. Its model menu also switches the member between Claude and Codex:
+  it starts a new session, so you confirm with Switch.
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
   is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
@@ -227,7 +228,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   instead (if Claude is on and installed), and `new-team` prints a line for each. The New team page previews this:
   such a member is marked "→ Claude" with the reason (off or not installed).
 - On the page, the New team form has a template picker that fills the fields and lists the members (× drops one;
-  Delete template asks for a second click). A team's Settings tab has Save as template, with a tick per member
+  Delete template asks for a second click). A team's settings have Save as template, with a tick per member
   ("Overwrite template" when the name exists).
 - App Settings has a Templates tab (`#/settings/templates`): the list and New template. A template opens in an editor
   (`#/settings/templates/<name>`, a new one at `+new`; "← Templates" goes back, Close and Delete return to the list,
@@ -264,7 +265,7 @@ pauses, resumes and removes them.
 ./coteam cli rita codex            # or claude: a new session (the conversation doesn't carry over), with the model and
                                    # effort a new hire on it gets; refused while rita is working or if that CLI is off
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
-                                   # (edit those files, or add one, in the page's Settings tab under Groups)
+                                   # (edit those files, or add one, in the page's team settings under Groups)
 ./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`
                                    # goes back to the guess from the role
 ./coteam permanent rita on         # tag rita "permanent" and protect rita from fire (`fire --force` overrides);
