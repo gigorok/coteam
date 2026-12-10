@@ -929,7 +929,7 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         js = """
 let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [];
 const h = (tag, a, ...kids) => {
-  const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
+  const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", isConnected: true, append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
   if (tag === "select") {  // as a real one: only a listed value sticks, a refill selects the first
     let v = n.kids[0]?.a.value ?? "";
     Object.defineProperty(n, "value", {get: () => v, set: x => v = n.kids.some(o => o.a.value === x) ? x : ""});
@@ -937,7 +937,7 @@ const h = (tag, a, ...kids) => {
   }
   made.push(n); return n;
 };
-const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}};
+const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}}, page_ = {}, $ = () => page_;
 const T = (id, ...m) => ({id, name: id, members: m.map(name => ({name, display: name}))});
 const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob")], teamOf = id => teams.find(t => t.id === id);
 const api = async (url, body, t) => { calls.push([url.slice(14), t, body.to]); if (fail) throw new Error("no"); };
@@ -945,7 +945,7 @@ const drawAutomations = async () => drawn++;
 """ + code + """
 const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
   const [tsel, msel] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
-  return {tsel, msel, err, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
+  return {tsel, msel, err, form, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
 (async () => {
   const out = [];
   let d = open(); out.push([d.tsel.a.disabled ?? false, d.tsel.a.required, d.msel.a.required, d.picked()]);
@@ -956,10 +956,14 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
   // a team that isn't live, or a fired member: nothing is picked for the human, and the reason shows
   d = open({team: "gone", error: "no team named gone"}); out.push([d.picked(), d.err.textContent]); d.go("b"); out.push(d.picked());
   out.push(open({to: "olga"}).picked());
+  // the answer to a Save arrives after its dialog is gone (closed, or another one open): that one stays, the list still redraws
+  d = open(); d.form.isConnected = false; await d.submit(); out.push([!!d.box.closed, drawn]);
+  fail = true; d = open(); d.form.isConnected = false; await d.submit(); out.push([d.err.textContent, page_.textContent]);
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        enabled, members, same, moved, failed, gone, then, fired = out
+        enabled, members, same, moved, failed, gone, then, fired, late, late_failed = out
+        self.assertEqual((late, late_failed), ([False, 1], ["", "Automation not saved: no"]))
         self.assertEqual(enabled, [False, True, True, ["a", "rita"]])
         self.assertEqual(members, ["lead", "rita"])
         self.assertEqual(same, [["edit", "a", "rita"]])
@@ -983,7 +987,7 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
         js = """
 const $ = () => ({ replaceChildren(...k) { this.kids = k; } }), first = s => s.split("\\n")[0], guard = f => f;
 const opened = [], openAutomation = (teams, x) => opened.push([teams.map(t => t.id), x.id]);
-const toasts = [], toast = (t, m) => toasts.push(m.answer.text); let release;
+const toasts = [], toasted = [], toast = (t, m) => { toasts.push(m.answer.text); toasted.push(t.id); }; let release;
 const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("|");
 let view = "automations", asked = [];
@@ -1000,23 +1004,31 @@ let nxt = null, now = 0; Date.now = () => now;
   nxt = "2026-12-09T09:00"; await drawAutomations(); stale.push(autoStale());
   now = Date.parse(nxt); stale.push(autoStale());  // it passed: redraw
   await drawAutomations(); stale.push(autoStale()); now += 3e4; stale.push(autoStale());  // not sent yet: again in 30 s, not on every poll
+  nxt = null; await drawAutomations(); const hired = [autoStale()];  // a hire or a rehire, then a fire
+  over.teams[1].members.push({ name: "bob", display: "Bob" }); hired.push(autoStale()); await drawAutomations();
+  over.teams[1].members.pop(); hired.push(autoStale()); nxt = "2026-12-09T09:00";
   // Run now in flight: a redraw draws its button disabled; the answer enables the new one
   const find = n => n?.p?.["aria-label"]?.startsWith("Run now") ? n : (n?.kids || []).map(find).find(Boolean), off = [find(drawn).p.disabled];
   const run = find(drawn).p.onclick({ currentTarget: { isConnected: false } });
   await drawAutomations(); off.push(find(drawn).p.disabled);
   release({ to: "lead", started: false }); await run; off.push(find(drawn).p.disabled);
+  // moved elsewhere meanwhile: the toast (and its chat link) take the team from the answer, and the list is read again
+  const before = asked.length, again = find(drawn).p.onclick({ currentTarget: {} }); release({ to: "lead", started: true, team: "b" }); await again;
+  const ran = [toasted, asked.length - before]; asked.length = 1;
   const all = (n, f) => [...(f(n) ? [n] : []), ...(n.kids || []).flatMap(k => all(k, f))];
   const runs = all(drawn, n => n.p?.["aria-label"]?.startsWith("Run now")).map(n => n.p.disabled);
   all(drawn, n => n.tag === "button" && txt(n) === "Edit")[1].p.onclick();
   const heads = all(drawn, n => n.tag === "h2").map(txt);
   fail = true; await drawAutomations();
-  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn)]));
+  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn), hired, ran]));
 })();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text, stale, off, toasts, runs, opened, heads, failed = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale, off, toasts, runs, opened, heads, failed, hired, ran = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(stale, [False, False, True, False, True])
-        self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them"]))
+        self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them", "Sent to lead"]))
+        self.assertEqual(hired, [False, True, True])
+        self.assertEqual(ran, [["a", "b"], 1])  # no `team` in the answer: the row's; then the answer's, and one reload
         self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
         self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
         self.assertIn("3 automations", text)

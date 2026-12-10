@@ -457,10 +457,12 @@ $("tpl-ed-del").onclick = () => {
 };
 
 // ---------- Automations (#/automations): every team's, from one store; the running `coteam ui` sends each at its local time (once a day, late if it was down) ----------
-let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the live teams the list was drawn for; autoDue: when a shown next run passes
+let autoSeq = 0, autoBox, autoSig = null, autoDue = Infinity;  // autoSig: the live teams and members the list was drawn for; autoDue: when a shown next run passes
 const running = new Set();  // ids of the Run now requests in flight: a redrawn button stays disabled
 const liveIds = () => over.teams.filter(t => !t.archived).map(t => t.id).join();
-const autoStale = () => liveIds() !== autoSig || Date.now() >= autoDue;
+// a hire, fire or rehire changes what a row can run (its `error` is the server's), so the members count too
+const autoKey = () => over.teams.filter(t => !t.archived).map(t => `${t.id}:${t.members.map(m => m.name)}`).join(";");
+const autoStale = () => autoKey() !== autoSig || Date.now() >= autoDue;
 // "today, 09:00" / "tomorrow, 09:00" / "Thu 10 Dec, 09:00" in the browser's time, from the API's "YYYY-MM-DDTHH:MM+HH:MM"
 function nextRun(next) {
   const d = new Date(next), now = new Date(), tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
@@ -469,7 +471,7 @@ function nextRun(next) {
 }
 async function drawAutomations() {
   const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
-  autoSig = liveIds(); autoDue = Infinity;
+  autoSig = autoKey(); autoDue = Infinity;
   const { list = [], err } = await api("/api/schedules", undefined, null).then(list => ({ list }), e => ({ err: e.message }));
   if (n !== autoSeq || view !== "automations") return;
   const due = list.filter(x => x.next).map(x => Date.parse(x.next));
@@ -486,11 +488,13 @@ async function drawAutomations() {
         x.error ? el("span", "muted", x.error) : null),  // why it won't run
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
-      // shortcut: a member fired while the page is open stays clickable until a redraw (the server answers 400)
       h("button", { type: "button", class: "small", disabled: running.has(x.id) || !!x.error, "aria-label": `Run now: ${x.name || first(x.text)}`, onclick: guard(async e => {
         const b = e.currentTarget; b.disabled = true; running.add(x.id);
-        try { const r = await api("/api/schedule-run", { id: x.id }); toast(g.t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } }); }
-        finally { running.delete(x.id); b.disabled = false; if (!b.isConnected) await drawAutomations(); }  // redrawn meanwhile: enable the new button
+        try {
+          const r = await api("/api/schedule-run", { id: x.id });
+          const t = teamOf(r.team) ?? (r.team ? { id: r.team, name: r.team } : g.t);  // r.team: it may have moved since the list was drawn
+          toast(t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } });
+        } finally { running.delete(x.id); b.disabled = false; await drawAutomations(); }  // what ran, or why not, may differ from the row
       }) }, "Run now"),
       h("button", { type: "button", class: "small", disabled: !teams.length, onclick: () => openAutomation(teams, x) }, "Edit"),
       h("button", { type: "button", class: "small", onclick: guard(async () => { await api("/api/schedule-pause", { id: x.id, paused: !x.paused }); await drawAutomations(); }) }, x.paused ? "Resume" : "Pause"),
@@ -546,9 +550,12 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
       const body = { name: name.value, to: msel.value, at: at.value, days: kind.value || days.value, text: text.value };
       // the third argument is sent as `team`, the automation's own: another one picked on edit moves it
       await api(edit ? "/api/schedule-edit" : "/api/schedule-add", edit ? { id: edit.id, ...body } : body, tsel.value);
-      autoBox.close();
+      if (form.isConnected) autoBox.close();  // closed, or another one opened, meanwhile: that one is left alone
       await drawAutomations();
-    } catch (e) { err.textContent = e.message; }
+    } catch (e) {
+      if (form.isConnected) err.textContent = e.message;
+      else $("err").textContent = `Automation not saved: ${e.message}`;
+    }
   };
   autoBox.replaceChildren(form);
   autoBox.showModal(); (edit ? text : name).focus();
