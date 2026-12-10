@@ -2988,7 +2988,10 @@ const out = {};
         mod.use_team("main")
         files = [{"name": n, "data": base64.b64encode(b"x").decode()} for n in ("dash-board.png", "log.txt")]
         typed = "see\n\nAttached files:\n- /tmp/notes.txt"  # not an upload: left as typed
+        stamped = "x\n\nAttached files:\n- /tmp/20261210-120000-abcdef-notes.txt"  # stamped, but not under uploads/
+        odd = "hi\n\nAttached files:\n- /t/uploads/lead\u2028x/20261210-120000-abcdef-a.txt"  # U+2028 is no line break here
         for text, want in ((mod.attach("lead", "look at this", files), "look at this [dash-board.png, log.txt]"),
+                           (stamped, stamped), (odd, "hi [a.txt]"),
                            (mod.attach("lead", "", files[:1]), "[dash-board.png]"),
                            (mod.attach("lead", "y" * 300, files[1:]), "y" * 200 + " [log.txt]"),
                            (typed, typed), ("z" * 300, "z" * 200)):

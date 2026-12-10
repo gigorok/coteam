@@ -52,10 +52,10 @@ def attach(name, text, files):
 def brief_message(text):
     """For a one-line notice: the first 200 characters of the words, then attach()'s list as bare file names. Only a list of
     upload names counts, so a typed one stays as it is."""
-    m = re.search(r"\n\nAttached files:\n((?:- [^\n]*/\d{8}-\d{6}-[0-9a-f]{6}-[^/\n]+(?:\n|\Z))+)\Z", text)
+    m = re.search(r"\n\nAttached files:\n((?:- [^\n]*/uploads/[^/\n]+/\d{8}-\d{6}-[0-9a-f]{6}-[^/\n]+(?:\n|\Z))+)\Z", text)
     if not m:
         return text[:200]
-    names = ", ".join(line.rsplit("/", 1)[1].split("-", 3)[3] for line in m[1].splitlines())
+    names = ", ".join(line.rsplit("/", 1)[1].split("-", 3)[3] for line in m[1].rstrip("\n").split("\n"))  # not splitlines(): a path may hold U+2028
     return f"{text[:m.start()][:200]} [{names}]".lstrip()
 
 
