@@ -89,7 +89,7 @@ the lead in its chat what you want done.
 
 ### Team settings
 
-Set them with `new-team` flags, the `settings` command or the page's team settings (the gear in the team header). They are read on every turn, so
+Set them with `new-team` flags, the `settings` command or the page's team settings (the gear in the team header, or Settings in a chat's Details panel). They are read on every turn, so
 changes apply to existing members from their next turn.
 
 - **Context:** the team's `shared.md`, included in every member's instructions.
@@ -196,7 +196,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; drag the tree's right
   edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
   and forward.
-- Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: a table of every team's files and links,
+- Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header; with Details open on a chat, the Settings link there); Artifacts: a table of every team's files and links,
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
@@ -205,7 +205,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
 - Right of a chat, the Details panel has the lead's status, the member's model, effort, context, folder and spend,
   their background tasks, the pinned messages and the team's facts. Its button folds it, and they show above the chat
-  and in the team's header instead, as they do in a window narrower than 1000 px.
+  and in the team's header instead, as they do in a window narrower than 1000 px (more at a larger Interface size: about 1231 px at 16).
 - The Terminal button in a member's chat opens your terminal app in that member's folder (not for fired members or
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
