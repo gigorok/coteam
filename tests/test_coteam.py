@@ -1279,7 +1279,10 @@ const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render
             chat[chat.index("let firedOpen"):chat.index("function render()")] + r"""
 const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
 const out = ["#/teams/t/chat", "#/teams/t/settings", "#/teams/t/hire", "#/teams/t/members", "#/teams/t/files-links"].map(at);
-$("t-back").focus = noop; document.activeElement = $("t-back"); at("#/teams/t/chat"); out.push(document.activeElement === $("t-gear"));
+for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hire", "hire-cancel"]]) {
+  at("#/teams/t/" + panel); document.activeElement = $(button); at("#/teams/t/chat");
+  out.push(["t-gear", "hire-toggle"].find(id => document.activeElement === $(id)));
+}
 const rows = () => extraRows(m => m.name).map(r => typeof r === "string" ? r : r.kids[0].text || r.kids[0].kids.join(""));
 out.push(rows());
 extraRows(m => m)[1].kids[0].props.onclick(); out.push(rows());
@@ -1290,9 +1293,31 @@ console.log(JSON.stringify(out));
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         chat_view = ["chat", "chat", True, "false", "#/teams/t/settings"]
         self.assertEqual(out, [
-            chat_view, ["settings", "settings", False, "page", "#/teams/t/chat"], ["hire", "hire", False, "false", "#/teams/t/settings"],
-            chat_view, chat_view, True,  # old tab names are just the chat
+            chat_view, ["settings", "settings", False, "page", "#/teams/t/settings"], ["hire", "hire", False, "false", "#/teams/t/settings"],
+            chat_view, chat_view,  # old tab names are just the chat
+            "t-gear", "hire-toggle", "hire-toggle",
             ["+ Hire", "▸Fired (2)"], ["+ Hire", "▾Fired (2)", "ann", "bob"], ["+ Hire", "▸Fired (2)", "bob"], ["+ Hire"]])
+
+    def test_page_late_hire_answer_leaves_another_team_alone(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "members.js").read_text()
+        js = r"""
+let team, wantMember, resets, loads, answer;
+const location = {}, els = {}, $ = id => els[id] ||= {value: "", reset() { resets++; }};
+const guard = f => f, api = () => new Promise(r => answer = r), loadMembers = async () => { loads++; }, loadOverview = () => {}, poll = f => f;
+""" + src[src.index('$("hire").onsubmit'):src.index("function showModels")] + r"""
+const hire = async then => {
+  team = "demo"; wantMember = null; location.hash = "#before"; resets = loads = 0;
+  const done = $("hire").onsubmit({preventDefault() {}});
+  team = then; answer({note: "ann"}); await done;
+  return [location.hash, wantMember, resets, loads];
+};
+(async () => console.log(JSON.stringify([await hire("demo"), await hire("other"), await hire(null)])))();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        left = ["#before", None, 0, 0]
+        self.assertEqual(out, [["#/teams/demo/chat/ann", "ann", 1, 1], left, left])
 
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil

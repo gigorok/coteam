@@ -330,12 +330,14 @@ window.addEventListener("hashchange", route);
 const TEAM_PANELS = ["chat", "settings", "hire"];
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
-  $("t-gear").href = tab === "settings" ? chat : `#/teams/${team}/settings`;
+  const from = document.activeElement, was = $("v-team").dataset.tab;
+  $("t-gear").href = `#/teams/${team}/settings`;
   $("t-gear").setAttribute("aria-current", tab === "settings" ? "page" : "false");
-  if (tab === "chat" && document.activeElement === back) $("t-gear").focus();  // it is about to hide
   back.href = chat; back.hidden = tab === "chat";
   for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
+  // ← Chat and Cancel hide with their panel: focus goes back to what opened it
+  if (tab === "chat" && (from === back || from === $("hire-cancel"))) $(was === "hire" ? "hire-toggle" : "t-gear").focus();
   if (tab === "chat") { fit(); restoreScroll(); }
   if (tab === "settings") poll(fillSettings)();
   if (tab === "hire") $("h-name").focus();

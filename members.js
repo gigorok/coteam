@@ -69,11 +69,15 @@ $("hire-cancel").onclick = () => { $("hire").reset(); location.hash = `#/teams/$
 // "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
+  const t = team;
   const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
-  $("hire").reset();
-  wantMember = r.note;  // hire answers with the new member's id
-  location.hash = `#/teams/${team}/chat/${r.note}`;
-  await loadMembers(); poll(loadOverview)();
+  if (t === team) {  // a late answer leaves another team's form and page alone
+    $("hire").reset();
+    wantMember = r.note;  // hire answers with the new member's id
+    location.hash = `#/teams/${team}/chat/${r.note}`;
+    await loadMembers();
+  }
+  poll(loadOverview)();
 });
 function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
 let effortList = { claude: [], codex: [] };
