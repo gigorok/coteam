@@ -142,12 +142,18 @@ const TREE = "coteam.treefold";
 let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
 const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} };
 // A Favorites copy opens like a team's own row: with its team on screen, but only after a click on the copy's own name,
-// which also undoes an earlier fold of it. Drawn after the click: a link taken off the page during it isn't followed.
-let favTeam = null;  // the team last opened that way
-function openCopy(id, e) {
+// which also undoes an earlier fold of it, and leaves the team's own row folded if it was, until its name is clicked.
+// Drawn after the click: a link taken off the page during it isn't followed.
+let favTeam = null;   // the team last opened that way
+let keptShut = null;  // that team, if its own row was folded at that click
+function openRow(id, copy, e) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;  // opens elsewhere: this page's tree stays
-  favTeam = id;
-  if (treeShut["fav:" + id]) { delete treeShut["fav:" + id]; saveTree(); }
+  if (!copy) keptShut = null;
+  else {
+    if (id !== team) keptShut = id;
+    favTeam = id;
+    if (treeShut["fav:" + id]) { delete treeShut["fav:" + id]; saveTree(); }
+  }
   setTimeout(drawRail);
 }
 const firedOpen = new Set();
@@ -183,11 +189,11 @@ function teamRows(t, p) {
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
-  const shut = treeShut[p + t.id] ?? (t.id !== team || (!!p && t.id !== favTeam)), fav = !!t.favorite;
+  const shut = treeShut[p + t.id] ?? (t.id !== team || (p ? t.id !== favTeam : t.id === keptShut)), fav = !!t.favorite;
   return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
-      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: p && (e => openCopy(t.id, e)),
+      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: (p || t.id === keptShut) && (e => openRow(t.id, !!p, e)),
         // only a team's own row is ever "you are here": its settings or hire form, or its chat with the members folded away
         "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
@@ -496,7 +502,7 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("hashchange", () => { if (team !== favTeam) favTeam = null; });  // left it: its copy folds, as its own row does
+window.addEventListener("hashchange", () => { if (team !== favTeam) favTeam = keptShut = null; });  // left it: its copy folds, as its own row does
 // Each history entry remembers the page it was opened from (settings.js goes Back to a template list only if it is there).
 if (!history.state) history.replaceState({}, "");  // the one the page was loaded with came from nowhere
 window.addEventListener("hashchange", e => { if (!history.state) history.replaceState({ from: new URL(e.oldURL).hash }, ""); });
