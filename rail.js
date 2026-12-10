@@ -144,7 +144,8 @@ const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShu
 // A Favorites copy opens like a team's own row: with its team on screen, but only after a click on the copy's own name,
 // which also undoes an earlier fold of it. Drawn after the click: a link taken off the page during it isn't followed.
 let favTeam = null;  // the team last opened that way
-function openCopy(id) {
+function openCopy(id, e) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;  // opens elsewhere: this page's tree stays
   favTeam = id;
   if (treeShut["fav:" + id]) { delete treeShut["fav:" + id]; saveTree(); }
   setTimeout(drawRail);
@@ -186,7 +187,7 @@ function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites
   return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
-      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: p && (() => openCopy(t.id)),
+      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: p && (e => openCopy(t.id, e)),
         // only a team's own row is ever "you are here": its settings or hire form, or its chat with the members folded away
         "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),

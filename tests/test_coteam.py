@@ -1331,8 +1331,10 @@ const at = k => every(x => x.a["data-k"] === k)[0].a, bs = () => ["fav:b", "b"].
 const flush = () => later.splice(0).forEach(f => f()), see = [];
 drag = null; view = "team"; team = "b"; folded[FAVS] = false; drawRail(); see.push(bs());  // opened from its folder
 tab = "settings"; drawRail(); see.push(bs());
-tab = "chat"; at("t:fav:b").onclick(); const waits = bs()[0][1]; flush(); see.push([waits, ...bs()]);  // a click on the copy's name
-at("c:fav:b").onclick(); see.push(bs()[0]); at("t:fav:b").onclick(); flush(); see.push([bs()[0], Object.keys(treeShut)]);  // over an earlier fold
+tab = "chat"; treeShut["fav:b"] = true;  // a click with a modifier opens elsewhere: nothing here changes
+["metaKey", "ctrlKey", "shiftKey", "altKey"].forEach(m => at("t:fav:b").onclick({[m]: true})); see.push([later.length, Object.keys(treeShut), favTeam]); delete treeShut["fav:b"];
+at("t:fav:b").onclick({}); const waits = bs()[0][1]; flush(); see.push([waits, ...bs()]);  // a click on the copy's name
+at("c:fav:b").onclick(); see.push(bs()[0]); at("t:fav:b").onclick({}); flush(); see.push([bs()[0], Object.keys(treeShut)]);  // over an earlier fold
 team = "a"; on.hashchange(); drawRail(); see.push(bs()[0]); team = "b"; on.hashchange(); drawRail(); see.push(bs());  // left, and back by the folder
 out.push(see, at("t:b").onclick);
 team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects it
@@ -1360,7 +1362,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         shown, stars, clicks, head, shut, none, drop, again, unreadable, folder, see, plain, calls, folded, own, top, press = out
         no, here = [False, "false"], [False, "true"]
         # a copy is never marked, and only a click on its name opens it, until its team is left; the team's own row is as ever
-        self.assertEqual(see, [[no, here], [no, ["page", "true"]], ["false", here, here], no, [here, []], no, [no, here]])
+        self.assertEqual(see, [[no, here], [no, ["page", "true"]], [0, ["fav:b"], None], ["false", here, here], no, [here, []], no, [no, here]])
         self.assertFalse(plain)  # an ordinary row's click is the link alone
         self.assertEqual(shown, [["fgroup favs", ["fav:b"]], ["team", ["a"]], ["team", ["bad"]], ["fgroup", ["b", "c"]], ["fgroup archived", ["old"]]])
         # no star on an archived or unreadable team; the name stays, aria-pressed has the state
