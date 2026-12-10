@@ -110,6 +110,7 @@ function ago(ts) {
   const s = (Date.now() - new Date(ts)) / 1000;
   return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
 }
+const agoShort = ts => ago(ts).replace(/ ago$/, "");  // for a column of times, where "ago" only repeats
 // A poll skips its draws when its answer and what it draws from are the same as last time. The clock still moves them:
 // every poll while something runs (seconds show), else once a minute ("5 min ago", the tape's now).
 const lastDraw = Object.create(null);

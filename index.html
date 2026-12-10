@@ -72,13 +72,15 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
     <ol class="journal" id="journal"></ol>
   </section>
   <section id="v-artifacts" hidden>
-    <div class="head"><div><h1>Artifacts</h1><p class="lede">Files the teams made and links from their chats, newest first.</p></div></div>
-    <label>Team <select id="f-team"></select></label>
-    <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
+    <div class="head"><div><h1>Artifacts</h1><p class="lede">Files the teams made and links from their chats, newest first.</p></div><span class="muted" id="f-count"></span></div>
+    <div class="filters">
+      <label>Team <select id="f-team"></select></label>
+      <div class="segs" id="f-kind" role="group" aria-label="Show"><button type="button" data-kind="" aria-pressed="true">All</button><button type="button" data-kind="files" aria-pressed="false">Files</button><button type="button" data-kind="links" aria-pressed="false">Links</button></div>
+    </div>
     <p class="muted" id="f-note" role="status"></p>
     <div class="arts">
       <div class="alist">
-        <table class="atable" id="f-table"><thead><tr><th>Name</th><th>Kind</th><th>Member</th><th>Team</th><th id="f-th-when"><button type="button" id="f-when"></button></th></tr></thead><tbody id="f-list"></tbody></table>
+        <table class="atable" id="f-table"><thead><tr><th>Name</th><th>Team</th><th>By</th><th class="num">Size</th><th class="num" id="f-th-when"><button type="button" id="f-when"></button></th></tr></thead><tbody id="f-list"></tbody></table>
         <p class="muted" id="f-empty" hidden></p>
         <div id="f-more"></div>
       </div>

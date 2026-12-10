@@ -495,7 +495,7 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12]]));"""
     def test_page_pages_files_links_and_activity_with_one_helper(self):
         page = page_text()
         self.assertEqual(page.count("function paged("), 1)
-        for call in ('paged("files", artTeam + "|" + kind', 'paged("journal", journalTeam + "|" + who + "|" + mode, lines'):
+        for call in ('paged("files", artTeam + "|" + artKind', 'paged("journal", journalTeam + "|" + who + "|" + mode, lines'):
             self.assertIn(call, page)  # key = team + filter, so a poll keeps the count and a change resets it
         self.assertIn("`Show ${Math.min(PAGE, items.length - n)} more`", page)
         self.assertIn("if (seq !== journalSeq) return;", page)  # a late journal reply never replaces a newer one
@@ -590,6 +590,42 @@ eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
         page = page_text()
         self.assertIn('all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued")', page)
         self.assertIn("Nobody worked in the last 24 hours.", page)
+
+    def test_page_dashboard_cuts_the_tapes_to_eight_and_spend_to_five_live_spenders(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        js = """
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false) }), el = (t, c, x) => h(t, { class: c }, x);
+const box = h("div"); box.replaceChildren = (...k) => { box.kids = k; };
+const $ = () => box, keepFocus = (v, f) => f(), st = () => null, ago = () => "13 min ago", stamp = String, time = String, feedTime = String, usd = String, tok = String;
+const stalled = () => null, span = String, agoShort = () => ago().replace(/ ago$/, ""), meter = () => h("meter"), spendText = () => "$", planCard = () => null, nextCard = () => null, ESTIMATE = "";
+let needs = [];
+const needsYou = () => needs;
+// m0 is the newest, m9 the oldest and working: it stays, m7 goes
+const member = i => ({ name: "m" + i, display: "m" + i, state: i === 9 ? "working" : "idle", last: "2026-01-0" + (9 - i), tape: ["d"], queued: 0 });
+const team = (id, week_usd, more) => ({ id, name: id, week_usd, members: [], cap_usd: null, cap_tokens: null, ...more });
+const over = { now: "2026-01-10T00:00:00Z", feed: [], week: [{ day: "2026-01-10", cost_usd: 1, tokens: 1 }], today: {}, teams: [
+  team("quiet", null), team("old", 9, { archived: "x" }), team("a", 1, { members: [...Array(10).keys()].map(member) }), team("b", 2), team("c", 3), team("d", 4), team("e", 5, { cap_usd: 1 }), team("f", 6)] };
+""" + page[page.index("let allTapes = false;"):page.index("function drawTeams() {")] + """
+const all = (n, f) => (typeof n === "string" ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))]);
+const cls = c => all(box, n => n.props.class === c), text = n => typeof n === "string" ? n : n.kids.map(text).join("");
+const read = () => ({ tapes: cls("tape-row").map(r => r.props["data-k"].split("/")[1]), more: cls("allrow").map(text),
+  spend: cls("capline").map(c => [text(c.kids[0]), c.kids.length]), rest: cls("capmore").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
+needs = [{ st: "needs", t: { id: "a", name: "a" }, m: { name: "m0" }, when: "t" }];
+drawDash(); const first = read();
+needs[0].st = "failed";
+cls("allrow")[0].props.onclick();
+console.log(JSON.stringify([first, read()]));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        first, opened = json.loads(res.stdout)
+        self.assertEqual(first["tapes"], ["m9", "m0", "m1", "m2", "m3", "m4", "m5", "m6"])
+        self.assertEqual((first["more"], opened["more"], len(opened["tapes"])), (["Show all 10"], ["Show fewer"], 10))
+        self.assertEqual(first["spend"], [["f", 2], ["e", 3], ["d", 2], ["c", 2], ["b", 2]])  # a meter only under a cap
+        self.assertEqual(first["rest"], ["and 1 more"])
+        self.assertEqual((first["count"], opened["count"], first["when"]), ([1, 0], [0, 1], ["13 min"]))
 
     def test_page_dashboard_feed_shows_only_the_short_date_for_older_entries(self):
         page = page_text()
@@ -1529,7 +1565,7 @@ const esc = more => { const e = {key: "Escape", target: {matches: () => false}, 
 let pageN = 50, showMore;
 const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, redraw) => (showMore = redraw, items.slice(0, pageN).map(draw)), history = {replaceState(s, t, url) { location.hash = url; }};
 const location = {hash: ""}, window = {scrollTo() {}};
-const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
+const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = ago, stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
@@ -1540,6 +1576,7 @@ const text = n => typeof n === "string" ? n : n.kids.map(text).concat(n.textCont
 const shown = () => $("f-list").kids.length ? $("f-list").kids.map(text) : [$("f-empty").textContent];
 const all = (n, tag) => typeof n === "string" ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
 const tick = () => new Promise(r => setTimeout(r));
+const show = kind => $("f-kind").onclick({target: {dataset: {kind}}, currentTarget: {children: []}});
 """ + script
         return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
 
@@ -1557,11 +1594,11 @@ const api = async (url, body, t) => {
   return t === "a" ? [{url: "javascript:1", label: "bad", by: "dev", ts: "2026-01-09"}] : [{url: "https://b/pr/1", label: "PR 1", by: "gone", ts: "2026-01-02"}];
 };
 (async () => {
-  location.hash = "#/artifacts/b"; $("f-kind").value = "links"; route();
+  location.hash = "#/artifacts/b"; show("links"); route();
   const out = [artTeam, view];
   await loadArtifacts();
   out.push(shown(), $("f-team").kids.map(text), $("nav-artifacts").href);
-  location.hash = "#/artifacts"; $("f-kind").value = ""; route(); out.push(shown(), $("f-note").textContent);
+  location.hash = "#/artifacts"; show(""); route(); out.push(shown(), $("f-note").textContent);
   $("f-team").value = "a"; $("f-team").onchange(); out.push(shown(), location.hash);
   artTeam = "nope"; drawArtifacts(); out.push($("f-note").textContent.split(". ")[0], shown().length);
   location.hash = "#/teams/a/chat"; route(); out.push($("nav-artifacts").href);
@@ -1575,7 +1612,7 @@ const api = async (url, body, t) => {
   console.log(JSON.stringify(out));
 })();
 """)
-        link, file = "PR 1 b/pr/1 link gone B (archived) ago 02", "a.png w/x/ PNG Dev A ago 01"
+        link, file = "↗ PR 1 b/pr/1 B (archived) gone  ago 02", "PNG a.png w/x/ A Dev 3 B ago 01"
         self.assertEqual(out, [
             "b", "artifacts",
             [link], ["All teams", "A", "B (archived)", "C"], "#/artifacts",
@@ -1598,11 +1635,12 @@ $("f-table").classList.toggle = (c, on) => slim = on;
 const fetch = async url => (asked.push(url), url.endsWith("lost.csv") ? {ok: false, json: async () => ({error: "not one of the team's files"})}
   : {ok: true, headers: {get: () => String(size)}, body: {cancel: () => cancelled++},
      text: async () => Array.from({length: 40}, (_, i) => "line " + (i + 1)).join("\n")});
-const names = () => $("f-list").kids.map(tr => text(tr).split(" ")[0]);
-const marked = () => $("f-list").kids.filter(tr => tr.props["aria-current"]).map(tr => text(tr).split(" ")[0]);
-const row = name => $("f-list").kids.find(tr => text(tr).startsWith(name));
+const nameOf = tr => text(all(tr, "button")[0]).split(" ")[0];
+const names = () => $("f-list").kids.map(nameOf);
+const marked = () => $("f-list").kids.filter(tr => tr.props["aria-current"]).map(nameOf);
+const row = name => $("f-list").kids.find(tr => nameOf(tr) === name);
 const pick = async name => { row(name).props.onclick({target: {closest: () => null}}); await tick(); return text($("f-prev")); };
-const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").map(a => [a.props.href, a.props.onclick === viewImage]);
+const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn small").map(a => [a.props.href, a.props.onclick === viewImage]);
 (async () => {
   route.call(null, location.hash = "#/artifacts");
   await loadArtifacts();
@@ -1617,8 +1655,8 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
   out.pdf = await pick("paper.pdf"); out.huge = await pick("huge.html");
   out.asked = asked;
   const kept = $("f-prev").kids; drawArtifacts(); out.kept = $("f-prev").kids === kept;  // a redraw leaves the panel as it is
-  $("f-kind").value = "links"; $("f-kind").onchange(); out.filtered = $("f-prev").hidden;
-  $("f-kind").value = ""; $("f-kind").onchange(); out.back = $("f-prev").hidden;
+  show("links"); out.filtered = $("f-prev").hidden;
+  show(""); out.back = $("f-prev").hidden;
   dialog = {}; out.kept_open = [esc()]; dialog = null;  // a dialog, a text field or a handler before this one keeps its Escape
   out.kept_open.push(esc({target: {matches: s => s.includes("input")}}), esc({defaultPrevented: true}) && $("f-prev").hidden);
   view = "team"; out.kept_open.push(esc()); view = "artifacts";
@@ -1661,6 +1699,27 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
         self.assertIn("Too big to preview.", out["reopened"][2])
         self.assertEqual(out["offPage"], [True, False])
         self.assertTrue(out["more"])  # Show more: focus on the first new row
+
+    def test_page_artifacts_names_links_by_their_path_and_shows_paths_from_the_team_folder(self):
+        out = self.artifacts_js(r"""
+const over = {teams: [{id: "a", name: "A", members: []}]};
+const link = (url, label) => ({url, label, by: "dev", ts: "2026-01-01"});
+const api = async url => url === "/api/files" ? [{path: "/h/teams/a/docs/plan.md", exists: true, size: 2048, by: "dev", ts: "2026-01-02"}]
+  : [link("https://x.example/api/issues/412", "x.example"), link("https://y.example/", "y.example"), link("https://z.example/g/pull/9", "PR #9"), link("http://[bad", "bad")];
+(async () => {
+  location.hash = "#/artifacts"; route(); await loadArtifacts();
+  const names = $("f-list").kids.map(tr => text(all(tr, "button")[0])), count = $("f-count").textContent;
+  $("f-list").kids[0].props.onclick({target: {closest: () => null}});
+  console.log(JSON.stringify([names, count, text($("f-prev")), text($("f-list").kids[0])]));
+})();
+""")
+        names, count, preview, row = out
+        self.assertEqual(names, ["plan.md", "issues/412", "y.example", "PR #9", "bad"])
+        self.assertEqual(count, "5 items")
+        self.assertIn(" a/docs/plan.md ", preview)
+        self.assertNotIn("/h/teams", preview)
+        self.assertIn("Written by dev, 2026-01-02", preview)
+        self.assertEqual(row, "MD plan.md a/docs/ A dev 2 kB ago 02")
 
     def test_page_shows_the_logo_inline_and_keeps_its_title(self):
         page = page_text()
@@ -7513,6 +7572,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertNotIn(json.loads((self.home / "roster.json").read_text())["lead"]["session_id"].encode(), call("/api/overview")[1])  # and no resume id goes out
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
         self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
+        self.assertEqual(o["teams"][0]["week_usd"], sum(d["cost_usd"] for d in o["week"]))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
         self.assertIn("Team log", json.loads(call("/api/journal?team=main")[1])["text"])
 

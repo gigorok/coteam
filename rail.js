@@ -255,6 +255,7 @@ function planCard() {
       el("span", "", [w.left != null ? `${w.left}%` : w.gone ? "reset" : "no figure yet", w.soon && `resets in ${w.in}`].filter(Boolean).join(", "))))) : null;
 }
 
+let allTapes = false;  // the 24 hours card lists the eight most recent until asked
 function drawDash() {
   const v = $("v-dash"), teams = over.teams;
   const hour = new Date().getHours();
@@ -272,6 +273,9 @@ function drawDash() {
   const weekCost = week.reduce((n, d) => n + d.cost_usd, 0), weekTok = week.reduce((n, d) => n + d.tokens, 0);
   const order = { working: 0, queued: 1, failed: 2, blocked: 3, done: 4, idle: 5 };
   const tapes = all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued").sort((a, b) => order[a.state] - order[b.state] || (b.last || "").localeCompare(a.last || ""));
+  const recent = m => m.state === "working" ? "9" : m.last || "";  // "9" sorts after any date: a working member is never left out
+  const latest = new Set([...tapes].sort((a, b) => recent(b).localeCompare(recent(a))).slice(0, 8));
+  const spenders = teams.filter(t => !t.archived && (t.unreadable || t.week_usd != null)).sort((a, b) => (b.week_usd ?? Infinity) - (a.week_usd ?? Infinity));
   const start = new Date(Date.parse(over.now) - 864e5);
   const scale = [0, 12].map(hh => time(new Date(start.getTime() + hh * 36e5), true));
   // a feed row's focus key counts that member's rows from the oldest: it holds when a newer answer joins the row
@@ -282,10 +286,10 @@ function drawDash() {
     h("div", { class: "dash" },
       h("div", { class: "col" },
         h("section", { class: "card", "aria-labelledby": "needs-h" },
-          h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", "count", String(needs.length)) : null),
+          h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", needs.some(n => ["failed", "blocked", "queued"].includes(n.st)) ? "count bad" : "count", String(needs.length)) : null),
           needs.length ? h("div", { class: "list" }, needs.map(n => h("div", { class: "need" },
             st(n.st), h("div", { title: `${n.what} in ${n.t.name}` }, el("span", "what", n.what), " ", el("span", "muted", `in ${n.t.name}`)),
-            h("div", { class: "quote", title: n.quote }, n.quote), el("span", "when", ago(n.when)),
+            h("div", { class: "quote", title: n.quote }, n.quote), h("span", { class: "when", title: n.when ? stamp(n.when) : false }, agoShort(n.when)),
             n.settings
               ? h("a", { class: "btn small", href: `#/teams/${n.t.id}/settings`, "data-k": `n:${n.st}:${n.t.id}` }, "Open settings")
               : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat"))))
@@ -294,13 +298,15 @@ function drawDash() {
           h("div", { class: "cardh" }, h("h2", { id: "tapes-h" }, "The last 24 hours"),
             h("div", { class: "legend" }, [["var(--work)", "working"], ["var(--done)", "answered"], ["var(--block)", "failed"]]
               .map(([c, t]) => h("span", null, h("i", { style: `background:${c}` }), t)))),
-          tapes.length ? h("div", { class: "list" }, tapes.map(m => h("a", { class: "tape-row", href: `#/teams/${m.t.id}/chat/${m.name}`, "data-k": `tp:${m.t.id}/${m.name}` },
+          tapes.length ? h("div", { class: "list" }, tapes.filter(m => allTapes || latest.has(m)).map(m => h("a", { class: "tape-row", href: `#/teams/${m.t.id}/chat/${m.name}`, "data-k": `tp:${m.t.id}/${m.name}` },
             h("div", { class: "tape-who", title: `${m.display}, ${m.t.name}` }, st(m.state), h("b", null, m.display), el("span", "", m.t.name)),
             h("div", { class: "tape", "aria-hidden": "true" }, m.tape.map((c, i) => h("i", { class: (c + (m.state === "working" && i === 47 ? " live" : "")).trim() || false }))),
             m.state === "working" ? h("div", { class: "now" }, h("div", null, stalled(m) || `working ${m.since ? span(m.since.ts) : ""}`), m.step && h("div", { class: "step", title: m.step }, m.step))
               : el("div", "now", m.state === "queued" ? `${m.queued} waiting` : m.state))))
             : h("div", { class: "empty" }, el("p", "", "Nobody worked in the last 24 hours.")),
-          h("div", { class: "tape-scale" }, el("span", ""), h("div", null, scale.map(s => el("span", "", s)), el("span", "", "now")), el("span", ""))),
+          h("div", { class: "tape-scale" }, el("span", ""), h("div", null, scale.map(s => el("span", "", s)), el("span", "", "now")), el("span", "")),
+          tapes.length > latest.size ? h("button", { class: "allrow", type: "button", "data-k": "tp:all", "aria-expanded": String(allTapes), onclick: () => { allTapes = !allTapes; drawDash(); } },
+            allTapes ? "Show fewer" : `Show all ${tapes.length}`) : null),
         h("section", { class: "card feed", "aria-labelledby": "feed-h" },
           h("h2", { id: "feed-h" }, "Recent activity"),
           over.feed.length ? h("ol", { class: "list" }, over.feed.slice(0, 15).map(e => h("li", null,
@@ -316,15 +322,17 @@ function drawDash() {
           h("div", { class: "bars", role: "img", "aria-label": `Spend per day: ${week.map(d => usd(d.cost_usd, d.estimate)).join(", ")}` },
             week.map((d, i) => h("span", { class: i === 6 ? "today" : "", style: `height:${d.cost_usd / max * 100}%`, title: `${d.day}: ${usd(d.cost_usd, d.estimate)}, ${tok(d.tokens)} tokens${d.estimate ? ` (${ESTIMATE})` : ""}` }))),
           h("div", { class: "days" }, week.map((d, i) => el("span", "", i === 6 ? "Today" : new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "short" })))),
-          teams.map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", spendText(t)), meter(t)))),
+          spenders.slice(0, 5).map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", spendText(t)),
+            (t.cap_usd != null || t.cap_tokens != null) && meter(t))),
+          spenders.length > 5 ? h("a", { class: "capmore", href: "#/teams", "data-k": "cap:more" }, `and ${spenders.length - 5} more`) : null),
         planCard(),
         h("section", { class: "panel", "aria-labelledby": "today-h" },
           h("h2", { id: "today-h" }, "Today (approx.)"),
           h("div", { class: "fig" },
             h("div", null, h("b", null, String(over.today.turns)), el("span", "", "turns")),
             h("div", null, h("b", { title: over.today.estimate ? ESTIMATE : null }, usd(over.today.cost_usd, over.today.estimate)), el("span", "", "at API prices")),
-            h("div", null, h("b", null, String(over.today.from_you)), el("span", "", "messages from you")),
-            h("div", null, h("b", null, String(over.today.failed)), el("span", "", "failed turns")))),
+            h("div", null, h("b", null, String(over.today.from_you)), el("span", "", "from you")),
+            h("div", null, h("b", null, String(over.today.failed)), el("span", "", "failed")))),
         nextCard()))));
 }
 
@@ -429,7 +437,8 @@ function route() {
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
-  $("main").classList.toggle("chat", view === "team" && tab === "chat");  // its layout (app.css)
+  $("main").classList.toggle("chat", view === "team" && tab === "chat");
+  $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
   if (view === "artifacts") artTeam = id || "";

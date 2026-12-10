@@ -207,7 +207,7 @@ function drawJournal() {
 // artifacts: per team {t, items, err}; artTeam, artSig, artSeq: as for the journal; artOld: oldest first;
 // artSel: the key of the picked row; artRows: the rows on screen by key; artShown: what the preview was drawn for
 // shortcut: every open fetches all teams' file and link lists; give the endpoints a limit when that gets slow
-let artifacts = [], artTeam = "", artSig = null, artSeq = 0, artOld = false, artSel = null, artShown = "", artRows = new Map();
+let artifacts = [], artTeam = "", artSig = null, artSeq = 0, artOld = false, artSel = null, artShown = "", artRows = new Map(), artKind = "";
 async function loadArtifacts() {
   const seq = ++artSeq;
   artSig = teamsSig();
@@ -226,7 +226,13 @@ function showArtifacts(opening) {
   drawArtifacts();
   if (opening || artSig !== teamsSig()) poll(loadArtifacts)();
 }
-$("f-kind").onchange = () => drawArtifacts();
+$("f-kind").onclick = e => {
+  const kind = e.target.dataset?.kind;
+  if (kind == null) return;
+  artKind = kind;
+  for (const b of e.currentTarget.children) b.setAttribute("aria-pressed", String(b === e.target));
+  drawArtifacts();
+};
 $("f-team").onchange = () => {
   artTeam = $("f-team").value;
   teamInUrl("artifacts", artTeam);
@@ -239,33 +245,42 @@ document.addEventListener("keydown", e => {
   e.preventDefault(); closePreview();
 });
 const artKey = f => `${f.t.id} ${f.path || f.url}`;
-const artName = f => f.url ? f.label : f.path.split("/").pop();
+// a link the server could only name by its host ("docs.google.com") is named by the end of its path
+const artName = f => {
+  if (!f.url) return f.path.split("/").pop();
+  try {
+    const u = new URL(f.url), parts = u.pathname.split("/").filter(Boolean);
+    return f.label === u.hostname && parts.length ? parts.slice(-2).join("/") : f.label;
+  } catch (e) { return f.label; }
+};
 const artBy = f => (f.t.members || []).find(m => m.name === f.by)?.display || f.by;
 const fileSize = n => n < 1024 ? `${n} B` : n < 2 ** 20 ? `${Math.round(n / 1024)} kB` : `${(n / 2 ** 20).toFixed(1)} MB`;
 const artTeamLink = f => h("a", { class: "jteam", href: `#/teams/${f.t.id}` }, teamName(f.t));
 function drawArtifacts() {
-  const { picked, note, loading } = teamPick("f-team", artifacts, artTeam), kind = $("f-kind").value;
-  const items = picked.flatMap(a => a.items.filter(x => !kind || x.kind === kind).map(x => ({ ...x, t: a.t })))
+  const { picked, note, loading } = teamPick("f-team", artifacts, artTeam);
+  const items = picked.flatMap(a => a.items.filter(x => !artKind || x.kind === artKind).map(x => ({ ...x, t: a.t })))
     .sort((a, b) => (new Date(b.ts) - new Date(a.ts)) * (artOld ? -1 : 1));
   artRows = new Map();
   const draw = f => {
-    const key = artKey(f), btn = h("button", { type: "button", class: "aname" }, artName(f));  // its click reaches the row's
+    const key = artKey(f), name = artName(f), btn = h("button", { type: "button", class: "aname" }, name);  // its click reaches the row's
+    const ext = f.url ? "link" : name.includes(".") ? name.split(".").pop().toUpperCase() : "file";
     const tr = h("tr", { class: f.exists === false ? "gone" : null, "aria-current": key === artSel && "true", onclick: e => { if (!e.target.closest("a")) pickArtifact(f); } },
-      h("td", { title: f.path || f.url }, h("div", { class: "nm" }, btn,
+      h("td", { title: f.path || f.url }, h("div", { class: "nm" }, h("span", { class: "kind", role: "img", "aria-label": ext }, f.url ? "↗" : ext.slice(0, 3)), btn,
         f.exists === false && el("span", "miss", "missing"),
         el("span", "where mono muted", f.url ? f.url.replace(/^https?:\/\//, "") : f.path.split("/").slice(-3, -1).join("/") + "/"))),
-      el("td", "", f.url ? "link" : f.path.split(".").pop().toUpperCase()),
-      h("td", { title: artBy(f) }, artBy(f)),
       h("td", { title: teamName(f.t) }, artTeamLink(f)),
-      h("td", { title: stamp(f.ts) }, ago(f.ts)));
+      h("td", { title: artBy(f) }, artBy(f)),
+      el("td", "num", f.url || !f.exists ? "" : fileSize(f.size)),
+      h("td", { class: "num", title: stamp(f.ts) }, agoShort(f.ts)));
     artRows.set(key, { tr, btn });
     return tr;
   };
   $("f-note").textContent = note;
+  $("f-count").textContent = loading && !items.length ? "" : `${items.length} item${items.length === 1 ? "" : "s"}`;
   $("f-th-when").setAttribute("aria-sort", artOld ? "ascending" : "descending");
   $("f-when").textContent = artOld ? "When ↑" : "When ↓";
   const more = () => { const n = artRows.size; drawArtifacts(); [...artRows.values()][n]?.btn.focus(); };  // the pager button was replaced
-  const rows = paged("files", artTeam + "|" + kind + "|" + artOld, items, draw, more);  // even when empty: a filter change resets the count
+  const rows = paged("files", artTeam + "|" + artKind + "|" + artOld, items, draw, more);  // even when empty: a filter change resets the count
   $("f-more").replaceChildren(...(items.length > PAGE ? rows.splice(-1) : []));  // the pager can't be a table row
   $("f-list").replaceChildren(...rows);
   $("f-table").hidden = !items.length;
@@ -293,6 +308,8 @@ function drawPreview(f) {
   if (!f) return box.replaceChildren();
   const url = f.url || fileUrl(f, f.t.id), img = !f.url && IMG.test(f.path), body = h("div", { class: "entry doc" });  // .entry styles md()
   const row = (k, ...v) => [el("dt", "", k), h("dd", null, ...v)];
+  const today = new Date(f.ts).toDateString() === new Date().toDateString();
+  const home = f.url ? -1 : f.path.indexOf(`/teams/${f.t.id}/`);  // a file in the team folder is shown from there
   if (f.exists === false) body.append(el("p", "muted", `This file is missing, last seen ${ago(f.ts)}.`));
   else if (img) body.append(h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
     h("img", { src: url, alt: artName(f), onerror: e => e.target.parentNode.replaceWith(el("p", "muted", "Could not load the image.")) })));
@@ -303,11 +320,13 @@ function drawPreview(f) {
     else { body.append(el("p", "muted", "Loading…")); previewText(url, body, /\.md$/i.test(f.path)); }
   }
   box.replaceChildren(
-    h("div", { class: "bar" }, h("h2", null, artName(f)), h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
-    h("dl", null, row("Team", artTeamLink(f)), row("Member", artBy(f)), row("When", `${time(f.ts)} (${ago(f.ts)})`),
-      f.url ? row("URL", h("a", { class: "ext mono", href: url, target: "_blank", rel: "noopener" }, url)) : row("Path", el("span", "mono", f.path)),
+    h("div", { class: "bar" }, h("h2", { title: artName(f) }, artName(f)),
+      f.exists !== false && h("a", { class: "btn small", href: url, target: "_blank", rel: "noopener", onclick: img ? viewImage : null }, "Open"),
+      h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
+    h("dl", null, row("Team", artTeamLink(f)), row(f.url ? "Shared by" : "Written by", h("span", { title: stamp(f.ts) }, `${artBy(f)}, ${today ? "today " : ""}${time(f.ts)}`)),
+      f.url ? row("URL", h("a", { class: "ext mono", href: url, title: url, target: "_blank", rel: "noopener" }, url))
+        : row("Path", h("span", { class: "mono", title: f.path }, home < 0 ? f.path : f.path.slice(home + "/teams/".length))),
       !f.url && f.exists && row("Size", fileSize(f.size))),
-    ...(f.exists === false ? [] : [h("a", { class: "btn", href: url, target: "_blank", rel: "noopener", onclick: img ? viewImage : null }, "Open")]),
     ...(f.url ? [] : [body]));  // a link has nothing to show beyond its URL
 }
 // the first lines of a text file, from the endpoint Open uses; a late answer lands in a panel no longer shown
@@ -318,7 +337,7 @@ async function previewText(url, body, markdown) {
     // the listed size may be old: the file can have grown since
     if (+r.headers.get("Content-Length") > 2 ** 20) { r.body.cancel(); return body.replaceChildren(el("p", "muted", "Too big to preview.")); }
     const all = await r.text(), text = all.split("\n", 30).join("\n").slice(0, 4000);
-    body.replaceChildren(...(markdown ? md(text) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
+    body.replaceChildren(...(markdown ? md(text.replace(/^(#{1,3} .*)\n\n+/gm, "$1\n")) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
     body.querySelectorAll(".mention").forEach(b => b.replaceWith(b.textContent));  // md() chips name the open team's members, not this file's
   } catch (e) { body.replaceChildren(el("p", "muted", `Could not load: ${e.message}`)); }
 }
