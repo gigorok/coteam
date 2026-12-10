@@ -3693,14 +3693,21 @@ console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progr
         src = page_text()
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
         js = """const usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => b ? [b.class, a] : a;
+let dock = false; const docked = () => dock;
 """ + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("function spendFact", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
 const t = (cost, o) => spendFact({ id: "a", total: { cost_usd: cost, tokens_in: 900, tokens_out: 50 }, cap_usd: 100, cap_tokens: null, ...o });
 console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: "$100.00 of $100.00" }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null }),
   t(10, { cap_tokens: 1000 }), t(80, { cap_tokens: 10000 }), t(99.6)]));
 const o = { cap_usd: 8.3 }, zero = { cap_usd: 0, cap_tokens: 100, over: "$0.00 of $0.00" }, lost = { over: "spend unknown (bad ledger)" };
 const m = (cost, o) => { const [cls, a] = meter({ cap_usd: 100, cap_tokens: null, total: { cost_usd: cost, tokens_in: 80, tokens_out: 0 }, ...o }); return [cls, a["aria-label"]]; };
-console.log(JSON.stringify([t(5.81, o), m(5.81, o), m(0, zero), m(0, lost), t(0, lost)]));"""
-        got, edge = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
+console.log(JSON.stringify([t(5.81, o), m(5.81, o), m(0, zero), m(0, lost), t(0, lost)]));
+dock = true;  // the Details row: short
+console.log(JSON.stringify([t("872.01", { cap_usd: "1000.00" }), t("99.60"), t("1005.50", { cap_usd: "1000.00", over: "x" }), t("60.00", { cap_usd: null }), t(0, lost)]));"""
+        got, edge, short = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
+        self.assertEqual(short, [["warn", "$872 of $1000 · 13% left"], ["warn", "$99.60 of $100 · <1% left"], ["over", "$1005 of $1000 · turns wait"],
+                                 ["warn", "$60.00 · no cap"], ["over", "$0 of $100 · spend unknown (bad ledger)"]])
+        css = (ROOT / "app.css").read_text()
+        self.assertNotRegex(css, r"\.facts \.warn")  # it would take the meter's <i class="warn"> out of its bar
         self.assertEqual(edge, [["warn", "$5.81 of $8.3 cap, 30% left"], ["warn", "70% of the cap"], ["over", "100% of the cap"],
                                 ["over", "spend unknown (bad ledger)"], ["over", "$0 of $100, spend unknown (bad ledger): new turns wait"]])
         self.assertEqual(got, [["", "$69 of $100 cap"], ["warn", "$70 of $100 cap, 30% left"], ["warn", "$86 of $100 cap, 14% left"],

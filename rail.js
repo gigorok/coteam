@@ -358,10 +358,14 @@ function drawTeams() {
 function spendFact(t) {
   const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
   const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
-  const text = spendText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "cap reached"}: new turns wait` : none ? ", no cap" : " cap") + (low ? `, ${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "");
+  const left = low ? `${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "";
+  const full = spendText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "cap reached"}: new turns wait` : none ? ", no cap" : " cap") + (left && `, ${left}`);
+  // the Details row is narrow: whole dollars from $100, no "cap" (the meter is under it)
+  const dock = docked(), note = t.over ? (spendUnknown(t) ? t.over : "turns wait") : none ? "no cap" : left;
+  const text = dock ? spendText(t).replace(/(\$\d{3,})\.\d\d/g, "$1") + (note && ` · ${note}`) : full;
   const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
   if (t.archived) return el("span", cls, text);
-  return h("span", null, h("a", { id: "t-spend", class: cls, href, onclick: e => {
+  return h("span", null, h("a", { id: "t-spend", class: cls, href, title: dock ? full : null, onclick: e => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
     e.preventDefault();
     if (tab !== "settings") {  // already open: route() would reload the forms over unsaved edits

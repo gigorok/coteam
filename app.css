@@ -248,9 +248,11 @@
   .facts .over { color: var(--block); }
   #t-spend { text-decoration: underline dotted; text-underline-offset: 3px; }
   #t-spend:hover { text-decoration-style: solid; }
-  /* a cap nearly used, or real spend with no cap: the "Needs you" amber, dark text in both themes */
-  .facts .warn, .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
-  @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
+  /* a cap nearly used, or real spend with no cap: the "Needs you" amber, dark text in both themes. In the Details row only the
+     text is coloured. Name the element: a bare .warn also takes the meter's <i class="warn"> and drops it out of its bar. */
+  .thead .facts a.warn, .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
+  #insp #t-facts a.warn { color: color-mix(in srgb, var(--work) 70%, var(--text)); }
+  @media (forced-colors: active) { .thead .facts a.warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { flex: none; align-items: center; }
   #t-gear { padding-block: 4px; } #t-gear[aria-current="page"] { border-color: var(--focus); }
   #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
