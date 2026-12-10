@@ -256,6 +256,9 @@ function planCard() {
 }
 
 let allTapes = false;  // the 24 hours card lists the eight most recent until asked
+// What the spend meter measures: everything ever spent, against each cap
+const capText = t => [t.cap_usd != null && `${usd(t.total.cost_usd, t.total.estimate)} of ${usd(t.cap_usd)}`,
+  t.cap_tokens != null && `${tok(t.total.tokens_in + t.total.tokens_out)} of ${tok(t.cap_tokens)} tokens`].filter(Boolean).join(", ");
 function drawDash() {
   const v = $("v-dash"), teams = over.teams;
   const hour = new Date().getHours();
@@ -275,7 +278,7 @@ function drawDash() {
   const tapes = all.filter(m => m.tape.some(Boolean) || m.state === "working" || m.state === "queued").sort((a, b) => order[a.state] - order[b.state] || (b.last || "").localeCompare(a.last || ""));
   const recent = m => m.state === "working" ? "9" : m.last || "";  // "9" sorts after any date: a working member is never left out
   const latest = new Set([...tapes].sort((a, b) => recent(b).localeCompare(recent(a))).slice(0, 8));
-  const spenders = teams.filter(t => !t.archived && (t.unreadable || t.week_usd != null)).sort((a, b) => (b.week_usd ?? Infinity) - (a.week_usd ?? Infinity));
+  const spenders = teams.filter(t => !t.archived && t.week_usd != null).sort((a, b) => b.week_usd - a.week_usd);  // an unreadable team has no figure
   const start = new Date(Date.parse(over.now) - 864e5);
   const scale = [0, 12].map(hh => time(new Date(start.getTime() + hh * 36e5), true));
   // a feed row's focus key counts that member's rows from the oldest: it holds when a newer answer joins the row
@@ -322,8 +325,8 @@ function drawDash() {
           h("div", { class: "bars", role: "img", "aria-label": `Spend per day: ${week.map(d => usd(d.cost_usd, d.estimate)).join(", ")}` },
             week.map((d, i) => h("span", { class: i === 6 ? "today" : "", style: `height:${d.cost_usd / max * 100}%`, title: `${d.day}: ${usd(d.cost_usd, d.estimate)}, ${tok(d.tokens)} tokens${d.estimate ? ` (${ESTIMATE})` : ""}` }))),
           h("div", { class: "days" }, week.map((d, i) => el("span", "", i === 6 ? "Today" : new Date(d.day + "T12:00").toLocaleDateString([], { weekday: "short" })))),
-          spenders.slice(0, 5).map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", spendText(t)),
-            (t.cap_usd != null || t.cap_tokens != null) && meter(t))),
+          spenders.slice(0, 5).map(t => h("div", { class: "capline" }, h("a", { href: `#/teams/${t.id}`, "data-k": `cap:${t.id}` }, t.name), el("span", "muted", usd(t.week_usd, t.week_estimate)),
+            (t.cap_usd != null || t.cap_tokens != null) && [meter(t), el("span", "all muted", `All-time cap: ${capText(t)}`)])),
           spenders.length > 5 ? h("a", { class: "capmore", href: "#/teams", "data-k": "cap:more" }, `and ${spenders.length - 5} more`) : null),
         planCard(),
         h("section", { class: "panel", "aria-labelledby": "today-h" },

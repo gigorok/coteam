@@ -605,14 +605,14 @@ let needs = [];
 const needsYou = () => needs;
 // m0 is the newest, m9 the oldest and working: it stays, m7 goes
 const member = i => ({ name: "m" + i, display: "m" + i, state: i === 9 ? "working" : "idle", last: "2026-01-0" + (9 - i), tape: ["d"], queued: 0 });
-const team = (id, week_usd, more) => ({ id, name: id, week_usd, members: [], cap_usd: null, cap_tokens: null, ...more });
+const team = (id, week_usd, more) => ({ id, name: id, week_usd, members: [], cap_usd: null, cap_tokens: null, total: { cost_usd: 100, tokens_in: 1, tokens_out: 2 }, ...more });
 const over = { now: "2026-01-10T00:00:00Z", feed: [], week: [{ day: "2026-01-10", cost_usd: 1, tokens: 1 }], today: {}, teams: [
-  team("quiet", null), team("old", 9, { archived: "x" }), team("a", 1, { members: [...Array(10).keys()].map(member) }), team("b", 2), team("c", 3), team("d", 4), team("e", 5, { cap_usd: 1 }), team("f", 6)] };
+  team("quiet", null), team("old", 9, { archived: "x" }), team("a", 1, { members: [...Array(10).keys()].map(member) }), team("b", 2), team("c", 3), team("d", 4), team("e", 5, { cap_usd: 200 }), team("f", 6), team("broken", undefined, { unreadable: true })] };
 """ + page[page.index("let allTapes = false;"):page.index("function drawTeams() {")] + """
 const all = (n, f) => (typeof n === "string" ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))]);
 const cls = c => all(box, n => n.props.class === c), text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const read = () => ({ tapes: cls("tape-row").map(r => r.props["data-k"].split("/")[1]), more: cls("allrow").map(text),
-  spend: cls("capline").map(c => [text(c.kids[0]), c.kids.length]), rest: cls("capmore").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
+  spend: cls("capline").map(c => c.kids.map(text).filter(Boolean)), rest: cls("capmore").map(text), count: ["count", "count bad"].map(c => cls(c).length), when: cls("when").map(text) });
 needs = [{ st: "needs", t: { id: "a", name: "a" }, m: { name: "m0" }, when: "t" }];
 drawDash(); const first = read();
 needs[0].st = "failed";
@@ -623,7 +623,8 @@ console.log(JSON.stringify([first, read()]));"""
         first, opened = json.loads(res.stdout)
         self.assertEqual(first["tapes"], ["m9", "m0", "m1", "m2", "m3", "m4", "m5", "m6"])
         self.assertEqual((first["more"], opened["more"], len(opened["tapes"])), (["Show all 10"], ["Show fewer"], 10))
-        self.assertEqual(first["spend"], [["f", 2], ["e", 3], ["d", 2], ["c", 2], ["b", 2]])  # a meter only under a cap
+        # ranked by and showing this week's spend; only a capped team gets the all-time line; the unreadable one is left out
+        self.assertEqual(first["spend"], [["f", "6"], ["e", "5", "All-time cap: 100 of 200"], ["d", "4"], ["c", "3"], ["b", "2"]])
         self.assertEqual(first["rest"], ["and 1 more"])
         self.assertEqual((first["count"], opened["count"], first["when"]), ([1, 0], [0, 1], ["13 min"]))
 
@@ -1630,8 +1631,7 @@ const file = (name, day, more) => ({path: "/w/docs/" + name, exists: true, size:
 const files = [file("a.png", 1), file("notes.md", 5), file("gone.csv", 4, {exists: false, size: 0}), file("lost.csv", 3), file("paper.pdf", 2), file("huge.html", 7, {size: 2 ** 21})];
 const api = async url => url === "/api/files" ? files : [{url: "https://x/pr/1", label: "PR 1", by: "dev", ts: "2026-01-06"}];
 const asked = [];
-let size = 100, cancelled = 0, slim;
-$("f-table").classList.toggle = (c, on) => slim = on;
+let size = 100, cancelled = 0;
 const fetch = async url => (asked.push(url), url.endsWith("lost.csv") ? {ok: false, json: async () => ({error: "not one of the team's files"})}
   : {ok: true, headers: {get: () => String(size)}, body: {cancel: () => cancelled++},
      text: async () => Array.from({length: 40}, (_, i) => "line " + (i + 1)).join("\n")});
@@ -1662,11 +1662,11 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn sma
   view = "team"; out.kept_open.push(esc()); view = "artifacts";
   esc(); out.closed = [$("f-prev").hidden, marked(), focused === artRows.get("a /w/docs/huge.html").btn];
   out.kept_open.push(esc());  // nothing open: nothing taken
-  out.asked = [...asked]; await pick("notes.md"); out.slim = [slim]; asked.length = 0;
+  out.asked = [...asked]; await pick("notes.md"); asked.length = 0;
   showArtifacts(false); await tick(); out.stayed = asked.length;
   size = 2 ** 21; showArtifacts(true); await tick(); out.reopened = [asked.length, cancelled, text($("f-prev"))];
   pageN = 1; drawArtifacts(); esc();  // the picked row is past the page
-  out.offPage = [focused === $("f-when"), slim]; out.slim.push(slim);
+  out.offPage = focused === $("f-when");
   drawArtifacts(); pageN = 3; showMore(); out.more = focused === [...artRows.values()][1].btn;
   console.log(JSON.stringify(out));
 })();
@@ -1693,33 +1693,40 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn sma
         self.assertEqual((out["kept"], out["filtered"], out["back"]), (True, True, False))
         self.assertEqual(out["closed"], [True, [], True])
         self.assertEqual(out["kept_open"], [False] * 5)
-        self.assertEqual(out["slim"], [True, False])  # narrow windows drop columns only beside the preview
         self.assertEqual(out["stayed"], 0)
         self.assertEqual(out["reopened"][:2], [1, 1])  # opening the page fetches again, and a file that grew is dropped
         self.assertIn("Too big to preview.", out["reopened"][2])
-        self.assertEqual(out["offPage"], [True, False])
+        self.assertTrue(out["offPage"])
         self.assertTrue(out["more"])  # Show more: focus on the first new row
 
     def test_page_artifacts_names_links_by_their_path_and_shows_paths_from_the_team_folder(self):
         out = self.artifacts_js(r"""
-const over = {teams: [{id: "a", name: "A", members: []}]};
+const over = {teams: [{id: "a", name: "A", home: "/h/teams/a", members: []}]};
 const link = (url, label) => ({url, label, by: "dev", ts: "2026-01-01"});
-const api = async url => url === "/api/files" ? [{path: "/h/teams/a/docs/plan.md", exists: true, size: 2048, by: "dev", ts: "2026-01-02"}]
-  : [link("https://x.example/api/issues/412", "x.example"), link("https://y.example/", "y.example"), link("https://z.example/g/pull/9", "PR #9"), link("http://[bad", "bad")];
+const api = async url => url === "/api/files" ? [{path: "/h/teams/a/docs/plan.md", exists: true, size: 2048, by: "dev", ts: "2026-01-02"},
+    {path: "/scratch/teams/a/src/notes.md", exists: true, size: 1, by: "dev", ts: "2025-01-01"}]
+  : [link("https://x.example/api/issues/7", "x.example"), link("https://docs.google.com/document/d/1abc/edit", "docs.google.com"), link("https://y.example/", "y.example"), link("https://z.example/g/pull/9", "PR #9"), link("http://[bad", "bad")];
 (async () => {
   location.hash = "#/artifacts"; route(); await loadArtifacts();
   const names = $("f-list").kids.map(tr => text(all(tr, "button")[0])), count = $("f-count").textContent;
   $("f-list").kids[0].props.onclick({target: {closest: () => null}});
-  console.log(JSON.stringify([names, count, text($("f-prev")), text($("f-list").kids[0])]));
+  const shown = [text($("f-prev")), text($("f-list").kids[0])];
+  $("f-list").kids.at(-1).props.onclick({target: {closest: () => null}});
+  const outside = text($("f-prev")), body = node("div", {}, []);
+  globalThis.fetch = async () => ({ok: true, headers: {get: () => "1"}, text: async () => "# T\n\nbody\n```\n# c\n\nd\n```\n## U\n\ne\n```\n# f\n\ng"});
+  await previewText("x.md", body, true);
+  console.log(JSON.stringify([names, count, ...shown, outside, body.kids[0].kids[0]]));
 })();
 """)
-        names, count, preview, row = out
-        self.assertEqual(names, ["plan.md", "issues/412", "y.example", "PR #9", "bad"])
-        self.assertEqual(count, "5 items")
+        names, count, preview, row, outside, markdown = out
+        self.assertEqual(names, ["plan.md", "issues/7", "document/1abc", "y.example", "PR #9", "bad", "notes.md"])
+        self.assertEqual(count, "7 items")
         self.assertIn(" a/docs/plan.md ", preview)
         self.assertNotIn("/h/teams", preview)
+        self.assertIn(" /scratch/teams/a/src/notes.md ", outside)  # not the team's folder, though it looks like one
         self.assertIn("Written by dev, 2026-01-02", preview)
         self.assertEqual(row, "MD plan.md a/docs/ A dev 2 kB ago 02")
+        self.assertEqual(markdown, "# T\nbody\n```\n# c\n\nd\n```\n## U\ne\n```\n# f\n\ng")  # fences keep theirs, an unclosed one too
 
     def test_page_shows_the_logo_inline_and_keeps_its_title(self):
         page = page_text()
@@ -7573,6 +7580,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
         self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
         self.assertEqual(o["teams"][0]["week_usd"], sum(d["cost_usd"] for d in o["week"]))
+        self.assertEqual(o["teams"][0]["home"], str(self.home.resolve()))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
         self.assertIn("Team log", json.loads(call("/api/journal?team=main")[1])["text"])
 

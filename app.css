@@ -166,7 +166,7 @@
   .need .when { font: 11px/20px var(--mono); color: var(--muted); white-space: nowrap; text-align: right; }
   .need .btn { justify-self: end; }
   .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: #0d1420; background: var(--work); }
-  .count.bad { color: #fff; background: var(--block); }  /* something broke or is held; amber when it only waits for an answer */
+  .count.bad { color: var(--on-focus); background: var(--block); }  /* something broke or is held; amber when it only waits for an answer */
   .planrow { display: grid; grid-template-columns: 46px 40px minmax(32px, 1fr) auto; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; white-space: nowrap; }
   .planrow .muted { overflow: hidden; text-overflow: ellipsis; }
   .planrow .meter { grid-column: auto; }
@@ -186,6 +186,7 @@
   .days span { flex: 1; text-align: center; }
   .capline { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin-top: 8px; font-size: 12px; }
   .capline > :first-child { font-weight: 600; }
+  .capline .all { grid-column: 1 / -1; font-size: 11px; }
   .capmore { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
   .meter { grid-column: 1 / 3; height: 4px; border-radius: 2px; background: var(--sunk); overflow: hidden; }
   .meter i { display: block; height: 100%; background: var(--done); }
@@ -625,7 +626,7 @@
   .segs button:focus-visible { outline-offset: -2px; }
   #f-note { margin: 0; padding: 0 16px 8px; } #f-note:empty { display: none; }
   .arts { flex: 1; display: flex; border-top: 1px solid var(--line); }
-  .alist { flex: 1; min-width: 0; }
+  .alist { flex: 1; min-width: 0; container-type: inline-size; }
   #f-empty { margin: 0; padding: 14px 16px; } #f-more { padding: 0 16px; }
   .atable { width: 100%; table-layout: fixed; border-collapse: collapse; }
   .atable :is(th, td) { padding: 7px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
@@ -643,9 +644,9 @@
   .atable .kind { flex: none; align-self: center; display: inline-grid; place-items: center; width: 28px; height: 20px; border-radius: 4px; background: var(--sunk); color: var(--muted); font: 600 9px var(--mono); }
   .atable .aname { all: unset; flex: none; max-width: calc(100% - 36px); overflow: hidden; text-overflow: ellipsis; font-weight: 600; cursor: pointer; }
   .atable .where { flex: 1 1 0; } .atable .miss { flex: none; font-size: 12px; color: var(--block); }
-  /* beside the preview a narrow window has no room for the fixed columns, and Name would get none; the preview names them all */
-  @media (max-width: 1300px) { .atable.slim :is(th, td):is(:nth-child(2), :nth-child(4)) { display: none; } }
-  @media (max-width: 1150px) { .atable.slim :is(th, td):nth-child(3) { display: none; } }
+  /* the fixed columns give way to the name by the table's own room (preview, tree width, zoom); the preview names them all */
+  @container (max-width: 700px) { .atable :is(th, td):is(:nth-child(2), :nth-child(4)) { display: none; } }
+  @container (max-width: 490px) { .atable :is(th, td):nth-child(3) { display: none; } }
   .aprev { flex: none; width: clamp(300px, 30%, 360px); position: sticky; top: 0; max-height: calc(100 * var(--vh) - var(--limh, 0px)); overflow: auto; padding: 14px; background: var(--bg); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
   .aprev .bar { display: flex; align-items: center; gap: 8px; } .aprev h2 { flex: 1; min-width: 0; margin: 0; }
   .aprev dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 10px 0; font-size: 12px; } .aprev dt { color: var(--muted); } .aprev dd { margin: 0; }

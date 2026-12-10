@@ -162,7 +162,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 - A team can cap spend in `$` (at API list prices), in tokens, or both. Once it reaches a cap, new turns don't start;
   messages wait in their queues until the cap is raised or cleared.
-- The dashboard shows the five live teams that spent most this week, with a meter for those that have a cap.
+- The dashboard shows the five live teams that spent most this week, with what each spent; a capped team also shows its all-time spend against the cap.
   From 70% of a cap used, the team's header turns the spend amber and says what % is left.
 - A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
   plan window (hover or click a window for the exact reset and when it was reported; amber under 40% left, red under

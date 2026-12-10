@@ -249,7 +249,7 @@ const artKey = f => `${f.t.id} ${f.path || f.url}`;
 const artName = f => {
   if (!f.url) return f.path.split("/").pop();
   try {
-    const u = new URL(f.url), parts = u.pathname.split("/").filter(Boolean);
+    const u = new URL(f.url), parts = u.pathname.split("/").filter(s => s && !/^(d|edit|view|preview)$/.test(s));  // a Google doc ends in /d/<id>/edit
     return f.label === u.hostname && parts.length ? parts.slice(-2).join("/") : f.label;
   } catch (e) { return f.label; }
 };
@@ -302,14 +302,13 @@ function drawPreview(f) {
   const key = f ? JSON.stringify([artKey(f), f.ts, f.size, f.exists, teamName(f.t)]) : "";
   if (key === artShown) return;  // a redraw keeps the panel's scroll and text selection
   artShown = key;
-  $("f-table").classList.toggle("slim", !!f);  // narrow windows drop columns beside the preview (app.css)
   const box = $("f-prev");
   box.hidden = !f;
   if (!f) return box.replaceChildren();
   const url = f.url || fileUrl(f, f.t.id), img = !f.url && IMG.test(f.path), body = h("div", { class: "entry doc" });  // .entry styles md()
   const row = (k, ...v) => [el("dt", "", k), h("dd", null, ...v)];
   const today = new Date(f.ts).toDateString() === new Date().toDateString();
-  const home = f.url ? -1 : f.path.indexOf(`/teams/${f.t.id}/`);  // a file in the team folder is shown from there
+  const inTeam = !f.url && f.path.startsWith(`${f.t.home}/`);  // a file in the team folder is shown from there, as <id>/...
   if (f.exists === false) body.append(el("p", "muted", `This file is missing, last seen ${ago(f.ts)}.`));
   else if (img) body.append(h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
     h("img", { src: url, alt: artName(f), onerror: e => e.target.parentNode.replaceWith(el("p", "muted", "Could not load the image.")) })));
@@ -325,7 +324,7 @@ function drawPreview(f) {
       h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
     h("dl", null, row("Team", artTeamLink(f)), row(f.url ? "Shared by" : "Written by", h("span", { title: stamp(f.ts) }, `${artBy(f)}, ${today ? "today " : ""}${time(f.ts)}`)),
       f.url ? row("URL", h("a", { class: "ext mono", href: url, title: url, target: "_blank", rel: "noopener" }, url))
-        : row("Path", h("span", { class: "mono", title: f.path }, home < 0 ? f.path : f.path.slice(home + "/teams/".length))),
+        : row("Path", h("span", { class: "mono", title: f.path }, inTeam ? f.t.id + f.path.slice(f.t.home.length) : f.path)),
       !f.url && f.exists && row("Size", fileSize(f.size))),
     ...(f.url ? [] : [body]));  // a link has nothing to show beyond its URL
 }
@@ -337,7 +336,9 @@ async function previewText(url, body, markdown) {
     // the listed size may be old: the file can have grown since
     if (+r.headers.get("Content-Length") > 2 ** 20) { r.body.cancel(); return body.replaceChildren(el("p", "muted", "Too big to preview.")); }
     const all = await r.text(), text = all.split("\n", 30).join("\n").slice(0, 4000);
-    body.replaceChildren(...(markdown ? md(text.replace(/^(#{1,3} .*)\n\n+/gm, "$1\n")) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
+    // no blank line after a heading; the odd parts are code fences, left as they are
+    const tight = () => text.split(/^(```[^]*?(?:^```|(?![^])))/m).map((s, i) => i % 2 ? s : s.replace(/^(#{1,3} .*)\n\n+/gm, "$1\n")).join("");
+    body.replaceChildren(...(markdown ? md(tight()) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
     body.querySelectorAll(".mention").forEach(b => b.replaceWith(b.textContent));  // md() chips name the open team's members, not this file's
   } catch (e) { body.replaceChildren(el("p", "muted", `Could not load: ${e.message}`)); }
 }
