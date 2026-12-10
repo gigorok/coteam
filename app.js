@@ -219,9 +219,18 @@ function drawLimits() {
   const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
   $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
+  row.onscroll = limPlace;
   if (panel) panel.scrollTop = st0;  // and a long list of workers
+  limPlace();
   // a redraw keeps keyboard focus; a worker's link that is gone leaves it on the count
   if (foc && !limFocus(foc) && foc.startsWith("working ")) limFocus("working");
+}
+// What is open sits above the item that opened it, kept inside the window (the bar spans it).
+function limPlace() {
+  const note = $("lims").querySelector(".limnote"), at = note && [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === limOpen);
+  if (!at) return;
+  const z = uiZoom(), bar = $("lims").getBoundingClientRect(), x = (at.getBoundingClientRect().left - bar.left) / z;
+  note.style.left = `${Math.max(8, Math.min(x, (bar.width - note.getBoundingClientRect().width) / z - 8))}px`;
 }
 function limFocus(key) {
   const b = [...$("lims").querySelectorAll("[data-lim]")].find(b => b.dataset.lim === key);
@@ -253,7 +262,7 @@ function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); 
 // no relatedTarget: a redraw removing the focused node, or focus going nowhere (a click there is limOutside's)
 function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
 // the bar covers the bottom of the window: main keeps its height clear (padding, the chat view's height, the settings save bar)
-new ResizeObserver(() => document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`)).observe($("lims"));
+new ResizeObserver(() => { document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`); limPlace(); }).observe($("lims"));
 document.addEventListener("keydown", limEscape);
 $("lims").addEventListener("focusout", limLeave);
 window.addEventListener("hashchange", limClose);

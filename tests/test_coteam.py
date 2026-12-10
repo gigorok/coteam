@@ -8024,7 +8024,7 @@ limHeld = true; over.limits.claude.seven_day.used = 84; drawLimits(); tog.push(l
 limHeld = false; drawLimits(); tog.push(lims.kids[0] !== kept);  // released: the skipped update is drawn
 btn().props.onclick(); tog.push(note(), btn().props["aria-expanded"]);
 out.push(tog);
-lims.querySelector = () => ({scrollLeft: 120}); limSig = ""; drawLimits(); out.push(lims.kids[0].scrollLeft);  // a poll keeps the row's scroll
+lims.querySelector = s => s === ".limrow" ? {scrollLeft: 120} : null; limSig = ""; drawLimits(); out.push(lims.kids[0].scrollLeft);  // a poll keeps the row's scroll
 // two windows that both show as "overage": each opens its own details, keyed by the source window
 over = {limits: {claude: {a: {label: "seven day overage", used: 10, resets: now + 60}, b: {label: "five hour overage", used: 90, resets: now + 60}}}};
 drawLimits(); lims.kids[0].kids[1].kids[2].props.onclick();
@@ -8154,6 +8154,26 @@ console.log(JSON.stringify(out));
                      'window.addEventListener("hashchange", limClose)'):
             self.assertIn(hook, src)
         self.assertIn('window.addEventListener("click", limOutside, true)', src)
+
+    def test_page_limit_panels_open_above_their_item(self):
+        # limPlace(): the note or panel starts where its button does, kept 8px inside the window, in CSS px under a text zoom
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = """let zoom = 1, limOpen = "codex 5h", x = 0, w = 0, open = true; const uiZoom = () => zoom, note = {style: {}, getBoundingClientRect: () => ({width: w * zoom})};
+const btn = (lim, left) => ({dataset: {lim}, getBoundingClientRect: () => ({left: left()})});
+const lims = {querySelector: () => open ? note : null, querySelectorAll: () => [btn("claude 5h", () => 0), btn("codex 5h", () => x * zoom)],
+  getBoundingClientRect: () => ({left: 0, width: 1680 * zoom})}, $ = () => lims;
+""" + src[src.index("function limPlace"):src.index("function limFocus")] + """
+const out = [[900, 360], [1600, 360], [-40, 360], [900, 1664]].map(([a, b]) => { x = a; w = b; limPlace(); return note.style.left; });
+zoom = 2; x = 1600; w = 360; limPlace(); out.push(note.style.left);
+open = false; note.style.left = "kept"; limPlace(); out.push(note.style.left);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["900px", "1312px", "8px", "8px", "1312px", "kept"])
+        self.assertNotRegex((ROOT / "app.css").read_text(), r"\.lim(note|panel) \{[^}]*right:")  # a fixed side would beat limPlace's left
 
     def test_page_chat_images(self):
         # chatImages() from index.html under node: only listed, existing, safe images that the text names
