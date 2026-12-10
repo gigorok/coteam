@@ -1,5 +1,6 @@
 """The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent, hue)."""
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -253,7 +254,7 @@ def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None
                    "branch": branch if repo else None,
                    # codex picks its own thread id; we learn it from the first turn
                    "session_id": str(uuid.uuid4()) if cli == "claude" else None, "started": False, "state": "active",
-                   "hired_at": now(), "hired_by": who()}
+                   "hired_at": now(), "hired_by": who(), "gen": uuid.uuid4().hex}
     log(name, "coteam", f"hired by {who()}", "event")
     return name
 
@@ -285,9 +286,15 @@ def set_effort(name, effort):
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
 
 
+def session_token(m):
+    """What the page's switch confirmation names: changes on a rehire, a switch and a Codex member's first session, and
+    doesn't give away the CLI's resume id. gen: per hire and switch (members hired before it: hired_at)."""
+    return hashlib.sha256(json.dumps([m.get("gen") or m.get("hired_at"), m.get("session_id")]).encode()).hexdigest()[:16]
+
+
 def set_cli(name, cli, session=None):
     """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's.
-    session: the one the page's confirmation was for ("" if it had none); None doesn't check."""
+    session: the session_token the page's confirmation was for; None doesn't check."""
     from .clis import default_model
     from .messages import kick, log_quiet, queued
     from .turns import log_quietly
@@ -299,7 +306,7 @@ def set_cli(name, cli, session=None):
     with locked("roster"):
         r = roster()
         m = member(name, r)
-        if session is not None and session != (m.get("session_id") or ""):  # rehired, or switched or started since
+        if session is not None and session != session_token(m):  # rehired, or switched or started since
             raise Err(f"{name} has a new session since you confirmed; nothing was switched")
         if m.get("cli", "claude") == cli:
             raise Err(f"{name} already runs on {cli}")
@@ -315,7 +322,7 @@ def set_cli(name, cli, session=None):
             if m.get("cli") == "codex":
                 m.setdefault("price_model", m.get("model") or m.get("last_model") or default_model("codex"))
             m.update(cli=cli, model=model, effort=effort, last_model="", suggestion="",
-                     session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False)
+                     session_id=str(uuid.uuid4()) if cli == "claude" else None, started=False, gen=uuid.uuid4().hex)
             # the old session's: its window size, and the instructions codex has already been given
             m.pop("window", None), m.pop("context_hash", None)
             write_json(path("roster.json"), r, indent=2)

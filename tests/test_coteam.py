@@ -4166,7 +4166,7 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
             self.assertEqual(self.post("/api/cli", {"name": "bob", "cli": "claude", "session": session}),
                              (400, {"error": "bob has a new session since you confirmed; nothing was switched"}))
         self.assertEqual((self.home / "roster.json").read_text(), before)
-        request = {"name": "bob", "cli": "claude", "session": one()["session_id"]}
+        request = {"name": "bob", "cli": "claude", "session": mod.session_token(one())}
         self.wait_for(lambda: self.post("/api/cli", request)[0] == 200, "switch back")
         back = one()
         self.assertEqual((back["cli"], back["model"], back["effort"], back["started"]), ("claude", "sonnet", None, False))
@@ -4177,11 +4177,24 @@ console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T
         argv = self.calls_list()[-1]["argv"]
         self.assertEqual(argv[argv.index("--session-id") + 1], back["session_id"])
 
-    def test_switch_cli_of_an_unstarted_codex_member(self):  # the page sends "" for "no session yet"
-        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+    def test_switch_cli_of_an_unstarted_codex_member(self):  # no session id to tell two hires apart
+        hire = lambda: self.coteam("hire", "bob", "--role", "x", "--cli", "codex")  # noqa: E731
+        bob = lambda: json.loads((self.home / "roster.json").read_text())["bob"]  # noqa: E731
+        hire()
         mod, _ = self.in_process()
-        mod.set_cli("bob", "claude", "")
-        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "claude")
+        confirmed = mod.session_token(bob())
+        self.coteam("fire", "bob")
+        hire()
+        with self.assertRaisesRegex(mod.Err, "new session"):
+            mod.set_cli("bob", "claude", confirmed)
+        self.assertEqual(bob()["cli"], "codex")
+        now = bob()
+        self.assertNotEqual(mod.session_token({**now, "session_id": "thread-1"}), mod.session_token(now))  # its first turn
+        old = {"session_id": None, "hired_at": "2026-01-01T00:00:00"}  # hired before "gen"
+        self.assertNotEqual(mod.session_token(old), mod.session_token({**old, "hired_at": "2026-01-02T00:00:00"}))
+        mod.set_cli("bob", "claude", mod.session_token(now))
+        self.assertEqual(bob()["cli"], "claude")
+        self.assertNotIn(bob()["session_id"], mod.session_token(bob()))
 
     def test_switch_cli_refused(self):
         self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
@@ -6747,7 +6760,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         lead = o["teams"][0]["members"][0]
         self.assertEqual((o["teams"][0]["id"], lead["name"], lead["state"], len(lead["tape"])), ("main", "lead", "idle", 48))
         self.assertEqual(lead["answer"]["text"], "echo: hi")
-        self.assertEqual(lead["session"], json.loads((self.home / "roster.json").read_text())["lead"]["session_id"])  # the page ties a pending CLI switch to it
+        self.assertRegex(lead["session"], r"^[0-9a-f]{16}$")  # the page ties a pending CLI switch to it,
+        self.assertNotIn(json.loads((self.home / "roster.json").read_text())["lead"]["session_id"].encode(), call("/api/overview")[1])  # and no resume id goes out
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
         self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
