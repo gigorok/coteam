@@ -5,6 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
+from collections import deque
 import signal
 import stat
 import subprocess
@@ -410,6 +411,31 @@ def read_log(name, after, limit=0, before=None):
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
         out["draft"] = draft(name)
     return out
+
+
+SEARCH_MAX = 50  # hits in one reply
+
+
+def search_log(name, q):
+    """The messages in a member's whole chat log that contain q, ignoring case: at most SEARCH_MAX, newest first."""
+    check_name(name)
+    q = q.strip()
+    if len(q) < 2:
+        raise Err("search for at least 2 characters")
+    q, hits, found = q.casefold(), deque(maxlen=SEARCH_MAX), 0
+    try:
+        with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
+            for line in f:  # shortcut: parses the whole log on each search; keep an index if logs get big
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if is_entry(e) and e["kind"] in ("msg", "reply", "error", "event") and q in e["text"].casefold():
+                    hits.append({k: e[k] for k in ("ts", "from", "kind", "text")})
+                    found += 1
+    except (OSError, Err):  # missing or not a plain file: no log, as read() takes it
+        pass
+    return {"hits": list(hits)[::-1], "more": found > SEARCH_MAX}
 
 
 MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpinned
