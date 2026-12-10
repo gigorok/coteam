@@ -597,7 +597,7 @@ def member_view(name, m, now):
             "icon": icon_of(name, m, read("roles", f"{name}.md")), "hue": m["hue"], "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
-            "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg),
+            "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg), "bg": sum(not t.get("agent") for t in bg),
             "step": last_step(name, entries) if working else None,
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,
@@ -619,11 +619,14 @@ def overview():
         use_team(t["id"], archived_ok=True)
         try:  # one team with unreadable files must not blank the others; read it all before touching the totals
             info, use = team_info(core.HOME), usage()
-            mem = [member_view(n, m, now) for n, m in hued_roster().items() if m["state"] == "active"]
+            roster = hued_roster()
+            mem = [member_view(n, m, now) for n, m in roster.items() if m["state"] == "active"]
+            fired = [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"), "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"]}
+                     for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them under the team
             rows = list(usage_rows())
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
             out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "cap_usd": None, "cap_tokens": None,
-                        "over": False, "total": {}, "by_member": {}, "members": [], "last": None})
+                        "over": False, "total": {}, "by_member": {}, "members": [], "fired": [], "last": None})
             continue
         for u in rows:
             d = (when(u.get("ts")) or now).astimezone().date()
@@ -650,7 +653,7 @@ def overview():
         context = read("shared.md")
         out.append({**t, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
-                    "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem,
+                    "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
                     "last": max((m["last"] for m in mem if m["last"]), default=None)})
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
     feed.sort(key=lambda e: (e["ts"], e["team"], e["member"], e.pop("seq")), reverse=True)

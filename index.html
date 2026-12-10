@@ -16,7 +16,6 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 <script>try { if (localStorage.getItem("coteam.fold") === "1") document.documentElement.classList.add("folded"); } catch (e) {}</script>
 </head>
 <body>
-<button id="fold" type="button" aria-label="Fold the sidebar" aria-expanded="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2"/><path d="M5.5 2v10"/></svg></button>
 <nav aria-label="Main">
   <div class="brand" role="img" aria-label="coteam">
     <svg viewBox="0 0 1024 1024">
@@ -26,21 +25,22 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
       <rect x="640" y="448" width="192" height="128" rx="32" fill="#7BD3A6"/>
       <rect x="640" y="704" width="192" height="128" rx="32" fill="#F0BE69"/>
     </svg>
-    <span aria-hidden="true"><b>co</b>team</span>
   </div>
-  <a href="#/" data-view="dash">Dashboard</a>
-  <a href="#/teams" data-view="teams">Teams</a>
-  <a href="#/activity" data-view="activity" id="nav-activity">Activity</a>
-  <a href="#/artifacts" data-view="artifacts" id="nav-artifacts">Artifacts</a>
-  <a href="#/settings" data-view="settings">Settings</a>
-  <a href="#/automations" data-view="automations">Automations</a>
-  <div class="group" id="rail-group">Your teams</div>
-  <div id="rail-teams"></div>
-  <a href="#/new" class="new" data-view="new">New team</a>
-  <div class="group" id="ver" title="coteam version"></div>
+  <a href="#/" data-view="dash"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg><span>Dashboard</span></a>
+  <a href="#/teams" data-view="teams"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14v9H9l-4 3v-3H3z"/></svg><span>Teams</span></a>
+  <a href="#/activity" data-view="activity" id="nav-activity"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h4l2-6 4 12 2-6h4"/></svg><span>Activity</span></a>
+  <a href="#/artifacts" data-view="artifacts" id="nav-artifacts"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h6l4 4v11H5z"/><path d="M11 2.5v4h4"/></svg><span>Artifacts</span></a>
+  <a href="#/automations" data-view="automations"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg><span>Automations</span></a>
+  <button id="fold" type="button" aria-label="Fold the teams tree" aria-expanded="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2"/><path d="M5.5 2v10"/></svg></button>
+  <a href="#/settings" data-view="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg><span>Settings</span></a>
 </nav>
+<aside id="tree" aria-label="Teams">
+  <div id="rail-group"><b>Teams</b><a href="#/new" class="btn small" data-view="new">+ New team</a></div>
+  <div id="rail-teams"></div>
+  <div id="ver" title="coteam version"></div>
+</aside>
 
-<main>
+<main id="main">
   <div id="lims" role="group" aria-label="Plan limits, working members and keep awake" hidden></div>
   <p id="err" role="alert"></p>
   <div id="toasts" role="status" aria-live="polite"></div>
@@ -95,43 +95,40 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 
     <div id="tab-chat" data-panel>
       <div id="lead-status" class="status" hidden></div>
-      <div class="chat">
-        <ul id="members" aria-label="Team members"></ul>
-        <div class="conv">
-          <div id="conv-head">
-            <div class="grow"><h2 id="title"></h2><div id="where"></div></div>
-            <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
-            <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
-            <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
-            <button class="small danger" id="fire" type="button">Fire</button>
-          </div>
-          <div id="bg" hidden></div>
-          <div id="status" class="status" hidden></div>
-          <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="log" role="log" aria-live="off"></div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
-          <div id="queue" hidden></div>
-          <form id="say">
-            <ul id="cmds" role="listbox" aria-label="Skills, commands and members" hidden></ul>
-            <div id="compose">
-              <div id="replyto"></div>
-              <div id="chips" aria-label="Files to send" aria-live="polite"></div>
-              <div id="msgbox">
-                <div id="suggested" aria-hidden="true" hidden><span id="sugtext"></span><kbd>Tab</kbd></div>
-                <span id="sugdesc" hidden></span>
-                <textarea id="msg" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
-              </div>
-              <div id="tools">
-                <input type="file" id="files" multiple hidden>
-                <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
-                <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
-                <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
-                <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 13V1M2.5 5.5 7 1l4.5 4.5"/></svg></button>
-              </div>
-            </div>
-            <div id="under"></div>
-            <div class="cpop" id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
-            <div class="cpop" id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden></div>
-          </form>
+      <div class="conv">
+        <div id="conv-head">
+          <div class="grow"><h2 id="title"></h2><span id="cstate"></span><div id="where"></div></div>
+          <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
+          <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
+          <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
+          <button class="small danger" id="fire" type="button">Fire</button>
         </div>
+        <div id="bg" hidden></div>
+        <div id="status" class="status" hidden></div>
+        <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="log" role="log" aria-live="off"></div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
+        <div id="queue" hidden></div>
+        <form id="say">
+          <ul id="cmds" role="listbox" aria-label="Skills, commands and members" hidden></ul>
+          <div id="compose">
+            <div id="replyto"></div>
+            <div id="chips" aria-label="Files to send" aria-live="polite"></div>
+            <div id="msgbox">
+              <div id="suggested" aria-hidden="true" hidden><span id="sugtext"></span><kbd>Tab</kbd></div>
+              <span id="sugdesc" hidden></span>
+              <textarea id="msg" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="cmds" placeholder="Message (Enter sends, Shift+Enter new line, / skills, @ members; paste or drop files)"></textarea>
+            </div>
+            <div id="tools">
+              <input type="file" id="files" multiple hidden>
+              <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
+              <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
+              <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
+              <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 13V1M2.5 5.5 7 1l4.5 4.5"/></svg></button>
+            </div>
+          </div>
+          <div id="under"></div>
+          <div class="cpop" id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
+          <div class="cpop" id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden></div>
+        </form>
       </div>
     </div>
 

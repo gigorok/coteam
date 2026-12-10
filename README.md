@@ -188,6 +188,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
+- An icon rail (Dashboard, Teams, Activity, Artifacts, Automations; Settings at the bottom) and next to it the
+  Teams tree: every live team, in its folders, with its members under it (state, how long they have worked, unread
+  dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; the button at the bottom
+  of the rail hides the tree.
 - The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: every team's files and links,
   newest first, filtered by team and kind; Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
@@ -197,8 +201,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   archived teams). On macOS it uses the app chosen in Settings, General (Terminal, iTerm, Ghostty or Alacritty; Auto:
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
   them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
-- Under a team chat's member list, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose chats
-  are read-only (an archived team lists everyone).
+- Under a team's members in the tree, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose
+  chats are read-only. Archived teams sit folded at the bottom of the tree and list everyone.
 - A member's chat has a Stop button while they work. Its model menu also switches the member between Claude and Codex:
   it starts a new session, so you confirm with Switch.
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context

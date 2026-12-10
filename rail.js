@@ -68,7 +68,7 @@ function dropAt(e) {  // where the dragged item would land, or null
 }
 function dragEnd() {
   dropMark?.classList.remove("drop-before", "drop-after", "drop-in"); dropMark = null;
-  document.querySelector("nav .dragging")?.classList.remove("dragging");
+  document.querySelector("#tree .dragging")?.classList.remove("dragging");
   drag = null;
   if (dragLate) { dragLate = false; drawRail(); }
 }
@@ -85,7 +85,7 @@ const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its err
   } finally { saving = false; }
 });
 {
-  const nav = $("rail-group").closest("nav");
+  const nav = $("tree");
   nav.addEventListener("dragstart", e => {
     const a = e.target.closest?.("a[data-t]"), b = e.target.closest?.("button.folder"), t = a && drawn.find(x => x.id === a.dataset.t);
     if (saving) return e.preventDefault();  // the last drop is still saving
@@ -118,33 +118,68 @@ function attn(teams) {
   const why = `${items.length} need${items.length > 1 ? "" : "s"} you: ${items.map(i => teams.length > 1 ? `${i.what} in ${i.t.name}` : i.what).join(", ")}`;
   return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
 }
+// The tree beside the icon rail: every team by folder, each with its members. A team is open if you opened it, or it is the one
+// on screen and you haven't folded it; the choice is remembered in this browser. firedOpen: teams whose fired members show.
+const TREE = "coteam.treefold";
+let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
+const firedOpen = new Set();
+const onChat = t => view === "team" && tab === "chat" && team === t.id;
+// One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
+// o: from the overview; a fired one has only its name and icon there.
+function memberRow(t, o) {
+  const on = onChat(t) && current === o.name, need = o.name === "lead" && needsOf(o.status_text), nb = o.state ? nBlocked(t, o) : 0;
+  const fresh = !t.archived && !on && unread(t, o), stall = stalled(o);
+  const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.state === "working" && !stall && o.since && span(o.since.ts),
+    o.queued && `${o.queued} queued`, o.bg && `${o.bg} bg`, subs(o)].filter(Boolean).join(" · ") || (o.cli === "codex" ? "codex" : "");
+  const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
+  const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
+  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, tip, status].filter(Boolean).join("\n") },
+    st(o.state || "idle"), avatar(o), h("span", { class: "nm" }, o.display), permTag(o),
+    h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
+    nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
+    fresh && !nb ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null);
+}
+// A team's rows under its name. In a live team: the members, + Hire, then the fired folded (their chats are read-only; the one
+// on screen shows anyway). In an archived one everybody is fired, so they just show.
+function teamRows(t) {
+  const row = o => memberRow(t, o), fired = t.fired || [];
+  if (t.archived) return fired.map(row);
+  const open = firedOpen.has(t.id);
+  return [...t.members.map(row),
+    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire"),
+    ...fired.length ? [h("button", { class: "act", type: "button", "data-k": `x:${t.id}`, "aria-expanded": String(open), onclick: () => { open ? firedOpen.delete(t.id) : firedOpen.add(t.id); drawRail(); } },
+      el("span", "chev", open ? "▾" : "▸"), `Fired (${fired.length})`),
+      ...fired.filter(o => open || (onChat(t) && current === o.name)).map(row)] : []];
+}
+function teamNode(t) {
+  const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
+  const shut = treeShut[t.id] ?? t.id !== team;
+  return h("div", { class: "team" },
+    h("div", { class: "th" },
+      h("button", { class: "tw", type: "button", "data-k": `c:${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[t.id] = !shut; try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} drawRail(); } }, shut ? "▸" : "▾"),
+      h("a", { href: `#/teams/${t.id}`, "data-t": t.id, "data-k": `t:${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
+        h("span", "", el("span", "nm", t.name), sbx(t), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""))),
+    shut ? null : teamRows(t));
+}
 function drawRail() {
   if (drag) { dragLate = true; return; }
-  const teams = drawn = over?.teams || [];
-  $("rail-group").hidden = !teams.length;
-  const row = t => {
-    const working = t.members.filter(m => m.state === "working").length;
-    const mark = attn([t]);
-    return h("a", { href: `#/teams/${t.id}`, "data-t": t.id, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id ? "page" : false },
-      h("span", "", t.name, sbx(t), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""));
-  };
-  const out = [];
+  const teams = drawn = over?.teams || [], out = [];
   for (const [f, list] of byFolder(teams)) {
-    if (!f) { out.push(...list.map(t => row(t))); continue; }
+    if (!f) { out.push(...list.map(teamNode)); continue; }
     const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded
     const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0), mark = shut ? attn(list) : null;
-    out.push(h("div", { class: "fgroup" },
-      h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
-        el("span", "chev", shut ? "▸" : "▾"), h("span", "", f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
-      list.filter(t => !shut || (view === "team" && team === t.id)).map(t => row(t))));
+    out.push(h("div", { class: f === ARCH ? "fgroup archived" : "fgroup" },
+      h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, "data-k": `f:${f}`, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
+        el("span", "chev", shut ? "▸" : "▾"), h("span", "", f === ARCH ? `Archived (${list.length})` : f, mark), el("span", "n", shut && working ? `${working} working` : "")),
+      list.filter(t => !shut || (view === "team" && team === t.id)).map(teamNode)));
   }
-  // the redraw (a toggle, or the 3 s poll) replaces every row: keep keyboard focus on the same heading or link
-  const rt = $("rail-teams"), had = rt.contains(document.activeElement) ? document.activeElement : null, id = e => e.tagName + ":" + (e.dataset.folder ?? e.getAttribute("href"));  // tag too: a folder may be named like an href
+  // the redraw (a toggle, or the 3 s poll) replaces every row: keep keyboard focus on the same one
+  const rt = $("rail-teams"), had = rt.contains(document.activeElement) ? document.activeElement.dataset.k : null;
   rt.replaceChildren(...out);
-  if (had) [...rt.querySelectorAll("a, button")].find(e => id(e) === id(had))?.focus();
+  if (had) [...rt.querySelectorAll("a, button")].find(e => e.dataset.k === had)?.focus();
   setTitle();
-  for (const a of document.querySelectorAll("nav [data-view]")) a.toggleAttribute("aria-current", a.dataset.view === view);
-  for (const a of document.querySelectorAll("nav [aria-current]")) a.setAttribute("aria-current", "page");
+  const here = view === "team" ? "teams" : view;
+  for (const a of document.querySelectorAll("a[data-view]")) a.dataset.view === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
 }
 
 function needsYou(teams = over.teams) {
@@ -316,6 +351,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
+  $("main").classList.toggle("chat", view === "team" && tab === "chat");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
   if (view === "artifacts") artTeam = id || "";
@@ -326,7 +362,7 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
-// The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the member list's + Hire).
+// The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 const TEAM_PANELS = ["chat", "settings", "hire"];
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
@@ -336,15 +372,19 @@ function drawPanel() {
   back.href = chat; back.hidden = tab === "chat";
   for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
-  // ← Chat and Cancel hide with their panel: focus goes back to what opened it
-  if (tab === "chat" && (from === back || from === $("hire-cancel"))) $(was === "hire" ? "hire-toggle" : "t-gear").focus();
+  // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
+  // (then its chevron), and nothing in a folded tree takes focus (then the gear).
+  if (tab === "chat" && (from === back || from === $("hire-cancel"))) {
+    const link = was === "hire" && ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${team}"]`)).find(e => e?.getClientRects().length);
+    (link || $("t-gear")).focus();
+  }
   if (tab === "chat") { fit(); restoreScroll(); }
   if (tab === "settings") poll(fillSettings)();
   if (tab === "hire") $("h-name").focus();
 }
 
 function switchTeam(t) {
-  stash(); swapDraft(null); team = t; firedOpen = false; $("hire").reset();  // a half-filled hire form is not the next team's
+  stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
