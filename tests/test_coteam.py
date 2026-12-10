@@ -812,9 +812,10 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
 
     def test_page_team_head_of_an_unreadable_team_shows_only_the_name_and_a_muted_fact(self):
         page = page_text()
+        facts = page[page.index("function drawFacts"):page.index("function drawTeamHead")]
         head = page[page.index("function drawTeamHead"):]
         head = head[:head.index("\n}\n")]
-        self.assertIn('t.unreadable ? [el("span", "muted", "unreadable files")]', head)
+        self.assertIn('t.unreadable ? [el("span", "muted", "unreadable files")]', facts)
         self.assertIn('$("dzone").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
@@ -1011,7 +1012,7 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         self.assertIn('"aria-label": "sandbox on: network only to allowed domains"', page)
         self.assertIn('el("span", "nm", t.name), mark)', page)  # not in the tree: the name needs the room
         self.assertIn('h("h3", null, t.name, sbx(t))', page)  # Teams page
-        head = page[page.index("function drawTeamHead"):]
+        head = page[page.index("function drawFacts"):]
         self.assertLess(head.index('"no sandbox"'), head.index('"No default repo"'))  # first fact: survives truncation on a phone
         self.assertRegex(page, r"#tree \.bdot \{ flex: none;")  # the dots keep their size beside a long name and the pill
         self.assertRegex(page, r"#tree \.attn \{ flex: none;")
@@ -1418,7 +1419,7 @@ console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "faile
         src = page_text()
         line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
         draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "", mateIcons = () => {};
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
 const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
 const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { this.kids = k; } };
@@ -1496,7 +1497,7 @@ console.log(JSON.stringify([md(text, true).map(r => [r.cls, r.cls === "ln" ? r.k
         src = page_text()
         line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
         draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "";
+        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "", mateIcons = () => {};
 const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
 const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
 let builds = 0; const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { builds++; this.kids = k; } };
@@ -1953,6 +1954,66 @@ $("h-cli").value = "claude";
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
 
+    def test_page_details_panel_dates_the_status_marks_members_and_lists_the_team_facts(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        fn = lambda name: page[page.index(f"function {name}("):page.index("\n}\n", page.index(f"function {name}(")) + 3]  # noqa: E731
+        line = lambda a: page[page.index(a):page.index("\n", page.index(a)) + 1]  # noqa: E731
+        js = r"""const h = (tag, a, ...kids) => ({ tag, a, cls: a?.class, kids: kids.flat(Infinity).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+const text = n => typeof n === "string" ? n : (n.kids || []).map(text).join(""), all = n => typeof n === "string" ? [] : [n, ...n.kids.flatMap(all)];
+const find = (n, c) => all(n).find(x => x.cls === c);
+const ago = () => "4 min ago", isOpen = {}, document = { activeElement: null }, progress = () => null, md = () => [], needsOf = () => "";
+const st = s => ({ tag: "i", cls: `st ${s}`, kids: [], setAttribute(k, v) { this[k] = v; } });
+// a status row's label: what mateIcons reads and writes
+const label = textContent => ({ textContent, icon: null, querySelector() { return this.icon; }, prepend(i) { this.icon = i; i.remove = () => { this.icon = null; }; } });
+const rows = ["Back", "@qa (reviews)", "Branch"].map(label);
+const box = { dataset: {}, kids: [], parentNode: { id: "insp" }, contains: () => false, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => rows, querySelector(s) { return find({ kids: this.kids }, s.slice(1)); } };
+let ov = { members: [{ name: "back", display: "Back", state: "working" }, { name: "qa", display: "QA", state: "queued" }] };
+const team = "a", teamOf = () => ov, members = [];
+""" + "".join(line("const " + n) for n in ("stateOf", "asOf", "headline", "liveState", "teamState")) + fn("mateIcons") + fn("drawStatus") + r"""
+const out = {}, lead = { name: "lead", status: "working: x\nBack: y", status_ts: "t" };
+ov.members.forEach(m => m.state = "idle");
+drawStatus(box, lead, { state: "idle" }, "lead");
+out.heading = [text(find({ kids: box.kids }, "shead")), find({ kids: box.kids }, "when").textContent, find({ kids: box.kids }, "age").textContent ?? text(find({ kids: box.kids }, "age"))];
+ov.members[0].state = "working";
+drawStatus(box, lead, { state: "idle" }, "lead");
+const icons = () => rows.map(r => r.icon && [r.icon.className ?? r.icon.cls, r.icon["aria-label"]]);
+out.icons = icons();
+// nothing folds in the panel, whatever is remembered above the log
+out.fold = [find({ kids: box.kids }, "sfold").tag, !!find({ kids: box.kids }, "chev"), !!find({ kids: box.kids }, "notes entry")];
+ov.members.shift(); drawStatus(box, lead, { state: "idle" }, "lead"); out.fired = icons();  // Back was fired: the icon goes
+// a pin's day: the time today, else the date, with the year when it isn't this one
+const time = () => "10:00", now = new Date(), early = new Date(now.getFullYear(), 0, now.getMonth() || now.getDate() > 1 ? 1 : 2, 12);
+""" + page[page.index("const pinWhen"):page.index("const pinKey")] + r"""
+out.when = [pinWhen(now), pinWhen(early).includes(String(now.getFullYear())), pinWhen(new Date(2001, 4, 5, 12)).includes("2001")];
+// the team's facts: a line in the team's header, labelled rows with the meter in the panel
+const facts = { kids: [], replaceChildren(...k) { this.kids = k; this.textContent = k.map(text).join(" "); } }, $ = () => facts;
+let dock = false; const docked = () => dock, spendFact = () => h("span", null, "$1 of $2 cap"), meter = () => h("div", { class: "meter" });
+""" + fn("drawFacts") + r"""
+ov = { repo: "/x/web", base: "origin/main", allow_domains: ["a", "b"], members: [1, 2], cap_usd: 2, last: "t" };
+drawFacts(); out.line = [facts.kids.map(text), facts.title === facts.textContent];
+dock = true; drawFacts();
+const dl = facts.kids[0]; out.panel = [dl.tag, dl.kids.map(text), !!find(dl, "meter"), facts.title];
+ov = { ...ov, repo: null, base: null, allow_domains: null, cap_usd: null }; drawFacts(); out.bare = [facts.kids[0].kids.map(text), !!find(facts.kids[0], "meter")];
+// a pin is a button: its links and @names stay words
+const link = (href, t) => h("a", { href }, t), mentions = t => h("button", { class: "mention" }, t);
+""" + fn("inline") + r"""
+const pin = inline("**[doc](https://x.y/a)** by @back at https://z.io. `c`", true), tags = all({ kids: pin }).map(n => n.tag).filter(Boolean);
+out.pin = [text({ kids: pin }), tags];
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["heading"], ["Team status", "as of 4 min ago", ""])  # stale: muted, the age only in the heading
+        self.assertEqual(out["icons"], [["st working", "working"], ["st idle", "idle"], None])
+        self.assertEqual(out["fold"], ["div", False, True])
+        self.assertEqual(out["fired"], [None, ["st idle", "idle"], None])
+        self.assertEqual(out["when"], ["10:00", False, True])
+        self.assertEqual(out["line"], [["sandbox on", "web @ origin/main", "2 members", "$1 of $2 cap", "active 4 min ago"], True])
+        self.assertEqual(out["panel"], ["dl", ["Repo", "web @ origin/main", "Sandbox", "on, 2 domains allowed", "Members", "2", "Spend", "$1 of $2 cap"], True, ""])
+        self.assertEqual(out["bare"], [["Repo", "none", "Sandbox", "off", "Members", "2", "Spend", "$1 of $2 cap"], False])
+        self.assertEqual(out["pin"], ["doc by @back at https://z.io. c", ["b", "code"]])
+
     def test_page_inspector_moves_the_status_pins_and_facts_beside_the_chat_and_back(self):
         src = (Path(__file__).parent.parent / "chat.js").read_text()
         cut = lambda a, b: src[src.index(a):src.index(b)]
@@ -1992,15 +2053,17 @@ const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { save
 let listen; const window = { addEventListener: (_, f) => { listen = f; } };
 let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
-let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", jumpPin = null, setPin = null;
+let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
+const drawFacts = () => {}, inline = s => s;
 const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
 """ + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
 const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
 const state = () => [docked(), $("insp").hidden, $("pins").hidden, $("pinbtn").hidden, $("inspbtn").hidden, $("inspbtn").attrs["aria-expanded"]];
-const out = { open: [isOpen.lead, isOpen.dock] };
+const out = { open: isOpen.lead };
 pins = [{ key: "k", who: "you", ts: "t", text: "x" }];
 const home = where();
 drawInsp(); out.docked = [where(), state()];
+out.stamp = $("pins").querySelectorAll(".meta")[0].a.title;
 drawInsp(); out.same = calls.render;
 $("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(), saved["coteam.insp"], calls.fit];
 $("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
@@ -2030,7 +2093,7 @@ drawAbout(null, null, ""); out.none = [about.hidden, rows().length];
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["open"], [False, True])  # the lead's status starts folded above the chat, open in the panel
+        self.assertEqual((out["open"], out["stamp"]), (False, "full t"))  # folded above the chat; a pin's full date on hover
         self.assertEqual(out["docked"], [["conv insp", "conv-head status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
                                          [True, False, False, True, False, "true"]])  # pins listed, no pin button
         self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
@@ -2043,7 +2106,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["settings"], [True, "true"])
         self.assertEqual(out["narrow"], [False, True])
         self.assertEqual(out["zoomed"], [False, True, True])  # 1100px at size 16 is too narrow to dock; 1280 is not
-        self.assertEqual(out["about"], ["Runs on", "Claude, opus", "Effort", "high (default)", "Context", "1k of 10k (10%)",
+        self.assertEqual(out["about"], ["Runs on", "Claude, opus · high (default)", "Context", "1k of 10k (10%)",
                                         "Folder", "worktree", "Branch", "b", "Spent", "2 turns"])
         self.assertEqual(out["kept"], [True, True, "3 turns"])  # only the changed row is written
         self.assertEqual(out["none"], [True, 0])
@@ -2085,7 +2148,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(json.loads(res.stdout),
                          [[None, None], w(400), w(480), w(200), w(320), w(320), w(336), w(304), 304, [None, None], [None, None], None])
         # the width shown leaves the page 680px whatever was asked for; only the CSS clamps, so the saved one stays for a wider window
-        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100% - 752px))", src)  # %, not vw: WebKit's grid tracks get vw wrong under zoom
+        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100% - 772px))", src)  # %, not vw: WebKit's grid tracks get vw wrong under zoom
         self.assertIn("grid-template-columns: 72px var(--tree) minmax(0, 1fr)", src)
         self.assertIn("left: calc(72px + var(--tree) - 3px)", src)
         self.assertRegex(src, r'<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical"')

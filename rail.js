@@ -361,6 +361,28 @@ function spendFact(t) {
   } }, text));
 }
 
+// The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.
+function drawFacts() {
+  const t = teamOf(team), box = $("t-facts");
+  if (!t) return;
+  const dock = docked(), spendFocused = document.activeElement?.id === "t-spend";
+  const sandbox = t.allow_domains && { title: "network only to allowed domains" }, n = t.allow_domains?.length;
+  const repo = t.repo && el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`);
+  const rows = dock && !t.unreadable && [
+    ["Repo", repo || "none"],
+    ["Sandbox", sandbox ? h("span", sandbox, `on, ${n || "no"} domain${n === 1 ? "" : "s"} allowed`) : "off"],
+    ["Members", `${t.members.length}`],
+    ["Spend", [spendFact(t), (t.cap_usd != null || t.cap_tokens != null || t.over) && meter(t)]]];
+  box.replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : rows ? [h("dl", null, rows.map(([k, v]) => [el("dt", "", k), h("dd", null, v)]))] : [
+    sandbox ? h("span", sandbox, "sandbox on") : el("span", "muted", "no sandbox"),
+    repo || el("span", "", "No default repo"),
+    el("span", "", `${t.members.length} member${t.members.length === 1 ? "" : "s"}`),
+    spendFact(t),
+    el("span", "", `active ${ago(t.last)}`)]);
+  box.title = rows ? "" : box.textContent;  // truncated in a narrow row
+  if (spendFocused) $("t-spend")?.focus({ preventScroll: true });  // a poll's redraw keeps keyboard focus
+}
+
 let missingTeam = null;  // the open team, while the overview doesn't have it
 function drawTeamHead() {
   const t = teamOf(team);
@@ -374,15 +396,7 @@ function drawTeamHead() {
   }
   $("t-name").textContent = $("t-name").title = $("c-team").textContent = $("c-team").title = t.name; setTitle(`${t.name} · coteam`);
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
-  const spendFocused = document.activeElement?.id === "t-spend";
-  $("t-facts").replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : [
-    t.allow_domains ? h("span", { title: "network only to allowed domains" }, "sandbox on") : el("span", "muted", "no sandbox"),
-    t.repo ? el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`) : el("span", "", "No default repo"),
-    el("span", "", `${t.members.length} member${t.members.length === 1 ? "" : "s"}`),
-    spendFact(t),
-    el("span", "", `active ${ago(t.last)}`)]);
-  $("t-facts").title = $("t-facts").textContent;  // truncated in a narrow row
-  if (spendFocused) $("t-spend")?.focus({ preventScroll: true });  // a poll's redraw keeps keyboard focus
+  drawFacts();
   const old = !!t.archived;
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
   $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;

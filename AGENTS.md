@@ -24,9 +24,9 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
   each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default; its right
-  edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 680px) and the
+  edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 700px) and the
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
-  team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice.
+  team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
   A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with Details
   shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into `#conv-head`. The dashboard, teams list, tree and
   team header all draw from one poll of `/api/overview` (the dashboard's Next automations card also reads each live team's
