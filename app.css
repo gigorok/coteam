@@ -423,7 +423,7 @@
   #suggested kbd { margin-left: 8px; padding: 0 5px; font: 11px/16px var(--mono); vertical-align: 1px; border: 1px solid var(--line); border-radius: 4px; }
   #suggested:not([hidden]) + textarea::placeholder { color: transparent; }
   #tools { display: flex; align-items: center; gap: 8px; }
-  #say .round { flex: none; justify-content: center; width: 30px; height: 30px; padding: 0; font-size: 18px; line-height: 1; border-radius: 50%; }
+  #say .round { flex: none; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; }
   #runbtn { position: relative; min-width: 0; margin-left: auto; padding: 3px 22px 3px 10px; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); background: none; border-color: transparent; }
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
