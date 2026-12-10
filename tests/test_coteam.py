@@ -294,7 +294,7 @@ class CoteamTest(unittest.TestCase):
         (trap / "git").write_text(f"#!/bin/sh\ntouch {trap}/ran\necho vtrap\n")
         (trap / "git").chmod(0o755)
         # macOS checks a new script on its first run: seconds when many start at once, more than version() waits. Pay that here.
-        subprocess.run([str(trap / "git")], capture_output=True, check=True)
+        subprocess.run([str(trap / "git")], capture_output=True, check=True, timeout=30)
         (trap / "ran").unlink()
         env = {**os.environ, "PATH": f"{trap}{os.pathsep}{os.environ['PATH']}", "COTEAM_HOME": str(self.root)}
         subprocess.run([sys.executable, str(COTEAM), "ls"], env=env, capture_output=True)
@@ -5959,8 +5959,10 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         for sub, code, err in (("slow", 0, ""), ("slowfail", 41, "not allowed")):
             bindir = self.tmp / sub
             self.stub(bindir, "osascript", code, err, hold=True)
+            t0 = time.monotonic()
             self.terminal_call("darwin", str(bindir), wait=2)
-            self.assertFalse((bindir / "done").exists())  # no clock: it answered with osascript still held
+            self.assertLess(time.monotonic() - t0, 3.5)  # the 2 s wait and no more; the stand-in's slow start isn't in it
+            self.assertFalse((bindir / "done").exists())  # and it answered with osascript still held
             (bindir / "go").touch()
             self.wait_for((bindir / "done").exists, f"the {sub} osascript to finish")
         self.wait_for(lambda: any(e["kind"] == "error" and "not allowed" in e["text"] for e in self.log("rita")), "the late failure in the chat")
