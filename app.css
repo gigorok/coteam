@@ -35,6 +35,9 @@
   #tree { background: var(--panel); font-size: 13px; line-height: 1.45; }
   #rail-group { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; color: var(--muted); }
   #ver { margin-top: auto; padding: 8px 12px; font: 11px var(--mono); color: var(--muted); }
+  #kbar { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted); background: var(--bg); cursor: pointer; }
+  #kbar:hover { color: var(--text); } #kbar:focus-visible { outline: 2px solid var(--focus); }
+  #kbar kbd { font: 11px var(--mono); }
   #tree .team { flex: none; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
   #tree .th { display: flex; align-items: center; padding: 4px 12px 0 4px; }
   #tree .tw { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
@@ -311,6 +314,33 @@
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
   #lead-status { margin: 0; padding: 6px 16px; } /* Chat tab only, above the chat: keep the composer on screen. No border shorthand: .status's left colour follows the state */
+  /* the inspector, right of the chat: drawInsp() moves the nodes in, and only on a wide window */
+  #tab-chat.docked { flex-direction: row; }
+  #tab-chat.docked #where { display: none; }  /* "This member" has it */
+  #inspbtn[aria-expanded="true"] { background: var(--raise); }
+  #insp { flex: none; width: 300px; display: flex; flex-direction: column; overflow: auto; border-left: 1px solid var(--line); background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
+  #insp > * { flex: none; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #insp h3, #insp #lead-status::before, #insp #pins::before, #insp #bg .n { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  #insp #lead-status::before { content: "Team status"; }
+  #insp #lead-status, #insp #pins, #insp #bg { padding: 10px 14px; }  /* over the padding each has above the log */
+  #insp #lead-status { max-height: none; background: none; border-left: 0; }
+  #insp .status .kv .k { flex-basis: 5rem; }
+  #insp dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; }
+  #insp dt { color: var(--muted); } #insp dd { margin: 0; }
+  #insp #bg { display: block; white-space: normal; overflow: visible; }
+  #insp #bg .task { flex-wrap: wrap; padding: 2px 0; }
+  #insp #bg .task::after { content: none; }
+  #insp #bg .d { flex: 1 1 0; max-width: none; white-space: nowrap; }
+  #insp #bg .s:not(:empty) { order: 1; flex: 0 0 100%; max-width: none; margin: 0; white-space: nowrap; }
+  #insp #bg .out { order: 2; }
+  #insp #pins { position: static; max-height: none; overflow: visible; background: none; border-left: 0; box-shadow: none; }
+  #insp #pins::before { content: "Pinned"; }
+  #insp #pins li { margin: 6px 0 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  #insp #pins .jump span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+  .conv.ro ~ #insp #pins .small { display: none; }
+  #insp-team h3 { display: flex; align-items: center; justify-content: space-between; }
+  #insp #t-facts { display: grid; gap: 3px; margin: 0; padding: 0; overflow: visible; white-space: normal; }
+  #insp #t-facts span { margin: 0; justify-self: start; }
   #logbox { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #newmsg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 14px; font-size: 12px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #newmsg.round { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 16px; line-height: 1; border-radius: 50%; }

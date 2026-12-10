@@ -57,9 +57,9 @@ async function loadTails() {
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
-// Storage that fails means folded.
-const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen" }, isOpen = {};
-for (const w in openKey) { try { isOpen[w] = localStorage.getItem(openKey[w]) === "1"; } catch (e) { isOpen[w] = false; } }
+// The lead's has room in the inspector: it starts open there, remembered apart ("dock"). Storage that fails means folded.
+const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen", dock: "coteam.leaddock" }, isOpen = {};
+for (const w in openKey) { try { isOpen[w] = (localStorage.getItem(openKey[w]) ?? (w === "dock" ? "1" : "0")) === "1"; } catch (e) { isOpen[w] = false; } }
 function toggleStatus(w) {
   isOpen[w] = !isOpen[w];
   try { localStorage.setItem(openKey[w], isOpen[w] ? "1" : "0"); } catch (e) {}
@@ -70,13 +70,14 @@ function toggleStatus(w) {
 function drawStatus(box, m, o, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
   const sc = m ? liveState(m, o) : "", age = asOf(head, teamState(m?.name, sc, teamOf(team)?.members || members), m?.status_ts), live = m && progress(o);
-  const folded = !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
-  const k = JSON.stringify([head, notes, folded, sc, age != null]);  // need comes from head and notes
+  const key = box.parentNode?.id === "insp" ? "dock" : which;
+  const folded = !isOpen[key], need = folded && which === "lead" ? needsOf(m?.status) : "";
+  const k = JSON.stringify([head, notes, key, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
   if (box.dataset.k !== k) {  // the live line and the stale age tick, so they're updated in place below, outside the key
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
-    const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(which) },
+    const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(key) },
       el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
     box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
       notes && h("div", { class: "notes entry" }, ...md(notes, true))]).filter(Boolean));
@@ -86,6 +87,42 @@ function drawStatus(box, m, o, which) {
   if (a) a.textContent = age;
   const l = box.querySelector(".ticker");
   if (l) { l.replaceChildren(...live || []); l.hidden = !live; }
+}
+
+// The inspector, right of the chat, shows what otherwise sits above the log and under the team's name: the same nodes move
+// there and back, so nothing is drawn twice, and with it folded (or on another panel, or narrow) nothing is lost.
+const INSP = "coteam.insp", narrow = matchMedia("(max-width: 1000px)");  // app.css's one-column layout
+let inspShut = false; try { inspShut = localStorage.getItem(INSP) === "0"; } catch (e) {}
+const docked = () => $("tab-chat").classList.contains("docked");
+function drawInsp() {
+  const on = tab === "chat" && !inspShut && !narrow.matches;
+  $("inspbtn").hidden = narrow.matches;
+  $("inspbtn").setAttribute("aria-expanded", String(!inspShut));
+  $("insp").hidden = !on;
+  if (on === docked()) return;  // only on a change: a moved node loses focus
+  $("tab-chat").classList.toggle("docked", on);
+  if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); $("insp-team").append($("t-facts")); }
+  else { $("tab-chat").prepend($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
+  pinsOpen = false; drawPins(); render();
+}
+$("inspbtn").onclick = () => {
+  inspShut = !inspShut; try { localStorage.setItem(INSP, inspShut ? "0" : "1"); } catch (e) {}
+  drawInsp(); fit();  // the composer's width changed
+};
+narrow.addEventListener("change", drawInsp);
+// The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
+function drawAbout(m, o, usage) {
+  const box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
+  const rows = m ? [["Runs on", `${CLI_NAMES[m.cli]}, ${modelLabel(m.cli, shownModel(m, o))}`],
+    ["Effort", m.effort || (dflt ? `${dflt} (default)` : "default")],
+    c && ["Context", cut ? `${tok(c.tokens)} of ${tok(cut)} (${ctxText(m).pct}%)` : `${tok(c.tokens)} tokens`],
+    ["Folder", folderOf(m), m.workdir], m.branch && ["Branch", m.branch],
+    m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
+  const k = JSON.stringify(rows);
+  box.hidden = !m;
+  if (box.dataset.k === k) return;  // a poll must not drop a selection
+  box.dataset.k = k;
+  box.lastElementChild.replaceChildren(...rows.flatMap(([name, v, title]) => [el("dt", "", name), h("dd", { title }, v)]));
 }
 
 // Sandbox blocks: the server logs a "block" entry (domain, then the command) when a turn's command hit a domain not on allow_domains.
@@ -140,6 +177,7 @@ function render() {
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
   const front = m ? [m.state === "fired" && (m.branch || (m.repo ? m.workdir : "team folder")), m.groups.length ? `groups: ${m.groups.join(", ")}` : "", usage].filter(Boolean).join("   ") : "";
   $("where").replaceChildren(...(front ? [el("span", "", front)] : []));
+  drawAbout(m, o, usage);
   drawTools(m, ot);
   // Background commands and subagents of the running turn: they go on after the member has replied. A background Bash
   // command (one with an id) gets its own Stop. A task's node stays put while it runs (a replaced button loses its click); times update in place.
@@ -528,20 +566,20 @@ function drawPins() {
     b.textContent = on ? "Unpin" : "Pin";
   }
   if (!pins.length) pinsOpen = false;  // the next first pin must not pop the panel open
-  const box = $("pins"), btn = $("pinbtn"), k = JSON.stringify([pins, pinGone]);
+  const box = $("pins"), btn = $("pinbtn"), k = JSON.stringify([pins, pinGone]), dock = docked();  // in the inspector: always listed, no button
   const at = document.activeElement, had = $("pins").contains(at) || (at === btn && !pins.length);  // focus this redraw would lose
-  btn.hidden = !pins.length;
+  btn.hidden = dock || !pins.length;
   btn.textContent = `📌 ${pins.length}`;
   btn.setAttribute("aria-label", `Pinned messages (${pins.length})`); btn.title = "Pinned messages";
   btn.setAttribute("aria-expanded", String(pinsOpen));
-  box.hidden = !pinsOpen;
+  box.hidden = dock ? !pins.length : !pinsOpen;
   if (box.dataset.k === k) return;
   box.dataset.k = k;
   box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
     h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
       el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
     h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin")))));
-  if (had) (pins.length ? btn : $("msg")).focus({ preventScroll: true });  // the focused button was redrawn away
+  if (had) (pins.length && !dock ? btn : $("msg")).focus({ preventScroll: true });  // the focused button was redrawn away
 }
 function closePins() {
   const at = document.activeElement, back = !at || at === document.body || $("pins").contains(at);  // never out of another field
@@ -703,6 +741,7 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
 }
 
 // The composer's tool row and the line under it: this member's model and effort, context used, folder, branch, sandbox.
+const folderOf = m => m.branch ? "worktree" : m.repo ? m.workdir : "team folder";
 function drawTools(m, ot) {
   const run = $("runbtn"), ring = $("ctxring"), c = m?.context, cut = c?.limit || c?.window;
   run.hidden = !m; ring.hidden = !c;
@@ -724,7 +763,7 @@ function drawTools(m, ot) {
     if (open._name !== m?.name || open._team !== team || (open.id === "runpop" ? run.disabled : !c)) closePanels();
     else open.id === "runpop" ? drawRuns() : drawCtx();
   }
-  $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, m.branch ? "worktree" : m.repo ? m.workdir : "team folder"), m.branch && h("span", { title: m.branch }, m.branch),
+  $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, folderOf(m)), m.branch && h("span", { title: m.branch }, m.branch),
     ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
 }
 // Context used, in words: for the ring's tooltip and its panel.

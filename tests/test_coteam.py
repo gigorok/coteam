@@ -1321,7 +1321,7 @@ const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : [
 let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
-const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop;
+const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -1587,8 +1587,8 @@ const shown = () => $("f-list").kids.map(text);
         self.assertIn('<div id="logbox"><div id="pins"', page)
         self.assertIn("#pins { position: absolute;", css)  # takes no row of its own
         fn = page[page.index("function drawPins"):page.index("async function loadPins")]
-        self.assertIn("btn.hidden = !pins.length;", fn)
-        self.assertIn("box.hidden = !pinsOpen;", fn)
+        self.assertIn("btn.hidden = dock || !pins.length;", fn)
+        self.assertIn("box.hidden = dock ? !pins.length : !pinsOpen;", fn)
         self.assertIn("(at === btn && !pins.length)", fn)  # the last pin removed under a focused button
         switch = page[page.index("function switchTeam"):]
         self.assertIn("pins = []; drawPins();", switch[:switch.index("\n}")])  # the old team's pins go at once
@@ -1828,6 +1828,71 @@ $("h-cli").value = "claude";
         self.assertIn("form.grid select { appearance: none;", page)  # same box as an input in WebKit too, so fields line up
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
+
+    def test_page_inspector_moves_the_status_pins_and_facts_beside_the_chat_and_back(self):
+        src = (Path(__file__).parent.parent / "chat.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+const els = {}, saved = {}, calls = { render: 0, fit: 0 };
+class N {
+  constructor(id) { this.id = id; this.kids = []; this.parent = null; this.dataset = {}; this.attrs = {}; this.hidden = false; this.cls = new Set(); this.lastElementChild = id === "insp-member" ? new N("dl") : null; }
+  get classList() { return { contains: c => this.cls.has(c), toggle: (c, on) => on ? this.cls.add(c) : this.cls.delete(c) }; }
+  take(ns) { for (const n of ns) { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = this; } return ns; }
+  append(...ns) { this.kids.push(...this.take(ns)); }
+  prepend(...ns) { this.take(ns); this.kids.unshift(...ns); }
+  before(...ns) { const p = this.parent; p.take(ns); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
+  after(...ns) { const p = this.parent; p.take(ns); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
+  replaceChildren(...k) { this.rows = k; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  contains() { return false; }
+  querySelectorAll() { return []; }
+  focus() {}
+}
+const $ = id => els[id] ||= new N(id), kids = id => $(id).kids.map(n => n.id).join(" ");
+$("tab-chat").append($("lead-status"), $("conv"), $("insp"));
+$("conv").append($("bg"), $("status"), $("logbox"));
+$("logbox").append($("pins"), $("log"));
+$("thead").append($("t-name"), $("t-facts"));
+$("insp").append($("insp-member"), $("insp-team"));
+const el = (tag, cls, text) => ({ tag, text }), h = (tag, a, ...k) => ({ tag, a, text: k.join("") }), tok = n => `${n / 1000}k`, document = { activeElement: null };
+const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } };
+let listen; const mq = { matches: false, addEventListener: (_, f) => { listen = f; } }, matchMedia = () => mq;
+let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", jumpPin = null, setPin = null;
+const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
+""" + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
+const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
+const state = () => [docked(), $("insp").hidden, $("pins").hidden, $("pinbtn").hidden, $("inspbtn").hidden, $("inspbtn").attrs["aria-expanded"]];
+const out = { open: [isOpen.lead, isOpen.dock] };
+pins = [{ key: "k", who: "you", ts: "t", text: "x" }];
+const home = where();
+drawInsp(); out.docked = [where(), state()];
+drawInsp(); out.same = calls.render;
+$("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(), saved["coteam.insp"], calls.fit];
+$("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
+tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), $("inspbtn").attrs["aria-expanded"]];
+tab = "chat"; mq.matches = true; listen(); out.narrow = [docked(), $("inspbtn").hidden];
+const about = $("insp-member"), m = { cli: "claude", model: "opus", effort: null, context: { tokens: 1000, limit: 10000 }, workdir: "/w/qa", repo: "/r", branch: "b", groups: [] };
+drawAbout(m, {}, "2 turns"); out.about = about.lastElementChild.rows.map(r => r.text);
+drawAbout(null, null, ""); out.none = [about.hidden, about.lastElementChild.rows.length];
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["open"], [False, True])  # the lead's status starts folded above the chat, open in the panel
+        self.assertEqual(out["docked"], [["conv insp", "status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
+                                         [True, False, False, True, False, "true"]])  # pins listed, no pin button
+        self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
+        self.assertEqual(out["folded"], [True, [False, True, True, False, False, "false"], "0", 1])
+        self.assertEqual(out["again"], [True, "1"])
+        self.assertEqual(out["settings"], [True, "true"])
+        self.assertEqual(out["narrow"], [False, True])
+        self.assertEqual(out["about"], ["Runs on", "Claude, opus", "Effort", "high (default)", "Context", "1k of 10k (10%)",
+                                        "Folder", "worktree", "Branch", "b", "Spent", "2 turns"])
+        self.assertEqual(out["none"], [True, 0])
+
+    def test_page_teams_tree_has_a_trigger_for_the_palette(self):
+        page = page_text()
+        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog">Go to or message…</button>\s*<div id="rail-teams">')
+        self.assertIn('$("kbar").onclick = openSwitcher;', page)
 
     def test_page_composer_shows_the_members_model_context_and_folder(self):
         # checked in headless Chrome: one card, menu upward (keyboard, Escape, outside click), ring colours, light and dark
@@ -2081,7 +2146,7 @@ let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log
 let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];

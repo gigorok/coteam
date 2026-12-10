@@ -424,6 +424,8 @@ function openSwitcher() {
 }
 // Mac: Cmd only (Ctrl+K deletes to the end of the line in a text field there).
 const MAC = /Mac|iP/.test(navigator.platform);
+$("kbar").onclick = openSwitcher;
+$("kbar").append(h("kbd", null, MAC ? "⌘K" : "Ctrl K"));
 document.addEventListener("keydown", e => {
   if (e.isComposing) return;
   // e.code: a non-Latin layout types another letter on the K key
