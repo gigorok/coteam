@@ -62,7 +62,14 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
     <label>Team <select id="f-team"></select></label>
     <label>Show <select id="f-kind"><option value="">All</option><option value="files">Files</option><option value="links">Links</option></select></label>
     <p class="muted" id="f-note" role="status"></p>
-    <div id="f-list"></div>
+    <div class="arts">
+      <div class="alist">
+        <table class="atable" id="f-table"><thead><tr><th>Name</th><th>Kind</th><th>Member</th><th>Team</th><th id="f-th-when"><button type="button" id="f-when"></button></th></tr></thead><tbody id="f-list"></tbody></table>
+        <p class="muted" id="f-empty" hidden></p>
+        <div id="f-more"></div>
+      </div>
+      <aside class="aprev" id="f-prev" aria-label="Selected artifact" hidden></aside>
+    </div>
   </section>
   <section id="v-settings" hidden>
     <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>

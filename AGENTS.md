@@ -20,7 +20,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General),
   `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every live team's schedules, a New automation dialog; the team settings panel has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
-  `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way),
+  `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
   each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default) and the

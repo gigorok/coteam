@@ -200,11 +200,12 @@ function drawJournal() {
     : [el("li", "muted", !over.teams.length ? "No teams yet." : loading ? "Loading…" : who ? `No lines ${mode === "named" ? "name" : "by"} this member.` : "No journal lines yet.")]));
 }
 
-// ---------- artifacts page (#/artifacts[/<team>]): every team's files and links, newest first ----------
+// ---------- artifacts page (#/artifacts[/<team>]): every team's files and links in a table, and a preview of the one picked ----------
 // what the team wrote or named in answers, and URLs from the chats (found and labelled by the server, never fetched)
-// artifacts: per team {t, items, err}; artTeam, artSig, artSeq: as for the journal
+// artifacts: per team {t, items, err}; artTeam, artSig, artSeq: as for the journal; artOld: oldest first;
+// artSel: the key of the picked row; artRows: the rows on screen by key; artShown: what the preview was drawn for
 // shortcut: every open fetches all teams' file and link lists; give the endpoints a limit when that gets slow
-let artifacts = [], artTeam = "", artSig = null, artSeq = 0;
+let artifacts = [], artTeam = "", artSig = null, artSeq = 0, artOld = false, artSel = null, artShown = "", artRows = new Map();
 async function loadArtifacts() {
   const seq = ++artSeq;
   artSig = teamsSig();
@@ -219,6 +220,7 @@ async function loadArtifacts() {
   });
 }
 function showArtifacts(opening) {
+  if (opening) artShown = null;  // a file may have been edited in place since: fetch the preview again
   drawArtifacts();
   if (opening || artSig !== teamsSig()) poll(loadArtifacts)();
 }
@@ -228,27 +230,89 @@ $("f-team").onchange = () => {
   teamInUrl("artifacts", artTeam);
   drawArtifacts();
 };
+$("f-when").onclick = () => { artOld = !artOld; drawArtifacts(); };
+$("v-artifacts").onkeydown = e => { if (e.key === "Escape" && artSel) closePreview(); };
+const artKey = f => `${f.t.id} ${f.path || f.url}`;
+const artName = f => f.url ? f.label : f.path.split("/").pop();
+const artBy = f => (f.t.members || []).find(m => m.name === f.by)?.display || f.by;
+const fileSize = n => n < 1024 ? `${n} B` : n < 2 ** 20 ? `${Math.round(n / 1024)} kB` : `${(n / 2 ** 20).toFixed(1)} MB`;
+const artTeamLink = f => h("a", { class: "jteam", href: `#/teams/${f.t.id}` }, teamName(f.t));
 function drawArtifacts() {
   const { picked, note, loading } = teamPick("f-team", artifacts, artTeam), kind = $("f-kind").value;
   const items = picked.flatMap(a => a.items.filter(x => !kind || x.kind === kind).map(x => ({ ...x, t: a.t })))
-    .sort((a, b) => new Date(b.ts) - new Date(a.ts));
+    .sort((a, b) => (new Date(b.ts) - new Date(a.ts)) * (artOld ? -1 : 1));
+  artRows = new Map();
   const draw = f => {
-    const by = (f.t.members || []).find(m => m.name === f.by)?.display || f.by;
-    const who = (...text) => h("div", { class: "role" }, h("a", { class: "jteam", href: `#/teams/${f.t.id}` }, teamName(f.t)), ...text);
-    if (f.kind === "links") return h("div", { class: "file" }, h("div", null,
-      h("a", { class: "ext", href: f.url, target: "_blank", rel: "noopener" }, f.label),
-      h("div", { class: "role" }, h("a", { class: "ext mono", href: f.url, target: "_blank", rel: "noopener" }, f.url)),
-      who(`${by}, ${ago(f.ts)}`)));
-    const url = fileUrl(f, f.t.id);
-    return h("div", { class: `file${f.exists ? "" : " gone"}` },
-      f.exists && IMG.test(f.path)
-        ? h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage }, h("img", { src: url, alt: f.path.split("/").pop(), loading: "lazy" })) : null,
-      h("div", null,
-        f.exists ? h("a", { class: "mono", href: url, target: "_blank", rel: "noopener", onclick: IMG.test(f.path) ? viewImage : null }, f.path) : el("span", "mono", f.path),
-        who(`${by}, ` + (f.exists ? `${f.size < 1024 ? f.size + " B" : f.size < 2 ** 20 ? Math.round(f.size / 1024) + " kB" : (f.size / 2 ** 20).toFixed(1) + " MB"}, ${ago(f.ts)}` : `missing, last seen ${ago(f.ts)}`))));
+    const key = artKey(f), btn = h("button", { type: "button", class: "aname" }, artName(f));  // its click reaches the row's
+    const tr = h("tr", { class: f.exists === false ? "gone" : null, "aria-current": key === artSel && "true", onclick: e => { if (!e.target.closest("a")) pickArtifact(f); } },
+      h("td", { title: f.path || f.url }, h("div", { class: "nm" }, btn,
+        f.exists === false && el("span", "miss", "missing"),
+        el("span", "where mono muted", f.url ? f.url.replace(/^https?:\/\//, "") : f.path.split("/").slice(-3, -1).join("/") + "/"))),
+      el("td", "", f.url ? "link" : f.path.split(".").pop().toUpperCase()),
+      h("td", { title: artBy(f) }, artBy(f)),
+      h("td", { title: teamName(f.t) }, artTeamLink(f)),
+      h("td", { title: new Date(f.ts).toLocaleString() }, ago(f.ts)));
+    artRows.set(key, { tr, btn });
+    return tr;
   };
   $("f-note").textContent = note;
-  const rows = paged("files", artTeam + "|" + kind, items, draw, drawArtifacts);  // even when empty: a filter change resets the count
-  $("f-list").replaceChildren(...(items.length ? rows
-    : [el("p", "muted", !over.teams.length ? "No teams yet." : loading ? "Loading…" : "Nothing yet. Files show up when a member writes them with an edit tool or names them in an answer; links when someone mentions one in a chat.")]));
+  $("f-th-when").setAttribute("aria-sort", artOld ? "ascending" : "descending");
+  $("f-when").textContent = artOld ? "When ↑" : "When ↓";
+  const more = () => { const n = artRows.size; drawArtifacts(); [...artRows.values()][n]?.btn.focus(); };  // the pager button was replaced
+  const rows = paged("files", artTeam + "|" + kind + "|" + artOld, items, draw, more);  // even when empty: a filter change resets the count
+  $("f-more").replaceChildren(...(items.length > PAGE ? rows.splice(-1) : []));  // the pager can't be a table row
+  $("f-list").replaceChildren(...rows);
+  $("f-table").hidden = !items.length;
+  $("f-empty").hidden = !!items.length;
+  $("f-empty").textContent = items.length ? "" : !over.teams.length ? "No teams yet." : loading ? "Loading…" : "Nothing yet. Files show up when a member writes them with an edit tool or names them in an answer; links when someone mentions one in a chat.";
+  drawPreview(items.find(f => artKey(f) === artSel));
+}
+function pickArtifact(f) {
+  artSel = f ? artKey(f) : null;
+  for (const [key, { tr }] of artRows) key === artSel ? tr.setAttribute("aria-current", "true") : tr.removeAttribute("aria-current");
+  drawPreview(f);
+}
+function closePreview() {
+  const row = artRows.get(artSel), open = !$("f-prev").hidden;
+  pickArtifact(null);
+  if (open) (row?.btn || $("f-when")).focus();  // sorting can move the picked row off the page
+}
+function drawPreview(f) {
+  const key = f ? JSON.stringify([artKey(f), f.ts, f.size, f.exists, teamName(f.t)]) : "";
+  if (key === artShown) return;  // a redraw keeps the panel's scroll and text selection
+  artShown = key;
+  $("f-table").classList.toggle("slim", !!f);  // narrow windows drop columns beside the preview (app.css)
+  const box = $("f-prev");
+  box.hidden = !f;
+  if (!f) return box.replaceChildren();
+  const url = f.url || fileUrl(f, f.t.id), img = !f.url && IMG.test(f.path), body = h("div", { class: "entry doc" });  // .entry styles md()
+  const row = (k, ...v) => [el("dt", "", k), h("dd", null, ...v)];
+  if (f.exists === false) body.append(el("p", "muted", `This file is missing, last seen ${ago(f.ts)}.`));
+  else if (img) body.append(h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
+    h("img", { src: url, alt: artName(f), onerror: e => e.target.parentNode.replaceWith(el("p", "muted", "Could not load the image.")) })));
+  else if (!f.url) {
+    if (!/\.(md|csv|html)$/i.test(f.path)) body.append(el("p", "muted", "No preview for this kind of file."));
+    // shortcut: up to 1 MB is sent for a few first lines, so a bigger file has no preview; ask for a range if that matters
+    else if (f.size > 2 ** 20) body.append(el("p", "muted", "Too big to preview."));
+    else { body.append(el("p", "muted", "Loading…")); previewText(url, body, /\.md$/i.test(f.path)); }
+  }
+  box.replaceChildren(
+    h("div", { class: "bar" }, h("h2", null, artName(f)), h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
+    h("dl", null, row("Team", artTeamLink(f)), row("Member", artBy(f)), row("When", `${new Date(f.ts).toLocaleString()} (${ago(f.ts)})`),
+      f.url ? row("URL", h("a", { class: "ext mono", href: url, target: "_blank", rel: "noopener" }, url)) : row("Path", el("span", "mono", f.path)),
+      !f.url && f.exists && row("Size", fileSize(f.size))),
+    ...(f.exists === false ? [] : [h("a", { class: "btn", href: url, target: "_blank", rel: "noopener", onclick: img ? viewImage : null }, "Open")]),
+    ...(f.url ? [] : [body]));  // a link has nothing to show beyond its URL
+}
+// the first lines of a text file, from the endpoint Open uses; a late answer lands in a panel no longer shown
+async function previewText(url, body, markdown) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error((await r.json()).error);
+    // the listed size may be old: the file can have grown since
+    if (+r.headers.get("Content-Length") > 2 ** 20) { r.body.cancel(); return body.replaceChildren(el("p", "muted", "Too big to preview.")); }
+    const all = await r.text(), text = all.split("\n", 30).join("\n").slice(0, 4000);
+    body.replaceChildren(...(markdown ? md(text) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
+    body.querySelectorAll(".mention").forEach(b => b.replaceWith(b.textContent));  // md() chips name the open team's members, not this file's
+  } catch (e) { body.replaceChildren(el("p", "muted", `Could not load: ${e.message}`)); }
 }
