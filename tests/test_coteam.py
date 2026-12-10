@@ -4546,6 +4546,8 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.wait_for(lambda: len(sent()) == 3, "rita's run")
         self.assertEqual([e["from"] for e in self.log("lead") if e.get("incoming") and "[schedule] ping" in e["text"]][-1], "rita")
         self.wait_for(lambda: any(e.get("incoming") and e["from"] == "lead" for e in self.log("rita")), "the answer back to rita")
+        self.wait_idle("rita")  # that answer is a turn of rita's: fire below refuses a working member
+        self.wait_idle("lead")  # and a drainer still up would pop the message queued below
         # no drainer starts: queued, said so, and team.json untouched
         before = (self.home / "team.json").read_text()
         with unittest.mock.patch.object(mod.messages, "kick", side_effect=OSError("no fork")):
