@@ -6,7 +6,8 @@ out=${1:-$here/build}
 app=$out/Coteam.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-/usr/bin/swiftc -O "$here/main.swift" -o "$app/Contents/MacOS/Coteam"
+# without a target the app needs the build machine's macOS; keep in step with Info.plist
+/usr/bin/swiftc -O -target "$(uname -m)-apple-macos11.0" "$here/main.swift" -o "$app/Contents/MacOS/Coteam"
 
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CoteamScript -string "$(dirname "$here")/coteam" "$app/Contents/Info.plist"
