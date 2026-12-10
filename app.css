@@ -381,10 +381,10 @@
   .shead .when { font-size: 11px; font-weight: 400; }
   #insp #lead-status, #insp #pins, #insp #bg { padding: 12px 14px; }  /* over the padding each has above the log */
   #insp #lead-status { max-height: none; background: none; border-left: 0; }
-  /* the panel has no chevron (the headline still folds), and no "working for…" line unless it warns of a stall */
-  #insp .status .sfold .chev, #insp .status .live:not(:has(.stall)) { display: none; }
+  /* nothing folds in the panel (its headline is no button), and no "working for…" line unless it warns of a stall */
+  #insp .status .sfold { align-items: baseline; cursor: auto; background: none; }
+  #insp .status .live:not(:has(.stall)) { display: none; }
   /* too narrow for columns: each key sits above its value */
-  #insp .status:not(.sfolded) .sfold { align-items: baseline; }
   #insp .status .notes > .kv { display: block; margin: 6px 0; }
   #insp .status .kv .k { display: block; }
   #insp .status .kv:not(.kvyou) .k { font-weight: 600; color: var(--text); }

@@ -57,23 +57,23 @@ async function loadTails() {
 const listed = m => m.state === "active" || !!teamOf(team)?.archived;
 
 // Status panels start folded to their headline; the choice is remembered, one for the lead's summary and one for all member panels.
-// The lead's has room in the inspector: it starts open there, remembered apart ("dock"). Storage that fails means folded.
-const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen", dock: "coteam.leaddock" }, isOpen = {};
-for (const w in openKey) { try { isOpen[w] = (localStorage.getItem(openKey[w]) ?? (w === "dock" ? "1" : "0")) === "1"; } catch (e) { isOpen[w] = false; } }
+// In the inspector there is room, so nothing folds there. Storage that fails means folded.
+const openKey = { lead: "coteam.leadopen", member: "coteam.memberopen" }, isOpen = {};
+for (const w in openKey) { try { isOpen[w] = localStorage.getItem(openKey[w]) === "1"; } catch (e) { isOpen[w] = false; } }
 function toggleStatus(w) {
   isOpen[w] = !isOpen[w];
   try { localStorage.setItem(openKey[w], isOpen[w] ? "1" : "0"); } catch (e) {}
   render();
 }
 // Fill a status panel from a member; redraws only when the text changed, so polling keeps scroll and selection.
-// o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
+// o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline (outside the inspector) is a button that folds the panel to one line. Only the lead's shows "Needs you".
 // The team status names its members: each such row gets that member's state icon, kept current in place.
 function mateIcons(box, list) {
   for (const k of box.querySelectorAll(".notes > .kv > .k")) {
     const name = k.textContent.replace(/\([^)]*\)/g, "").trim().replace(/^@/, "").toLowerCase();
     const m = list.find(x => x.name === name || x.display?.toLowerCase() === name);
     let i = k.querySelector(".st");
-    if (!m) continue;
+    if (!m) { i?.remove(); continue; }  // fired or renamed: no state to show
     if (!i) k.prepend(i = st(m.state));
     i.className = `st ${m.state}`; i.setAttribute("aria-label", m.state);
   }
@@ -81,17 +81,17 @@ function mateIcons(box, list) {
 function drawStatus(box, m, o, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
   const sc = m ? liveState(m, o) : "", age = asOf(head, teamState(m?.name, sc, teamOf(team)?.members || members), m?.status_ts), live = m && progress(o);
-  const dock = box.parentNode?.id === "insp", key = dock ? "dock" : which;
+  const dock = box.parentNode?.id === "insp";
   // in the panel the heading dates the status; above the log only a stale "working" is dated, after its headline
   const when = dock && head && m?.status_ts ? `as of ${ago(m.status_ts)}` : "";
-  const folded = !isOpen[key], need = folded && which === "lead" ? needsOf(m?.status) : "";
-  const k = JSON.stringify([head, notes, key, folded, sc, age != null]);  // need comes from head and notes
+  const folded = !dock && !isOpen[which], need = folded && which === "lead" ? needsOf(m?.status) : "";
+  const k = JSON.stringify([head, notes, dock, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
   if (box.dataset.k !== k) {  // the live line and the stale age tick, so they're updated in place below, outside the key
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
-    const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(key) },
-      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), dock && age != null ? "" : age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+    const line = h(dock ? "div" : "button", { class: "sfold", type: !dock && "button", "aria-expanded": !dock && String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: !dock && (() => toggleStatus(which)) },
+      !dock && el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), dock && age != null ? "" : age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
     box.replaceChildren(...[dock && h("div", { class: "shead" }, "Team status", el("span", "when")), line,
       !folded && el("div", "live ticker"), !folded && notes && h("div", { class: "notes entry" }, ...md(notes, true))].filter(Boolean));
     if (had) box.querySelector("button")?.focus();
@@ -591,7 +591,10 @@ async function sendMessage() {
 // which only collides for the same sender repeating the same text within one second (both get pinned together).
 // A pin older than the drawn window is loaded back to (jumpPin), so every message that still exists can be jumped to.
 let pins = [], pinsOpen = false, pinGone = "";
-const pinWhen = ts => new Date(ts).toDateString() === new Date().toDateString() ? time(ts) : new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
+const pinWhen = ts => {
+  const d = new Date(ts), now = new Date(), year = d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" };
+  return d.toDateString() === now.toDateString() ? time(ts) : d.toLocaleDateString([], { month: "short", day: "numeric", ...year });
+};
 const pinKey = e => { let x = 0; for (const c of e.text) x = (x * 31 + c.codePointAt(0)) | 0; return `${e.ts}|${e.from}|${x}`; };
 function drawPins() {
   for (const b of $("log").querySelectorAll(".pin-btn")) {
@@ -611,7 +614,7 @@ function drawPins() {
   const i = had ? [...box.querySelectorAll("li")].findIndex(li => li.contains(at)) : -1;
   box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
     h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
-      h("div", { class: "meta" }, el("b", "", p.who), ` ${pinWhen(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), h("span", null, inline(p.text, true))),
+      h("div", { class: "meta", title: stamp(p.ts) }, el("b", "", p.who), ` ${pinWhen(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), h("span", null, inline(p.text, true))),
     h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin")))));
   if (had) {  // the focused button was redrawn away; in the inspector, go on to the same button of the pin now in its place, or the last
     const li = dock && i >= 0 && box.querySelectorAll("li")[Math.min(i, pins.length - 1)];

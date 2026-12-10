@@ -1964,10 +1964,10 @@ $("h-cli").value = "claude";
         js = r"""const h = (tag, a, ...kids) => ({ tag, a, cls: a?.class, kids: kids.flat(Infinity).filter(x => x != null && x !== false) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const text = n => typeof n === "string" ? n : (n.kids || []).map(text).join(""), all = n => typeof n === "string" ? [] : [n, ...n.kids.flatMap(all)];
 const find = (n, c) => all(n).find(x => x.cls === c);
-const ago = () => "4 min ago", isOpen = { dock: true, lead: true }, document = { activeElement: null }, progress = () => null, md = () => [], needsOf = () => "";
+const ago = () => "4 min ago", isOpen = {}, document = { activeElement: null }, progress = () => null, md = () => [], needsOf = () => "";
 const st = s => ({ tag: "i", cls: `st ${s}`, kids: [], setAttribute(k, v) { this[k] = v; } });
 // a status row's label: what mateIcons reads and writes
-const label = textContent => ({ textContent, icon: null, querySelector() { return this.icon; }, prepend(i) { this.icon = i; } });
+const label = textContent => ({ textContent, icon: null, querySelector() { return this.icon; }, prepend(i) { this.icon = i; i.remove = () => { this.icon = null; }; } });
 const rows = ["Back", "@qa (reviews)", "Branch"].map(label);
 const box = { dataset: {}, kids: [], parentNode: { id: "insp" }, contains: () => false, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => rows, querySelector(s) { return find({ kids: this.kids }, s.slice(1)); } };
 let ov = { members: [{ name: "back", display: "Back", state: "working" }, { name: "qa", display: "QA", state: "queued" }] };
@@ -1979,7 +1979,15 @@ drawStatus(box, lead, { state: "idle" }, "lead");
 out.heading = [text(find({ kids: box.kids }, "shead")), find({ kids: box.kids }, "when").textContent, find({ kids: box.kids }, "age").textContent ?? text(find({ kids: box.kids }, "age"))];
 ov.members[0].state = "working";
 drawStatus(box, lead, { state: "idle" }, "lead");
-out.icons = rows.map(r => r.icon && [r.icon.className ?? r.icon.cls, r.icon["aria-label"]]);
+const icons = () => rows.map(r => r.icon && [r.icon.className ?? r.icon.cls, r.icon["aria-label"]]);
+out.icons = icons();
+// nothing folds in the panel, whatever is remembered above the log
+out.fold = [find({ kids: box.kids }, "sfold").tag, !!find({ kids: box.kids }, "chev"), !!find({ kids: box.kids }, "notes entry")];
+ov.members.shift(); drawStatus(box, lead, { state: "idle" }, "lead"); out.fired = icons();  // Back was fired: the icon goes
+// a pin's day: the time today, else the date, with the year when it isn't this one
+const time = () => "10:00", now = new Date(), early = new Date(now.getFullYear(), 0, now.getMonth() || now.getDate() > 1 ? 1 : 2, 12);
+""" + page[page.index("const pinWhen"):page.index("const pinKey")] + r"""
+out.when = [pinWhen(now), pinWhen(early).includes(String(now.getFullYear())), pinWhen(new Date(2001, 4, 5, 12)).includes("2001")];
 // the team's facts: a line in the team's header, labelled rows with the meter in the panel
 const facts = { kids: [], replaceChildren(...k) { this.kids = k; this.textContent = k.map(text).join(" "); } }, $ = () => facts;
 let dock = false; const docked = () => dock, spendFact = () => h("span", null, "$1 of $2 cap"), meter = () => h("div", { class: "meter" });
@@ -1998,6 +2006,9 @@ console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["heading"], ["Team status", "as of 4 min ago", ""])  # stale: muted, the age only in the heading
         self.assertEqual(out["icons"], [["st working", "working"], ["st idle", "idle"], None])
+        self.assertEqual(out["fold"], ["div", False, True])
+        self.assertEqual(out["fired"], [None, ["st idle", "idle"], None])
+        self.assertEqual(out["when"], ["10:00", False, True])
         self.assertEqual(out["line"], [["sandbox on", "web @ origin/main", "2 members", "$1 of $2 cap", "active 4 min ago"], True])
         self.assertEqual(out["panel"], ["dl", ["Repo", "web @ origin/main", "Sandbox", "on, 2 domains allowed", "Members", "2", "Spend", "$1 of $2 cap"], True, ""])
         self.assertEqual(out["bare"], [["Repo", "none", "Sandbox", "off", "Members", "2", "Spend", "$1 of $2 cap"], False])
@@ -2042,16 +2053,17 @@ const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { save
 let listen; const window = { addEventListener: (_, f) => { listen = f; } };
 let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
-let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", jumpPin = null, setPin = null;
+let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
 const drawFacts = () => {}, inline = s => s;
 const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
 """ + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
 const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
 const state = () => [docked(), $("insp").hidden, $("pins").hidden, $("pinbtn").hidden, $("inspbtn").hidden, $("inspbtn").attrs["aria-expanded"]];
-const out = { open: [isOpen.lead, isOpen.dock] };
+const out = { open: isOpen.lead };
 pins = [{ key: "k", who: "you", ts: "t", text: "x" }];
 const home = where();
 drawInsp(); out.docked = [where(), state()];
+out.stamp = $("pins").querySelectorAll(".meta")[0].a.title;
 drawInsp(); out.same = calls.render;
 $("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(), saved["coteam.insp"], calls.fit];
 $("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
@@ -2081,7 +2093,7 @@ drawAbout(null, null, ""); out.none = [about.hidden, rows().length];
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["open"], [False, True])  # the lead's status starts folded above the chat, open in the panel
+        self.assertEqual((out["open"], out["stamp"]), (False, "full t"))  # folded above the chat; a pin's full date on hover
         self.assertEqual(out["docked"], [["conv insp", "conv-head status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
                                          [True, False, False, True, False, "true"]])  # pins listed, no pin button
         self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
