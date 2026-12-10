@@ -34,10 +34,15 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `replaceState`/`location.replace`, and a chat has one URL, with its member. Anything that navigates (an @name chip too) sets the hash. Each entry's
   `history.state.from` is the page it was opened from (rail.js), so a `replaceState` on a page that reads it passes `history.state` on.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+  Settings > General also has two text sizes (localStorage `coteam.uisize`, `coteam.chatsize`; the head script sets them
+  before paint): the interface size zooms `html` (`--z`; ⌘+ ⌘− ⌘0), chat text is `--chatfs`. Zoom doesn't scale viewport
+  units or media queries, so app.css uses `var(--vh)`/`var(--vw)` (not in grid tracks, where WebKit gets them wrong under zoom: use %),
+  index.html scales the px widths of app.css's top-level @media rules, and JS divides screen px (`clientX`, rects,
+  `innerHeight`) by `uiZoom()` before using them as CSS px.
 - `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
   keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.
 - `templates/`: shipped team templates (same JSON as saved ones). `ship_templates` copies each into `$COTEAM_HOME/templates` once (names in `templates/.shipped`; one already there is kept), after which it is a plain template: editable, renamable, deletable, never brought back. A test loads every file, so keep them valid.
-- `app/`: the Mac app. `main.swift` starts `coteam ui`, shows the page in a WKWebView (with a Cmd+F find bar of its own, since WKWebView has none), shows the page's toasts as native notifications (the `notify` script message handler; it replies false when macOS refuses, and the page draws its card, or, while hidden, asks again on its next poll) and runs `coteam shutdown` on quit; `build.sh` builds `Coteam.app` from it, `Info.plist` and `icon.png`. Try it with `COTEAM_HOME` and `COTEAM_APP_PORT` set: it replaces any `coteam ui` already on its port.
+- `app/`: the Mac app. `main.swift` starts `coteam ui`, shows the page in a WKWebView (with a Cmd+F find bar of its own, since WKWebView has none), shows the page's toasts as native notifications (the `notify` script message handler; it replies false when macOS refuses, and the page draws its card, or, while hidden, asks again on its next poll) and runs `coteam shutdown` on quit; `build.sh` builds `Coteam.app` from it, `Info.plist` and `icon.png`. It supports only the current and previous macOS (minimum 26.4: WebKit's CSS zoom matches Chrome from there), so the page may use what that WebKit has. Try it with `COTEAM_HOME` and `COTEAM_APP_PORT` set: it replaces any `coteam ui` already on its port.
 - `tests/`: end-to-end tests with fake CLIs. `fake_claude.py` and `fake_codex.py` record each call
   and print the same event shapes and session files as the real CLIs.
 

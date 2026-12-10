@@ -289,7 +289,7 @@ function setTreeWidth(w) {  // null: the default, app.css's
 }
 sizer.onfocus = sizerNow;
 sizer.onpointerdown = e => { if (e.button) return; e.preventDefault(); sizer.focus(); sizer.setPointerCapture(e.pointerId); sizer.classList.add("drag"); };
-sizer.onpointermove = e => { if (sizer.hasPointerCapture(e.pointerId)) setTreeWidth(e.clientX - $("tree").getBoundingClientRect().left); };
+sizer.onpointermove = e => { if (sizer.hasPointerCapture(e.pointerId)) setTreeWidth((e.clientX - $("tree").getBoundingClientRect().left) / uiZoom()); };
 sizer.onlostpointercapture = () => sizer.classList.remove("drag");
 sizer.ondblclick = () => setTreeWidth(null);
 sizer.onkeydown = e => {
@@ -469,6 +469,22 @@ document.addEventListener("keydown", e => {
   if (!step) return;
   e.preventDefault();  // the browser has the same keys: one step, not two
   if (!document.querySelector("dialog[open]")) history.go(step);
+});
+
+// Text sizes (index.html sets them before paint): ⌘+ ⌘− ⌘0 here (Ctrl off the Mac), both sizes in Settings > General.
+function chooseTextSize(k, v) {
+  setTextSize(k, v);
+  try { localStorage.setItem(`coteam.${k}size`, textSize[k]); } catch (e) {}
+  const radio = $(`${k}size-${textSize[k]}`); if (radio) radio.checked = true;  // the Settings page may be showing
+  sizerNow(); window.dispatchEvent(new Event("resize"));  // as for a resized window: the composer refits, popovers close
+}
+document.addEventListener("keydown", e => {
+  if (e.isComposing || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey) return;
+  const k = /^[^\x00-\x7f]$/.test(e.key) ? e.code : e.key;  // a non-Latin layout: go by the key's place
+  const d = ["+", "=", "Equal"].includes(k) ? 1 : ["-", "Minus"].includes(k) ? -1 : ["0", "Digit0"].includes(k) ? 0 : null;
+  if (d === null) return;
+  e.preventDefault();  // instead of the browser's own zoom
+  chooseTextSize("ui", d ? TEXT_SIZES.ui[Math.max(0, Math.min(TEXT_SIZES.ui.indexOf(textSize.ui) + d, TEXT_SIZES.ui.length - 1))] : TEXT_SIZES.ui[0]);
 });
 
 // The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.

@@ -312,7 +312,7 @@ across all teams.
 
 ## Mac app
 
-macOS only. `app/build.sh && cp -R app/build/Coteam.app /Applications/` builds and installs it (needs the Xcode
+macOS 26.4 or newer. `app/build.sh && cp -R app/build/Coteam.app /Applications/` builds and installs it (needs the Xcode
 command line tools).
 
 - Opening it starts the server (replacing a `coteam ui` already on port 7777) and shows the page in its own window

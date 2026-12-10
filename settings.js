@@ -325,6 +325,12 @@ function drawAppSettings() {
   const theme = h("div", { class: "seg", role: "radiogroup", "aria-label": "Theme" }, [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([p, n]) =>
     h("label", null, h("input", { type: "radio", name: "theme", id: `theme-${p}`, value: p, checked: p === pref, onchange: () => {
       applyTheme(p); try { localStorage.setItem("coteam.theme", p); } catch (e) {} } }), n)));
+  const sizes = (k, name, note, labels) => h("div", { class: "field" }, name, note && el("small", "", note), h("div", { class: "seg", role: "radiogroup", "aria-label": name }, TEXT_SIZES[k].map((v, i) =>
+    h("label", null, h("input", { type: "radio", name: `${k}size`, id: `${k}size-${v}`, value: v, checked: v === textSize[k], onchange: () => chooseTextSize(k, v) }), labels[i]))));
+  const mod = MAC ? "⌘" : "Ctrl ";
+  const look = [h("div", { class: "field" }, "Theme", theme),
+    sizes("ui", "Interface size", `The whole page. Also ${mod}+, ${mod}−, ${mod}0.`, ["Small 13", "Medium 14", "Large 15", "Extra large 16"]),
+    sizes("chat", "Chat text", "Messages and the box you type in.", TEXT_SIZES.chat.map(String))];
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
     const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };
@@ -345,7 +351,7 @@ function drawAppSettings() {
   const termErr = el("span", "ferr", "");
   const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
     h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
-  $("app-form").replaceChildren(grp("Appearance", "theme for this browser", "", theme), ...cfgErr ? [] : [term],
+  $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
 }
