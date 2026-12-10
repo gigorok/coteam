@@ -500,7 +500,10 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
     def test_page_activity_merges_every_teams_journal(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        self.assertIn('if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);', (ROOT / "rail.js").read_text())
+        rail = (ROOT / "rail.js").read_text()
+        self.assertIn('if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);', rail)
+        self.assertIn('const opening = view !== "activity";', rail)
+        self.assertIn("showJournal(opening)", rail)
         src = (ROOT / "members.js").read_text()
         js = r"""
 const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }};
@@ -509,8 +512,10 @@ const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(In
 const over = {teams: [{id: "a", name: "A"}, {id: "b", name: "B", archived: "2026-01-01"}, {id: "c", name: "C"}]};
 const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState() {}};
 const mention = (name, text, team) => `<${team}/${name}>`, mentions = s => s;
-const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontinued", b: "- 2026-01-02 lead: b2"};
-const api = async (url, body, t) => { if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
+const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontinued\n  - more", b: "- 2026-01-02 lead: b2, ask @qa"};
+let calls = 0;
+const poll = fn => () => fn();
+const api = async (url, body, t) => { calls++; if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
 """ + src[src.index("// ---------- activity page"):] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const shown = () => $("journal").kids.flat().map(li => li.props.class === "day" ? "--" : text(li));
@@ -520,15 +525,28 @@ const options = id => $(id).kids.map(text);
   const out = [options("a-team"), shown(), options("a-who"), $("a-note").textContent];
   $("a-who").value = "lead"; drawJournal(); out.push(shown());
   journalTeam = "b"; $("a-who").value = ""; drawJournal(); out.push(shown(), options("a-who"));
+  journalTeam = ""; $("a-who").value = "qa"; drawJournal(); out.push(shown());
+  $("a-mode").value = "named"; drawJournal(); out.push(shown());
+  $("a-who").value = ""; journalTeam = "nope"; drawJournal(); out.push($("a-note").textContent, shown().length);
+  calls = 0; journalTeam = "b"; showJournal(false); out.push(shown(), calls);  // a filter change: at once, from what is loaded
+  showJournal(true); out.push(calls);
+  await new Promise(setImmediate); calls = 0; over.teams.push({id: "d", name: "D"}); journalTeam = "d"; showJournal(false);
+  out.push(shown(), calls);  // a new team: nothing of another team's meanwhile, and it loads
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        a3, b2, a1 = "A<a/qa>: a3\ncontinued\n  - more", "B (archived)<b/lead>: b2, ask @qa", "A<a/lead>: a1"  # an entry keeps its lines
+        every = ["--", a3, "--", b2, "--", a1]  # by day
         self.assertEqual(out, [
-            ["All teams", "A", "B (archived)", "C"],
-            ["--", "Acontinued", "A<a/qa>: a3", "--", "B (archived)<b/lead>: b2", "--", "A<a/lead>: a1"],  # by day; an undated line stays with its entry
+            ["All teams", "A", "B (archived)", "C"], every,
             ["Everyone", "qa", "lead (fired)"], "Not loaded: C (boom)",
-            ["--", "B (archived)<b/lead>: b2", "--", "A<a/lead>: a1"],  # one "lead" for all teams
-            ["--", "B (archived)<b/lead>: b2"], ["Everyone", "lead (fired)"]])
+            ["--", b2, "--", a1],  # one "lead" for all teams
+            ["--", b2], ["Everyone", "lead (fired)"],
+            ["--", a3],  # by an author: the whole entry
+            ["--", a3, "--", b2],  # mentioning: also in a team that has no such member
+            'No team "nope": showing all teams. Not loaded: C (boom)', 6,
+            ["--", b2], 0, 6,
+            ["Loading…"], 8])
 
     def test_page_chat_links_are_http_only_built_with_h_and_open_in_a_new_tab(self):
         page = page_text()

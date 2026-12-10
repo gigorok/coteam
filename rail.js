@@ -307,6 +307,7 @@ function route() {
   if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);  // links from before: Activity was a team tab
+  const opening = view !== "activity";
   view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : "dash";
   for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
@@ -323,7 +324,7 @@ function route() {
   if (view === "activity") journalTeam = id || "";
   if (view === "new") drawNewTeam();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
-  if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "activity") poll(loadJournal)(); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
+  if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "activity") showJournal(opening); if (view === "dash") drawDash(); if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
