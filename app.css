@@ -208,6 +208,7 @@
   #switcher li b { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
   #switcher li .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
   #switcher .sw-team { flex: none; width: 10px; height: 8px; border: 1.5px solid var(--muted); border-radius: 1px 3px 3px 3px; }
+  #switcher .sw-page { flex: none; width: 10px; text-align: center; font-size: 12px; line-height: 1; color: var(--muted); }
   #switcher .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
   #switcher .tag:is(.failed, .blocked) { color: var(--on-focus); background: var(--block); }
   #switcher p { margin: 0; padding: 0 10px; }
