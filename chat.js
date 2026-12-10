@@ -72,10 +72,11 @@ function mateIcons(box, list) {
   for (const k of box.querySelectorAll(".notes > .kv > .k")) {
     const name = k.textContent.replace(/\([^)]*\)/g, "").trim().replace(/^@/, "").toLowerCase();
     const m = list.find(x => x.name === name || x.display?.toLowerCase() === name);
-    let i = k.querySelector(".st");
+    const i = k.querySelector(".st");
     if (!m) { i?.remove(); continue; }  // fired or renamed: no state to show
-    if (!i) k.prepend(i = st(m.state));
-    i.className = `st ${m.state}`; i.setAttribute("aria-label", m.state);
+    // a changed state gets a new dot, not a new class: its turn is timed as it is made
+    if (!i) k.prepend(st(m.state));
+    else if (i.getAttribute("aria-label") !== m.state) i.replaceWith(st(m.state));
   }
 }
 function drawStatus(box, m, o, which) {
