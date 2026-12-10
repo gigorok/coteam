@@ -41,7 +41,7 @@ function byFolder(teams) {
   return [...m].sort((a, b) => rank(a[0]) - rank(b[0]) || ordAt(order.folders, a[0]) - ordAt(order.folders, b[0]) || a[0].localeCompare(b[0]));
 }
 // Drag and drop in the rail: a team within or into a folder, a folder among the folders. d: {el, pos: before|after|in, folder, id?}, the drop point.
-let drag = null, held = false, dragLate = false, dropMark = null, saving = false, drawn = [];  // drawn: the teams the rail last drew, what a drop is resolved against (a poll may have changed `over` since); saving: a drop's folder save is in flight  // drag: {kind: team|folder, id}; held: the mouse button or Space is down on the tree. A redraw during either waits (it would replace the element)
+let drag = null, heldPtr = false, heldKey = false, dragLate = false, dropMark = null, saving = false, drawn = [];  // drawn: the teams the rail last drew, what a drop is resolved against (a poll may have changed `over` since); saving: a drop's folder save is in flight  // drag: {kind: team|folder, id}; heldPtr, heldKey: the mouse button, or Space, is down on the tree. A redraw during any of them waits (it would replace the element)
 function placeOrder(dr, d) {  // the order after the drop (pure)
   const live = drawn.filter(t => !t.archived), groups = byFolder(live);
   if (dr.kind === "folder") {
@@ -75,7 +75,7 @@ function dropAt(e) {  // where the dragged item would land, or null
 function dragEnd() {
   dropMark?.classList.remove("drop-before", "drop-after", "drop-in"); dropMark = null;
   document.querySelector("#tree .dragging")?.classList.remove("dragging");
-  drag = null; held = false;  // a native drag ends the press, whether or not the engine sent pointercancel
+  drag = null; heldPtr = false;  // a native drag ends the press, whether or not the engine sent pointercancel
   if (dragLate) { dragLate = false; drawRail(); }
 }
 const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its error and leaves the order as it was
@@ -113,13 +113,13 @@ const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its err
   nav.addEventListener("drop", e => { const d = dropAt(e), dr = drag; if (!d || saving) return; e.preventDefault(); dragEnd(); dropTeam(dr, d); });
   nav.addEventListener("dragend", dragEnd);
   // a click is lost if its element is replaced between press and release, and the poll redraws the tree
-  nav.addEventListener("pointerdown", e => { if (!e.button) held = true; });
-  nav.addEventListener("keydown", e => { if (e.key === " ") held = true; });
-  for (const t of ["pointerup", "pointercancel", "keyup", "contextmenu", "blur"]) window.addEventListener(t, () => {
-    if (!held) return;
-    held = false;
-    setTimeout(() => { if (dragLate) { dragLate = false; drawRail(); } });  // after the click, which follows the release
-  });
+  nav.addEventListener("pointerdown", e => { if (!e.button) heldPtr = true; });
+  nav.addEventListener("keydown", e => { if (e.key === " ") heldKey = true; });
+  const release = () => setTimeout(() => { if (dragLate) { dragLate = false; drawRail(); } });  // after the click, which follows the release
+  for (const t of ["pointerup", "pointercancel", "contextmenu"]) window.addEventListener(t, () => { heldPtr = false; release(); });
+  window.addEventListener("pointermove", e => { if (heldPtr && !e.buttons) { heldPtr = false; release(); } });  // its pointerup was missed
+  window.addEventListener("keyup", e => { if (e.key === " ") { heldKey = false; release(); } });  // no other key ends a Space press
+  window.addEventListener("blur", () => { heldPtr = heldKey = false; release(); });
 }
 const setFav = guard(async (id, on) => { await api("/api/settings", { favorite: on }, id); await loadOverview(); });
 // A team is unread when its lead has an answer not yet seen (archived teams never are); the tab title counts them.
@@ -193,7 +193,7 @@ function keepFocus(box, redraw) {
   to?.focus({ preventScroll: true });
 }
 function drawRail() {
-  if (drag || held) { dragLate = true; return; }
+  if (drag || heldPtr || heldKey) { dragLate = true; return; }
   const teams = drawn = over?.teams || [], out = [];
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
   for (const [f, list] of favs.length ? [[FAVS, favs], ...groups] : groups) {

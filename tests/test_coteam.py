@@ -1297,7 +1297,7 @@ console.log(JSON.stringify(out));"""
         rail = (ROOT / "rail.js").read_text()
         cut = lambda a, b: rail[rail.index(a):rail.index(b, rail.index(a)) + len(b)]  # noqa: E731
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
-let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, held = false, dropMark = null, over, tree = [], starred = [], calls = [];
+let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, heldPtr = false, heldKey = false, dropMark = null, over, tree = [], starred = [], calls = [];
 const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
 const attn = () => null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
@@ -1331,11 +1331,15 @@ drag = {kind: "folder", id: "Work"}; target[".fgroup"] = {querySelector: () => (
   keepFocus(box, () => kids = [btn("c:a"), btn("s:b")]);  // unstarred in the copy: the team's own star
   keepFocus(box, () => kids = [btn("c:a")]);  // and with its folder folded: the top of the tree
   drag = null; const press = [], redrawn = () => { const was = tree; drawRail(); return tree !== was; };
-  const release = t => { const was = tree; on[t]({}); const early = tree !== was; later.splice(0).forEach(f => f()); return [early, tree !== was]; };
-  on["tree pointerdown"]({button: 0}); press.push(redrawn(), release("pointerup"));  // waits, then draws after the click
-  on["tree keydown"]({key: " "}); press.push(redrawn(), release("keyup"));  // Space clicks on release too
-  on["tree pointerdown"]({button: 2}); press.push(redrawn(), release("pointerup"));  // only the main button holds
-  on["tree pointerdown"]({button: 0}); redrawn(); let was = tree; on["tree dragend"](); press.push(tree !== was);  // a drag's end releases it
+  const release = (t, ev = {}) => { const was = tree; on[t](ev); const early = tree !== was; later.splice(0).forEach(f => f()); return [early, tree !== was]; };
+  const space = {key: " "}, down = (button = 0) => on["tree pointerdown"]({button});
+  down(); press.push(redrawn(), release("pointerup"));  // waits, then draws after the click
+  on["tree keydown"](space);  // Space clicks on release too, and only its own release ends it
+  press.push(redrawn(), release("keyup", {key: "Shift"}), release("pointerup"), release("keyup", space));
+  down(); press.push(redrawn(), release("keyup", space), release("pointermove", {buttons: 1}), release("pointermove", {buttons: 0}));  // a missed pointerup
+  on["tree keydown"](space); down(); press.push(redrawn(), release("blur"));  // ends both
+  down(2); press.push(redrawn(), release("pointerup"));  // only the main button holds
+  down(); redrawn(); const was = tree; on["tree dragend"](); press.push(tree !== was);  // a drag's end releases the pointer
   out.push(press);
   console.log(JSON.stringify(out));
 })();"""
@@ -1349,7 +1353,8 @@ drag = {kind: "folder", id: "Work"}; target[".fgroup"] = {querySelector: () => (
         self.assertEqual(shut, ["fgroup favs", []])
         self.assertEqual(none, ["team", "team", "fgroup", "fgroup archived"])  # an archived favorite alone makes no group
         self.assertEqual((drop, again, unreadable, folder), (" Favorites", None, None, None))
-        self.assertEqual(press, [False, [False, True], False, [False, True], True, [False, False], True])
+        waited, drawn, still = False, [False, True], [False, False]
+        self.assertEqual(press, [waited, drawn, waited, still, still, drawn, waited, still, still, drawn, waited, drawn, True, still, True])
         self.assertEqual((calls, folded), ([["/api/settings", {"favorite": True}, "c"]], False))
         self.assertEqual((own, top), ("focus s:b", "focus c:a"))
 
