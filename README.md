@@ -195,7 +195,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
   them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
 - A Members row shows whether the member is working and how many messages wait, has a Stop button while working,
-  and picks their model and effort (from their next turn).
+  and picks their model and effort (from their next turn). There and in the chat's model menu you can also switch a
+  member between Claude and Codex: it starts a new session, so you confirm with Switch.
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
   is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
