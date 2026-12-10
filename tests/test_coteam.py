@@ -2150,6 +2150,14 @@ console.log(JSON.stringify([...out, lost]));"""
         css = (ROOT / "app.css").read_text()
         for name in names:
             self.assertRegex(css, rf"\.bg-{name} \{{ --ink: var\(--(bg|sunk)\);")
+        # light Fade: red error text keeps 4.5:1 on the darkest the fade gets, its top
+        light = dict(re.findall(r"--(\w+): #(\w{3,6})", re.search(r":root\[data-theme=light\] \{([^}]*)\}", css).group(1)))
+        share = int(re.search(r"data-theme=light\] \.bg-fade \{ --ink: color-mix\(in srgb, var\(--bg\) (\d+)%, var\(--panel\)\)", css).group(1)) / 100
+        rgb = lambda c: [int(c[i:i + 2], 16) for i in (0, 2, 4)] if len(c) == 6 else [int(x * 2, 16) for x in c]
+        lum = lambda c: sum(k * (v / 3294.6 if v <= 10 else ((v / 255 + .055) / 1.055) ** 2.4) for k, v in zip((.2126, .7152, .0722), c))
+        top = [a * share + b * (1 - share) for a, b in zip(rgb(light["bg"]), rgb(light["panel"]))]
+        self.assertGreaterEqual((lum(top) + .05) / (lum(rgb(light["block"])) + .05), 4.5)
+        self.assertIn("linear-gradient(var(--ink), var(--panel)", css)
         settings = (ROOT / "settings.js").read_text()
         self.assertIn('[["", "None"], ...Object.entries(CHAT_BGS)]', settings)
         self.assertIn('localStorage.setItem("coteam.chatbg", v)', settings)

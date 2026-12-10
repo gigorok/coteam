@@ -420,7 +420,8 @@
       linear-gradient(90deg, transparent 3px, var(--ink) 3px 4px, transparent 4px), linear-gradient(transparent 3px, var(--ink) 3px 4px, transparent 4px);
     background-size: 32px 32px; background-position: 12px 12px; }
   /* Fade: the page colour at the top runs out into the panel; it stays put while the messages scroll */
-  .bg-fade { --ink: var(--bg); background-image: linear-gradient(var(--bg), var(--panel) 55%); }
+  .bg-fade { --ink: var(--bg); background-image: linear-gradient(var(--ink), var(--panel) 55%); }
+  :root[data-theme=light] .bg-fade { --ink: color-mix(in srgb, var(--bg) 70%, var(--panel)); }  /* on plain --bg red error text is only 4.4:1 */
   /* one tick per message of yours, centred beside the log, many of them shrink to fit */
   #turnmap { position: absolute; top: 12px; bottom: 12px; width: 22px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; pointer-events: none; }
   #turnmap[hidden], #turnpop[hidden] { display: none; }
