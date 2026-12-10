@@ -95,7 +95,7 @@ def main():
     sa.add_argument("--days", default="daily", help="daily (default), a list like mon,wed or a range like mon-fri")
     sa.add_argument("--name", dest="title", help="a short title (default: made from the message)")
     sa.add_argument("text", nargs="+")
-    se = sc.add_parser("edit", help="change a schedule's member, time, days or text")
+    se = sc.add_parser("edit", help="change a schedule's team, member, time, days, text or name")
     se.add_argument("id")
     se.add_argument("--to")
     se.add_argument("--at", help="HH:MM, local time")
