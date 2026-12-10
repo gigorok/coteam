@@ -771,9 +771,7 @@ function drawRuns() {
   const set = row.model_set, { dflt, levels } = effortChoices(row.cli, set, row.ran, row.effort), unset = unsetModel(row.cli, !set && row.ran);
   const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
   const names = [unset && modelLabel(row.cli, unset), ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
-  // the chat's own poll may know of a turn before the overview does
-  const who = members.find(x => x.name === name)?.busy ? { ...row, state: "working" } : row;
-  const clis = cliChoices(row.cli), arm = armedCli(t, who), busy = cliBusy(who), redraw = () => { if (!pop.hidden) drawRuns(); };
+  const arm = armedCli(t, name), clis = cliChoices(row.cli), busy = cliBusy(t, row);
   const sig = JSON.stringify([row.cli, row.display, set, row.effort, names, levels, dflt, clis, arm, busy]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
@@ -786,15 +784,15 @@ function drawRuns() {
       }) }, label(v, i))))];
   pop.replaceChildren(...clis.length ? [h("h3", { id: "run-cli" }, "Runs on"), h("div", { role: "group", class: "seg", "aria-labelledby": "run-cli", title: busy },
       clis.map(k => h("button", { type: "button", "data-key": `cli:${k}`, class: k === arm ? "armed" : null, "aria-pressed": String(k === row.cli), disabled: !!busy, title: busy || "Switching starts a new session",
-        onclick: () => armCli(t, name, k === row.cli ? null : k, redraw) }, CLI_NAMES[k])))] : [],
+        onclick: () => armCli(t, name, k === row.cli ? null : k) }, CLI_NAMES[k])))] : [],
     ...arm ? [h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(row)),
-      h("button", { type: "button", class: "go", "data-key": "cli-go", onclick: guard(() => switchCli(t, name, arm, redraw)) }, "Switch"))] : [],
+      h("button", { type: "button", class: "go", "data-key": "cli-go", onclick: guard(() => switchCli(t, name, arm)) }, "Switch"))] : [],
     ...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
     // a default that is unknown or not among the levels has no button to get back to it: "clear" then
     ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, row.effort && !levels.includes(dflt) ? [...levels, "default"] : levels,
       v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v) : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
-  if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button"))?.focus();  // "clear" goes once used
+  if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button:not(:disabled)"))?.focus();  // "clear" and an expired Switch go
 }
 // What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
 function drawCtx() {
@@ -827,7 +825,10 @@ function openPanel(id, btn, draw) {
   draw();
   (pop.querySelector('[aria-pressed="true"]:not([data-key^="cli:"])') || pop.querySelector("button:not(:disabled)") || pop).focus();
 }
-function closePanels() { for (const [id, btn] of PANELS) { $(id).hidden = true; $(btn).setAttribute("aria-expanded", "false"); } }
+function closePanels() {
+  if (!$("runpop").hidden) dropCliArm();  // a confirmation doesn't outlive the menu it was made in
+  for (const [id, btn] of PANELS) { $(id).hidden = true; $(btn).setAttribute("aria-expanded", "false"); }
+}
 for (const [id, btn, draw] of PANELS) {
   $(btn).onclick = () => $(id).hidden ? openPanel(id, btn, draw) : closePanels();
   $(id).addEventListener("keydown", ev => {

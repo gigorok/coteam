@@ -32,35 +32,58 @@ function drawMembersTab(t) {
 // The composer's menu and the Members rows both offer it, only to a CLI that is on and installed.
 const CLI_NAMES = { claude: "Claude", codex: "Codex" };
 // The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
-const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || (cfg[k]?.on && cfg[k]?.installed)); return to.length > 1 ? to : []; };
-let cliArm = null;  // {key: "team/member", to, timer}
-function dropCliArm() { clearTimeout(cliArm?.timer); cliArm = null; }
-function armCli(t, name, to, redraw) {  // to: null disarms
-  dropCliArm();
-  if (to) cliArm = { key: `${t}/${name}`, to, timer: setTimeout(() => { cliArm = null; redraw(); }, 8000) };
-  redraw();
-}
-// The CLI armed for member m, while the switch can still be made.
-const armedCli = (t, m) => { const to = cliArm?.key === `${t}/${m.name}` ? cliArm.to : null; return m.state !== "working" && to !== m.cli && cliChoices(m.cli).includes(to) ? to : null; };
-const cliBusy = m => m.state === "working" ? `${m.display} is working; stop them first` : null;
+const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };
+let cliArm = null;  // {team, name, to, who, timer}: the one armed switch, for the menu and the Members row alike
+const cliRow = (t, name) => teamOf(t)?.members.find(x => x.name === name);
+const cliWho = m => JSON.stringify([m.hired, m.cli, m.worked]);  // a rehire, a switch made elsewhere or a turn since: not what was confirmed
+const cliWorking = (t, m) => m.state === "working" || t === team && !!members.find(x => x.name === m.name)?.busy;  // the chat's poll may know of a turn before the overview does
+const cliBusy = (t, m) => cliWorking(t, m) ? `${m.display} is working; stop them first` : null;
 const cliWarning = m => `Starts a new session: ${m.display} won't remember this conversation.`;
+const cliOn = k => !!(cfg[k]?.on && cfg[k]?.installed);
+function dropCliArm() { clearTimeout(cliArm?.timer); cliArm = null; }
+// The CLI armed for this member. An arm that no longer holds is dropped for good, not just hidden.
+function armedCli(t, name) {
+  if (cliArm?.team !== t || cliArm.name !== name) return null;
+  const m = cliRow(t, name);
+  if (m && !cliWorking(t, m) && cliWho(m) === cliArm.who && cliChoices(m.cli).includes(cliArm.to)) return cliArm.to;
+  dropCliArm();
+  return null;
+}
+function drawCliArm() {  // wherever the arm shows: the composer's menu or the Members tab
+  if (!$("runpop").hidden) drawRuns();
+  const t = view === "team" && tab === "members" && teamOf(team);
+  if (t) drawMembersTab(t);
+}
+function armCli(t, name, to) {  // to: null disarms
+  dropCliArm();
+  const m = cliRow(t, name);
+  if (to && m) {
+    cliArm = { team: t, name, to, who: cliWho(m), timer: setTimeout(() => { dropCliArm(); drawCliArm(); }, 8000) };
+    guard(async () => {  // the config may have changed in another tab
+      await loadCfg(); drawCliArm();
+      if (!cliOn(to)) throw new Error(`${CLI_NAMES[to]} is off or not installed`);
+    })();
+  }
+  drawCliArm();
+}
 // In the queue of the model and effort saves. Read again after, so the menus take the new CLI's models and levels.
-async function switchCli(t, name, cli, redraw) {
-  armCli(t, name, null, redraw);
+async function switchCli(t, name, cli) {
+  const armed = armedCli(t, name) === cli;
+  armCli(t, name, null);
+  if (!armed) return;  // a stale button never sends
   try { await inRunQ(() => api("/api/cli", { name, cli }, t)); }
   finally { await poll(loadOverview)(); await loadMembers(); }
   if (t === team && name === current) await poll(loadCommands)();  // the old session's slash commands are gone
 }
 // The Members row's "Runs on": the badge, a picker where there is somewhere to go, and the armed switch's confirmation.
 function cliPicker(t, m) {
-  const to = cliChoices(m.cli);
+  const arm = armedCli(t, m.name), to = cliChoices(m.cli), busy = cliBusy(t, m);
   if (!to.length) return [badge({ cli: m.cli }), null];
-  const arm = armedCli(t, m), redraw = () => { const now = t === team && teamOf(t); if (now) drawMembersTab(now); };
-  const sel = h("select", { class: `badge ${m.cli}`, "data-focus": "cli", disabled: !!cliBusy(m), "aria-label": `CLI for ${m.display}`, title: cliBusy(m) || "Switching starts a new session" },
+  const sel = h("select", { class: `badge ${m.cli}`, "data-focus": "cli", disabled: !!busy, "aria-label": `CLI for ${m.display}`, title: busy || "Switching starts a new session" },
     to.map(k => h("option", { value: k, selected: k === (arm || m.cli) }, CLI_NAMES[k])));
-  sel.onchange = () => armCli(t, m.name, sel.value === m.cli ? null : sel.value, redraw);
+  sel.onchange = () => { armCli(t, m.name, sel.value === m.cli ? null : sel.value); if (!cliArm) sel.value = m.cli; };  // a kept cell must not show what isn't armed
   return [sel, arm && h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(m)),
-    h("button", { type: "button", class: "small primary", "data-focus": "cligo", onclick: guard(() => switchCli(t, m.name, arm, redraw)) }, "Switch"))];
+    h("button", { type: "button", class: "small primary", "data-focus": "cligo", onclick: guard(() => switchCli(t, m.name, arm)) }, "Switch"))];
 }
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default).
 function picker(m, key, set) {
@@ -96,7 +119,8 @@ function setRows(body, rows) {
       if (was.isEqualNode(cell)) return;
       const key = was.contains(document.activeElement) && document.activeElement.dataset.focus;
       was.replaceWith(cell);
-      if (key) (cell.querySelector(`[data-focus="${key}"]`) || cell.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // a vanished Stop leaves focus on Chat
+      const at = k => cell.querySelector(`[data-focus="${k}"]:not(:disabled)`);
+      if (key) (at(key) || key === "cligo" && at("cli") || o.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // an expired Switch leaves focus on its picker, a vanished Stop on Chat
     });
     return o;
   });

@@ -1618,8 +1618,9 @@ const document = { activeElement: null, documentElement: { clientWidth: 1100 }, 
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
-const guard = f => f, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
-let cfg = {}, reloaded = 0; const drawMembersTab = () => {}, loadCommands = async () => { reloaded++; };
+const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
+let cfg = {}, reloaded = 0, drew = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
+const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, drawMembersTab = () => { drew++; }, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
 const calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
@@ -1716,18 +1717,32 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   members = [{ name: "dev", busy: true }]; open(); sw.push(clis()); members = [];  // the chat's poll is ahead of the overview
   // the Members row: a picker in the badge's place, and the same confirmation under it
   const cell = m => { const [s, c] = cliPicker("t", m); return [s.a.class, !!s.a.disabled, s.kids.flat().filter(o => o.a.selected).map(o => o.a.value), c ? [c.kids[0].text, c.kids[1].text] : null]; };
-  const [pick] = cliPicker("t", was); sw.push(cell(was)); pick.value = "codex"; pick.onchange(); sw.push(cell(was), cell({ ...was, state: "working" })); dropCliArm();
-  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts, sw]));
+  const [pick] = cliPicker("t", was); sw.push(cell(was)); pick.value = "codex"; pick.onchange(); sw.push(cell(was));
+  row = { ...was, state: "working" }; sw.push(cell(row)); row = was; sw.push(cell(was));  // dropped by the turn, not hidden
+  // an arm ends everywhere it shows, and a button left over from it sends nothing
+  const real = setTimeout; let expire; globalThis.setTimeout = (f, ms) => ms === 8000 ? (expire = f, 0) : real(f, ms);
+  const arm = () => { pick.value = "codex"; pick.onchange(); return cliPicker("t", row)[1].kids[1]; }, ends = [], at = calls.length;
+  const shown = () => !!cliPicker("t", row)[1];
+  open(); press("cli:codex"); expire(); ends.push(clis().length, !!armedCli("t", "dev"));  // the menu
+  pop.hidden = true; tab = "members"; let go = arm(); let seen = drew; expire(); ends.push(drew - seen, shown()); await go.a.onclick();
+  for (const other of [{ hired: "later" }, { worked: "later" }, { cli: "codex" }]) { row = was; go = arm(); row = { ...was, ...other }; await go.a.onclick(); row = was; ends.push(shown()); }
+  go = arm(); members = [{ name: "dev", busy: true }]; ends.push(shown()); members = []; ends.push(shown());
+  open(); press("cli:codex"); closePanels(); ends.push(!!armedCli("t", "dev"));  // closed with its menu
+  await tick(); ends.push(calls.length - at); errs.length = 0;
+  pop.hidden = true; elsewhere = () => { cfg = { ...cfg, codex: { on: false, installed: true } }; }; arm(); await tick(); ends.push(shown(), errs.slice());
+  globalThis.setTimeout = real;
+  console.log(JSON.stringify([out, menu, before, calls.slice(0, n), labels, arrows, panel, compacted, efforts, sw, ends]));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        out, menu, before, after, labels, arrows, panel, compacted, efforts, sw = out
+        out, menu, before, after, labels, arrows, panel, compacted, efforts, sw, ends = out
+        self.assertEqual(ends, [2, False, 1, False, False, False, False, False, False, False, 0, False, ["Codex is off or not installed"]])
         idle = [["cli:claude", "true", None, False], ["cli:codex", "false", None, False]]
         warning = "Starts a new session: Dev won't remember this conversation."
         self.assertEqual(sw, [[], idle, [idle[0], ["cli:codex", "false", "armed", False], ["cli-go", None, "go", False]], 0, 2, 2,
                               [["/api/cli", {"name": "dev", "cli": "codex"}, "t"]], 1, 2,
                               [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]], "Dev is working; stop them first",
                               [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]],
-                              ["badge claude", False, ["claude"], None], ["badge claude", False, ["codex"], [warning, "Switch"]], ["badge claude", True, ["claude"], None]])
+                              ["badge claude", False, ["claude"], None], ["badge claude", False, ["codex"], [warning, "Switch"]], ["badge claude", True, ["claude"], None], ["badge claude", False, ["claude"], None]])
         mid = "medium default"
         self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
                                    "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
@@ -1796,8 +1811,16 @@ const effort = (model_set, set) => { const s = picker({name: "a", display: "A", 
   for (const v of ["medium", "low"]) { s.value = v; await s.onchange(); }
   const [u] = effort("my-model", "low"); u.value = "default"; await u.onchange();
   console.log(JSON.stringify([...out, posted]));
-})();"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+})();""" + """
+const focused = [], document = {}, button = k => ({ dataset: { focus: k }, focus() { focused.push(k); } });
+const tr = (keys, off) => { const cell = { isEqualNode: () => false, contains: () => true, replaceWith() {}, querySelector: q => { const k = q.split('"')[1]; return keys.includes(k) && k !== off ? button(k) : null; } };
+  return { dataset: { key: "t/a" }, children: [cell], querySelector: () => button("chat"), remove() {} }; };
+""" + src[src.index("function setRows"):src.index("// Newest PAGE items")] + """
+for (const off of [null, "cli"]) { document.activeElement = button("cligo"); setRows({ children: [tr(["cli", "cligo"])], insertBefore() {} }, [tr(["cli"], off)]); }
+process.stderr.write(focused.join());"""
+        run = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
+        out = json.loads(run.stdout)
+        self.assertEqual(run.stderr, "cli,chat")  # focus after an expired Switch: the row's picker, or Chat while that is disabled
         self.assertEqual(out, [[["Opus 5.5 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-5)"], [["default model", "Sonnet 5.5"], "Model: default model"],
                                [["default model", "Sonnet 5.5"], "Model: sonnet"], [["default model", "my-model", "Sonnet 5.5"], "Model: my-model"],
                                [["effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
@@ -6708,6 +6731,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         lead = o["teams"][0]["members"][0]
         self.assertEqual((o["teams"][0]["id"], lead["name"], lead["state"], len(lead["tape"])), ("main", "lead", "idle", 48))
         self.assertEqual(lead["answer"]["text"], "echo: hi")
+        self.assertRegex(lead["hired"], r"^\d{4}-\d\d-\d\dT")  # the page ties a pending CLI switch to the hire
         self.assertIn("d", lead["tape"])  # the answer is in the last 24 hours
         self.assertEqual((o["today"]["turns"], o["today"]["from_you"], len(o["week"])), (1, 1, 7))
         self.assertEqual(o["feed"][0]["text"], "echo: hi")
