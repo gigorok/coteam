@@ -512,14 +512,29 @@
   .pager { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
   #f-team, #f-kind, #a-team, #a-who, #a-mode { width: auto; margin: 0 0 8px 8px; }
   #f-team, #a-team, #a-who { margin-right: 12px; }
-  .file { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
-  .file img { display: block; width: 96px; height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
-  .file .mono { overflow-wrap: anywhere; }
-  .file a.ext { color: var(--focus); } .file a.ext:hover { text-decoration: underline; }
-  .file.gone { opacity: .5; }
+  /* artifacts: the table, and the preview of the picked row beside it */
+  .arts { display: flex; gap: 16px; align-items: flex-start; }
+  .alist { flex: 1; min-width: 0; }
+  .atable { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); }
+  .atable :is(th, td) { padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .atable th:nth-child(2) { width: 60px; } .atable th:nth-child(3), .atable th:nth-child(4) { width: 92px; } .atable th:last-child { width: 100px; }
+  .atable tbody tr { cursor: pointer; } .atable tbody tr:hover { background: var(--raise); }
+  .atable tbody tr[aria-current] { background: color-mix(in srgb, var(--focus) 12%, transparent); }
+  .atable tr[aria-current] td:first-child { box-shadow: inset 2px 0 var(--focus); }
+  .atable tr.gone td { opacity: .55; }
+  .atable th button { all: unset; cursor: pointer; } .atable th button:focus-visible, .atable .aname:focus-visible { outline: 2px solid var(--focus); }
+  .atable .nm { display: flex; align-items: baseline; gap: 8px; }  /* the folder gets what the name leaves */
+  .atable .nm > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .atable .aname { all: unset; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; cursor: pointer; }
+  .atable .where { flex: 1 1 0; } .atable .miss { flex: none; font-size: 12px; color: var(--block); }
+  .aprev { flex: none; width: clamp(280px, 32%, 420px); position: sticky; top: 16px; max-height: calc(100vh - 32px - var(--limh, 0px)); overflow: auto; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+  .aprev .bar { display: flex; align-items: flex-start; gap: 8px; } .aprev h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; }
+  .aprev dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 10px 0; font-size: 13px; } .aprev dt { color: var(--muted); } .aprev dd { margin: 0; }
+  .aprev .doc { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 13px; }
+  .aprev .doc img { display: block; margin-top: 8px; max-width: 100%; max-height: 320px; border: 1px solid var(--line); border-radius: 6px; }
   .journal { margin: 0; padding: 0; list-style: none; }
   .journal li { padding: 10px 0; border-top: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(.journal, .file) .jteam { margin-right: 8px; font-size: 12px; font-weight: 600; color: var(--muted); } :is(.journal, .file) .jteam:hover { color: var(--text); }
+  :is(.journal, .atable, .aprev) .jteam { margin-right: 8px; font-size: 12px; font-weight: 600; color: var(--muted); } :is(.journal, .atable, .aprev) .jteam:hover { color: var(--text); }
   .journal li.day { padding: 18px 0 6px; border-top: 0; } .journal .day h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
   form.grid { display: grid; gap: 16px; }
   form.grid label { display: grid; gap: 6px; font-weight: 500; }

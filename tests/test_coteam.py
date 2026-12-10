@@ -1479,35 +1479,49 @@ console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [[1, ""], [1, " · as of 2 min ago"], [1, " · as of 4 min ago"], [2, None]])
 
-    def test_page_artifacts_merges_every_teams_files_and_links(self):
-        page = page_text()
-        self.assertIn('const TEAM_PANELS = ["chat", "settings", "hire"]', page)
-        for gone in ("tab-files", "Files & links</", '"Files & links"', "loadFiles", "teamFiles"):
-            self.assertNotIn(gone, page)
+    def artifacts_js(self, script):
+        """Runs `script` over the page's route() and Artifacts code with a fake DOM; it prints JSON."""
         if not shutil.which("node"):
             self.skipTest("node not installed")
         rail = (ROOT / "rail.js").read_text()
         members = (ROOT / "members.js").read_text()
         js = r"""
-const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k) { this.kids = k; }, classList: {add() {}, remove() {}, toggle() {}}};
-const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
-const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev"}]}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
-const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
+let focused = null;
+const node = (tag, props, kids) => ({tag, props: {...props}, kids: kids.flat(Infinity).filter(k => k !== false && k != null && k !== ""), value: "",
+  classList: {add() {}, remove() {}, toggle() {}}, setAttribute(k, v) { this.props[k] = v; }, removeAttribute(k) { delete this.props[k]; },
+  append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll() { return []; }, focus() { focused = this; }});
+const h = (tag, props, ...kids) => node(tag, props || {}, kids), el = (tag, cls, text) => h(tag, {class: cls}, text);
+const els = {}, $ = id => els[id] ||= node("div", {}, []);
+$("f-prev").hidden = true;  // as in index.html
+const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
 const location = {hash: ""}, window = {scrollTo() {}};
-const poll = fn => () => fn(), ago = ts => ts, viewImage = null, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
-let gate;  // holds team c's replies
-const api = async (url, body, t) => {
-  if (t === "c") { await gate; throw new Error("boom"); }
-  if (url === "/api/files") return t === "a" ? [{path: "/x/a.png", exists: true, size: 3, by: "dev", ts: "2026-01-01"}] : [];
-  return t === "a" ? [{url: "javascript:1", label: "bad", by: "dev", ts: "2026-01-09"}] : [{url: "https://b/pr/1", label: "PR 1", by: "gone", ts: "2026-01-02"}];
-};
+const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
+const md = text => [el("md", "", text)];
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
-const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
-const shown = () => $("f-list").kids.map(text);
+const text = n => typeof n === "string" ? n : n.kids.map(text).concat(n.textContent || []).join(" ");
+const shown = () => $("f-list").kids.length ? $("f-list").kids.map(text) : [$("f-empty").textContent];
+const all = (n, tag) => typeof n === "string" ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
+const tick = () => new Promise(r => setTimeout(r));
+""" + script
+        return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+
+    def test_page_artifacts_merges_every_teams_files_and_links(self):
+        page = page_text()
+        self.assertIn('const TEAM_PANELS = ["chat", "settings", "hire"]', page)
+        for gone in ("tab-files", "Files & links</", '"Files & links"', "loadFiles", "teamFiles"):
+            self.assertNotIn(gone, page)
+        out = self.artifacts_js(r"""
+const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev"}]}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
+let gate;  // holds team c's replies
+const api = async (url, body, t) => {
+  if (t === "c") { await gate; throw new Error("boom"); }
+  if (url === "/api/files") return t === "a" ? [{path: "/w/x/a.png", exists: true, size: 3, by: "dev", ts: "2026-01-01"}] : [];
+  return t === "a" ? [{url: "javascript:1", label: "bad", by: "dev", ts: "2026-01-09"}] : [{url: "https://b/pr/1", label: "PR 1", by: "gone", ts: "2026-01-02"}];
+};
 (async () => {
   location.hash = "#/artifacts/b"; $("f-kind").value = "links"; route();
   const out = [artTeam, view];
@@ -1518,7 +1532,7 @@ const shown = () => $("f-list").kids.map(text);
   artTeam = "nope"; drawArtifacts(); out.push($("f-note").textContent.split(". ")[0], shown().length);
   location.hash = "#/teams/a/chat"; route(); out.push($("nav-artifacts").href);
   let release; gate = new Promise(r => release = r); artifacts = [];
-  const loading = loadArtifacts(); await new Promise(r => setTimeout(r));
+  const loading = loadArtifacts(); await tick();
   artTeam = "a"; drawArtifacts(); out.push(shown());  // a team shows while another is still loading
   artTeam = "c"; drawArtifacts(); out.push(shown());
   release(); await loading;
@@ -1526,9 +1540,8 @@ const shown = () => $("f-list").kids.map(text);
   out.push($("f-team").kids.map(text), shown());
   console.log(JSON.stringify(out));
 })();
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        link, file = "PR 1 https://b/pr/1 B (archived) gone, 2026-01-02", " /x/a.png A Dev, 3 B, 2026-01-01"
+""")
+        link, file = "PR 1 b/pr/1 link gone B (archived) ago 02", "a.png w/x/ PNG Dev A ago 01"
         self.assertEqual(out, [
             "b", "artifacts",
             [link], ["All teams", "A", "B (archived)", "C"], "#/artifacts",
@@ -1538,6 +1551,62 @@ const shown = () => $("f-list").kids.map(text);
             "#/artifacts/a",
             [file], ["Loading…"],
             ["All teams", "A", "C"], [file]])
+
+    def test_page_artifacts_sorts_by_when_and_previews_the_picked_row(self):
+        out = self.artifacts_js(r"""
+const over = {teams: [{id: "a", name: "A", members: []}]};
+const file = (name, day, more) => ({path: "/w/docs/" + name, exists: true, size: 9, by: "dev", ts: "2026-01-0" + day, ...more});
+const files = [file("a.png", 1), file("notes.md", 5), file("gone.csv", 4, {exists: false, size: 0}), file("lost.csv", 3), file("paper.pdf", 2), file("huge.html", 7, {size: 2 ** 21})];
+const api = async url => url === "/api/files" ? files : [{url: "https://x/pr/1", label: "PR 1", by: "dev", ts: "2026-01-06"}];
+const asked = [];
+const fetch = async url => (asked.push(url), url.endsWith("lost.csv") ? {ok: false, json: async () => ({error: "not one of the team's files"})}
+  : {ok: true, text: async () => Array.from({length: 40}, (_, i) => "line " + (i + 1)).join("\n")});
+const names = () => $("f-list").kids.map(tr => text(tr).split(" ")[0]);
+const marked = () => $("f-list").kids.filter(tr => tr.props["aria-current"]).map(tr => text(tr).split(" ")[0]);
+const row = name => $("f-list").kids.find(tr => text(tr).startsWith(name));
+const pick = async name => { row(name).props.onclick({target: {closest: () => null}}); await tick(); return text($("f-prev")); };
+const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").map(a => [a.props.href, a.props.onclick === viewImage]);
+(async () => {
+  route.call(null, location.hash = "#/artifacts");
+  await loadArtifacts();
+  const out = {newest: names(), sort: $("f-th-when").props["aria-sort"], hidden: $("f-prev").hidden};
+  $("f-when").onclick(); out.oldest = names(); out.sortOld = $("f-th-when").props["aria-sort"];
+  $("f-when").onclick();
+  out.png = await pick("a.png"); out.pngImg = all($("f-prev"), "img").map(i => i.props.src); out.pngOpen = opens(); out.current = marked();
+  out.md = await pick("notes.md"); out.mdBody = all($("f-prev"), "md").map(m => text(m).split("\n").slice(-1)[0]); out.mdOpen = opens();
+  out.link = await pick("PR"); out.linkOpen = opens(); out.linkImg = all($("f-prev"), "img").length;
+  out.missing = await pick("gone.csv"); out.missingOpen = opens(); out.missingRow = text(row("gone.csv"));
+  out.lost = await pick("lost.csv");
+  out.pdf = await pick("paper.pdf"); out.huge = await pick("huge.html");
+  out.asked = asked;
+  const kept = $("f-prev").kids; drawArtifacts(); out.kept = $("f-prev").kids === kept;  // a redraw leaves the panel as it is
+  $("f-kind").value = "links"; $("f-kind").onchange(); out.filtered = $("f-prev").hidden;
+  $("f-kind").value = ""; $("f-kind").onchange(); out.back = $("f-prev").hidden;
+  $("v-artifacts").onkeydown({key: "Escape"}); out.closed = [$("f-prev").hidden, marked(), focused === artRows.get("a /w/docs/huge.html").btn];
+  console.log(JSON.stringify(out));
+})();
+""")
+        self.assertEqual(out["newest"], ["huge.html", "PR", "notes.md", "gone.csv", "lost.csv", "paper.pdf", "a.png"])
+        self.assertEqual(out["oldest"], out["newest"][::-1])
+        self.assertEqual((out["sort"], out["sortOld"], out["hidden"]), ("descending", "ascending", True))
+        self.assertEqual(out["pngImg"], ["a:/w/docs/a.png"])
+        self.assertEqual(out["pngOpen"], [["a:/w/docs/a.png", True]])
+        self.assertEqual(out["current"], ["a.png"])
+        self.assertIn("/w/docs/a.png", out["png"])
+        self.assertEqual(out["mdBody"], ["line 30"])  # the first 30 lines, through md()
+        self.assertIn("First lines of the file.", out["md"])
+        self.assertEqual(out["mdOpen"], [["a:/w/docs/notes.md", False]])
+        self.assertIn("https://x/pr/1", out["link"])
+        self.assertEqual((out["linkOpen"], out["linkImg"]), ([["https://x/pr/1", False]], 0))
+        self.assertIn("This file is missing, last seen ago 04.", out["missing"])
+        self.assertEqual(out["missingOpen"], [])
+        self.assertIn("missing", out["missingRow"])
+        self.assertIn("Could not load: not one of the team's files", out["lost"])
+        self.assertIn("No preview for this kind of file.", out["pdf"])
+        self.assertIn("Too big to preview.", out["huge"])
+        self.assertEqual(out["asked"], ["a:/w/docs/notes.md", "a:/w/docs/lost.csv"])  # only text files that exist and aren't huge
+        self.assertEqual((out["kept"], out["filtered"], out["back"]), (True, True, False))
+        self.assertEqual(out["closed"], [True, [], True])
 
     def test_page_shows_the_logo_inline_and_keeps_its_title(self):
         page = page_text()
@@ -2329,7 +2398,7 @@ const out = {};
         self.assertNotIn("innerHTML", view)
         self.assertIn('ev.target.className === "stage"', view)  # a click beside the image closes, one on the bar doesn\'t
         self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Artifacts preview
-        self.assertIn("onclick: IMG.test(f.path) ? viewImage : null", page)  # Artifacts path link, images only
+        self.assertIn("onclick: img ? viewImage : null", page)  # Artifacts' Open button, images only
 
     def test_page_at_mentions_reuse_the_command_list(self):
         # checked in headless Chrome: @ at the start or after whitespace lists members (not me@example.com), a pick replaces

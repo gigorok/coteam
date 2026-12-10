@@ -192,8 +192,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Teams tree: every live team, in its folders, with its members under it (state, how long they have worked, unread
   dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; the button at the bottom
   of the rail hides the tree.
-- The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: every team's files and links,
-  newest first, filtered by team and kind; Activity: every team's journal (the lead's `log.md`) merged by day,
+- The dashboard, the teams list, each team's chat and settings (the gear in its header); Artifacts: a table of every team's files and links,
+  newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
+  (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member.
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
