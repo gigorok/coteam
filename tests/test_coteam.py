@@ -1267,9 +1267,12 @@ const stopped = {status: "working: y", status_ts: "T"};  // the lead's holds whi
 out.push(tips(T("web", {members: [m("lead", stopped), m("bob", stopped)]})), tips(T("web", {members: [m("lead", stopped), m("bob", {state: "working"})]})));
 out.push([teamNode(web).a.class, teamNode(T("new")).a.class]);  // the CSS rules off an open team only (no :has in the Mac app's WebKit)
 out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", last: "2000-01-01", queued: 2})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
+treeShut["fav:web"] = false;  // a copy starts folded
+for (const p of ["fav:", ""]) { all(teamNode(web, p), n => n.a.href === "#/teams/web/hire")[0].a.onclick(); out.push(hireFrom); }
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, *hired = out
+        self.assertEqual(hired, ["fav:", ""])
         self.assertEqual(classes, ["team open", "team"])
         self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
         self.assertEqual(alone, ["working: y · as of T ago"] * 2)
@@ -1286,6 +1289,74 @@ console.log(JSON.stringify(out));"""
         for state in ("blocked", "failed"):
             self.assertRegex(css, rf"\n  \.st\.{state} \{{")
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
+
+    def test_page_tree_favorites_group_copies_starred_teams(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        rail = (ROOT / "rail.js").read_text()
+        cut = lambda a, b: rail[rail.index(a):rail.index(b, rail.index(a)) + len(b)]  # noqa: E731
+        js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, heldPtr = false, heldKey = false, dropMark = null, over, tree = [], starred = [], calls = [];
+const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
+const attn = () => null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
+const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
+const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = () => { throw new Error("moved"); }, FOLDED = "f", ORDER = "o";
+""" + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
+            cut("function teamNode", "\n}\n") + cut("function keepFocus", "\n}\n") + cut("function drawRail", "\n}\n") + cut("function dragEnd", "\n}\n") + "{\n" + cut('const nav = $("tree");', "\n}\n") + r"""
+const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
+const T = (id, o) => ({id, name: id, folder: "", members: [], ...o});
+const every = f => all({a: {}, kids: tree}, f);
+const show = () => tree.map(n => [n.a.class.startsWith("fgroup") ? n.a.class : "team", all(n, x => x.a["data-k"]?.startsWith("t:")).map(x => x.a["data-k"].slice(2))]);
+over = {teams: [T("a"), T("b", {folder: "Work", favorite: true}), T("c", {folder: "Work"}), T("old", {archived: "1", favorite: true}), T("bad", {unreadable: true})]};
+folded[ARCH] = false;
+drawRail();
+const out = [show(), every(x => x.a.class === "fav").map(x => [x.a["data-k"], x.a["aria-pressed"], x.a["aria-label"], x.kids[0]])];
+every(x => x.a.class === "fav").forEach(x => x.a.onclick()); out.push(starred);
+const head = all(tree[0], x => x.a.class === "folder")[0];
+out.push([head.a.draggable, all(head, () => 1).flatMap(x => x.kids.filter(k => typeof k === "string"))]);
+head.a.onclick(); out.push(show()[0]);  // folded: no copies
+over.teams[1].favorite = false; drawRail(); out.push(show().map(r => r[0]));
+over.teams[1].favorite = true; drawRail();
+const target = {".fgroup.favs": {}}, e = {clientY: 0, target: {closest: s => target[s]}};
+drag = {kind: "team", id: "c"}; const d = dropAt(e); out.push(d.folder);
+drag = {kind: "team", id: "b"}; out.push(dropAt(e));  // already a favorite
+drag = {kind: "team", id: "bad"}; out.push(dropAt(e));  // unreadable: it has no star
+drag = {kind: "folder", id: "Work"}; target[".fgroup"] = {querySelector: () => ({dataset: {folder: FAVS}})}; out.push(dropAt(e));
+(async () => {
+  await dropTeam({kind: "team", id: "c"}, d); out.push(calls, folded[FAVS]);  // starred and the group opened, not moved
+  const btn = k => ({dataset: {k}, focus() { out.push("focus " + k); }});
+  let kids = [btn("s:fav:b")]; const box = {contains: () => true, querySelectorAll: () => kids, querySelector: () => kids[0]};
+  document.activeElement = kids[0];
+  keepFocus(box, () => kids = [btn("c:a"), btn("s:b")]);  // unstarred in the copy: the team's own star
+  keepFocus(box, () => kids = [btn("c:a")]);  // and with its folder folded: the top of the tree
+  drag = null; const press = [], redrawn = () => { const was = tree; drawRail(); return tree !== was; };
+  const release = (t, ev = {}) => { const was = tree; on[t](ev); const early = tree !== was; later.splice(0).forEach(f => f()); return [early, tree !== was]; };
+  const space = {key: " "}, down = (button = 0) => on["tree pointerdown"]({button});
+  down(); press.push(redrawn(), release("pointerup"));  // waits, then draws after the click
+  on["tree keydown"](space);  // Space clicks on release too, and only its own release ends it
+  press.push(redrawn(), release("keyup", {key: "Shift"}), release("pointerup"), release("keyup", space));
+  down(); press.push(redrawn(), release("keyup", space), release("pointermove", {buttons: 1}), release("pointermove", {buttons: 0}));  // a missed pointerup
+  on["tree keydown"](space); down(); press.push(redrawn(), release("blur"));  // ends both
+  down(2); press.push(redrawn(), release("pointerup"));  // only the main button holds
+  down(); redrawn(); const was = tree; on["tree dragend"](); press.push(tree !== was);  // a drag's end releases the pointer
+  out.push(press);
+  console.log(JSON.stringify(out));
+})();"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        shown, stars, clicks, head, shut, none, drop, again, unreadable, folder, calls, folded, own, top, press = out
+        self.assertEqual(shown, [["fgroup favs", ["fav:b"]], ["team", ["a"]], ["team", ["bad"]], ["fgroup", ["b", "c"]], ["fgroup archived", ["old"]]])
+        # no star on an archived or unreadable team; the name stays, aria-pressed has the state
+        self.assertEqual(stars, [["s:fav:b", "true", "Favorite b", "★"], ["s:a", "false", "Favorite a", "☆"], ["s:b", "true", "Favorite b", "★"], ["s:c", "false", "Favorite c", "☆"]])
+        self.assertEqual(clicks, [["b", False], ["a", True], ["b", False], ["c", True]])
+        self.assertEqual(head, ["false", ["▾", "Favorites"]])
+        self.assertEqual(shut, ["fgroup favs", []])
+        self.assertEqual(none, ["team", "team", "fgroup", "fgroup archived"])  # an archived favorite alone makes no group
+        self.assertEqual((drop, again, unreadable, folder), (" Favorites", None, None, None))
+        waited, drawn, still = False, [False, True], [False, False]
+        self.assertEqual(press, [waited, drawn, waited, still, still, drawn, waited, still, still, drawn, waited, drawn, True, still, True])
+        self.assertEqual((calls, folded), ([["/api/settings", {"favorite": True}, "c"]], False))
+        self.assertEqual((own, top), ("focus s:b", "focus c:a"))
 
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
@@ -1398,6 +1469,9 @@ for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hir
   out.push(landed());
 }
 const cancel = () => { at("#/teams/t/hire"); document.activeElement = $("hire-cancel"); at("#/teams/t/chat"); return landed(); };
+const favLink = link(); links['[data-k="h:fav:t"]'] = favLink; hireFrom = "fav:"; cancel(); out.push(document.activeElement === favLink);
+delete links['[data-k="h:fav:t"]']; out.push(cancel());  // that copy is gone: the team's own row
+hireFrom = "";
 delete links['[data-k="h:t"]']; out.push(cancel());  // the team was folded meanwhile
 chevron.shown = false; out.push(cancel());  // the whole tree is
 at("#/artifacts"); out.push($("main").classList.chat);
@@ -1408,7 +1482,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [
             chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings", "t-head"], ["hire", "hire", False, False, "false", "#/teams/t/settings", "t-head"],
             chat_view, chat_view,  # old tab names are just the chat
-            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
+            "t-gear", "+ Hire", "+ Hire", True, "+ Hire", "chevron", "t-gear", False])
         css = (ROOT / "app.css").read_text()
         self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
         self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
@@ -1851,7 +1925,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("keepFocus(rt, () => rt.replaceChildren(...out))", page)  # a redraw keeps keyboard focus in the rail
         self.assertIn('"data-k": `f:${f}`', page)  # a folder named "t:a" isn't team a's link
         self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
-        self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : "fgroup" }', page)  # a folder's heading and its teams are one group
+        self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" }', page)  # a folder's heading and its teams are one group
         self.assertIn("#tree .fgroup .team { padding-left:", page)  # teams under a folder are indented
         self.assertIn("folded = Object.create(null)", page)  # a folder named __proto__ must work
         self.assertNotIn("list.map(row)", page)  # map would pass the index as a second argument

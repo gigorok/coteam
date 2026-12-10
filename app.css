@@ -54,8 +54,12 @@
   #kbar kbd { flex: none; font: 11px var(--mono); }
   #tree .team { flex: none; padding-bottom: 2px; }
   #tree .team.open { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-  #tree .th { display: flex; align-items: center; padding: 4px 12px 0 4px; }
+  #tree .th { display: flex; align-items: center; padding: 4px 4px 0; }
   #tree .tw { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
+  #tree .fav { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
+  #tree .fav:hover { color: var(--text); }
+  #tree .fav[aria-pressed="false"] { opacity: 0; }  /* the empty star shows with the row's hover or focus; it keeps its place and its tab stop */
+  #tree .th:is(:hover, :focus-within) .fav { opacity: 1; }
   #tree .th a { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px; border-radius: 5px; font-weight: 600; }
   #tree .th a > span:first-child { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
   #tree .th .n { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }  /* "2 working" takes only what the name leaves */
@@ -71,7 +75,7 @@
   #tree .act { all: unset; box-sizing: border-box; display: block; width: calc(100% - 12px); margin: 0 6px; padding: 3px 8px 3px 20px; border-radius: 5px; font-size: 12px; color: var(--muted); cursor: pointer; }
   #tree .act .chev { margin-right: 6px; }
   #tree :is(.m, .act, .th a, button.folder):hover { color: var(--text); background: var(--raise); }
-  #tree :is(.tw, .act):focus-visible, #tree button.folder:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  #tree :is(.tw, .act, .fav):focus-visible, #tree button.folder:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   #tree [aria-current="page"] { background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 2px 0 var(--focus); }
   /* a team or member that needs you or has something unread: bold */
   #tree :is(a.un, button.folder.un) .nm, #tree button.folder.un > span:nth-child(2) { color: var(--text); font-weight: 700; }
@@ -82,7 +86,10 @@
   #tree button.folder { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 7px; align-items: center; padding: 6px 12px 6px 8px; color: var(--muted); font-weight: 600; cursor: pointer; }
   #tree button.folder > span:nth-child(2) { flex: 1; min-width: 0; }
   #tree button.folder .chev { width: 12px; text-align: center; }
-  #tree .fgroup:not(.archived) > button.folder > span:nth-child(2)::before { content: ""; display: inline-block; width: 13px; height: 8px; margin-right: 7px; border: 1.5px solid currentColor; border-radius: 1px 3px 3px 3px; box-shadow: 0 -2.5px 0 -1px currentColor; }
+  #tree .fgroup.favs { padding-bottom: 2px; border-bottom: 1px solid var(--line); }  /* the teams with no folder follow it, unlabelled */
+  #tree .fgroup.favs .team.open:last-child { border-bottom: 0; }  /* the group's own rule is right under it */
+  #tree .fgroup.favs > button.folder > span:nth-child(2)::before { content: "★" / ""; margin-right: 7px; }
+  #tree .fgroup:not(.archived, .favs) > button.folder > span:nth-child(2)::before { content: ""; display: inline-block; width: 13px; height: 8px; margin-right: 7px; border: 1.5px solid currentColor; border-radius: 1px 3px 3px 3px; box-shadow: 0 -2.5px 0 -1px currentColor; }
   #tree .fgroup .team { padding-left: 12px; }
   #tree .n { font: 11px var(--mono); font-weight: 400; color: var(--muted); white-space: nowrap; }
   .folder-h { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
@@ -255,7 +262,7 @@
   .facts a.warn { color: color-mix(in srgb, var(--work) 70%, var(--text)); }
   .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
   .thead .actions { flex: none; align-items: center; }
-  #t-gear { padding-block: 4px; } #t-gear[aria-current="page"] { border-color: var(--focus); }
+  #t-gear, #t-fav { padding-block: 4px; } #t-gear[aria-current="page"] { border-color: var(--focus); }
   #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
   #tab-chat.docked #t-gear { display: none; }  /* the panel has its Settings link */
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */

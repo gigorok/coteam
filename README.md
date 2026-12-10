@@ -111,6 +111,8 @@ changes apply to existing members from their next turn.
 - **Folder** (`--folder`): the folder the team is listed under in the page's side list.
   In the list you can drag teams to reorder them, drag folders to reorder them, or drop a team on another folder to move it
   there (this saves its Folder). The order is kept in this browser only; archived teams can't be dragged.
+  The ☆ on a team's row or in its header also lists it under Favorites at the top; once that group is there, you can
+  drop a team on it to star it.
 
 ### App settings
 
