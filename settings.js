@@ -330,7 +330,10 @@ function drawAppSettings() {
   const mod = MAC ? "⌘" : "Ctrl ";
   const look = [h("div", { class: "field" }, "Theme", theme),
     sizes("ui", "Interface size", `The whole page. Also ${mod}+, ${mod}−, ${mod}0.`, ["Small 13", "Medium 14", "Large 15", "Extra large 16"]),
-    sizes("chat", "Chat text", "Messages and the box you type in.", TEXT_SIZES.chat.map(String))];
+    sizes("chat", "Chat text", "Messages and the box you type in.", TEXT_SIZES.chat.map(String)),
+    h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
+      h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
+        setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
     const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };

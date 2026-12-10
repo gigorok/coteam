@@ -253,6 +253,11 @@ function select(name) {
   loadLog();
 }
 
+// Chat background (app.css .bg-*), this browser's like the theme: none, or one class on the log. Set as this script loads, before the log can show.
+const CHAT_BGS = { dots: "Dots", grid: "Grid", plus: "Plus", fade: "Fade" };
+let chatBg = "";
+function setChatBg(v) { chatBg = Object.hasOwn(CHAT_BGS, v) ? v : ""; $("log").className = chatBg && `bg-${chatBg}`; }
+try { setChatBg(localStorage.getItem("coteam.chatbg")); } catch (e) {}
 // Thumbnails under replies. A reply can be drawn before the page has the file list (the list grows when a turn ends),
 // so replies naming an image stay pending and the list is fetched again on the next polls for a minute.
 let thumbWait = [], thumbsBusy = false, pinned = true;  // pinned: the log was at the bottom
