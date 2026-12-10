@@ -206,6 +206,10 @@ class CoteamTest(unittest.TestCase):
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
+        # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
+        fakes = unittest.mock.patch.dict(os.environ, {k: self.env[k] for k in ("COTEAM_CLAUDE", "COTEAM_CODEX")})
+        fakes.start()
+        self.addCleanup(fakes.stop)
         self.repo = self.tmp / "repo"
         for cmd in (["init", "-q", str(self.repo)], ["-C", str(self.repo), "commit", "-q", "--allow-empty", "-m", "init"]):
             subprocess.run(["git", *cmd], check=True)
@@ -4755,7 +4759,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         sid, gone = mod.schedule_add("lead", "09:00", "daily", "ping"), mod.schedule_add("rita", "09:00", "daily", "x")
         mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
         self.background_api()
-        sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
+        sent = lambda: [c for c in self.calls_list() if c["member"] == "lead" and "[schedule] ping" in json.dumps(c)]  # rita's turn quotes it too
         self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "main"}))
         self.wait_for(lambda: len(sent()) == 1, "the run")
         self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
@@ -6652,11 +6656,9 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         mod = load_coteam("coteam_mod_stop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         mod.use_team("main")
-        # a turn run here must use the fake: the binary is looked up per turn, the config dir was read at the first import
-        for p in (unittest.mock.patch.dict(os.environ, COTEAM_CLAUDE=self.env["COTEAM_CLAUDE"]),
-                  unittest.mock.patch.object(mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))):
-            p.start()
-            self.addCleanup(p.stop)
+        p = unittest.mock.patch.object(mod.core, "CLAUDE_DIR", Path(self.env["CLAUDE_CONFIG_DIR"]))  # read at the first import
+        p.start()
+        self.addCleanup(p.stop)
         return mod, sys.modules["coteam_lib.turns"]
 
     def cli_stand_in(self):
