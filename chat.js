@@ -156,7 +156,9 @@ function render() {
   $("members").replaceChildren(...memberRows(members.filter(listed), m => memberRow(m, ot, state(m.name))));
   if (focused) $("members").querySelector(`[data-name="${focused}"]`)?.focus();
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
-  $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", badge(m, shownModel(m, state(m.name))), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  // the composer's model button names the model; where the composer is hidden (app.css: read-only), the badge does
+  const noComposer = m?.state === "fired" || ot?.archived || ot?.unreadable;
+  $("title").replaceChildren(...(m ? [avatar(m), m.display, " ", noComposer ? badge(m, shownModel(m, state(m.name))) : badge({ cli: m.cli }), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here

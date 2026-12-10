@@ -1411,6 +1411,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("if (l.scrollTop !== lastTop) {", page)  # a scroll with no movement never unpins
         self.assertIn("else if (pinned && dist >= 1) toBottom();", page)  # a restore measured in a taller box lands short
         self.assertIn('new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"))', page)
+        self.assertIn("noComposer ? badge(m, shownModel(m, state(m.name))) : badge({ cli: m.cli })", page)  # the model button names the model
         self.assertIn(":root:not([data-theme=light]) #newmsg.round", page)  # dark-only contrast
         self.assertRegex(page, r"#newmsg\.round \{[^}]*justify-content: center;")  # the base button rule only centers vertically
 
