@@ -373,7 +373,6 @@ function drawPanel() {
   for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
   drawInsp();
-  if (tab === "settings" && from === $("insp-set")) $("t-gear").focus();  // it hid with the chat
   // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
   // (then its chevron), and nothing in a folded tree takes focus (then the gear).
   if (tab === "chat" && (from === back || from === $("hire-cancel"))) {

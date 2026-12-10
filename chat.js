@@ -95,7 +95,7 @@ const INSP = "coteam.insp", narrow = matchMedia("(max-width: 1000px)");  // app.
 let inspShut = false; try { inspShut = localStorage.getItem(INSP) === "0"; } catch (e) {}
 const docked = () => $("tab-chat").classList.contains("docked");
 function drawInsp() {
-  const on = tab === "chat" && !inspShut && !narrow.matches;
+  const on = tab === "chat" && !inspShut && !narrow.matches, at = document.activeElement;  // read first: a moved node blurs
   $("inspbtn").hidden = narrow.matches;
   $("inspbtn").setAttribute("aria-expanded", String(!inspShut));
   $("insp").hidden = !on;
@@ -103,11 +103,17 @@ function drawInsp() {
   $("tab-chat").classList.toggle("docked", on);
   if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); $("insp-team").append($("t-facts")); }
   else { $("tab-chat").prepend($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
-  pinsOpen = false; drawPins(); render();
+  pinsOpen = false; drawPins();
+  if (!on && at === $("insp-set")) $("t-gear").focus();  // the panel's Settings link hid with it
+  else if (at && at !== document.activeElement && at.isConnected) {
+    at.focus({ preventScroll: true });  // before render(): drawStatus keeps the focus it finds
+    if (at !== document.activeElement && $("pins").contains(at)) $("pinbtn").focus({ preventScroll: true });  // the pins folded into their button
+  }
+  render(); fit();  // fit: the composer's width changed (on a window resize, after the resize handler measured)
 }
 $("inspbtn").onclick = () => {
   inspShut = !inspShut; try { localStorage.setItem(INSP, inspShut ? "0" : "1"); } catch (e) {}
-  drawInsp(); fit();  // the composer's width changed
+  drawInsp();
 };
 narrow.addEventListener("change", drawInsp);
 // The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
@@ -118,11 +124,14 @@ function drawAbout(m, o, usage) {
     c && ["Context", cut ? `${tok(c.tokens)} of ${tok(cut)} (${ctxText(m).pct}%)` : `${tok(c.tokens)} tokens`],
     ["Folder", folderOf(m), m.workdir], m.branch && ["Branch", m.branch],
     m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
-  const k = JSON.stringify(rows);
   box.hidden = !m;
-  if (box.dataset.k === k) return;  // a poll must not drop a selection
-  box.dataset.k = k;
-  box.lastElementChild.replaceChildren(...rows.flatMap(([name, v, title]) => [el("dt", "", name), h("dd", { title }, v)]));
+  const dl = box.lastElementChild;
+  rows.flatMap(([name, v, title]) => [["dt", name], ["dd", v, title]]).forEach(([tag, text, title], i) => {
+    const e = dl.children[i] || dl.appendChild(el(tag));
+    if (e.textContent !== text) e.textContent = text;  // only what changed: a poll must not drop a selection
+    e.title = title || "";
+  });
+  while (dl.children.length > 2 * rows.length) dl.lastElementChild.remove();
 }
 
 // Sandbox blocks: the server logs a "block" entry (domain, then the command) when a turn's command hit a domain not on allow_domains.
@@ -575,11 +584,15 @@ function drawPins() {
   box.hidden = dock ? !pins.length : !pinsOpen;
   if (box.dataset.k === k) return;
   box.dataset.k = k;
+  const i = had ? [...box.querySelectorAll("li")].findIndex(li => li.contains(at)) : -1;
   box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
     h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
       el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
     h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin")))));
-  if (had) (pins.length && !dock ? btn : $("msg")).focus({ preventScroll: true });  // the focused button was redrawn away
+  if (had) {  // the focused button was redrawn away; in the inspector, go on to the same button of the pin now in its place, or the last
+    const li = dock && i >= 0 && box.querySelectorAll("li")[Math.min(i, pins.length - 1)];
+    (li ? li.querySelector(at.classList.contains("small") ? ".small" : ".jump") : pins.length && !dock ? btn : $("msg")).focus({ preventScroll: true });
+  }
 }
 function closePins() {
   const at = document.activeElement, back = !at || at === document.body || $("pins").contains(at);  // never out of another field
