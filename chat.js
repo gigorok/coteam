@@ -343,16 +343,23 @@ $("log").onscroll = ev => {
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
 $("newmsg").onclick = () => { toBottom(); };
 function thumb(f) {
-  const a = h("a", { href: fileUrl(f), target: "_blank", rel: "noopener", onclick: viewImage },
-    h("img", { src: fileUrl(f), alt: fileName(f.path), loading: "lazy",
-      onload: () => { if (pinned) toBottom(); }, onerror: () => f.upload ? a.replaceWith(fileChip(f.path)) : a.remove() }));  // a sent file stays reachable
+  const url = fileUrl(f), chip = f.upload && fileChip(f.path);  // both made now: an image can fail after a switch to another team
+  const a = h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
+    h("img", { src: url, alt: fileName(f.path), loading: "lazy",
+      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable
   return a;
 }
 // A message of yours ends with the server's "Attached files:" list (attach() in messages.py). Agents need the paths; the page shows the files.
-// Only paths named as attach() names uploads count, so a list typed by hand stays text.
-function attached(text) {  // [the words, the paths]
-  const list = text.match(/(?:^|\n+)Attached files:\n((?:- .*\/uploads\/[^/\n]+\/\d{8}-\d{6}-[0-9a-f]{6}-.*(?:\n|$))+)$/);
-  return list ? [text.slice(0, list.index), list[1].trim().split("\n").map(l => l.slice(2))] : [text, []];
+// Only absolute paths named as attach() names uploads count, so a list typed by hand stays text.
+const UPLOAD = /^- \/.*\/uploads\/[^/]+\/\d{8}-\d{6}-[0-9a-f]{6}-[^/]*$/;  // one line of that list
+function attached(text) {  // [the words, the paths]; found from the end, as one regex over the whole text is quadratic in its newlines
+  const head = "Attached files:\n", at = text.lastIndexOf(head);
+  if (at < 0 || at && text[at - 1] !== "\n") return [text, []];
+  const lines = text.slice(at + head.length).replace(/\n$/, "").split("\n");
+  if (!lines.every(l => UPLOAD.test(l))) return [text, []];
+  let end = at;
+  while (text[end - 1] === "\n") end--;
+  return [text.slice(0, end), lines.map(l => l.slice(2))];
 }
 const fileName = p => p.split("/").pop().replace(/^\d{8}-\d{6}-[0-9a-f]{6}-/, "");
 const brief = text => { const [words, paths] = attached(text); return words || paths.map(fileName).join(", "); };  // where a message shows in short
@@ -788,9 +795,15 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
   const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
-  // your quoted message keeps its attachment list (quoted() may have cut the paths short): not shown
-  const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && q[i + 1]?.startsWith("- /")) : -1;
-  if (at > 0) q.splice(at, Infinity, ...(q.slice(1, at).some(l => l) ? [] : ["(files)"]));
+  // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
+  const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
+  const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;
+  if (at > 0) {
+    let end = at + 1;
+    while (listed(q[end], end)) end++;
+    q.splice(at, end - at);
+    if (!q.slice(1).some(l => l)) q.push("(files)");
+  }
   const words = q.slice(1).filter(l => l && !l.startsWith("> "));  // a reply to a reply: its own words, not what it had quoted
   const quote = el("div", who ? "quote reply" : "quote", who ? `${who}: ${(words.length ? words : q.slice(1)).join(" ")}` : q.join("\n"));
   if (who) quote.title = q.slice(1).join("\n");  // the line is cut with an ellipsis

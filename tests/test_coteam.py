@@ -7897,10 +7897,10 @@ const document = { createElement: tag => ({ tag, kids: [], className: "", style:
 const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
-const brief = s => s;
+const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {};
 let replyTo; const $ = () => ({ replaceChildren() {}, focus() {} }), first = s => s.split("\\n")[0];
-""" + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
+""" + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
@@ -7910,7 +7910,10 @@ console.log(JSON.stringify([
   ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest", "> [!NOTE]\\n> careful", "> [lead]\\n> > [qa]\\n> > old\\n> \\n> new\\n\\nx"]
     .map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""])),
   ["> [qa]\\n> old\\n\\nnew", "> hand\\n\\ntyped", "> [qa]\\n> only a quote"].map(s => (setReply("lead", s), replyTo.text)),
-  ["> [you]\\n> look\\n> \\n> Attached files:\\n> - /t/upl…\\n\\nok", "> [you]\\n> \\n> \\n> Attached files:\\n> - /t/a\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title])]));
+  ["> [you]\\n> look\\n> \\n> Attached files:\\n> - /t/upl…\\n\\nok", "> [you]\\n> \\n> \\n> Attached files:\\n> - " + up + "a\\n\\nok",
+   "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> - " + up + "b\\n> then this\\n\\nok",
+   "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> -…\\n\\nok",
+   "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title])]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -7925,7 +7928,10 @@ console.log(JSON.stringify([
                                   [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
                                   [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"]])  # a reply to a reply: its own words
         self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
-        self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"]])
+        # your quote: only the upload list's lines go (the last may be cut short), never what follows or a list typed by hand
+        self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],
+                                  ["<div>you: look then this</div>", "look\nthen this"], ["<div>you: look</div>", "look"],
+                                  ["<div>you: mine Attached files: - /etc/hosts keep</div>", "mine\nAttached files:\n- /etc/hosts\nkeep"]])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
@@ -8180,16 +8186,28 @@ console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        js = src[src.index("function attached("):src.index("const fileChip")] + """
+        js = src[src.index("function thumb("):src.index("const attachment")] + """
 const up = (n) => "/my home/uploads/lead/20261210-120000-0a1b2c-" + n, list = "\\n\\nAttached files:\\n- " + up("é a.png") + "\\n- " + up("b.txt");
 console.log(JSON.stringify([attached("look" + list), attached(list), attached("see\\n\\nAttached files:\\n- /u/a.png"),
-  attached("Attached files:\\n- " + up("a.png") + "\\nand more text"), [brief("look" + list), brief(list), brief("plain")]]));
+  attached("Attached files:\\n- " + up("a.png") + "\\nand more text"), [brief("look" + list), brief(list), brief("plain")],
+  attached("see\\n\\nAttached files:\\n- project/uploads/lead/20261210-120000-0a1b2c-r.txt"), attached(list + "\\n")[1].length]));
+// many blank lines (a pasted log): linear, where a regex retried at each newline took seconds
+const long = "x" + "\\n".repeat(200000) + "y", t0 = Date.now();
+attached(long); attached(long + list);
+console.log(JSON.stringify(Date.now() - t0 < 2000));
+// a sent picture that fails to load, after a switch to another team: its chip still links to the team it was sent in
+let team = "alpha", swapped;
+const h = (tag, a, ...kids) => ({tag, a, kids, replaceWith: n => swapped = n}), fileUrl = f => team + f.path, viewImage = () => {};
+const box = thumb({path: "/p.png", upload: true}); team = "beta"; box.kids[0].a.onerror();
+console.log(JSON.stringify([swapped.a.class, swapped.a.href]));
 """
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out, fast, failed = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
+        self.assertEqual((fast, failed), (True, ["fchip", "alpha/p.png"]))
         up = "/my home/uploads/lead/20261210-120000-0a1b2c-"
         self.assertEqual(out, [["look", [up + "é a.png", up + "b.txt"]], ["", [up + "é a.png", up + "b.txt"]],
                                ["see\n\nAttached files:\n- /u/a.png", []], [f"Attached files:\n- {up}a.png\nand more text", []],
-                               ["look", "é a.png, b.txt", "plain"]])
+                               ["look", "é a.png, b.txt", "plain"],
+                               ["see\n\nAttached files:\n- project/uploads/lead/20261210-120000-0a1b2c-r.txt", []], 2])
 
     def test_page_needs_you(self):
         # needsOf() from app.js under node: the lead's "Needs you:" line for the folded summary
