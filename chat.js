@@ -91,8 +91,8 @@ function drawStatus(box, m, o, which) {
 
 // The inspector, right of the chat, shows what otherwise sits above the log and under the team's name: the same nodes move
 // there and back, so nothing is drawn twice, and with it folded (or on another panel, or narrow) nothing is lost.
-const INSP = "coteam.insp", narrow = matchMedia("(max-width: 1000px)");  // app.css's one-column layout
-const noDock = () => narrow.matches || uiZoom() > 1 && innerWidth <= 1000 * uiZoom();  // the media query ignores the zoom
+const INSP = "coteam.insp";
+const noDock = () => innerWidth <= 1000 * uiZoom();  // app.css's one-column layout, at the interface size
 let inspShut = false; try { inspShut = localStorage.getItem(INSP) === "0"; } catch (e) {}
 const docked = () => $("tab-chat").classList.contains("docked");
 function drawInsp() {
@@ -116,8 +116,7 @@ $("inspbtn").onclick = () => {
   inspShut = !inspShut; try { localStorage.setItem(INSP, inspShut ? "0" : "1"); } catch (e) {}
   drawInsp();
 };
-narrow.addEventListener("change", drawInsp);
-window.addEventListener("resize", drawInsp);  // zoomed, the panel folds at a wider window; a new interface size fires this too
+window.addEventListener("resize", drawInsp);  // a new interface size fires this too
 // The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
 function drawAbout(m, o, usage) {
   const box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;

@@ -92,8 +92,8 @@ class SyntaxTest(unittest.TestCase):
 
 class MacAppTest(unittest.TestCase):
     def test_build_targets_the_plist_minimum(self):
-        self.assertIn('-target "$(uname -m)-apple-macos11.0"', (ROOT / "app" / "build.sh").read_text())
-        self.assertIn("<key>LSMinimumSystemVersion</key><string>11.0</string>", (ROOT / "app" / "Info.plist").read_text())
+        self.assertIn('-target "$(uname -m)-apple-macos26.4"', (ROOT / "app" / "build.sh").read_text())
+        self.assertIn("<key>LSMinimumSystemVersion</key><string>26.4</string>", (ROOT / "app" / "Info.plist").read_text())
 
     def test_quit_keeps_window_with_stopping_message(self):
         # Swift can't run here, so check the source: the window must stay up while `coteam shutdown` runs.
@@ -1996,7 +1996,7 @@ $("insp").append($("insp-member"), $("insp-team"));
 const node = (tag, a, ...k) => { const n = new N(tag); n.tag = tag; n.a = a; n.classList_ = null; n.append(...k.filter(x => typeof x !== "string")); n.text = k.filter(x => typeof x === "string").join(""); return n; };
 const el = (tag, cls, text) => node(tag, { class: cls }, ...(text ? [text] : [])), h = node, tok = n => `${n / 1000}k`;
 const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } };
-let listen; const mq = { matches: false, addEventListener: (_, f) => { listen = f; } }, matchMedia = () => mq, window = { addEventListener() {} };
+let listen; const window = { addEventListener: (_, f) => { listen = f; } };
 let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
 let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", jumpPin = null, setPin = null;
@@ -2013,16 +2013,16 @@ $("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(),
 $("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
 // a window resize docks and folds the panel: the composer is measured again, and focus stays on what moved
 const status = $("lead-status"), toggle = status.appendChild(new N("toggle"));
-const resize = (small, on) => { on.focus(); const fits = calls.fit; mq.matches = small; listen(); return [document.activeElement.id || document.activeElement.classes[0], calls.fit - fits]; };
-out.moved = [resize(true, toggle), resize(false, toggle), resize(true, $("insp-set"))]; mq.matches = false; listen();
+const resize = (small, on) => { on.focus(); const fits = calls.fit; innerWidth = small ? 900 : 1100; listen(); return [document.activeElement.id || document.activeElement.classes[0], calls.fit - fits]; };
+out.moved = [resize(true, toggle), resize(false, toggle), resize(true, $("insp-set"))]; innerWidth = 1100; listen();
 const pinned = () => $("pins").querySelectorAll("li"), focused = () => { const e = document.activeElement; return [pinned().findIndex(li => li.contains(e)), e.classes?.[0] || e.id]; };
-out.folds = resize(true, pinned()[0].querySelector(".small"))[0] === "pinbtn"; mq.matches = false; listen();
+out.folds = resize(true, pinned()[0].querySelector(".small"))[0] === "pinbtn"; innerWidth = 1100; listen();
 // Unpin goes on to the next pin, else the previous one, else the composer
 const pin = key => ({ key, who: "you", ts: "t", text: key }), unpin = (i, cls = ".small") => { pinned()[i].querySelector(cls).focus(); pins = pins.filter((_, j) => j !== i); drawPins(); return focused(); };
 pins = ["a", "b", "c"].map(pin); drawPins(); out.unpin = [unpin(0), unpin(1), unpin(0, ".jump")];
 tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), $("inspbtn").attrs["aria-expanded"]];
-tab = "chat"; mq.matches = true; listen(); out.narrow = [docked(), $("inspbtn").hidden];
-mq.matches = false; zoomed = 16 / 13; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
+tab = "chat"; innerWidth = 900; listen(); out.narrow = [docked(), $("inspbtn").hidden];
+innerWidth = 1100; zoomed = 16 / 13; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
 innerWidth = 1280; drawInsp(); out.zoomed.push(docked()); zoomed = 1;
 const about = $("insp-member"), m = { cli: "claude", model: "opus", effort: null, context: { tokens: 1000, limit: 10000 }, workdir: "/w/qa", repo: "/r", branch: "b", groups: [] };
 const rows = () => about.lastElementChild.children;
@@ -2087,7 +2087,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(json.loads(res.stdout),
                          [[None, None], w(400), w(480), w(200), w(320), w(320), w(336), w(304), 304, [None, None], [None, None], None])
         # the width shown leaves the page 680px whatever was asked for; only the CSS clamps, so the saved one stays for a wider window
-        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100 * var(--vw) - 752px))", src)
+        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100% - 752px))", src)  # %, not vw: WebKit's grid tracks get vw wrong under zoom
         self.assertIn("grid-template-columns: 72px var(--tree) minmax(0, 1fr)", src)
         self.assertIn("left: calc(72px + var(--tree) - 3px)", src)
         self.assertRegex(src, r'<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical"')
@@ -2101,14 +2101,16 @@ console.log(JSON.stringify(out));"""
         part = src[src.index("// Text sizes (index.html sets them"):src.index("// The lead's \"Needs you:\"")]
         js = """const store = {}, css = {}, out = [], radios = {}; let keydown, resized = 0, MAC = true;
 const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
-const document = { documentElement: { style: { setProperty: (k, v) => { css[k] = v; } } }, addEventListener: (type, f) => { keydown = f; } };
+const rules = [{ media: { mediaText: "(max-width: 1000px)" } }, {}, { media: { mediaText: "(forced-colors: active)" } }], medias = () => rules.filter(r => r.media).map(r => r.media.mediaText);
+const document = { documentElement: { style: { setProperty: (k, v) => { css[k] = v; } } }, styleSheets: [{ cssRules: rules }], addEventListener: (type, f) => { keydown = f; } };
 const window = { dispatchEvent: () => resized++ }, sizerNow = () => {}, $ = id => radios[id] = radios[id] || {};
 class Event {}
 store["coteam.uisize"] = "15"; store["coteam.chatsize"] = "999";
 """ + boot + part + """
 const state = () => out.push([textSize.ui, textSize.chat, store["coteam.uisize"] ?? null]);
 const press = (key, more) => { let stopped = false; keydown({ key, metaKey: true, preventDefault: () => { stopped = true; }, ...more }); return stopped; };
-state(); out.push(css);  // restored; a value that isn't offered reads as the default
+state(); out.push({ ...css });  // restored; a value that isn't offered reads as the default
+const at15 = medias();
 for (const k of ["+", "=", "+"]) press(k); state();  // clamped at the largest
 out.push(radios["uisize-16"].checked, uiZoom() === 16 / 13);
 for (let i = 0; i < 5; i++) press("-"); state();  // and at the smallest
@@ -2116,11 +2118,15 @@ press("ß", { code: "Minus" }); press("=", { shiftKey: true }); state(); press("
 press("à", { code: "Digit0" }); out.push([press("+", { metaKey: false }), press("+", { altKey: true }), press("k"), press("+", { metaKey: false, ctrlKey: true })]);
 MAC = false; out.push(press("+", { metaKey: false, ctrlKey: true })); state();
 chooseTextSize("chat", 18); state(); out.push(store["coteam.chatsize"], css["--chatfs"], resized > 0);
+chooseTextSize("ui", 13); const at13 = medias(); chooseTextSize("ui", 16); out.push([at15, at13, medias()]);
 console.log(JSON.stringify(out));"""
         res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(json.loads(res.stdout),
-                         [[15, 13.5, "15"], {"--z": 14 / 13, "--chatfs": "18px"}, [16, 13.5, "16"], True, True, [13, 13.5, "13"], [14, 13.5, "14"], [13, 13.5, "13"],
+        *got, media = json.loads(res.stdout)
+        # media queries ignore zoom: their widths are scaled from the stylesheet's own, so sizes don't compound
+        self.assertEqual(media, [[f"(max-width: {n}px)", "(forced-colors: active)"] for n in (15000 / 13, 1000, 16000 / 13)])
+        self.assertEqual(got,
+                         [[15, 13.5, "15"], {"--z": 15 / 13, "--chatfs": "13.5px"}, [16, 13.5, "16"], True, True, [13, 13.5, "13"], [14, 13.5, "14"], [13, 13.5, "13"],
                           [False, False, False, False], True, [14, 13.5, "14"], [14, 18, "14"], "18", "18px", True])
         css = (ROOT / "app.css").read_text()
         self.assertEqual(re.findall(r"(?<!calc\()(?<![\w.-])\d+v[hw]\b", css.replace("calc(1vh / var(--z))", "").replace("calc(1vw / var(--z))", "")), [])  # vh/vw ignore zoom
