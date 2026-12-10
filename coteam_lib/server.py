@@ -186,6 +186,8 @@ def serve(port):
                 given = {k: s(k) for k in SETTINGS if k in b}
                 if "mcp" in b and not isinstance(b["mcp"], str):  # false or null would read as "" and lift the restriction
                     raise Err("mcp must be a string: names, none, or empty for every server")
+                if "favorite" in b and not isinstance(b["favorite"], (bool, str)):  # [], {}, null or 0 would read as "" and unstar
+                    raise Err("favorite must be true or false")
 
                 def need(k):  # for fields where "" means something ("default"), so a missing one mustn't read as it
                     if not isinstance(b.get(k), str):

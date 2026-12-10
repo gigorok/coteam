@@ -98,6 +98,8 @@ def apply_settings(clean):
     from .roster import busy, roster
     from .messages import kick, queued
     from .schedules import edit_info
+    # a save of only these can't let a waiting turn run, so it must not start an idle member's queued one
+    quiet = bool(clean) and set(clean) <= {"favorite", "folder"}
     if "context" in clean:
         write_safe(path("shared.md"), (clean.pop("context") or "") + "\n")
     def put(info):
@@ -108,6 +110,8 @@ def apply_settings(clean):
             else:
                 info[k] = v
     edit_info(put)
+    if quiet:
+        return
     for n, m in roster().items():  # a raised spend cap releases waiting messages
         if m["state"] == "active" and queued(n) and not busy(n):
             kick(n)

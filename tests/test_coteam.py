@@ -7207,16 +7207,34 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         star = lambda v: self.post("/api/settings", {"team": "main", "favorite": v})[0]
         self.assertEqual(stars(), {"main": False})
         self.assertEqual((star(True), stars()), (200, {"main": True}))
-        for bad in ("maybe", 2, [True]):
+        for bad in ("maybe", 2, [True], [], {}, None, 0):
             self.assertEqual(star(bad), 400, bad)
         self.assertEqual(stars(), {"main": True})
+        self.assertEqual((star("off"), stars()["main"], star("on"), stars()["main"]), (200, False, 200, True))
+        # a star or a folder starts no queued turn of an idle member; any other change still does
+        queue, n = self.home / "queue" / "lead.jsonl", len(self.calls_list())
+        queue.write_text(json.dumps({"from": "you", "kind": "msg", "text": "parked"}) + "\n")
+        self.assertEqual(star(True), 200)
+        self.assertEqual(self.post("/api/settings", {"team": "main", "folder": "Work"})[0], 200)
+        time.sleep(1)
+        self.assertIn("parked", queue.read_text())
+        self.assertEqual(len(self.calls_list()), n)
+        self.assertEqual(self.post("/api/settings", {"team": "main", "cap_usd": "100", "folder": ""})[0], 200)
+        self.wait_for(lambda: len(self.calls_list()) == n + 1, "the queued turn")
+        self.wait_idle("lead")
         # a template, and a team made from it, don't start starred
         self.assertEqual(self.post("/api/template-save", {"team": "main", "name": "kit"})[0], 200)
         self.assertNotIn("favorite", json.loads((self.root / "templates" / "kit.json").read_text())["settings"])
         self.assertEqual(self.post("/api/teams", {"name": "copy", "template": "kit"})[0], 200)
         self.assertEqual(stars(), {"main": True, "copy": False})
+        # nor does the page's template editor keep one, and one already in a file is not taken
+        self.assertEqual(self.post("/api/template-put", {"name": "put", "settings": {"favorite": "on", "folder": "Work"}})[0], 200)
+        self.assertEqual(json.loads((self.root / "templates" / "put.json").read_text())["settings"], {"folder": "Work"})
+        (self.root / "templates" / "old.json").write_text(json.dumps({"settings": {"favorite": "true"}, "members": []}))
+        self.assertEqual(self.post("/api/teams", {"name": "dup", "template": "old"})[0], 200)
+        self.assertEqual(stars(), {"main": True, "copy": False, "dup": False})
         (self.root / "teams" / "copy" / "roster.json").write_text("[")  # unreadable: still has the key
-        self.assertEqual(stars(), {"main": True, "copy": False})
+        self.assertEqual(stars(), {"main": True, "copy": False, "dup": False})
         self.coteam("archive", "main")  # an archived team keeps its star
         self.assertEqual(stars()["main"], True)
         self.coteam("restore", "main")

@@ -37,7 +37,8 @@ def new_team(label, changes=None, template=None, members=None):
     """Create a team. template: settings and members come from it; explicit changes win; members (a list of
     hire() dicts) replaces the template's list. Returns (team id, [{name, from, to}] of members moved off a CLI that is off)."""
     tpl = load_template(template) if template is not None else {"settings": {}, "members": []}
-    changes = {**{k: str(v) for k, v in tpl["settings"].items() if v is not None}, **(changes or {})}
+    # a star is per team: a template's (hand-written, or saved by an older put_template) is not taken
+    changes = {**{k: str(v) for k, v in tpl["settings"].items() if v is not None and k != "favorite"}, **(changes or {})}
     changes.pop("name", None)  # the label is the name; a rename is a settings change
     members = tpl["members"] if members is None else members
     if not isinstance(members, list) or not all(isinstance(m, dict) and str(m.get("name") or "").strip()
@@ -174,7 +175,7 @@ def put_template(name, st, members, old_name=None):
     # repo/base (hand-written ones the editor keeps) are checked as new_team checks them, then stored as given, not resolved
     # a base alone is kept unchecked: new_team checks it against the repo given then (`new-team --repo X`)
     base_only = {"base": given.pop("base").strip()} if "base" in given and not given.get("repo", "").strip() else {}
-    st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None}
+    st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None and k != "favorite"}
     st.update({k: v for k, v in base_only.items() if v})
     if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")
