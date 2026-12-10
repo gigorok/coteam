@@ -343,16 +343,28 @@ $("log").onscroll = ev => {
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
 $("newmsg").onclick = () => { toBottom(); };
 function thumb(f) {
-  const a = h("a", { href: fileUrl(f), target: "_blank", rel: "noopener", onclick: viewImage },
-    h("img", { src: fileUrl(f), alt: f.path.split("/").pop(), loading: "lazy",
-      onload: () => { if (pinned) toBottom(); }, onerror: () => a.remove() }));
+  const url = fileUrl(f), chip = f.upload && fileChip(f.path);  // both made now: an image can fail after a switch to another team
+  const a = h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
+    h("img", { src: url, alt: fileName(f.path), loading: "lazy",
+      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable
   return a;
 }
-// The image paths in the "Attached files:" list that ends a message of yours; the server only serves those that are real uploads.
-function attachedImages(text) {
-  const list = text.match(/(?:^|\n)Attached files:\n((?:- .+(?:\n|$))+)$/);
-  return list ? list[1].split("\n").map(l => l.slice(2)).filter(p => IMG.test(p)) : [];
+// A message of yours ends with the server's "Attached files:" list (attach() in messages.py). Agents need the paths; the page shows the files.
+// Only absolute paths named as attach() names uploads count, so a list typed by hand stays text.
+const UPLOAD = /^- \/.*\/uploads\/[^/]+\/\d{8}-\d{6}-[0-9a-f]{6}-[^/]*$/;  // one line of that list
+function attached(text) {  // [the words, the paths]; found from the end, as one regex over the whole text is quadratic in its newlines
+  const head = "Attached files:\n", at = text.lastIndexOf(head);
+  if (at < 0 || at && text[at - 1] !== "\n") return [text, []];
+  const lines = text.slice(at + head.length).replace(/\n$/, "").split("\n");
+  if (!lines.every(l => UPLOAD.test(l))) return [text, []];
+  let end = at;
+  while (text[end - 1] === "\n") end--;
+  return [text.slice(0, end), lines.map(l => l.slice(2))];
 }
+const fileName = p => p.split("/").pop().replace(/^\d{8}-\d{6}-[0-9a-f]{6}-/, "");
+const brief = text => { const [words, paths] = attached(text); return words || paths.map(fileName).join(", "); };  // where a message shows in short
+const fileChip = path => h("a", { class: "fchip", href: fileUrl({ path }), target: "_blank", rel: "noopener", title: path }, fileName(path));
+const attachment = path => IMG.test(path) ? thumb({ path, upload: true }) : fileChip(path);
 async function showThumbs() {
   if (thumbsBusy || !thumbWait.length || view !== "team") return;
   thumbsBusy = true;
@@ -362,7 +374,7 @@ async function showThumbs() {
     if (t !== team) return;
     thumbWait = thumbWait.filter(p => {
       const found = chatImages(p.text, files);
-      p.box.replaceChildren(...found.map(thumb));
+      p.box.replaceChildren(...found.map(f => thumb(f)));
       return !found.length && Date.now() - Date.parse(p.ts) < 60000;
     });
     if (pinned) toBottom();
@@ -384,9 +396,9 @@ function drawQueue(items) {
     drawQueue(items);
   } }, el("span", "chev", queueOpen ? "▾" : "▸"), `${items.length} queued`);
   box.replaceChildren(fold, ...(queueOpen ? [h("ol", null, ...items.map(e => {
-    const key = `${e.ts}|${e.text}`, all = qAll.has(key), long = e.text.length > 200 || e.text.split("\n").length > 3;
+    const [words, paths] = attached(e.text), key = `${e.ts}|${e.text}`, all = qAll.has(key), long = words.length > 200 || words.split("\n").length > 3;
     return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`),
-      el("div", `qt${all ? " all" : ""}`, e.text),
+      words && el("div", `qt${all ? " all" : ""}`, words), paths.length > 0 && h("div", { class: "thumbs" }, ...paths.map(attachment)),
       long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
@@ -445,16 +457,17 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     }
     const thumbs = el("div", "thumbs");
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
-    if (e.from === "you" && e.kind === "msg") for (const path of attachedImages(e.text)) thumbs.append(thumb({ path }));  // uploads: no files list to wait for
+    const [words, paths] = e.from === "you" && e.kind === "msg" ? attached(e.text) : [e.text, []];
+    thumbs.append(...paths.map(attachment));  // uploads: no files list to wait for
     const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
-      ...(e.from === "you" ? quoteParts(e.text) : [e.text]).map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k) : k), thumbs);
+      ...(e.from === "you" ? quoteParts(words) : [words]).map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k) : k), thumbs);
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
-      const q = quoteParts(e.text);  // the person's own words, not the quote they replied to
+      const q = quoteParts(brief(e.text));  // the person's own words, not the quote they replied to
       box._ask = { text: (q[1] || q[0].textContent || q[0]).trim() };
     }
     if (startsTurn(e, from)) box._turn = e;  // for the turn ticks
@@ -641,7 +654,7 @@ async function setPin(p, on) {
   const name = current, t = team, r = await api("/api/pin", { name, ...p, on });
   if (name === current && t === team) { pins = r.note; drawPins(); }
 }
-const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: e.text }, btn.textContent === "Pin"));
+const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: brief(e.text) }, btn.textContent === "Pin"));
 async function jumpPin(p) {
   const l = $("log"), name = current, t = team, find = () => [...l.children].find(x => x._key === p.key);
   while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // a pin older than the window: load back to it
@@ -665,7 +678,7 @@ function setReply(who, text) {
   const [old, own] = who ? quoteParts(text) : [];  // a reply to a reply quotes its own words, not the older quote
   if (old?.className === "quote reply" && own) text = own;
   replyTo = who ? { who, text } : null;
-  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(text).slice(0, 120)}`),
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(brief(text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();
 }
@@ -782,6 +795,15 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
   const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
+  const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
+  const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;
+  if (at > 0) {
+    let end = at + 1;
+    while (listed(q[end], end)) end++;
+    q.splice(at, end - at);
+    if (!q.slice(1).some(l => l)) q.push("(files)");
+  }
   const words = q.slice(1).filter(l => l && !l.startsWith("> "));  // a reply to a reply: its own words, not what it had quoted
   const quote = el("div", who ? "quote reply" : "quote", who ? `${who}: ${(words.length ? words : q.slice(1)).join(" ")}` : q.join("\n"));
   if (who) quote.title = q.slice(1).join("\n");  // the line is cut with an ellipsis
