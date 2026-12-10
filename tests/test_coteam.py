@@ -4593,7 +4593,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         time.sleep(0.5)
         self.assertEqual(len(self.calls_list()), 2)
         self.assertEqual([e["text"] for e in self.log("lead") if e["from"] == "you"], ["[schedule] check Sentry"])
-        self.assertEqual(json.loads((self.home / "team.json").read_text())["schedules"][0]["last"], "2026-11-09")
+        self.assertEqual(json.loads((self.root / "automations.json").read_text())[0]["last"], "2026-11-09")
         # archived teams don't run
         self.coteam("--team", "other", "schedule", "add", "lead", "--at", "00:00", "later")
         self.wait_idle("lead", self.root / "teams" / "other")
@@ -4981,6 +4981,79 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual((mod.schedules()[0]["at"], mod.schedules()[0]["text"]), ("23:57", "-x y"))
         self.coteam("schedule", "edit", sid, "stray", ok=False)
 
+    def test_automations_store(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_autostore")
+        mod.core.ROOT = self.root
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "hire", "olga", "--role", "x")
+        old = {"main": [{"id": "abc123", "to": "lead", "at": "09:00", "days": "daily", "text": "one", "last": "2026-11-09", "paused": True, "kick": "lead"},
+                        {"id": "def456", "to": "lead", "at": "10:00", "days": "mon", "text": "two", "last": None, "paused": True}],
+               "other": [{"id": "abc123", "to": "olga", "at": "11:00", "days": "daily", "text": "three", "last": None, "name": "Three"}]}
+        for t, lst in old.items():  # where older code kept them
+            f = self.root / "teams" / t / "team.json"
+            f.write_text(json.dumps({**json.loads(f.read_text()), "schedules": lst}))
+        store = self.root / "automations.json"
+        # migration: a crash before the store is written migrates nothing, so the next use starts over
+        sched = sys.modules["coteam_lib.schedules"]
+        with unittest.mock.patch.object(sched, "write_json", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            mod.schedules()
+        self.assertFalse(store.exists())
+        # two processes at once: one migrates, the other finds the store; ls lists the current team's
+        procs = [subprocess.Popen([sys.executable, str(COTEAM), "--team", "main", "schedule", "ls"], env=self.env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        for out in [p.communicate(timeout=30)[0] for p in procs]:
+            self.assertEqual([ln.split()[-1] for ln in out.splitlines()], ["one", "two"])
+        self.assertEqual([p.returncode for p in procs], [0, 0])
+        got = {x["text"]: x for x in json.loads(store.read_text())}
+        self.assertEqual(sorted(got), ["one", "three", "two"])
+        self.assertEqual(got["one"], {**old["main"][0], "team": "main"})  # id, paused, last (and a pending kick) kept
+        self.assertEqual(got["two"]["id"], "def456")
+        three = got["three"]["id"]
+        self.assertNotIn(three, ("abc123", "def456"))  # the clash got a new id
+        self.assertEqual({**got["three"], "id": "abc123"}, {**old["other"][0], "team": "other"})
+        before = store.read_text()
+        mod.schedules()  # migrated once: team.json's old list stays, ignored
+        self.assertEqual(store.read_text(), before)
+        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
+        # a move checks the member in the new team; anything wrong changes nothing
+        self.coteam("--team", "main", "hire", "rita", "--role", "x")
+        for kw in ({"team": "other", "to": "rita"}, {"team": "nowhere"}, {"team": "other", "to": "olga", "at": "9:00"}, {"team": "bad/name"}):
+            with self.assertRaises(mod.Err):
+                mod.schedule_edit("abc123", **kw)
+        self.assertEqual(store.read_text(), before)
+        mon = datetime(2026, 11, 9, 12, 0)
+        mod.schedule_edit("abc123", team="Other", to="olga", at_time=mon)
+        moved = next(x for x in mod.schedules() if x["id"] == "abc123")
+        self.assertEqual({k: moved[k] for k in ("team", "to", "at", "days", "text", "paused", "last", "error")},
+                         {"team": "other", "to": "olga", "at": "09:00", "days": "daily", "text": "one", "paused": True, "last": "2026-11-09", "error": None})
+        self.assertNotIn("kick", moved)  # a retry for a message queued in the old team
+        self.assertFalse(mod.schedule_due(moved, mon.replace(hour=13)))  # done today: not sent again after the move
+        # the CLI: edit --team, under the global --team
+        self.assertEqual(self.coteam("--team", "other", "schedule", "ls").stdout.count("\n"), 2)
+        self.coteam("--team", "other", "schedule", "edit", "abc123", "--team", "lead-team", ok=False)
+        self.coteam("--team", "other", "schedule", "edit", "abc123", "--team", "main", "--to", "lead")
+        self.assertIn("one", self.coteam("--team", "main", "schedule", "ls").stdout)
+        # an archived team's automation is listed with why it won't run, skipped by the runner and kept
+        self.coteam("archive", "other")
+        mod.run_schedules(datetime(2026, 11, 10, 11, 30))
+        lst = {x["text"]: x for x in mod.schedules()}
+        self.assertEqual((lst["three"]["error"], lst["three"]["next"], lst["three"]["last"]), ("team other is archived", None, None))
+        self.assertFalse((self.root / "teams" / "other" / "queue" / "olga.jsonl").exists())
+        # the API isn't team-scoped: the body's team is the automation's own (an edit's: where it moves), the list is every team's or ?team='s
+        self.background_api()
+        self.assertEqual({x["id"]: (x["team"], x["error"]) for x in self.get_json("/api/schedules")},
+                         {"abc123": ("main", None), "def456": ("main", None), three: ("other", "team other is archived")})
+        self.assertEqual([x["text"] for x in self.get_json("/api/schedules?team=other")], ["three"])
+        code, res = self.post("/api/schedule-edit", {"team": "other", "id": "abc123", "to": "olga"})
+        self.assertEqual((code, res["error"]), (400, "team other is archived"))
+        self.assertEqual(self.post("/api/schedule-edit", {"team": 5, "id": "abc123"})[0], 400)
+        self.assertEqual(self.post("/api/schedule-edit", {"team": "main", "id": three, "to": "rita"}), (200, {"ok": True}))  # out of an archived team
+        code, res = self.post("/api/schedule-add", {"team": "main", "to": "rita", "at": "08:00", "text": "four"})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.post("/api/schedule-pause", {"team": "other", "id": res["id"], "paused": True}), (200, {"ok": True}))  # team ignored
+        self.assertEqual({x["id"]: x["team"] for x in self.get_json("/api/schedules")}, {"abc123": "main", "def456": "main", three: "main", res["id"]: "main"})
+        self.assertEqual(self.post("/api/schedule-add", {"to": "lead", "at": "08:00", "text": "x", "team": ""})[0], 400)
+
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")
         mod.core.ROOT = self.root
@@ -4995,7 +5068,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(lab("a" * 50), "a" * 50)
         sid = mod.schedule_add("lead", "09:00", "daily", "# Plain *text*")
         self.assertEqual(mod.schedules()[0]["name"], "Plain text")
-        self.assertNotIn("name", json.loads((self.home / "team.json").read_text())["schedules"][0])  # generated, not saved
+        self.assertNotIn("name", json.loads((self.root / "automations.json").read_text())[0])  # generated, not saved
         mod.schedule_edit(sid, name="  Morning  ")
         self.assertEqual(mod.schedules()[0]["name"], "Morning")
         mod.schedule_edit(sid, text="other")  # the saved name stays
@@ -5050,8 +5123,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
             with unittest.mock.patch.object(mod, "schedules", lambda: stale):
                 mod.run_schedules(mon)  # removed after the snapshot: no send
             self.assertEqual(len(sent), 1)
-        # every team.json writer takes the schedules' lock, so a settings save can't erase a schedule added meanwhile
-        mod.schedule_add("lead", "09:00", "daily", "keep", mon)
+        # every team.json writer takes its lock, so two saves can't erase each other's change
         done = []
         with mod.locked("team.json"):
             for fn in (lambda: mod.apply_settings({"folder": "x"}), ):
@@ -5062,7 +5134,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         t.join(5)
         self.assertEqual(done, [1])
         info = json.loads((self.home / "team.json").read_text())
-        self.assertEqual((info["folder"], [x["text"] for x in info["schedules"]]), ("x", ["keep"]))
+        self.assertEqual(info["folder"], "x")
 
     def test_rename_team(self):
         self.coteam("settings", "--folder", "Work", "--cap-usd", "5")

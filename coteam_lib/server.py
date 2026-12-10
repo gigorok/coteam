@@ -109,6 +109,8 @@ def serve(port):
                     return self.reply(200, EFFORTS)
                 if u.path == "/api/config":  # app-wide, so before the team switch
                     return self.reply(200, app_config())
+                if u.path == "/api/schedules":  # every team's automations, or ?team=X's
+                    return self.reply(200, schedules(team=q.get("team") or None))
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
                 if u.path == "/api/members":
                     return self.reply(200, members())
@@ -120,8 +122,6 @@ def serve(port):
                     return self.reply(200, settings())
                 if u.path == "/api/groups":
                     return self.reply(200, member_groups())
-                if u.path == "/api/schedules":
-                    return self.reply(200, schedules())
                 if u.path == "/api/commands":
                     return self.reply(200, commands(q.get("name", "")))
                 if u.path == "/api/bgtail":
@@ -205,6 +205,23 @@ def serve(port):
                     return self.reply(200, {"ok": True, "name": put_template(s("name"), b.get("settings", {}), b.get("members", []), s("old_name") or None)})
                 if self.path == "/api/template-delete":
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
+                # automations aren't scoped to a team: `team` is the automation's own (add, edit), and ignored by the rest
+                if self.path == "/api/schedule-add":
+                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team())})
+                if self.path == "/api/schedule-edit":
+                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name")):
+                        raise Err("team, to, at, days, text and name must be text")
+                    f = {k: b[k] for k in ("team", "to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
+                    schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"), team=f.get("team"))
+                    return self.reply(200, {"ok": True})
+                if self.path == "/api/schedule-pause":
+                    schedule_pause(s("id"), b.get("paused"))
+                    return self.reply(200, {"ok": True})
+                if self.path == "/api/schedule-run":
+                    to, started = schedule_run(s("id"), "you")
+                    return self.reply(200, {"ok": True, "to": to, "started": started})
+                if self.path == "/api/schedule-rm":
+                    return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
                 if self.path == "/api/restore":
                     use_team(s("team") or no_team(), archived_ok=True)
                     return self.reply(200, {"ok": True, "note": restore()})
@@ -216,22 +233,6 @@ def serve(port):
                     return self.reply(200, {"ok": True})
                 if self.path == "/api/group-save":
                     return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
-                if self.path == "/api/schedule-add":
-                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"))})
-                if self.path == "/api/schedule-edit":
-                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("to", "at", "days", "text", "name")):
-                        raise Err("to, at, days, text and name must be text")
-                    f = {k: b[k] for k in ("to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
-                    schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"))
-                    return self.reply(200, {"ok": True})
-                if self.path == "/api/schedule-pause":
-                    schedule_pause(s("id"), b.get("paused"))
-                    return self.reply(200, {"ok": True})
-                if self.path == "/api/schedule-run":
-                    to, started = schedule_run(s("id"), "you")
-                    return self.reply(200, {"ok": True, "to": to, "started": started})
-                if self.path == "/api/schedule-rm":
-                    return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
                 if self.path == "/api/archive":
                     return self.reply(200, {"ok": True, "notes": archive()})
                 actions = {
