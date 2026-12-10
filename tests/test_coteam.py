@@ -3702,7 +3702,7 @@ const out = {};
         self.assertNotIn("Don't wait inside your turn", system)
         self.assertIn("write @name (e.g. @qa)", system)
         self.assertIn('put a ```choice block in your message, one per question: the question on the first line, then 2+ "- option" '
-                      'lines; end at most one with " (recommended)", in English.', system)
+                      'lines; end at most one with " (recommended)" (that word always in English; the rest in the human\'s language).', system)
         self.wait_for(lambda: any(e["text"] == "echo: -v again" for e in self.log("rita")), "rita's answer in the log")
         self.assertIn({"from": "rita", "kind": "tool", "text": "Bash: ls"},
                       [{k: e[k] for k in ("from", "kind", "text")} for e in self.log("rita")])

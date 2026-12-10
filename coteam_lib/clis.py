@@ -35,7 +35,8 @@ def system_prompt(name, m):
         "only message them again when you need something new. `coteam ls` lists the team.",
         "When you name a team member in a message, write @name (e.g. @qa); the page highlights it.",
         "When you need the human (not a member) to choose between options, put a ```choice block in your message, one per "
-        "question: the question on the first line, then 2+ \"- option\" lines; end at most one with \" (recommended)\", in English.",
+        "question: the question on the first line, then 2+ \"- option\" lines; end at most one with \" (recommended)\" "
+        "(that word always in English; the rest in the human's language).",
         f"Shared context for the whole team:\n{read('shared.md')}",
     ]
     info = team_info(core.HOME)
