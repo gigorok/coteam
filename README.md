@@ -117,6 +117,7 @@ changes apply to existing members from their next turn.
 Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds:
 
 - **Theme:** auto, light or dark, for this browser.
+- **Chat background:** none (the default), dots, grid, plus or fade behind the messages, for this browser.
 - **Claude Code and Codex:** each can be turned on or off, given a path (absolute, or a bare name looked up on
   `PATH`; for a CLI your shell's startup files don't put on `PATH`; `COTEAM_CLAUDE`/`COTEAM_CODEX` override it), and a default model and effort for new hires ("CLI default": the CLI's own).
 - Until you set it, a CLI is on when it is installed. New members can't be hired on a CLI that is off or not installed; members

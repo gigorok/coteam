@@ -404,6 +404,24 @@
   #newmsg.round { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 16px; line-height: 1; border-radius: 50%; }
   :root:not([data-theme=light]) #newmsg.round { color: var(--focus); border-color: var(--focus); } /* dark: the raised grey vanishes against the panel */
   #log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px 0; }  /* each row leaves the turn ticks their 44px on the right, so a message of yours is tinted to the edge */
+  /* Optional chat backgrounds (Settings > General): one class on #log, none by default. Patterns in the page's recess colours on --panel,
+     so text over them reads at AA or better in both themes (--ink: the strongest colour a variant paints). */
+  /* the pattern scrolls with the messages, like paper: one that stays while text moves over it flickers */
+  .bg-dots, .bg-grid, .bg-plus { background-color: var(--panel); background-attachment: local; }
+  /* Dots: a 16px dot grid */
+  .bg-dots { --ink: var(--sunk);
+    background-image: radial-gradient(circle at 1.5px 1.5px, var(--ink) 1px, transparent 1.5px); background-size: 16px 16px; }
+  /* Grid: fine 24px graph paper */
+  .bg-grid { --ink: var(--bg);
+    background-image: linear-gradient(var(--ink) 1px, transparent 1px), linear-gradient(90deg, var(--ink) 1px, transparent 1px); background-size: 24px 24px; }
+  /* Plus: a small cross every 32px. Two 1px lines per tile, and two panel-coloured covers that leave only their first 7px */
+  .bg-plus { --ink: var(--sunk);
+    background-image: linear-gradient(90deg, transparent 7px, var(--panel) 7px), linear-gradient(transparent 7px, var(--panel) 7px),
+      linear-gradient(90deg, transparent 3px, var(--ink) 3px 4px, transparent 4px), linear-gradient(transparent 3px, var(--ink) 3px 4px, transparent 4px);
+    background-size: 32px 32px; background-position: 12px 12px; }
+  /* Fade: the page colour at the top runs out into the panel; it stays put while the messages scroll */
+  .bg-fade { --ink: var(--bg); background-image: linear-gradient(var(--ink), var(--panel) 55%); }
+  :root[data-theme=light] .bg-fade { --ink: color-mix(in srgb, var(--bg) 70%, var(--panel)); }  /* on plain --bg red error text is only 4.4:1 */
   /* one tick per message of yours, centred beside the log, many of them shrink to fit */
   #turnmap { position: absolute; top: 12px; bottom: 12px; width: 22px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; pointer-events: none; }
   #turnmap[hidden], #turnpop[hidden] { display: none; }

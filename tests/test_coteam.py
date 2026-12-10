@@ -1841,6 +1841,7 @@ const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id
 const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 let tplMembers = null;
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
+const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
@@ -1903,14 +1904,14 @@ $("h-cli").value = "claude";
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
-        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True]])
+        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
         self.assertEqual((out["queued"], out["field"]), (1, ""))
@@ -2131,6 +2132,35 @@ console.log(JSON.stringify([...out, lost]));"""
                           [False, False, False, False], True, [14, 13.5, "14"], [14, 18, "14"], "18", "18px", True])
         css = (ROOT / "app.css").read_text()
         self.assertEqual(re.findall(r"(?<!calc\()(?<![\w.-])\d+v[hw]\b", css.replace("calc(1vh / var(--z))", "").replace("calc(1vw / var(--z))", "")), [])  # vh/vw ignore zoom
+
+    def test_page_chat_background_is_restored_and_chosen(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("// Chat background (app.css"):src.index("// Thumbnails under replies.")]
+        js = "const log = {}, $ = () => log, store = {}, localStorage = { getItem: k => store[k] ?? null };\n" + \
+             'store["coteam.chatbg"] = process.argv[1];\n' + part + \
+             'const out = [log.className]; for (const v of ["plus", "toString", ""]) { setChatBg(v); out.push(log.className); }\n' + \
+             "console.log(JSON.stringify([out, Object.keys(CHAT_BGS)]));"
+        run = lambda saved: json.loads(subprocess.run(["node", "-e", js, saved], capture_output=True, text=True, check=True).stdout)
+        out, names = run("grid")
+        self.assertEqual((out, run("nonsense")[0][0]), (["bg-grid", "bg-plus", "", ""], ""))  # only the known ones become a class
+        self.assertEqual(names, ["dots", "grid", "plus", "fade"])
+        css = (ROOT / "app.css").read_text()
+        for name in names:
+            self.assertRegex(css, rf"\.bg-{name} \{{ --ink: var\(--(bg|sunk)\);")
+        # light Fade: red error text keeps 4.5:1 on the darkest the fade gets, its top
+        light = dict(re.findall(r"--(\w+): #(\w{3,6})", re.search(r":root\[data-theme=light\] \{([^}]*)\}", css).group(1)))
+        share = int(re.search(r"data-theme=light\] \.bg-fade \{ --ink: color-mix\(in srgb, var\(--bg\) (\d+)%, var\(--panel\)\)", css).group(1)) / 100
+        rgb = lambda c: [int(c[i:i + 2], 16) for i in (0, 2, 4)] if len(c) == 6 else [int(x * 2, 16) for x in c]
+        lum = lambda c: sum(k * (v / 3294.6 if v <= 10 else ((v / 255 + .055) / 1.055) ** 2.4) for k, v in zip((.2126, .7152, .0722), c))
+        top = [a * share + b * (1 - share) for a, b in zip(rgb(light["bg"]), rgb(light["panel"]))]
+        self.assertGreaterEqual((lum(top) + .05) / (lum(rgb(light["block"])) + .05), 4.5)
+        self.assertIn("linear-gradient(var(--ink), var(--panel)", css)
+        settings = (ROOT / "settings.js").read_text()
+        self.assertIn('[["", "None"], ...Object.entries(CHAT_BGS)]', settings)
+        self.assertIn('localStorage.setItem("coteam.chatbg", v)', settings)
 
     def test_page_scripts_declare_no_global_twice(self):
         import shutil

@@ -37,7 +37,8 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `history.state.from` is the page it was opened from (rail.js), so a `replaceState` on a page that reads it passes `history.state` on.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
   Settings > General also has two text sizes (localStorage `coteam.uisize`, `coteam.chatsize`; the head script sets them
-  before paint): the interface size zooms `html` (`--z`; ⌘+ ⌘− ⌘0), chat text is `--chatfs`. Zoom doesn't scale viewport
+  before paint): the interface size zooms `html` (`--z`; ⌘+ ⌘− ⌘0), chat text is `--chatfs`. The chat background there is one
+  `.bg-*` class on `#log` (localStorage `coteam.chatbg`, set by chat.js as it loads). Zoom doesn't scale viewport
   units or media queries, so app.css uses `var(--vh)`/`var(--vw)` (not in grid tracks, where WebKit gets them wrong under zoom: use %),
   index.html scales the px widths of app.css's top-level @media rules, and JS divides screen px (`clientX`, rects,
   `innerHeight`) by `uiZoom()` before using them as CSS px.
