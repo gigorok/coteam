@@ -2805,10 +2805,6 @@ const out = {};
 
     def test_queue_endpoint(self):
         q = self.home / "queue"
-        q.mkdir(exist_ok=True)
-        (q / "lead.jsonl").write_text(
-            json.dumps({"ts": "2020-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "<b>one</b>\nline"}) + "\n"
-            + "{not json\n" + json.dumps({"from": "bob", "kind": "msg", "text": "two"}) + "\n")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -2823,6 +2819,10 @@ const out = {};
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())
 
+        q.mkdir(exist_ok=True)  # seeded after startup: its resume would start a drainer that pops while we read
+        (q / "lead.jsonl").write_text(
+            json.dumps({"ts": "2020-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "<b>one</b>\nline"}) + "\n"
+            + "{not json\n" + json.dumps({"from": "bob", "kind": "msg", "text": "two"}) + "\n")
         before = (q / "lead.jsonl").read_text()
         status, items = get("/api/queue/lead?team=main")
         self.assertEqual(status, 200)
