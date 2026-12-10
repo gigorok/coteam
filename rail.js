@@ -530,6 +530,7 @@ function switchTeam(t) {
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
   pins = []; drawPins();  // nor its pins
+  closeSearch();
   render();
   guard(loadMembers)();
 }

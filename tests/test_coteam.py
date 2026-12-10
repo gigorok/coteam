@@ -2827,14 +2827,14 @@ const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hue
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, closeSearch = noop, drawRail = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("// Search in this chat")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -8267,6 +8267,49 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
         self.assertEqual(settled, [[["off chosen", "off"], off], [["off", "off"]], [["on", "on"]]])  # other words close, nothing marked
         self.assertEqual(picked, [["No"], [], [], ["No"], []])
         self.assertEqual(queued, [[off], [["on", "on"], ["on", "on"]], [False, True]])
+
+    def test_page_search(self):
+        # search in a chat (chat.js) under node: the snippet around the match, and answers that come too late are dropped
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = page_text(), (ROOT / "app.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = """
+const document = { createElement: tag => ({ tag, kids: [], attrs: {}, set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); }, setAttribute(k, v) { this.attrs[k] = v; }, scrollIntoView() {} }) };
+""" + app[app.index("function h("):app.index("// Image viewer")] + """
+const els = {}, $ = id => els[id] ||= { kids: [], attrs: {}, value: "", get children() { return this.kids; }, replaceChildren(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
+const nameOf = id => id, stamp = ts => ts, pinWhen = ts => ts, guard = fn => fn, drawPins = () => {};
+let team = "t", current = "lead", pinsOpen = false, answer, asked = [];
+const api = url => (asked.push(url), new Promise(r => answer = r));
+""" + cut("let hits = [], hitAt = 0", "const pickHit") + cut("function hideSearch", "function openSearch") + """
+const long = "a".repeat(50) + "\\n\\nThe Rate  limit is 60 (a+b)." + "z".repeat(300);
+const s = snippet(long, "rate limit"), plain = snippet("Straße", "strasse");
+console.log(JSON.stringify([[s[0], s[1], s[2].slice(0, 12), s[2].length], snippet("see (A+B) here", "(a+b)"), plain, snippet("short x1 y", "x1")]));
+const hit = text => ({ ts: "T", from: "lead", kind: "msg", text });
+const rows = () => $("searchhits").kids.map(li => [li.kids.map(text), li.kids[1].kids.filter(k => k.tag === "mark").map(text), li.attrs["aria-selected"]]);
+(async () => {
+  const seq = [];
+  let p = runSearch("x y&"); answer({ hits: [hit("an x y& one"), hit("x Y& two")], more: true }); await p;
+  seq.push(asked.slice(), rows(), $("searchnote").textContent, $("searchq").attrs["aria-activedescendant"]);
+  // the member, the team and the words each outdate an answer on its way
+  for (const leave of [() => current = "rita", () => team = "u", () => closeSearch()]) {
+    p = runSearch("two"); leave(); answer({ hits: [hit("two")], more: false }); await p;
+    seq.push(rows().length);
+    current = "lead"; team = "t";
+  }
+  p = runSearch("none"); answer({ hits: [], more: false }); await p; seq.push($("searchnote").textContent, $("search").hidden);
+  console.log(JSON.stringify(seq));
+})();
+"""
+        out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
+        snips, seq = out
+        self.assertEqual(snips[0], ["…" + "a" * 25 + " The ", "Rate limit", " is 60 (a+b)", 160])
+        self.assertEqual(snips[1:], [["see ", "(A+B)", " here"], ["Straße", "", ""], ["short ", "x1", " y"]])
+        self.assertEqual(seq[0], ["/api/search/lead?q=x%20y%26"])
+        self.assertEqual(seq[1], [[["lead T", "an x y& one"], ["x y&"], "true"], [["lead T", "x Y& two"], ["x Y&"], "false"]])
+        self.assertEqual(seq[2:], ["The 2 newest matches; there are more.", "hit-0", 2, 2, 0, "No matches.", True])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
