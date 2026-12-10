@@ -1305,7 +1305,7 @@ const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEvent
 const attn = () => null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
 const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = () => { throw new Error("moved"); }, FOLDED = "f", ORDER = "o";
-""" + cut("const saveTree", "\n") + cut("let favTeam", "\n}\n") + cut('window.addEventListener("hashchange", () =>', "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
+""" + cut("const saveTree", "\n") + cut("let favTeam", "\n}\n") + cut("const copyOpen", "\n") + cut('window.addEventListener("hashchange", () =>', "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
             cut("function teamNode", "\n}\n") + cut("function keepFocus", "\n}\n") + cut("function drawRail", "\n}\n") + cut("function dragEnd", "\n}\n") + "{\n" + cut('const nav = $("tree");', "\n}\n") + r"""
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
 const T = (id, o) => ({id, name: id, folder: "", members: [], ...o});
@@ -1342,6 +1342,11 @@ at("t:b").onclick({metaKey: true}); kept.push(later.length); at("t:b").onclick({
 const own = () => at("t:b")["aria-current"], press = k => { at(k).onclick(); return own(); };
 const box = [press("c:b")]; tab = "settings"; drawRail(); box.push(own()); tab = "chat"; drawRail();  // own row folded, copy open
 box.push(press("c:fav:b"), press("c:fav:b")); folded[FAVS] = true; drawRail(); box.push(own()); kept.push(box); folded[FAVS] = false;  // no copy on show: boxed
+// its folder folded: the current team's row is pulled out only while no copy is open
+const work = () => show().find(r => r[0] === "fgroup")[1], toggle = () => { at("c:fav:b").onclick(); return work(); }, inFolder = [];
+folded.Work = true; drawRail(); inFolder.push(work()); tab = "settings"; drawRail(); inFolder.push(work()); tab = "chat";
+inFolder.push(toggle(), toggle()); folded[FAVS] = true; drawRail(); inFolder.push(work()); folded[FAVS] = false;
+over.teams[1].favorite = false; drawRail(); inFolder.push(work()); over.teams[1].favorite = true; delete folded.Work; kept.push(inFolder);
 out.push(see, at("t:b").onclick, kept);
 team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects it
 (async () => {
@@ -1373,7 +1378,8 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         # a click on the copy leaves a folded own row folded and unmarked (the copy marks the member); its own name opens it
         folded_own = [here, no]
         # then, folded by its chevron: unmarked on the chat, marked in settings and once the copy or the group is folded
-        self.assertEqual(kept, [folded_own, folded_own, 0, [here, here], [False, "page", "page", False, "page"]])
+        # in a folded folder: no row with the copy open (settings too); the row with the copy or the group folded, or no star
+        self.assertEqual(kept, [folded_own, folded_own, 0, [here, here], [False, "page", "page", False, "page"], [[], [], ["b"], [], ["b"], ["b"]]])
         self.assertEqual(shown, [["fgroup favs", ["fav:b"]], ["team", ["a"]], ["team", ["bad"]], ["fgroup", ["b", "c"]], ["fgroup archived", ["old"]]])
         # no star on an archived or unreadable team; the name stays, aria-pressed has the state
         self.assertEqual(stars, [["s:fav:b", "true", "Favorite b", "★"], ["s:a", "false", "Favorite a", "☆"], ["s:b", "true", "Favorite b", "★"], ["s:c", "false", "Favorite c", "☆"]])
@@ -1953,7 +1959,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('localStorage.setItem(FOLDED', page)
         self.assertIn("keepFocus(rt, () => rt.replaceChildren(...out))", page)  # a redraw keeps keyboard focus in the rail
         self.assertIn('"data-k": `f:${f}`', page)  # a folder named "t:a" isn't team a's link
-        self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
+        self.assertIn("!shut || (view === \"team\" && team === t.id && !copyOpen(t))", page)  # the open team stays visible, unless its Favorites copy shows it
         self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" }', page)  # a folder's heading and its teams are one group
         self.assertIn("#tree .fgroup .team { padding-left:", page)  # teams under a folder are indented
         # a current team's bar stands clear of its name, and the link it widens doesn't take the chevron's clicks
