@@ -148,7 +148,8 @@ def schedule_pause(sid, paused, at_time=None):
 
 
 def next_run(sc, at_time):
-    """The local "YYYY-MM-DDTHH:MM" run_schedules sends it next, by schedule_due's rules; None when it won't (paused, broken,
+    """When run_schedules sends it next, by schedule_due's rules: this machine's time with its UTC offset
+    ("YYYY-MM-DDTHH:MM+HH:MM"), so a browser in another timezone reads it right. None when it won't (paused, broken,
     no active member). A due run not sent yet counts as today's."""
     if sc.get("paused") is True:
         return None
@@ -162,7 +163,7 @@ def next_run(sc, at_time):
     for i in range(8):  # 7 = this weekday again, when today's run is already done
         d = today + timedelta(days=i)
         if d.weekday() in days and not (i == 0 and sc.get("last") == today.isoformat()):
-            return f"{d.isoformat()}T{at}"
+            return datetime.fromisoformat(f"{d.isoformat()}T{at}").astimezone().isoformat(timespec="minutes")
 
 
 def schedules(at_time=None):

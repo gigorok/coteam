@@ -183,8 +183,8 @@
   .tape-row { border-top: 1px solid var(--line); }
   .tape-row:hover { background: var(--raise); }
   .tape-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .tape-who b { font-weight: 500; white-space: nowrap; }
-  .tape-who span:last-child { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tape-who b { flex: 0 1 auto; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tape-who span:last-child { flex: 0 1000 auto; min-width: 2.5em; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* the team gives way first */
   .tape { display: grid; grid-template-columns: repeat(48, 1fr); gap: 1px; height: 14px; }
   .tape i { border-radius: 1px; background: var(--raise); }
   .tape-row:hover .tape i:not([class]) { background: var(--line); }

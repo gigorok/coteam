@@ -1659,7 +1659,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn('["folder", "Folder"', page)  # a settings field, so the new-team form has it too
         self.assertIn('"aria-expanded": String(!shut)', page)
         self.assertIn('localStorage.setItem(FOLDED', page)
-        self.assertIn("find(e => e.dataset.k === had)?.focus()", page)  # a redraw keeps keyboard focus in the rail
+        self.assertIn("keepFocus(rt, () => rt.replaceChildren(...out))", page)  # a redraw keeps keyboard focus in the rail
         self.assertIn('"data-k": `f:${f}`', page)  # a folder named "t:a" isn't team a's link
         self.assertIn("!shut || (view === \"team\" && team === t.id)", page)  # the open team stays visible
         self.assertIn('h("div", { class: f === ARCH ? "fgroup archived" : "fgroup" }', page)  # a folder's heading and its teams are one group
@@ -4086,26 +4086,35 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
 
     def test_schedule_next_run(self):
         from datetime import datetime
+        import time
+        self.addCleanup(time.tzset)  # runs after the patch below is undone (cleanups: last first)
+        zone = unittest.mock.patch.dict(os.environ, {"TZ": "Europe/Berlin"})
+        zone.start()
+        self.addCleanup(zone.stop)
+        time.tzset()
+        self.env["TZ"] = "Europe/Berlin"
         mod = load_coteam("coteam_snext")
         mod.core.ROOT = self.root
         mod.use_team("main")
         thu = datetime(2026, 11, 12, 12, 0)  # a Thursday
         nxt = lambda at_time=thu: mod.schedules(at_time)[0]["next"]
         sid = mod.schedule_add("lead", "15:00", "daily", "go", thu)
-        self.assertEqual(nxt(), "2026-11-12T15:00")  # still ahead today
-        self.assertEqual(nxt(thu.replace(hour=16)), "2026-11-12T15:00")  # due, not sent yet
+        self.assertEqual(nxt(), "2026-11-12T15:00+01:00")  # still ahead today
+        self.assertEqual(nxt(thu.replace(hour=16)), "2026-11-12T15:00+01:00")  # due, not sent yet
         mod.schedule_edit(sid, at="09:00", at_time=thu)  # added/edited past its time: today counts as done
-        self.assertEqual(nxt(), "2026-11-13T09:00")
+        self.assertEqual(nxt(), "2026-11-13T09:00+01:00")
         mod.schedule_edit(sid, days="mon,wed", at_time=thu)
-        self.assertEqual(nxt(), "2026-11-16T09:00")  # the next Monday
+        self.assertEqual(nxt(), "2026-11-16T09:00+01:00")  # the next Monday
         mod.schedule_edit(sid, days="thu", at_time=thu)
-        self.assertEqual(nxt(), "2026-11-19T09:00")  # done today: a week on
+        self.assertEqual(nxt(), "2026-11-19T09:00+01:00")  # done today: a week on
+        self.assertEqual(nxt(thu.replace(month=10, day=23)), "2026-10-29T09:00+01:00")  # asked in summer time: the offset is that day's
+        self.assertEqual(nxt(thu.replace(month=10, day=16)), "2026-10-22T09:00+02:00")
         mod.schedule_pause(sid, True)
         self.assertIsNone(nxt())
         self.background_api()
         self.assertIsNone(self.get_json("/api/schedules?team=main")[0]["next"])
         self.assertEqual(self.post("/api/schedule-pause", {"id": sid, "paused": False})[0], 200)
-        self.assertRegex(self.get_json("/api/schedules?team=main")[0]["next"], r"^\d{4}-\d\d-\d\dT09:00$")
+        self.assertRegex(self.get_json("/api/schedules?team=main")[0]["next"], r"^\d{4}-\d\d-\d\dT09:00\+0[12]:00$")
 
     def test_schedule_next_is_null_when_it_would_never_be_sent(self):
         from datetime import datetime
@@ -4115,14 +4124,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         thu = datetime(2026, 11, 12, 12, 0)
         mod.schedule_add("lead", "15:00", "daily", "go", thu)
         good = mod.schedules(thu)[0]
-        self.assertEqual(good["next"], "2026-11-12T15:00")
+        at = datetime(2026, 11, 12, 15, 0).astimezone().isoformat(timespec="minutes")
+        self.assertEqual(good["next"], at)
         for k, v in (("to", "ghost"), ("to", 5), ("to", None), ("text", None), ("text", 5), ("at", 5), ("days", "someday")):
             self.assertIsNone(mod.next_run({**good, k: v}, thu), (k, v))
         for k in ("id", "to", "text", "at", "days"):
             self.assertIsNone(mod.next_run({x: y for x, y in good.items() if x != k}, thu), k)
         self.coteam("hire", "rita", "--role", "x")
         mod.schedule_edit(good["id"], to="rita")
-        self.assertEqual(mod.schedules(thu)[0]["next"], "2026-11-12T15:00")
+        self.assertEqual(mod.schedules(thu)[0]["next"], at)
         self.coteam("fire", "rita")
         self.assertIsNone(mod.schedules(thu)[0]["next"])
         for bad in ("0\u0662:00", "09:0\u0660", "\uff10\uff19:00"):  # non-ASCII digits: no date the page could read
@@ -4136,9 +4146,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         page = page_text()
         code = page[page.index("function nextRun"):page.index("async function drawAutomations")]
         js = "const D = Date; Date = class extends D { constructor(...a) { super(...(a.length ? a : ['2026-12-09T12:00'])); } };" + code + """
-console.log(JSON.stringify(["2026-12-09T09:00", "2026-12-10T09:00", "2026-12-17T18:30"].map(nextRun)));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30"])
+console.log(JSON.stringify(["2026-12-09T09:00+00:00", "2026-12-10T09:00+00:00", "2026-12-17T18:30+00:00", "2026-12-10T01:00+03:00"].map(nextRun)));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True, env={**os.environ, "TZ": "UTC"}).stdout)
+        self.assertEqual(out, ["today, 09:00", "tomorrow, 09:00", "Thu 17 Dec, 18:30", "today, 22:00"])  # the server's offset, the browser's time
 
     def test_page_dashboard_next_automations_soonest_first_without_paused_ones(self):
         import shutil
@@ -4153,18 +4163,19 @@ const h = (tag, p, ...k) => ({ tag, p, kids: k.flat(9).filter(x => x != null && 
 const txt = n => typeof n === "string" ? n : (n.kids || []).map(txt).join("");
 const all = (n, cls) => [...(n.p?.class === cls ? [n] : []), ...(n.kids || []).flatMap(k => all(k, cls))];
 let card = null, swaps = 0, asked = [], lists;
-const $ = () => card && { textContent: txt(card), replaceWith: c => { card = c; swaps++; } };
+const dash = { contains: () => false }, document = { activeElement: null };
+const $ = id => id === "v-dash" ? dash : card && { textContent: txt(card), replaceWith: c => { card = c; swaps++; } };
 const api = async (url, body, t) => { asked.push(t); if (lists[t] === "boom") throw new Error("boom"); return lists[t] || []; };
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }] };
-""" + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("// Next automations:", "// What the bottom status bar shows") + """
+""" + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("function keepFocus", "function drawRail") + cut("// Next automations:", "// What the bottom status bar shows") + """
 const sc = (name, next, to = "lead") => ({ id: name, name, to, next });
 const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").filter(n => n.tag === "p").map(txt);
 (async () => {
   const out = {};
   card = nextCard(); out.loading = notes();
-  lists = { a: [sc("week", "2026-12-14T09:00"), sc("paused", null), sc("hour", "2026-12-09T14:00"), sc("due", "2026-12-09T11:59", "gone")],
-            b: [sc("soon", "2026-12-09T12:30"), sc("tomorrow", "2026-12-10T09:00"), sc("far", "2026-12-20T09:00")] };
-  await loadNext(); out.rows = rows(); out.asked = asked.splice(0); out.links = all(card, "nx").every(n => n.p.href === "#/automations");
+  lists = { a: [sc("week", "2026-12-14T09:00+00:00"), sc("paused", null), sc("hour", "2026-12-09T09:00-05:00"), sc("due", "2026-12-09T11:59+00:00", "gone")],
+            b: [sc("soon", "2026-12-09T12:30+00:00"), sc("tomorrow", "2026-12-10T09:00+00:00"), sc("far", "2026-12-20T09:00+00:00")] };
+  await loadNext(); out.rows = rows(); out.asked = asked.splice(0); out.links = all(card, "nx").every(n => n.p.href === "#/automations"); out.keys = all(card, "nx").map(n => n.p["data-k"]);
   await loadNext(); now += 59e3; await loadNext(); out.early = asked.splice(0);  // not on every poll
   now += 2e3; await loadNext(); out.minute = [asked.splice(0), swaps];
   lists.b = "boom"; now += 61e3; await loadNext(); out.failed = [rows().length, notes()];
@@ -4174,7 +4185,8 @@ const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").fi
   console.log(JSON.stringify(out));
 })();
 """
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True, env={**os.environ, "TZ": "UTC"}).stdout)
+        self.assertEqual(out["keys"], ["nx:a/due", "nx:b/soon", "nx:a/hour", "nx:b/tomorrow", "nx:a/week"])
         self.assertEqual(out["loading"], ["Loading…"])
         self.assertEqual(out["rows"], ["11:59dueto gone, Adue now", "12:30soonto lead, Bin 30 min",
                                        "14:00hourto Lead, Ain 2 h", "09:00tomorrowto lead, Bin 21 h", "Monweekto Lead, Ain 5 d"])  # 5 at most, no paused one
@@ -4184,6 +4196,34 @@ const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").fi
         self.assertEqual(out["allPaused"], [[], ["Nothing coming up. See automations"]])
         self.assertEqual(out["none"], ["No automations yet. Create one"])
         self.assertEqual(out["teamsChanged"], ["a"])
+
+    def test_page_dashboard_redraw_keeps_focus_and_a_reopened_one_drops_old_automations(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+const focused = [], node = k => ({ dataset: { k }, focus: o => focused.push([k, o.preventScroll]) });
+let nodes = [node("tp:a/lead"), node("cap:a")];
+const document = { activeElement: nodes[1] }, box = { contains: e => nodes.includes(e), querySelectorAll: () => nodes };
+""" + cut("function keepFocus", "function drawRail") + """
+keepFocus(box, () => { nodes = [node("cap:a"), node("tp:a/lead")]; });
+document.activeElement = nodes[1]; keepFocus(box, () => { nodes = [node("cap:a")]; });  // gone: nothing takes focus
+document.activeElement = {}; keepFocus(box, () => {});  // focus elsewhere: left alone
+let view = "automations", team = null, flash = "", current = null, journalTeam, artTeam, nextDue = 9, nextGot = ["old"], over = {}, seenAtDraw;
+const location = { hash: "#/" }, el = () => ({ classList: { toggle() {} } }), $ = el, window = { scrollTo() {} }, setTitle = () => {}, paintBlocks = () => {}, drawRail = () => {}, loadNext = () => {}, poll = f => f;
+const drawDash = () => { seenAtDraw = [nextGot, nextDue]; };
+""" + cut("function route() {", 'window.addEventListener("hashchange", route)') + """
+route(); const reopened = seenAtDraw; nextGot = ["new"]; route();
+console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[["cap:a", True]], [None, 0], ["new"]])
+        dash = cut("function drawDash() {", "function drawTeams() {")
+        links = re.findall(r'h\("a", \{[^\n]*?\},\s', dash)
+        self.assertGreaterEqual(len(links), 6)
+        for a in links:  # every link of the dashboard can keep focus
+            self.assertIn('"data-k"', a)
 
     def fake_caffeinate(self):
         """A stand-in that records its argv and pid, then stays up; the real caffeinate is never run."""
