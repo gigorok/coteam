@@ -1734,6 +1734,8 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         card = html[html.index('<div id="compose">'):html.index('<div id="under">')]
         for id in ("replyto", "chips", "msg", "files", "attach", "runbtn", "ctxring", "send"):
             self.assertIn(f'id="{id}"', card)
+        for id in ("attach", "send"):  # drawn, not a "+" or arrow character: a glyph sits off the circle's centre
+            self.assertRegex(card, f'id="{id}"[^>]*><svg [^>]*aria-hidden="true">')
         # the menu is shown with `hidden`: the Mac app's oldest WebKit (macOS 11) has no popover API
         self.assertIn('id="runpop" role="dialog" aria-label="Model and effort" hidden>', html)
         self.assertNotRegex(part, r"togglePopover|showPopover|:popover-open")
