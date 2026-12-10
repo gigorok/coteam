@@ -219,7 +219,7 @@ def serve(port):
                     return self.reply(200, {"ok": True})
                 if self.path == "/api/schedule-run":
                     to, started = schedule_run(s("id"), "you")
-                    return self.reply(200, {"ok": True, "to": to, "started": started})
+                    return self.reply(200, {"ok": True, "to": to, "started": started, "team": core.TEAM})  # the automation's: it may have moved
                 if self.path == "/api/schedule-rm":
                     return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
                 if self.path == "/api/restore":

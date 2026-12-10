@@ -4732,7 +4732,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
         self.background_api()
         sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
-        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True}))
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "main"}))
         self.wait_for(lambda: len(sent()) == 1, "the run")
         self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
         self.assertIn("sent to lead", self.coteam("schedule", "run", sid).stdout)
@@ -5000,10 +5000,13 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
             mod.run_schedules(datetime(2026, 11, 9, 9, 1))
         self.assertEqual(mod.schedules()[0]["kick"], "lead")
         mod.schedule_edit(sid, to="rita")  # edited before the retry: the retry is still for lead's queued message
+        self.coteam("new-team", "Other")
+        mod.schedule_edit(sid, team="other", to="lead")  # and moved: the retry is still in the old team
         mod.run_schedules(datetime(2026, 11, 9, 9, 2))
         self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
         self.assertNotIn("kick", mod.schedules()[0])
         self.assertEqual([e["text"] for e in self.log("rita") if e["from"] == "you"], [])
+        self.assertFalse((self.root / "teams" / "other" / "queue" / "lead.jsonl").exists())
 
     def test_schedule_edit(self):
         from datetime import datetime
@@ -5076,6 +5079,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         with unittest.mock.patch.object(sched, "write_json", side_effect=OSError("disk full")), self.assertRaises(OSError):
             mod.schedules()
         self.assertFalse(store.exists())
+        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
         # two processes at once: one migrates, the other finds the store; ls lists the current team's
         procs = [subprocess.Popen([sys.executable, str(COTEAM), "--team", "main", "schedule", "ls"], env=self.env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
         for out in [p.communicate(timeout=30)[0] for p in procs]:
@@ -5089,9 +5093,11 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertNotIn(three, ("abc123", "def456"))  # the clash got a new id
         self.assertEqual({**got["three"], "id": "abc123"}, {**old["other"][0], "team": "other"})
         before = store.read_text()
-        mod.schedules()  # migrated once: team.json's old list stays, ignored
+        mod.schedules()  # migrated once
         self.assertEqual(store.read_text(), before)
-        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
+        for t in old:  # the old lists are gone, so an old coteam still running stops sending them
+            info = json.loads((self.root / "teams" / t / "team.json").read_text())
+            self.assertEqual((info.get("schedules"), "name" in info), (None, True))
         # a move checks the member in the new team; anything wrong changes nothing
         self.coteam("--team", "main", "hire", "rita", "--role", "x")
         for kw in ({"team": "other", "to": "rita"}, {"team": "nowhere"}, {"team": "other", "to": "olga", "at": "9:00"}, {"team": "bad/name"}):
@@ -5103,7 +5109,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         moved = next(x for x in mod.schedules() if x["id"] == "abc123")
         self.assertEqual({k: moved[k] for k in ("team", "to", "at", "days", "text", "paused", "last", "error")},
                          {"team": "other", "to": "olga", "at": "09:00", "days": "daily", "text": "one", "paused": True, "last": "2026-11-09", "error": None})
-        self.assertNotIn("kick", moved)  # a retry for a message queued in the old team
+        self.assertEqual(moved["kick"], {"team": "main", "who": "lead"})  # a message queued in the old team is retried there
         self.assertFalse(mod.schedule_due(moved, mon.replace(hour=13)))  # done today: not sent again after the move
         # the CLI: edit --team, under the global --team
         self.assertEqual(self.coteam("--team", "other", "schedule", "ls").stdout.count("\n"), 2)
@@ -5130,6 +5136,89 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(self.post("/api/schedule-pause", {"team": "other", "id": res["id"], "paused": True}), (200, {"ok": True}))  # team ignored
         self.assertEqual({x["id"]: x["team"] for x in self.get_json("/api/schedules")}, {"abc123": "main", "def456": "main", three: "main", res["id"]: "main"})
         self.assertEqual(self.post("/api/schedule-add", {"to": "lead", "at": "08:00", "text": "x", "team": ""})[0], 400)
+
+    def test_automations_migration_keeps_what_it_cannot_clear(self):
+        mod = load_coteam("coteam_autoleft")
+        mod.core.ROOT = self.root
+        self.coteam("new-team", "Other")
+        for t in ("main", "other"):
+            f = self.root / "teams" / t / "team.json"
+            f.write_text(json.dumps({**json.loads(f.read_text()), "schedules": [{"id": t, "to": "lead", "at": "09:00", "days": "daily", "text": t, "last": None}]}))
+        sched = sys.modules["coteam_lib.schedules"]
+        real = sched.write_json
+        def fail_main(p, data, *a):
+            if p == self.home / "team.json":
+                raise OSError("disk full")
+            real(p, data, *a)
+        with unittest.mock.patch.object(sched, "write_json", fail_main):
+            self.assertEqual([x["id"] for x in mod.schedules()], ["main", "other"])
+        self.assertIn("schedules", json.loads((self.home / "team.json").read_text()))
+        self.assertNotIn("schedules", json.loads((self.root / "teams" / "other" / "team.json").read_text()))
+        self.assertEqual([x["id"] for x in mod.schedules()], ["main", "other"])  # the leftover list is never read again
+
+    def test_automation_bad_team_json_skips_the_team(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_autobad")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        patch = unittest.mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        sid = mod.schedule_add("lead", "09:00", "daily", "go", datetime(2026, 11, 9, 8, 0))
+        good = (self.home / "team.json").read_text()
+        for bad in ("{", "[]"):  # it may say archived: don't guess
+            (self.home / "team.json").write_text(bad)
+            with unittest.mock.patch.object(mod.messages, "kick") as kick:
+                mod.run_schedules(datetime(2026, 11, 9, 9, 1))
+            kick.assert_not_called()
+            self.assertFalse((self.home / "queue" / "lead.jsonl").exists())
+            got = mod.schedules()[0]
+            self.assertEqual((got["error"], got["next"], got["last"]), ("team main's team.json can't be read", None, None))
+            with self.assertRaises(mod.Err):
+                mod.schedule_add("lead", "09:00", "daily", "no", team="main")
+            with self.assertRaises(mod.Err):
+                mod.schedule_run(sid, "you")
+        (self.home / "team.json").write_text(good)
+        with unittest.mock.patch.object(mod.messages, "kick"):
+            mod.run_schedules(datetime(2026, 11, 9, 9, 2))
+        self.assertIn("[schedule] go", (self.home / "queue" / "lead.jsonl").read_text())
+
+    def test_schedule_commands_by_id_need_no_team(self):
+        self.coteam("schedule", "add", "lead", "--at", "09:00", "go")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+        self.coteam("new-team", "Other")
+        self.assertIn("no team given", self.coteam("schedule", "ls", ok=False).stderr)
+        for args in (("pause",), ("resume",), ("edit", "--at", "10:00"), ("run",), ("rm",)):
+            self.coteam("schedule", args[0], sid, *args[1:])
+        self.assertEqual(json.loads((self.root / "automations.json").read_text()), [])
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
+
+    def test_schedule_edit_same_time_keeps_todays_run(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_ssame")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.coteam("new-team", "Other")
+        sid = mod.schedule_add("lead", "09:00", "mon-fri", "go", datetime(2026, 11, 9, 8, 0))
+        late = datetime(2026, 11, 9, 9, 0, 10)  # due, and the runner hasn't been by yet
+        # the page sends every field on each save, also on a move to another team
+        mod.schedule_edit(sid, team="other", to="lead", at="09:00", days="Mon-Fri", text="go", at_time=late)
+        got = mod.schedules()[0]
+        self.assertEqual((got["team"], got["days"], got["last"]), ("other", "mon-fri", None))
+        self.assertTrue(mod.schedule_due(got, late))
+        for kw in ({"at": "08:00", "days": "mon-fri"}, {"at": "08:00", "days": "daily"}):  # a changed one still counts today as done
+            mod.schedule_edit(sid, at_time=late, **kw)
+            self.assertEqual(mod.schedules()[0]["last"], "2026-11-09", kw)
+            mod.core.write_json(self.root / "automations.json", [{**mod.schedules()[0], "last": None}])
+
+    def test_schedule_run_replies_with_the_automations_team(self):
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "schedule", "add", "lead", "--at", "09:00", "go")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+        self.background_api()
+        # a tab opened before it moved still says main
+        self.assertEqual(self.post("/api/schedule-run", {"team": "main", "id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "other"}))
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "the turn")
 
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")
