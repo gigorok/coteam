@@ -426,6 +426,8 @@ def search_log(name, q):
     try:
         with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
             for line in f:  # shortcut: parses the whole log on each search; keep an index if logs get big
+                if not line.endswith("\n"):  # partly written: read_log drops it too, so the page couldn't jump to it
+                    break
                 try:
                     e = json.loads(line)
                 except ValueError:

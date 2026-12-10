@@ -7983,7 +7983,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         texts = lambda q: [h["text"] for h in mod.search_log("lead", q)["hits"]]
         log.write_text(line("Fix the Login page") + "not json\n[1]\n" + line("login tool", "tool") + line("login result", "result")
                        + line("LOGIN reply", "reply") + line("login error", "error") + line("login event", "event")
-                       + line("Проверь ЛОГИН") + "partly writ")
+                       + line("Проверь ЛОГИН") + line("login unfinished")[:-1])  # no newline yet: not a line, as in /api/log
         self.assertEqual(mod.search_log("lead", "  login "), {"more": False, "hits": [
             {"ts": "t", "from": "you", "kind": k, "text": t} for k, t in
             (("event", "login event"), ("error", "login error"), ("reply", "LOGIN reply"), ("msg", "Fix the Login page"))]})
