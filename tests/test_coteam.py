@@ -1277,13 +1277,13 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
         self.assertEqual(alone, ["working: y · as of T ago"] * 2)
         self.assertEqual(busy[0], "working: y")  # bob is at work
-        self.assertEqual(web, [["#/teams/web/chat/lead", "av lead"], ["#/teams/web/chat/bob", "av bob 4 min · 2 queued"],
+        self.assertEqual(web, [["#/teams/web/chat/lead", "lead"], ["#/teams/web/chat/bob", "bob 4 min · 2 queued"],
                                ["#/teams/web/hire", "+ Hire"], ["button", "▸ Fired (1)"]])
         self.assertEqual((ops, current, shut), ([], ["#/teams/web/chat/lead"], []))  # only the open team is expanded
         self.assertEqual(tip, "bob\n4 min · 2 queued\nOpus, Bash: ls\nworking: x")
         self.assertEqual((saved, opened), ({"ops": False}, 4))
         self.assertEqual(unfolded[-2:], ["button", "#/teams/web/chat/ann"])
-        self.assertEqual(archived, [["#/teams/old/chat/ann", "av ann"]])  # everybody is fired: no + Hire, no fold
+        self.assertEqual(archived, [["#/teams/old/chat/ann", "ann"]])  # everybody is fired: no + Hire, no fold
         css = (ROOT / "app.css").read_text()  # blocked and failed have their own icons
         self.assertNotIn(".st.blocked, .st.failed", css)
         for state in ("blocked", "failed"):

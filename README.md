@@ -283,7 +283,7 @@ across all teams.
                                    # effort a new hire on it gets; refused while rita is working or if that CLI is off
 ./coteam groups rita backend,db    # replace rita's groups ('' clears them); each adds groups/<group>.md from their next turn
                                    # (edit those files, or add one, in the page's team settings under Groups)
-./coteam icon rita default         # the icon beside the name: pass one emoji to set it (or hire --icon); `default`
+./coteam icon rita default         # the icon in the chat's title: pass one emoji to set it (or hire --icon); `default`
                                    # goes back to the guess from the role
 ./coteam permanent rita on         # tag rita "permanent" and protect rita from fire (`fire --force` overrides);
                                    # `off` undoes it; hire takes --permanent too

@@ -154,7 +154,7 @@ function memberRow(t, o) {
   const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
   const note = [stall?.textContent, what].filter(Boolean).join(" · ");  // the row can cut it: the tooltip has it whole
   return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, status].filter(Boolean).join("\n") },
-    st(o.state || "idle"), avatar(o), h("span", { class: o.display.length <= 5 ? "nm short" : "nm" }, o.display), permTag(o),
+    st(o.state || "idle"), h("span", { class: o.display.length <= 5 ? "nm short" : "nm" }, o.display), permTag(o),
     h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
     fresh && !nb ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null);
