@@ -1016,14 +1016,19 @@ $("restore").onclick = guard(async () => { await api("/api/restore", {}); await 
 
 let modelList = { cli: {} };  // /api/models
 
-// Turn ticks in the log's right gutter, one per message of the human's that is drawn (Show older adds more): the one in
+// Turn ticks in the log's right gutter, one per message of the human's that is drawn (Show older adds more; an
+// automation's counts as theirs, and reads "automation: …"): the one in
 // view is longer, hover or focus shows the message and the start of the answer, a click scrolls the message to the top.
 // shortcut: past a couple of hundred turns the shrunk ticks run together; group them if that becomes a complaint.
 function turnsOf(nodes) {
   const out = [];
   for (const n of nodes) {
     // other incoming entries (peers, coteam, a message to itself) get no tick and are no answer
-    if (n._turn) { if (n._turn.from === "you") out.push({ box: n, from: "you", text: (n._ask ? n._ask.text : n._turn.text).trim(), reply: "" }); }
+    if (n._turn) {
+      if (n._turn.from !== "you") continue;
+      const auto = n._turn.text.startsWith("[schedule] "), text = (n._ask ? n._ask.text : n._turn.text).trim();  // the prefix post() puts (schedules.py)
+      out.push({ box: n, from: auto ? "automation" : "you", text: auto ? text.replace(/^\[schedule\] /, "") : text, reply: "" });
+    }
     else if (n._said && out.length && !out.at(-1).reply) out.at(-1).reply = n._said.trim();
   }
   return out;
@@ -1078,7 +1083,7 @@ function showTurn(box) {
   const t = turns.find(t => t.box === box), p = $("turnpop"), map = $("turnmap");
   if (!t) return;
   turnShown = box;
-  p.replaceChildren(el("div", "q", t.text.slice(0, 300)), ...(t.reply ? [el("div", "a", t.reply.slice(0, 400))] : []));
+  p.replaceChildren(el("div", "q", (t.from === "you" ? "" : "automation: ") + t.text.slice(0, 300)), ...(t.reply ? [el("div", "a", t.reply.slice(0, 400))] : []));
   p.hidden = false;
   p.style.right = `${parseFloat(map.style.right) + map.offsetWidth + 6}px`;
   const mid = map.offsetTop + box._tick.offsetTop + box._tick.offsetHeight / 2;

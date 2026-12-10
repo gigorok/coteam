@@ -6938,15 +6938,18 @@ log.children = [msg(0, into("me", "before any message"), ""), msg(10, into("you"
   msg(20, into("coteam", "task stopped", {incoming: true}), ""), msg(30, into("qa", "peer, no mark"), " peer"),
   msg(40, into("me", "note to self", {incoming: true}), ""), msg(50, into("me", " first answer "), ""), msg(60, into("me", "more"), ""),
   msg(300, into("you", "unanswered", {incoming: true}), " you"), msg(600, into("you", "third"), " you")];
+const auto = msg(0, into("you", "[schedule] morning check", {incoming: true}), " you", "[schedule] morning check");
 const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])];
 const tabs = () => map.children.map(b => [b.tabIndex, b.attr["aria-current"] || ""].join());
 drawTurns(); out.push(tabs());
 log.scrollTop = 600; markTurn(); out.push(tabs());
 showTurn(log.children.at(-1)); out.push(pop.shown);
 log.children = [...log.children, msg(950, into("me", "done"), "")]; drawTurns(); out.push(pop.shown);
+log.children = [auto, ...log.children]; drawTurns(); showTurn(auto); out.push([auto._tick["aria-label"], pop.shown]);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out.pop(), ["automation: morning check", ["automation: morning check", "before any message"]])  # reads apart from a typed one
         self.assertEqual(out[0], [["you", "new q", "first answer"], ["you", "unanswered", ""], ["you", "third", ""]])
         self.assertEqual(out[1], ["0,true", "-1,", "-1,"])  # at the top
         self.assertEqual(out[2], ["-1,", "-1,", "0,true"])  # scrolled: one tick in view, the one Tab stop
