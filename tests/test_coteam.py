@@ -1372,7 +1372,8 @@ console.log(JSON.stringify(out));
             chat_view, chat_view,  # old tab names are just the chat
             "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
         css = (ROOT / "app.css").read_text()
-        self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over)) { display: none; }', css)  # a reached cap still shows
+        self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
+        self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
         self.assertIn("main.chat { display: flex; flex-direction: column; height: calc(100 * var(--vh));", css)
         self.assertIn('<main id="main">', page)
         self.assertRegex(css, r"#title \{ flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;")  # a long name leaves the buttons alone
@@ -1979,8 +1980,8 @@ class N {
   focus() { for (let n = this; n; n = n.parent) if (n.hidden) return; document.activeElement = this; }
 }
 const $ = id => els[id] ||= new N(id), kids = id => $(id).kids.map(n => n.id).join(" ");
-$("tab-chat").append($("lead-status"), $("conv"), $("insp"));
-$("conv").append($("bg"), $("status"), $("logbox"));
+$("tab-chat").append($("conv"), $("insp"));
+$("conv").append($("conv-head"), $("lead-status"), $("bg"), $("status"), $("logbox"));
 $("logbox").append($("pins"), $("log"));
 $("thead").append($("t-name"), $("t-facts"));
 $("insp").append($("insp-member"), $("insp-team"));
@@ -2015,6 +2016,10 @@ tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), 
 tab = "chat"; innerWidth = 900; listen(); out.narrow = [docked(), $("inspbtn").hidden];
 innerWidth = 1100; zoomed = 16 / 13; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
 innerWidth = 1280; drawInsp(); out.zoomed.push(docked()); zoomed = 1;
+// the spend link moves back to the team's header with the facts; where that header is hidden, the gear takes the focus
+const spend = $("t-facts").appendChild(new N("t-spend"));
+out.spend = [false, true].map(gone => { innerWidth = 1100; listen(); spend.focus(); $("thead").hidden = gone; innerWidth = 900; listen(); return document.activeElement.id; });
+$("thead").hidden = false; innerWidth = 1100; listen();
 const about = $("insp-member"), m = { cli: "claude", model: "opus", effort: null, context: { tokens: 1000, limit: 10000 }, workdir: "/w/qa", repo: "/r", branch: "b", groups: [] };
 const rows = () => about.lastElementChild.children;
 drawAbout(m, {}, "2 turns"); out.about = rows().map(r => r.text);
@@ -2025,11 +2030,12 @@ console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["open"], [False, True])  # the lead's status starts folded above the chat, open in the panel
-        self.assertEqual(out["docked"], [["conv insp", "status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
+        self.assertEqual(out["docked"], [["conv insp", "conv-head status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
                                          [True, False, False, True, False, "true"]])  # pins listed, no pin button
         self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
         self.assertEqual(out["folded"], [True, [False, True, True, False, False, "false"], "0", 2])
         self.assertEqual(out["moved"], [["toggle", 1], ["toggle", 1], ["t-gear", 1], ["insp-set", 1]])
+        self.assertEqual(out["spend"], ["t-spend", "t-gear"])
         self.assertTrue(out["folds"])  # a focused pin that folds away leaves focus on the pin button
         self.assertEqual(out["unpin"], [[0, "small"], [0, "small"], [-1, "msg"]])
         self.assertEqual(out["again"], [True, "1"])
@@ -7526,16 +7532,19 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 const document = { createElement: tag => ({ tag, kids: [], className: "", style: {}, setAttribute() {}, append(...k) { this.kids.push(...k); } }) };
 const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
-const el = (tag, cls, text) => h(tag, null, text);
-const members = [{ name: "qa" }, { name: "lead" }, { name: "web-dev" }], select = () => {};
-""" + src[start:end] + """
+const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
+const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {};
+let replyTo; const $ = () => ({ replaceChildren() {}, focus() {} }), first = s => s.split("\\n")[0];
+""" + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
   t("```\\n| a |\\n**no** <i>\\n```"), t("<img src=x onerror=1> **open\\n| not | table"),
   t("@qa, @lead; @nobody a@qa.com @qaz `@qa` **@web-dev** x@lead"),
   ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf),
-  ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest"].map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""]))]));
+  ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest", "> [!NOTE]\\n> careful", "> [lead]\\n> > [qa]\\n> > old\\n> \\n> new\\n\\nx"]
+    .map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""])),
+  ["> [qa]\\n> old\\n\\nnew", "> hand\\n\\ntyped", "> [qa]\\n> only a quote"].map(s => (setReply("lead", s), replyTo.text))]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -7546,7 +7555,10 @@ console.log(JSON.stringify([
         self.assertEqual(out[5], "<button>@qa</button>, <button>@lead</button>; @nobody a@qa.com @qaz <code>@qa</code> <b><button>@web-dev</button></b> x@lead")
         self.assertEqual(out[6], ["working", "done", "blocked", "idle", "", "", ""])
         # a Reply's quote is drawn as one line, the full text on hover; one typed or pasted by hand keeps its lines
-        self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""]])
+        self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""],
+                                  [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
+                                  [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"]])  # a reply to a reply: its own words
+        self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies

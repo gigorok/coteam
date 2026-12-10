@@ -103,13 +103,14 @@ function drawInsp() {
   if (on === docked()) return;  // only on a change: a moved node loses focus
   $("tab-chat").classList.toggle("docked", on);
   if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); $("insp-team").append($("t-facts")); }
-  else { $("tab-chat").prepend($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
+  else { $("conv-head").after($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
   pinsOpen = false; drawPins();
   if (!on && at === $("insp-set")) $("t-gear").focus();  // the panel's Settings link hid with it
   else if (on && at === $("t-gear")) $("insp-set").focus();  // and the gear hides when docked
   else if (at && at !== document.activeElement && at.isConnected) {
     at.focus({ preventScroll: true });  // before render(): drawStatus keeps the focus it finds
     if (at !== document.activeElement && $("pins").contains(at)) $("pinbtn").focus({ preventScroll: true });  // the pins folded into their button
+    else if (at !== document.activeElement && $("t-facts").contains(at)) $("t-gear").focus({ preventScroll: true });  // the facts hid with the team's header
   }
   render(); fit();  // fit: the composer's width changed (on a window resize, after the resize handler measured)
 }
@@ -636,6 +637,8 @@ async function jumpPin(p) {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text) {
+  const [old, own] = who ? quoteParts(text) : [];  // a reply to a reply quotes its own words, not the older quote
+  if (old?.className === "quote reply" && own) text = own;
   replyTo = who ? { who, text } : null;
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(text).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
@@ -748,12 +751,13 @@ function md(text, labels) {
   flush();
   return out.flat();
 }
-function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines; a Reply's ("> [who]" first) is drawn as one line
+function quoteParts(text) {  // [quote block, rest] for a message that starts with "> " lines; a Reply's ("> [who]" first, a name Reply writes) is drawn as one line
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  const q = lines.slice(0, n).map(l => l.slice(2)), who = /^\[(.+)\]$/.exec(q[0]);
-  const quote = el("div", who ? "quote reply" : "quote", who ? `${who[1]}: ${q.slice(1).join(" ")}` : q.join("\n"));
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const words = q.slice(1).filter(l => l && !l.startsWith("> "));  // a reply to a reply: its own words, not what it had quoted
+  const quote = el("div", who ? "quote reply" : "quote", who ? `${who}: ${(words.length ? words : q.slice(1)).join(" ")}` : q.join("\n"));
   if (who) quote.title = q.slice(1).join("\n");  // the line is cut with an ellipsis
   return [quote, lines.slice(n).join("\n").replace(/^\n/, "")];
 }

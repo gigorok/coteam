@@ -247,7 +247,7 @@
   @media (forced-colors: active) { .facts .warn { border: 1px solid CanvasText; } }  /* the amber fill is dropped */
   .thead .actions { flex: none; align-items: center; }
   #t-gear { padding-block: 4px; } #t-gear[aria-current="page"] { border-color: var(--focus); }
-  #conv-head > .actions { display: contents; }  /* its buttons sit in the line, next to Details */
+  #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
   #tab-chat.docked #t-gear { display: none; }  /* the panel has its Settings link */
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
   :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
@@ -285,24 +285,32 @@
   main.chat > #err:not(:empty) { margin: 8px 16px; }
   #v-team[data-tab="chat"] { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #v-team[data-tab="chat"] .thead { margin: 0; padding: 5px 16px; }
-  /* one header line, the member's. The team's stays where it says more: no such team, unreadable files, or a cap reached with the details shut */
-  #v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over)) { display: none; }
+  /* one header line, the member's. The team's stays where it says more: no such team, unreadable files, or, with the details shut, a spend warning.
+     That shows alone and whole, with the name, which gives way first; the member's line then drops its team prefix. */
+  #v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }
+  #v-team[data-tab="chat"]:not(.unreadable) .thead .facts > :not(.over, .warn, :has(.over, .warn)) { display: none; }
+  #v-team[data-tab="chat"] .thead .facts { flex: 0 1 auto; white-space: normal; }
+  #v-team[data-tab="chat"] .tname h1 { flex: 0 1000 auto; min-width: 3em; }
+  #v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }
   #tab-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   /* short window, or a large interface size: the status and the queue scroll first, then a long message, so Send stays on screen */
-  #tab-chat > .status, .conv > :is(.status, #queue) { flex: 0 100 auto; min-height: 36px; }
+  .conv > :is(.status, #queue) { flex: 0 100 auto; min-height: 36px; }
   #say, #compose, #msgbox { min-height: 0; }
   .mav { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 50%; font-size: 13px; line-height: 1; vertical-align: middle; font-weight: normal; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
-  .conv { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 300px; }  /* the lead's status above gives way to it */
+  .conv { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 300px; }
   #conv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--line); }
-  #conv-head .grow { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-  #c-team { flex: 0 100 auto; min-width: 1.5em;max-width: 30%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; }
+  /* narrower than 15em, the buttons take a line of their own. In it the member's name wins: the line's tail, then the team and the state, give way first */
+  #conv-head .grow { flex: 1 1 15em; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .hbtns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
+  #c-team { flex: 0 100000 auto; min-width: 1.5em; max-width: 30%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; }
   #c-team:hover { color: var(--text); }
   #title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
-  #cstate { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  #cstate { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  #title > .muted { font-size: 12px; font-weight: 400; }  /* "fired 18:20" */
   #cstate.working { color: color-mix(in srgb, var(--work) 75%, var(--text)); } #cstate.done { color: color-mix(in srgb, var(--done) 75%, var(--text)); }
   #cstate:is(.blocked, .failed) { color: color-mix(in srgb, var(--block) 75%, var(--text)); } #cstate.queued { color: color-mix(in srgb, var(--queue) 75%, var(--text)); }
-  #where { flex: 0 1000 auto; margin-left: auto; min-width: 0; display: flex; font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
+  #where { flex: 0 10000000 auto; margin-left: auto; min-width: 0; display: flex; font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
   #bg { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 4px 18px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; }
   /* each description truncates on its own, so its Stop shows; a new task goes after or below, so no Stop moves under the mouse */
   #bg .task { display: flex; align-items: center; min-width: 0; max-width: 100%; }
@@ -335,8 +343,9 @@
   @media (max-width: 600px) { .status .kv .k { flex-basis: 6.5rem; } }  /* phones: the text needs the width */
   .status .kv.kvyou .k { color: color-mix(in srgb, var(--work) 75%, var(--text)); }
   .status .kv.kvyou .v { color: color-mix(in srgb, var(--work) 35%, var(--text)); }
-  #queue { flex: none; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 18px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  #queue .sfold { font-weight: 400; }
+  #queue { flex: none; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  #queue:not([hidden]) + #say { border-top: 0; }  /* the rule is above the queue line */
+  #queue .sfold { gap: 4px; font-weight: 400; }
   #queue ol { margin: 6px 0 0; padding-left: 20px; }
   #queue li { margin: 4px 0; } #queue .meta { font-size: 12px; color: var(--muted); }
   #queue .qt { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
@@ -357,7 +366,8 @@
   .stale .age { flex: none; white-space: pre; font-weight: 400; }
   .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
-  #lead-status { margin: 0; padding: 6px 16px; } /* Chat tab only, above the chat: keep the composer on screen. No border shorthand: .status's left colour follows the state */
+  #lead-status { margin: 0; padding: 6px 16px; } /* Chat tab only, under the chat's header line. No border shorthand: .status's left colour follows the state */
+  #tab-chat:not(.docked) #lead-status .sfold::after { content: "Team status"; flex: none; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }  /* told apart from the member's strip below */
   /* the inspector, right of the chat: drawInsp() moves the nodes in, and only on a wide window */
   #tab-chat.docked { flex-direction: row; }
   #tab-chat.docked #where { display: none; }  /* "This member" has it */
@@ -410,7 +420,7 @@
   #turnpop .q { -webkit-line-clamp: 2; font-weight: 600; }
   #turnpop .a { -webkit-line-clamp: 3; margin-top: 4px; color: #a9b3c2; }
   #log > .older { align-self: center; flex: none; }
-  .unread-line { flex: none; display: flex; align-items: center; gap: 8px; margin-right: 36px; font: 600 11px/16px var(--sans); color: var(--block); }
+  .unread-line { flex: none; display: flex; align-items: center; gap: 8px; margin-right: 44px; font: 600 11px/16px var(--sans); color: var(--block); }
   .unread-line::before { content: ""; flex: 1; border-top: 1px solid; }  /* the line, with the label at its right end */
   .entry { white-space: pre-wrap; overflow-wrap: anywhere; }
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -440,6 +450,7 @@
   .entry.you { padding-left: 109px; background: color-mix(in srgb, var(--focus) 10%, var(--panel)); border-left: 3px solid var(--focus); }
   .entry .acts { float: right; display: flex; gap: 4px; margin-left: 12px; font-size: 12px; line-height: 18px; }
   .entry .reply-btn, .entry .pin-btn { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
+  .entry.you :is(.reply-btn, .pin-btn) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }  /* --line is lost on the tint */
   .entry .reply-btn:hover, .entry .pin-btn:hover { color: var(--text); }
   .entry .reply-btn:focus-visible, .entry .pin-btn:focus-visible { outline: 2px solid var(--focus); }
   #pinbtn { line-height: 1.2; height: 24px; padding-block: 0; }  /* the emoji must not make the header taller */
