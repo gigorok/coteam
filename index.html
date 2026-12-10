@@ -18,7 +18,8 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 // Text sizes, kept like the theme: "ui" zooms the whole page (13 is 100%), "chat" is the font of messages and the composer.
 var TEXT_SIZES = { ui: [13, 14, 15, 16], chat: [13.5, 15, 16.5, 18] }, textSize = {};
 // Media queries ignore zoom: the interface size scales app.css's px widths too, so layouts switch as with browser zoom.
-var media = [...document.styleSheets[0].cssRules].filter(r => r.media).map(r => [r.media, r.media.mediaText]);
+var media = [];
+try { media = [...[...document.styleSheets].find(s => s.href?.endsWith("/app.css")).cssRules].filter(r => r.media).map(r => [r.media, r.media.mediaText]); } catch (e) {}  // app.css missing or unreadable: no widths to scale
 var setTextSize = (k, v) => { textSize[k] = TEXT_SIZES[k].includes(v) ? v : TEXT_SIZES[k][0]; document.documentElement.style.setProperty(k === "ui" ? "--z" : "--chatfs", k === "ui" ? textSize[k] / 13 : `${textSize[k]}px`); if (k === "ui") for (const [m, q] of media) m.mediaText = q.replace(/\d+(?=px)/g, n => n * textSize.ui / 13); };
 var uiZoom = () => textSize.ui / 13;  // screen px (clientX, getBoundingClientRect, innerHeight) divided by this are CSS px
 for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k}size`); } catch (e) {} setTextSize(k, v); }

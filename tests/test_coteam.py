@@ -2102,7 +2102,7 @@ console.log(JSON.stringify(out));"""
         js = """const store = {}, css = {}, out = [], radios = {}; let keydown, resized = 0, MAC = true;
 const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
 const rules = [{ media: { mediaText: "(max-width: 1000px)" } }, {}, { media: { mediaText: "(forced-colors: active)" } }], medias = () => rules.filter(r => r.media).map(r => r.media.mediaText);
-const document = { documentElement: { style: { setProperty: (k, v) => { css[k] = v; } } }, styleSheets: [{ cssRules: rules }], addEventListener: (type, f) => { keydown = f; } };
+const document = { documentElement: { style: { setProperty: (k, v) => { css[k] = v; } } }, styleSheets: [{ href: null }, { href: "http://127.0.0.1/app.css", cssRules: rules }], addEventListener: (type, f) => { keydown = f; } };
 const window = { dispatchEvent: () => resized++ }, sizerNow = () => {}, $ = id => radios[id] = radios[id] || {};
 class Event {}
 store["coteam.uisize"] = "15"; store["coteam.chatsize"] = "999";
@@ -2119,10 +2119,14 @@ press("à", { code: "Digit0" }); out.push([press("+", { metaKey: false }), press
 MAC = false; out.push(press("+", { metaKey: false, ctrlKey: true })); state();
 chooseTextSize("chat", 18); state(); out.push(store["coteam.chatsize"], css["--chatfs"], resized > 0);
 chooseTextSize("ui", 13); const at13 = medias(); chooseTextSize("ui", 16); out.push([at15, at13, medias()]);
-console.log(JSON.stringify(out));"""
+// app.css not loaded, or its rules unreadable: the sizes are still defined and applied (the saved 16)
+const unread = { href: "/app.css", get cssRules() { throw new Error("SecurityError"); } };
+const lost = [[], [unread]].map(styleSheets => new Function("document", """ + json.dumps(boot + "return uiZoom();") + """)({ ...document, styleSheets }));
+console.log(JSON.stringify([...out, lost]));"""
         res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
-        *got, media = json.loads(res.stdout)
+        *got, media, lost = json.loads(res.stdout)
+        self.assertEqual(lost, [16 / 13, 16 / 13])
         # media queries ignore zoom: their widths are scaled from the stylesheet's own, so sizes don't compound
         self.assertEqual(media, [[f"(max-width: {n}px)", "(forced-colors: active)"] for n in (15000 / 13, 1000, 16000 / 13)])
         self.assertEqual(got,
