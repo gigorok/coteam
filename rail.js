@@ -68,7 +68,7 @@ function dropAt(e) {  // where the dragged item would land, or null
   if (g && !dragged?.favorite) return dragged && !dragged.unreadable ? { el: g, pos: "in", folder: FAVS } : null;
   if (g && !(t && (t.folder || "") === (dragged.folder || ""))) return null;
   if (on("#rail-group")) return { el: $("rail-group"), pos: "in", folder: "" };
-  if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id } : null;
+  if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id, fav: !!g } : null;
   const b = on("button.folder");
   return b && b.dataset.folder !== ARCH ? { el: b, pos: "in", folder: b.dataset.folder } : null;
 }
@@ -79,6 +79,8 @@ function dragEnd() {
   if (dragLate) { dragLate = false; drawRail(); }
 }
 const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its error and leaves the order as it was
+  // A reorder inside Favorites never moves a team: if one of the two left that folder during the drag, nothing happens.
+  if (d.fav && [dr.id, d.id].some(id => { const x = drawn.find(y => y.id === id); return !x || (x.folder || "") !== d.folder; })) return;
   const t = drawn.find(x => x.id === dr.id), moved = dr.kind === "team" && (t.folder || "") !== d.folder;
   saving = true;
   try {
@@ -88,7 +90,7 @@ const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its err
       order = placeOrder(dr, d);
       try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch (e) {}
     }
-    if (dr.kind === "team" && d.folder && folded[d.folder]) { folded[d.folder] = false; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} }  // the team shows up where it was dropped, and keeps focus
+    if (dr.kind === "team" && !d.fav && d.folder && folded[d.folder]) { folded[d.folder] = false; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} }  // the team shows up where it was dropped, and keeps focus
     delete lastDraw.over;  // every view that uses byFolder (rail, Teams page) redraws, even if a poll already saw the new folder
     await loadOverview();
   } finally { saving = false; }
@@ -187,13 +189,15 @@ function teamNode(t) {
 }
 // a redraw replaces every node: keep keyboard focus on the same link or button, found by its data-k
 function keepFocus(box, redraw) {
-  const had = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const was = box.contains(document.activeElement) ? document.activeElement : null, had = was?.dataset.k, pressed = was?.ariaPressed;
   redraw();
   if (!had) return;
   const find = k => [...box.querySelectorAll("a, button")].find(e => e.dataset.k === k);
   let to = find(had);
   if (!to && had.startsWith("s:")) to = box.querySelector("button");  // starred or unstarred into a folded group: the tree's top
   to?.focus({ preventScroll: true });
+  // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
+  if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });
 }
 function drawRail() {
   if (drag || heldPtr || heldKey) { dragLate = true; return; }

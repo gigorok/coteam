@@ -1301,7 +1301,7 @@ let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash",
 const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
 const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
-const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = () => { throw new Error("moved"); }, FOLDED = "f", ORDER = "o";
+const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = (dr, d) => { calls.push(["order", dr.id, d.id]); return order; }, FOLDED = "f", ORDER = "o";
 """ + cut("const saveTree", "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
             cut("function teamNode", "\n}\n") + cut("function keepFocus", "\n}\n") + cut("function drawRail", "\n}\n") + cut("function dragEnd", "\n}\n") + "{\n" + cut('const nav = $("tree");', "\n}\n") + r"""
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
@@ -1342,11 +1342,19 @@ out.push(see);
 team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects it
 (async () => {
   await dropTeam({kind: "team", id: "c"}, d); out.push(calls, folded[FAVS]);  // starred and the group opened, not moved
-  const btn = k => ({dataset: {k}, focus() { out.push("focus " + k); }});
-  let kids = [btn("s:b")]; const box = {contains: () => true, querySelectorAll: () => kids, querySelector: () => kids[0]};
+  // a reorder inside Favorites saves the order only and leaves Work folded; one for a team that has since left Work does nothing
+  const done = []; c.favorite = true; folded.Work = true; drag = null; drawRail(); target[".fgroup.favs"] = {};
+  drag = {kind: "team", id: "c"}; target["a[data-t]"] = row("b"); const r = dropAt(e); drag = null;
+  calls = []; await dropTeam({kind: "team", id: "c"}, r); done.push(calls, folded.Work);
+  calls = []; c.folder = "Play"; drawRail(); await dropTeam({kind: "team", id: "c"}, r); done.push(calls);
+  c.folder = "Work"; c.favorite = false; delete folded.Work; drawRail();
+  const btn = (k, ariaPressed) => ({dataset: {k}, ariaPressed, focus() { out.push("focus " + k); }, scrollIntoView(o) { done.push(["scroll", k, o.block]); }});
+  let kids = [btn("s:b", "true")]; const box = {contains: () => true, querySelectorAll: () => kids, querySelector: () => kids[0]};
   document.activeElement = kids[0];
-  keepFocus(box, () => kids = [btn("c:a"), btn("s:b")]);  // unstarred: the star on its row, wherever that went
+  keepFocus(box, () => kids = [btn("c:a"), btn("s:b", "false")]);  // unstarred: the star on its row, wherever that went
   keepFocus(box, () => kids = [btn("c:a")]);  // into a folded folder: the top of the tree
+  // only (un)starring scrolls to the star: not the poll's redraw of the same one
+  for (const now of ["false", "true"]) { kids = [btn("s:b", "false")]; document.activeElement = kids[0]; keepFocus(box, () => kids = [btn("s:b", now)]); }
   drag = null; const press = [], redrawn = () => { const was = tree; drawRail(); return tree !== was; };
   const release = (t, ev = {}) => { const was = tree; on[t](ev); const early = tree !== was; later.splice(0).forEach(f => f()); return [early, tree !== was]; };
   const space = {key: " "}, down = (button = 0) => on["tree pointerdown"]({button});
@@ -1358,10 +1366,11 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
   down(2); press.push(redrawn(), release("pointerup"));  // only the main button holds
   down(); redrawn(); const was = tree; on["tree dragend"](); press.push(tree !== was);  // a drag's end releases the pointer
   out.push(press);
+  out.push(done);
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        shown, stars, clicks, head, shut, unstarred, allstarred, counted, folder, drops, see, calls, folded, own, top, press = out
+        shown, stars, clicks, head, shut, unstarred, allstarred, counted, folder, drops, see, calls, folded, own, top, again, same, press, done = out
         group = lambda *ids: ["fgroup favs", list(ids)]  # noqa: E731
         rest = [["team", ["a"]], ["team", ["bad"]]]
         old = ["fgroup archived", ["old"]]
@@ -1382,7 +1391,9 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         waited, drawn, still = False, [False, True], [False, False]
         self.assertEqual(press, [waited, drawn, waited, still, still, drawn, waited, still, still, drawn, waited, drawn, True, still, True])
         self.assertEqual((calls, folded), ([["/api/settings", {"favorite": True}, "c"]], False))
-        self.assertEqual((own, top), ("focus s:b", "focus c:a"))
+        self.assertEqual((own, top, again, same), ("focus s:b", "focus c:a", "focus s:b", "focus s:b"))
+        scroll = lambda k: ["scroll", k, "nearest"]  # noqa: E731
+        self.assertEqual(done, [[["order", "c", "b"]], True, [], scroll("s:b"), scroll("c:a"), scroll("s:b")])
 
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
