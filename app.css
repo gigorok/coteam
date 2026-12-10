@@ -65,7 +65,6 @@
   #tree .th .n { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }  /* "2 working" takes only what the name leaves */
   #tree .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #tree .m { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 4px 8px 4px 20px; border-radius: 5px; white-space: nowrap; }
-  #tree .m .mav { flex: none; margin: 0; }
   #tree .m .perm { margin: 0 0 0 -3px; }  /* right after the name */
   #tree .m .n { flex: 0 1000 auto; min-width: 9ch; max-width: 62%; margin-left: auto; text-align: right; overflow: hidden; text-overflow: ellipsis; font: 11px var(--mono); color: var(--muted); }  /* gives way before the name; 9ch keeps "needs you" */
   #tree .m .n:empty { min-width: 0; }
