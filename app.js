@@ -354,7 +354,7 @@ function switchItems(q, to) {
   return items.sort((a, b) => rank(a) - rank(b));
 }
 const MARKS = { needs: "needs you", failed: "failed", blocked: "blocked" };
-let switcher;
+let switcher, swSending = false;  // one send at a time, across openings
 function openSwitcher() {
   if (!switcher) {
     switcher = h("dialog", { id: "switcher", class: "modal", "aria-label": "Go to or message" });
@@ -366,15 +366,16 @@ function openSwitcher() {
     document.body.append(switcher);
   }
   // shortcut: the list is made on opening and on typing, not by the 3 s poll; redraw from loadOverview if it ever stays open that long
-  let items = [], pick = 0, to = null, sending = false;
+  let items = [], pick = 0, to = null, token;  // token: the name typed after @
   const go = i => {
     if (i.text) return message(i);
     switcher.close(); location.hash = i.href;
   };
   // the palette stays open, with the text, until the server has it: a failed send loses nothing
   const message = async i => {
-    if (sending) return;
-    sending = true;
+    if (swSending) return;
+    swSending = true;
+    input.readOnly = true;  // nothing typed meanwhile is lost when the send closes the palette
     const open = () => switcher.open && input.isConnected;  // not closed, or reopened, meanwhile
     try {
       await sendTo(i.t.id, i.m.name, i.text);
@@ -383,7 +384,7 @@ function openSwitcher() {
     } catch (e) {
       if (open()) none.textContent = e.message;
       else $("err").textContent = `Not sent to ${i.m.display}: ${e.message}`;
-    } finally { sending = false; }
+    } finally { swSending = input.readOnly = false; }
   };
   const input = h("input", { type: "text", role: "combobox", "aria-label": "Go to or message", "aria-controls": "sw-list", "aria-expanded": "true", "aria-autocomplete": "list", placeholder: "Go to or message… (@name text sends)", autocomplete: "off", spellcheck: "false" });
   const list = h("ul", { id: "sw-list", role: "listbox", "aria-label": "Pages, teams and members" }), none = h("p", { class: "muted", role: "status" });
@@ -394,19 +395,26 @@ function openSwitcher() {
     input.setAttribute("aria-activedescendant", `sw-${n}`);
     list.children[n].scrollIntoView({ block: "nearest" });
   };
-  const draw = () => {
+  const draw = keep => {  // keep: the member to leave selected
     items = switchItems(input.value, to);
     list.replaceChildren(...items.map((i, n) => h("li", { id: `sw-${n}`, role: "option", onclick: () => go(i), onmousedown: e => e.preventDefault() },  // focus stays in the input
       i.m ? st(i.m.state) : i.sub === "page" ? h("span", { class: "sw-page", "aria-hidden": "true" }, "→") : el("span", "sw-team"), el("b", "", i.name), el("span", "muted", i.sub), i.mark && el("span", `tag ${i.mark}`, MARKS[i.mark]))));
     none.textContent = items.length ? "" : "Nothing matches.";
-    select(0);
+    select(Math.max(0, items.findIndex(i => keep?.m && i.m?.name === keep.m.name && i.t.id === keep.t.id)));
   };
-  input.oninput = () => { if (!/^\s*@/.test(input.value)) to = null; draw(); };
+  // another name after @ drops Tab's pick and the selection; the text after it keeps both, so an edit never changes the recipient
+  input.oninput = () => {
+    const was = token;
+    token = /^\s*@(\S*)/.exec(input.value)?.[1].toLowerCase();
+    const same = token !== undefined && token === was;
+    if (!same) to = null;
+    draw(same ? items[pick] : null);
+  };
   input.onkeydown = e => {
-    const m = e.key === "Tab" && !e.shiftKey && items[pick]?.m && items[pick];
+    const m = e.key === "Tab" && !e.shiftKey && !input.readOnly && items[pick]?.m && items[pick];
     if (m) {  // Tab on a member: write to them
-      e.preventDefault(); to = { team: m.t.id, name: m.m.name };
-      input.value = `@${m.m.name} ${/^\s*@\S*\s+([\s\S]*)$/.exec(input.value)?.[1] ?? ""}`; draw(); return;
+      e.preventDefault(); to = { team: m.t.id, name: token = m.m.name };
+      input.value = `@${m.m.name} ${/^\s*@\S*\s+([\s\S]*)$/.exec(input.value)?.[1] ?? ""}`; draw(m); return;
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) select((pick + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length); }
     else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (items[pick]) go(items[pick]); }  // 229: WebKit's Enter that ends an IME composition

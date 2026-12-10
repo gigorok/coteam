@@ -1075,6 +1075,36 @@ console.log(JSON.stringify(out));"""
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
         self.assertIn("location.hash = i.href;", app)
 
+    def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        cut = lambda a, b: app[app.index(a):app.index(b, app.index(a))]  # noqa: E731
+        js = """const h = (tag, p, ...kids) => ({value: "", ...p, attrs: {}, children: kids.flat(), isConnected: true,
+  setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute() {}, scrollIntoView() {}, focus() {},
+  replaceChildren(...k) { for (const c of this.children) if (c) c.isConnected = false; this.children = k; }, showModal() { this.open = true; }, close() { this.open = false; }});
+const el = (tag, c, text) => h(tag, {class: c}, text), st = () => null, toast = () => {}, needsYou = () => [], byFolder = t => [["", t]];
+const document = {body: {append() {}}}, view = "dash", team = null, sent = [];
+let release;
+const sendTo = (t, name, text) => (sent.push([t, name, text]), new Promise(ok => release = ok));
+const over = {teams: ["demo", "other"].map(id => ({id, name: id, members: ["lead", "rita"].map(name => ({name, display: name}))}))};
+""" + cut("const PAGES", "// Mac: Cmd only") + """
+openSwitcher();
+let [input, list] = switcher.children;
+const type = v => { input.value = v; input.oninput(); };
+const key = k => input.onkeydown({key: k, preventDefault() {}});
+const picked = () => list.children[+input.attrs["aria-activedescendant"].slice(3)].children.at(-2).children[0];  // its team
+const out = [];
+type("@lead check docs"); key("ArrowDown"); type("@lead check docs!"); out.push(picked());
+type("@le"); key("ArrowDown"); key("Tab"); type(input.value + "x"); out.push(picked(), list.children.length);
+type("@rita"); type("@lead"); out.push(list.children.length, picked());  // the pin is gone
+type("@lead hi"); key("Enter"); out.push(input.readOnly);
+key("Tab"); out.push(input.value);
+switcher.close(); openSwitcher(); [input, list] = switcher.children; type("@lead again"); key("Enter"); out.push(sent.length);
+release(); setImmediate(() => { key("Enter"); out.push(sent.length, switcher.open); console.log(JSON.stringify(out)); });"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["other", "other", 1, 2, "demo", True, "@lead hi", 1, 2, True])
+
     def test_page_rail_order_from_drag_and_drop(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
