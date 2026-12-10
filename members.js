@@ -220,6 +220,7 @@ async function loadArtifacts() {
   });
 }
 function showArtifacts(opening) {
+  if (opening) artShown = null;  // a file may have been edited in place since: fetch the preview again
   drawArtifacts();
   if (opening || artSig !== teamsSig()) poll(loadArtifacts)();
 }
@@ -257,7 +258,8 @@ function drawArtifacts() {
   $("f-note").textContent = note;
   $("f-th-when").setAttribute("aria-sort", artOld ? "ascending" : "descending");
   $("f-when").textContent = artOld ? "When ↑" : "When ↓";
-  const rows = paged("files", artTeam + "|" + kind + "|" + artOld, items, draw, drawArtifacts);  // even when empty: a filter change resets the count
+  const more = () => { const n = artRows.size; drawArtifacts(); [...artRows.values()][n]?.btn.focus(); };  // the pager button was replaced
+  const rows = paged("files", artTeam + "|" + kind + "|" + artOld, items, draw, more);  // even when empty: a filter change resets the count
   $("f-more").replaceChildren(...(items.length > PAGE ? rows.splice(-1) : []));  // the pager can't be a table row
   $("f-list").replaceChildren(...rows);
   $("f-table").hidden = !items.length;
@@ -271,14 +273,15 @@ function pickArtifact(f) {
   drawPreview(f);
 }
 function closePreview() {
-  const row = artRows.get(artSel);
+  const row = artRows.get(artSel), open = !$("f-prev").hidden;
   pickArtifact(null);
-  row?.btn.focus();
+  if (open) (row?.btn || $("f-when")).focus();  // sorting can move the picked row off the page
 }
 function drawPreview(f) {
   const key = f ? JSON.stringify([artKey(f), f.ts, f.size, f.exists, teamName(f.t)]) : "";
   if (key === artShown) return;  // a redraw keeps the panel's scroll and text selection
   artShown = key;
+  $("f-table").classList.toggle("slim", !!f);  // narrow windows drop columns beside the preview (app.css)
   const box = $("f-prev");
   box.hidden = !f;
   if (!f) return box.replaceChildren();
@@ -289,7 +292,7 @@ function drawPreview(f) {
     h("img", { src: url, alt: artName(f), onerror: e => e.target.parentNode.replaceWith(el("p", "muted", "Could not load the image.")) })));
   else if (!f.url) {
     if (!/\.(md|csv|html)$/i.test(f.path)) body.append(el("p", "muted", "No preview for this kind of file."));
-    // shortcut: the whole file is fetched for its first lines, so a big one has no preview; ask for a range if that matters
+    // shortcut: up to 1 MB is sent for a few first lines, so a bigger file has no preview; ask for a range if that matters
     else if (f.size > 2 ** 20) body.append(el("p", "muted", "Too big to preview."));
     else { body.append(el("p", "muted", "Loading…")); previewText(url, body, /\.md$/i.test(f.path)); }
   }
@@ -306,6 +309,8 @@ async function previewText(url, body, markdown) {
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error((await r.json()).error);
+    // the listed size may be old: the file can have grown since
+    if (+r.headers.get("Content-Length") > 2 ** 20) { r.body.cancel(); return body.replaceChildren(el("p", "muted", "Too big to preview.")); }
     const all = await r.text(), text = all.split("\n", 30).join("\n").slice(0, 4000);
     body.replaceChildren(...(markdown ? md(text) : [el("pre", "", text || "(empty)")]), ...(text.length < all.length ? [el("p", "muted", "First lines of the file.")] : []));
     body.querySelectorAll(".mention").forEach(b => b.replaceWith(b.textContent));  // md() chips name the open team's members, not this file's

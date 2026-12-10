@@ -1493,7 +1493,8 @@ const node = (tag, props, kids) => ({tag, props: {...props}, kids: kids.flat(Inf
 const h = (tag, props, ...kids) => node(tag, props || {}, kids), el = (tag, cls, text) => h(tag, {class: cls}, text);
 const els = {}, $ = id => els[id] ||= node("div", {}, []);
 $("f-prev").hidden = true;  // as in index.html
-const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
+let pageN = 50, showMore;
+const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, redraw) => (showMore = redraw, items.slice(0, pageN).map(draw)), history = {replaceState(s, t, url) { location.hash = url; }};
 const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
@@ -1559,8 +1560,11 @@ const file = (name, day, more) => ({path: "/w/docs/" + name, exists: true, size:
 const files = [file("a.png", 1), file("notes.md", 5), file("gone.csv", 4, {exists: false, size: 0}), file("lost.csv", 3), file("paper.pdf", 2), file("huge.html", 7, {size: 2 ** 21})];
 const api = async url => url === "/api/files" ? files : [{url: "https://x/pr/1", label: "PR 1", by: "dev", ts: "2026-01-06"}];
 const asked = [];
+let size = 100, cancelled = 0, slim;
+$("f-table").classList.toggle = (c, on) => slim = on;
 const fetch = async url => (asked.push(url), url.endsWith("lost.csv") ? {ok: false, json: async () => ({error: "not one of the team's files"})}
-  : {ok: true, text: async () => Array.from({length: 40}, (_, i) => "line " + (i + 1)).join("\n")});
+  : {ok: true, headers: {get: () => String(size)}, body: {cancel: () => cancelled++},
+     text: async () => Array.from({length: 40}, (_, i) => "line " + (i + 1)).join("\n")});
 const names = () => $("f-list").kids.map(tr => text(tr).split(" ")[0]);
 const marked = () => $("f-list").kids.filter(tr => tr.props["aria-current"]).map(tr => text(tr).split(" ")[0]);
 const row = name => $("f-list").kids.find(tr => text(tr).startsWith(name));
@@ -1583,6 +1587,12 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
   $("f-kind").value = "links"; $("f-kind").onchange(); out.filtered = $("f-prev").hidden;
   $("f-kind").value = ""; $("f-kind").onchange(); out.back = $("f-prev").hidden;
   $("v-artifacts").onkeydown({key: "Escape"}); out.closed = [$("f-prev").hidden, marked(), focused === artRows.get("a /w/docs/huge.html").btn];
+  out.asked = [...asked]; await pick("notes.md"); out.slim = [slim]; asked.length = 0;
+  showArtifacts(false); await tick(); out.stayed = asked.length;
+  size = 2 ** 21; showArtifacts(true); await tick(); out.reopened = [asked.length, cancelled, text($("f-prev"))];
+  pageN = 1; drawArtifacts(); $("v-artifacts").onkeydown({key: "Escape"});  // the picked row is past the page
+  out.offPage = [focused === $("f-when"), slim]; out.slim.push(slim);
+  drawArtifacts(); pageN = 3; showMore(); out.more = focused === [...artRows.values()][1].btn;
   console.log(JSON.stringify(out));
 })();
 """)
@@ -1607,6 +1617,12 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
         self.assertEqual(out["asked"], ["a:/w/docs/notes.md", "a:/w/docs/lost.csv"])  # only text files that exist and aren't huge
         self.assertEqual((out["kept"], out["filtered"], out["back"]), (True, True, False))
         self.assertEqual(out["closed"], [True, [], True])
+        self.assertEqual(out["slim"], [True, False])  # narrow windows drop columns only beside the preview
+        self.assertEqual(out["stayed"], 0)
+        self.assertEqual(out["reopened"][:2], [1, 1])  # opening the page fetches again, and a file that grew is dropped
+        self.assertIn("Too big to preview.", out["reopened"][2])
+        self.assertEqual(out["offPage"], [True, False])
+        self.assertTrue(out["more"])  # Show more: focus on the first new row
 
     def test_page_shows_the_logo_inline_and_keeps_its_title(self):
         page = page_text()
