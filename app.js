@@ -68,8 +68,8 @@ const HUES = [212, 25, 165, 320, 95, 245, 45, 188, 0, 135, 280, 62];
 const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % HUES.length];
 // Yellow to cyan are bright at a given lightness, so on the light theme their names need darker text.
 const nameColor = hue => `--hue: ${hue}; --light: ${hue > 40 && hue < 200 ? 28 : 36}%`;
-// A round emoji avatar in the member's colour. Muted, translucent: fine on light and dark.
-const avatar = m => h("span", { class: "mav", "aria-hidden": "true", style: `background: hsl(${hueOf(m)} 55% 55% / .28)` }, m.icon || "👤");
+// The member's emoji, no tint behind it.
+const avatar = m => h("span", { class: "mav", "aria-hidden": "true" }, m.icon || "👤");
 // Model names come from the table in /api/models (modelList, chat.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
 const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
 const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ? [...c.models, c.default].find(x => x && (x.alias === v || x.id === v)) : undefined; };
@@ -99,9 +99,11 @@ const permTag = m => m.permanent ? el("span", "perm", "permanent") : "";
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s });
 const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids
 const teamOf = id => over?.teams.find(t => t.id === id);
+// 24-hour clock, whatever the locale. stamp: date and time in full, for tooltips
+const stamp = ts => new Date(ts).toLocaleString([], { hourCycle: "h23" });
 // time of day; with the date too (year only if not this one) when the local day isn't today. clock=true: never the date
 const time = (ts, clock) => {
-  const d = new Date(ts), now = new Date(), o = { hour: "2-digit", minute: "2-digit" };
+  const d = new Date(ts), now = new Date(), o = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
   if (clock || d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], o);
   return d.toLocaleString([], { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }), ...o });
 };

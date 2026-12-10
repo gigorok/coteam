@@ -257,7 +257,7 @@ function drawArtifacts() {
       el("td", "", f.url ? "link" : f.path.split(".").pop().toUpperCase()),
       h("td", { title: artBy(f) }, artBy(f)),
       h("td", { title: teamName(f.t) }, artTeamLink(f)),
-      h("td", { title: new Date(f.ts).toLocaleString() }, ago(f.ts)));
+      h("td", { title: stamp(f.ts) }, ago(f.ts)));
     artRows.set(key, { tr, btn });
     return tr;
   };
@@ -304,7 +304,7 @@ function drawPreview(f) {
   }
   box.replaceChildren(
     h("div", { class: "bar" }, h("h2", null, artName(f)), h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
-    h("dl", null, row("Team", artTeamLink(f)), row("Member", artBy(f)), row("When", `${new Date(f.ts).toLocaleString()} (${ago(f.ts)})`),
+    h("dl", null, row("Team", artTeamLink(f)), row("Member", artBy(f)), row("When", `${time(f.ts)} (${ago(f.ts)})`),
       f.url ? row("URL", h("a", { class: "ext mono", href: url, target: "_blank", rel: "noopener" }, url)) : row("Path", el("span", "mono", f.path)),
       !f.url && f.exists && row("Size", fileSize(f.size))),
     ...(f.exists === false ? [] : [h("a", { class: "btn", href: url, target: "_blank", rel: "noopener", onclick: img ? viewImage : null }, "Open")]),

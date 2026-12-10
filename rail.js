@@ -134,7 +134,8 @@ function memberRow(t, o) {
     o.queued && `${o.queued} queued`, o.bg && `${o.bg} bg`, subs(o)].filter(Boolean).join(" · ") || (o.cli === "codex" ? "codex" : "");
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
   const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
-  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, tip, status].filter(Boolean).join("\n") },
+  const note = [stall?.textContent, what].filter(Boolean).join(" · ");  // the row can cut it: the tooltip has it whole
+  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, status].filter(Boolean).join("\n") },
     st(o.state || "idle"), avatar(o), h("span", { class: "nm" }, o.display), permTag(o),
     h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
@@ -155,11 +156,11 @@ function teamRows(t) {
 function teamNode(t) {
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
   const shut = treeShut[t.id] ?? t.id !== team;
-  return h("div", { class: "team" },
+  return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[t.id] = !shut; try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} drawRail(); } }, shut ? "▸" : "▾"),
-      h("a", { href: `#/teams/${t.id}`, "data-t": t.id, "data-k": `t:${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
-        h("span", "", el("span", "nm", t.name), sbx(t), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""))),
+      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
+        h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : ""))),
     shut ? null : teamRows(t));
 }
 // a redraw replaces every node: keep keyboard focus on the same link or button, found by its data-k
@@ -303,7 +304,7 @@ function drawDash() {
         h("section", { class: "card feed", "aria-labelledby": "feed-h" },
           h("h2", { id: "feed-h" }, "Recent activity"),
           over.feed.length ? h("ol", { class: "list" }, over.feed.slice(0, 15).map(e => h("li", null,
-            h("time", { datetime: e.ts, title: new Date(e.ts).toLocaleString() }, feedTime(e.ts)),
+            h("time", { datetime: e.ts, title: stamp(e.ts) }, feedTime(e.ts)),
             h("a", { href: `#/teams/${e.team}/chat/${e.member}`, "data-k": feedKey.get(e) }, h("b", null, e.who), " ", el("span", "muted", e.team_name)),
             h("span", { class: `txt ${e.kind}` }, e.n > 1 ? el("b", "", `${e.n} answers: `) : null,
               e.kind === "block" ? `blocked: ${e.text}` : e.text))))
