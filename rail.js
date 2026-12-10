@@ -364,7 +364,7 @@ function spendFact(t) {
   const dock = docked(), note = t.over ? (spendUnknown(t) ? t.over : "turns wait") : none ? "no cap" : left;
   const text = dock ? spendText(t).replace(/(\$\d{3,})\.\d\d/g, "$1") + (note && ` · ${note}`) : full;
   const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
-  if (t.archived) return el("span", cls, text);
+  if (t.archived) return h("span", { class: cls, title: dock ? full : null }, text);
   return h("span", null, h("a", { id: "t-spend", class: cls, href, title: dock ? full : null, onclick: e => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
     e.preventDefault();
