@@ -811,12 +811,12 @@ const save = () => { ed.next = tplBody(ed); if (!ed.busy) { const e = ed; e.busy
         self.assertIn('$("dzone").hidden = old || !!t.unreadable', head)
         self.assertIn("#v-team.unreadable", page)  # hides Hire like an archived team
 
-    def test_page_missing_team_hides_every_tab(self):
+    def test_page_missing_team_hides_every_panel(self):
         page = page_text()
         head = page[page.index("function drawTeamHead"):]
         # before the early return, so it is also removed when a real team is drawn again; no values of the last team, nothing to save
         self.assertIn('$("v-team").classList.toggle("missing", !!over && !t)', head[:head.index("if (!t)")])
-        self.assertIn("#v-team.missing > [role=tabpanel] { display: none !important; }", page)
+        self.assertIn("#v-team.missing > [data-panel], #v-team.missing :is(#t-back, #t-gear) { display: none !important; }", page)
 
     def test_page_settings_loads_keep_to_their_team_and_keep_unsaved_edits(self):
         import shutil
@@ -967,12 +967,12 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, {"afterLate": "new", "afterSave": "new", "tpl": [True, ["tpl"]], "left": []})
 
-    def test_page_a_missing_team_that_appears_loads_the_open_tab(self):
+    def test_page_a_missing_team_that_appears_loads_the_open_panel(self):
         page = page_text()
         head = page[page.index("let missingTeam = null;"):]
         head = head[:head.index("// ---------- routing")]
         self.assertIn("const appeared = !!t && missingTeam === team;", head)
-        self.assertIn("if (appeared) drawTabs();", head)
+        self.assertIn("else if (appeared) drawPanel();", head)
 
     def test_page_archive_is_in_the_settings_danger_zone_and_spend_links_to_the_cap(self):
         page = page_text()
@@ -987,9 +987,9 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         head = page[page.index("function drawTeamHead"):]
         self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
 
-    def test_page_team_status_panel_is_on_the_chat_tab_only(self):
+    def test_page_team_status_panel_is_on_the_chat_only(self):
         page = page_text()
-        chat = page[page.index('<div id="tab-chat"'):page.index('<div id="tab-members"')]
+        chat = page[page.index('<div id="tab-chat"'):page.index('id="tab-hire"')]
         self.assertIn('id="lead-status"', chat)
 
     def test_page_folder_field_suggests_existing_folders(self):
@@ -1177,7 +1177,6 @@ console.log(JSON.stringify(out));"""
         self.assertRegex(css, r"#members \.mdl > :first-child \{[^}]*text-overflow: ellipsis")  # the model cuts, the time doesn't
         self.assertIn("#members .wk { flex: none;", css)
         self.assertRegex(css, r"#members \.r > \.tg \{[^}]*text-overflow: ellipsis")
-        self.assertIn('m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ")', src)  # subs is a bare label: the Members tab adds its own separator
 
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
@@ -1258,6 +1257,67 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
         self.assertEqual(out, [["follow-up", ["b"]], ["again", ["c"]], ["", []], ["", []], ["kept", []],
                                ["u", "ann", "u/ann", ["u/ann"], "hi", []], ["", []], [None, None]])
         self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
+
+    def test_page_team_view_is_the_chat_with_settings_and_hire_in_its_place(self):
+        page = page_text()
+        for gone in ('id="tabs"', "tab-members", 'id="m-rows"', "drawMembersTab"):
+            self.assertNotIn(gone, page)
+        self.assertIn('id="t-gear" aria-label="Team settings" title="Team settings"', page)
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        rail, chat = (ROOT / "rail.js").read_text(), (ROOT / "chat.js").read_text()
+        js = r"""
+const els = {}, $ = id => els[id] ||= {attrs: {}, dataset: {}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; }};
+const document = {activeElement: null}, location = {hash: ""}, window = {scrollTo() {}};
+const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
+let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
+let members = [{name: "lead"}, {name: "ann", fired: true}, {name: "bob", fired: true}];
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
+const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop;
+""" + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
+            rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
+            chat[chat.index("let firedOpen"):chat.index("function render()")] + r"""
+const at = hash => { location.hash = hash; route(); return [tab, ["chat", "settings", "hire"].filter(x => !$("tab-" + x).hidden).join(), $("t-back").hidden, $("t-gear").attrs["aria-current"], $("t-gear").href]; };
+const out = ["#/teams/t/chat", "#/teams/t/settings", "#/teams/t/hire", "#/teams/t/members", "#/teams/t/files-links"].map(at);
+for (const [panel, button] of [["settings", "t-back"], ["hire", "t-back"], ["hire", "hire-cancel"]]) {
+  at("#/teams/t/" + panel); document.activeElement = $(button); at("#/teams/t/chat");
+  out.push(["t-gear", "hire-toggle"].find(id => document.activeElement === $(id)));
+}
+const rows = () => extraRows(m => m.name).map(r => typeof r === "string" ? r : r.kids[0].text || r.kids[0].kids.join(""));
+out.push(rows());
+extraRows(m => m)[1].kids[0].props.onclick(); out.push(rows());
+firedOpen = false; current = "bob"; out.push(rows());
+members = [{name: "lead"}]; out.push(rows());
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        chat_view = ["chat", "chat", True, "false", "#/teams/t/settings"]
+        self.assertEqual(out, [
+            chat_view, ["settings", "settings", False, "page", "#/teams/t/settings"], ["hire", "hire", False, "false", "#/teams/t/settings"],
+            chat_view, chat_view,  # old tab names are just the chat
+            "t-gear", "hire-toggle", "hire-toggle",
+            ["+ Hire", "▸Fired (2)"], ["+ Hire", "▾Fired (2)", "ann", "bob"], ["+ Hire", "▸Fired (2)", "bob"], ["+ Hire"]])
+
+    def test_page_late_hire_answer_leaves_another_team_alone(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "members.js").read_text()
+        js = r"""
+let team, wantMember, resets, loads, answer;
+const location = {}, els = {}, $ = id => els[id] ||= {value: "", reset() { resets++; }};
+const guard = f => f, api = () => new Promise(r => answer = r), loadMembers = async () => { loads++; }, loadOverview = () => {}, poll = f => f;
+""" + src[src.index('$("hire").onsubmit'):src.index("function showModels")] + r"""
+const hire = async then => {
+  team = "demo"; wantMember = null; location.hash = "#before"; resets = loads = 0;
+  const done = $("hire").onsubmit({preventDefault() {}});
+  team = then; answer({note: "ann"}); await done;
+  return [location.hash, wantMember, resets, loads];
+};
+(async () => console.log(JSON.stringify([await hire("demo"), await hire("other"), await hire(null)])))();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        left = ["#before", None, 0, 0]
+        self.assertEqual(out, [["#/teams/demo/chat/ann", "ann", 1, 1], left, left])
 
     def test_page_chat_member_list_sets_the_lead_apart(self):
         import shutil
@@ -1385,7 +1445,7 @@ console.log(JSON.stringify(out));"""
 
     def test_page_artifacts_merges_every_teams_files_and_links(self):
         page = page_text()
-        self.assertIn('const TABS = ["chat", "members", "settings"]', page)
+        self.assertIn('const TEAM_PANELS = ["chat", "settings", "hire"]', page)
         for gone in ("tab-files", "Files & links</", '"Files & links"', "loadFiles", "teamFiles"):
             self.assertNotIn(gone, page)
         if not shutil.which("node"):
@@ -1407,8 +1467,8 @@ const api = async (url, body, t) => {
 };
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
-const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawTabs = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
-const TABS = ["chat", "members", "settings"];
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
+const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const shown = () => $("f-list").kids.map(text);
@@ -1543,11 +1603,6 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("Jump to the latest message", page)
         self.assertIn("newmsg: unseen", page)  # a chat we come back to keeps its 'new' state
         self.assertNotIn('$("newmsg").hidden', page)
-
-    def test_page_members_filter_shows_everyone_on_an_archived_team(self):
-        page = page_text()
-        self.assertIn('const show = t.archived ? "all" : memShow;', page)  # Active would be empty; the saved choice is not touched
-        self.assertIn('$("m-show").disabled = !!t.archived;', page)
 
     def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
         page = page_text()
@@ -1736,9 +1791,6 @@ $("h-cli").value = "claude";
         self.assertIn(".two.three { grid-template-columns: repeat(3, 1fr); }", page)  # Model, Effort, Groups in one row; stacked on phones
         self.assertIn("    .dash, .two, .two.three,", page)
         self.assertIn("form.grid select { appearance: none;", page)  # same box as an input in WebKit too, so fields line up
-        # "anywhere" alone squeezes them; "break-word" alone lets one long path or branch widen the table past the page: both are needed
-        self.assertIn(".members td:nth-child(3), .members td.mono { overflow-wrap: anywhere; }", page)
-        self.assertIn(".members td:nth-child(3) { width: 35%; min-width: 200px; } .members td.mono { min-width: 9em; }", page)
         self.assertEqual(page.count(" pinned = "), 2)  # the declaration and pin(): the only writer
         self.assertNotIn("scrollTop = $(", page)  # every scroll to the end goes through toBottom()
 
@@ -1751,7 +1803,7 @@ $("h-cli").value = "claude";
         part = "\n".join([page_model_names(src),
                           src[src.index("const ctxBand"):src.index("const stateOf")],
                           src[src.index("// a member's model or effort (the composer"):src.index("\n});\n", src.index("const saveRun =")) + 4],
-                          src[src.index("const CLI_NAMES"):src.index("// A row's model or effort choice.")],
+                          src[src.index("const CLI_NAMES"):src.index("// Newest PAGE items")],
                           src[src.index("// The composer's tool row"):src.index("// Attachments: picked, pasted or dropped files")]])
         js = """const els = {}, on = {}, listen = at => (type, f) => { on[`${at} ${type}`] = f; };
 const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: {}, draws: 0, style: { setProperty(k, v) { this[k] = v; } },
@@ -1763,8 +1815,8 @@ const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
-let cfg = {}, reloaded = 0, drew = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
-const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, drawMembersTab = () => { drew++; }, loadCommands = async () => { reloaded++; };
+let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
+const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
 const calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
@@ -1859,16 +1911,12 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
   press("cli:codex"); const going = press("cli-go"); await tick(); done.at(-1).ok(); await going; sw.push(calls.slice(from), reloaded, clis().length);
   open({ state: "working" }); sw.push(clis(), buttons().find(b => b.a["data-key"] === "cli:codex").a.title);
   members = [{ name: "dev", busy: true }]; open(); sw.push(clis()); members = [];  // the chat's poll is ahead of the overview
-  // the Members row: a picker in the badge's place, and the same confirmation under it
-  const cell = m => { const [s, c] = cliPicker("t", m); return [s.a.class, !!s.a.disabled, s.kids.flat().filter(o => o.a.selected).map(o => o.a.value), c ? [c.kids[0].text, c.kids[1].text] : null]; };
-  const [pick] = cliPicker("t", was); sw.push(cell(was)); pick.value = "codex"; pick.onchange(); sw.push(cell(was));
-  row = { ...was, state: "working" }; sw.push(cell(row)); row = was; sw.push(cell(was));  // dropped by the turn, not hidden
   // an arm ends everywhere it shows, and a button left over from it sends nothing
   const real = setTimeout; let expire; globalThis.setTimeout = (f, ms) => ms === 8000 ? (expire = f, 0) : real(f, ms);
-  const arm = () => { pick.value = "codex"; pick.onchange(); return cliPicker("t", row)[1].kids[1]; }, ends = [], at = calls.length;
-  const shown = () => !!cliPicker("t", row)[1];
+  const arm = () => { open(); press("cli:codex"); return buttons().find(b => b.a["data-key"] === "cli-go"); }, ends = [], at = calls.length;
+  const shown = () => !!armedCli("t", "dev");
   open(); press("cli:codex"); expire(); ends.push(clis().length, !!armedCli("t", "dev"));  // the menu
-  pop.hidden = true; tab = "members"; let go = arm(); let seen = drew; expire(); ends.push(drew - seen, shown()); await go.a.onclick();
+  let go = arm(); expire(); ends.push(shown()); await go.a.onclick();
   for (const other of [{ session: "later" }, { worked: "later" }, { cli: "codex" }]) { row = was; go = arm(); row = { ...was, ...other }; await go.a.onclick(); row = was; ends.push(shown()); }
   go = arm(); members = [{ name: "dev", busy: true }]; ends.push(shown()); members = []; ends.push(shown());
   open(); press("cli:codex"); closePanels(); ends.push(!!armedCli("t", "dev"));  // closed with its menu
@@ -1882,14 +1930,12 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         out, menu, before, after, labels, arrows, panel, compacted, efforts, sw, ends = out
-        self.assertEqual(ends, [2, False, 1, False, False, False, False, False, False, False, 0, "s1", False, ["Codex is off or not installed"]])
+        self.assertEqual(ends, [2, False, False, False, False, False, False, False, False, 0, "s1", False, ["Codex is off or not installed"]])
         idle = [["cli:claude", "true", None, False], ["cli:codex", "false", None, False]]
-        warning = "Starts a new session: Dev won't remember this conversation."
         self.assertEqual(sw, [[], idle, [idle[0], ["cli:codex", "false", "armed", False], ["cli-go", None, "go", False]], 0, 2, 2,
                               [["/api/cli", {"name": "dev", "cli": "codex", "session": "s1"}, "t"]], 1, 2,
                               [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]], "Dev is working; stop them first",
-                              [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]],
-                              ["badge claude", False, ["claude"], None], ["badge claude", False, ["codex"], [warning, "Switch"]], ["badge claude", True, ["claude"], None], ["badge claude", False, ["claude"], None]])
+                              [["cli:claude", "true", None, True], ["cli:codex", "false", None, True]]])
         mid = "medium default"
         self.assertEqual(efforts, [[["low", mid], "effort:medium"], [["low", mid], "effort:low"], [["max", "low", mid], "effort:max"],  # a level the model lacks stays listed
                                    "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
@@ -1931,58 +1977,8 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertIn('id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden>', html)
         self.assertIn('<button type="button" id="ctxring" aria-haspopup="dialog"', card)
         self.assertIn('<span id="sugdesc" hidden></span>', card)
-        self.assertIn("await saveRun(key, m.name, !model && sel.value === dflt ? \"default\" : sel.value, t, m.cli)", src)  # the Members pickers wait in the same line
         self.assertIn("<kbd>Tab</kbd></div>", card)
         self.assertIn('ev.key === "Tab" && !ev.shiftKey && suggestion && !$("msg").value', src)
-
-    def test_page_members_tab_rows_are_compact(self):
-        # checked in headless Chrome: one line for badge and pickers, two lines of role, light and dark
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        fn = src[src.index("function picker"):src.index("// Redraws only the cells")]
-        js = """const team = "t", modelList = {cli: {claude: {models: [{id: "claude-sonnet-5-5", alias: "sonnet", name: "Sonnet 5.5"}], default: null}}}, effortList = {};
-const h = (tag, a, ...kids) => ({ a: a || {}, kids: kids.flat() }), guard = f => f;
-""" + page_model_names(src) + fn + """
-const go = (key, set, dflt, ran) => { modelList.cli.claude.default = dflt || null; const s = picker({name: "a", display: "A", cli: "claude", ran}, key, set);
-  return [s.kids.map(o => o.kids[0]), s.a.title.split(". A change")[0]]; };
-const out = [go("model", null, {id: "claude-opus-5-5", alias: "opus", name: "Opus 5.5"}), go("model", null), go("model", "sonnet"), go("model", "my-model"), go("effort", null), go("model", null, null, "claude-opus-5-4"), go("model", "sonnet", null, "claude-opus-5-4")];
-const posted = [], saveRun = async (key, name, v, t, cli) => posted.push(cli === "claude" ? v : cli), loadMembers = () => {}, loadOverview = () => {}, poll = f => f;
-modelList.cli.claude.models[0] = {...modelList.cli.claude.models[0], effort: "medium", efforts: ["low", "medium"]};
-effortList.claude = ["low", "high"];
-const effort = (model_set, set) => { const s = picker({name: "a", display: "A", cli: "claude", model_set}, "effort", set), o = s.kids.filter(Boolean);
-  return [s, [o.map(x => x.kids[0]), o.find(x => x.a.selected)?.a.value, s.a.title.split(". A change")[0]]]; };
-(async () => {
-  out.push(effort("sonnet", null)[1], effort("sonnet", "low")[1], effort("my-model", null)[1], effort("my-model", "low")[1], effort("sonnet", "medium")[1]);
-  modelList.cli.claude.models[0].efforts = ["low"]; out.push(effort("sonnet", "low")[1]); modelList.cli.claude.models[0].efforts = ["low", "medium"];
-  const [s] = effort("sonnet", "low");
-  for (const v of ["medium", "low"]) { s.value = v; await s.onchange(); }
-  const [u] = effort("my-model", "low"); u.value = "default"; await u.onchange();
-  console.log(JSON.stringify([...out, posted]));
-})();""" + """
-const focused = [], document = {}, button = k => ({ dataset: { focus: k }, focus() { focused.push(k); } });
-const tr = (keys, off) => { const cell = { isEqualNode: () => false, contains: () => true, replaceWith() {}, querySelector: q => { const k = q.split('"')[1]; return keys.includes(k) && k !== off ? button(k) : null; } };
-  return { dataset: { key: "t/a" }, children: [cell], querySelector: () => button("chat"), remove() {} }; };
-""" + src[src.index("function setRows"):src.index("// Newest PAGE items")] + """
-for (const off of [null, "cli"]) { document.activeElement = button("cligo"); setRows({ children: [tr(["cli", "cligo"])], insertBefore() {} }, [tr(["cli"], off)]); }
-process.stderr.write(focused.join());"""
-        run = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True)
-        out = json.loads(run.stdout)
-        self.assertEqual(run.stderr, "cli,chat")  # focus after an expired Switch: the row's picker, or Chat while that is disabled
-        self.assertEqual(out, [[["Opus 5.5 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-5)"], [["default model", "Sonnet 5.5"], "Model: default model"],
-                               [["default model", "Sonnet 5.5"], "Model: sonnet"], [["default model", "my-model", "Sonnet 5.5"], "Model: my-model"],
-                               [["effort"], "Effort: default effort"], [["Opus 5.4 (default)", "Sonnet 5.5"], "Model: default (claude-opus-5-4)"],
-                               [["default model", "Sonnet 5.5"], "Model: sonnet"],
-                               [["low", "medium · default"], "medium", "Effort: default (medium)"], [["low", "medium · default"], "low", "Effort: low"],
-                               [["effort", "low", "high"], "", "Effort: default effort"], [["low", "high", "clear"], "low", "Effort: low"],
-                               [["low", "medium · default", "clear"], "medium", "Effort: medium"],  # set to the default: reselecting fires no change
-                               [["low", "clear"], "low", "Effort: low"],  # the default is not among the levels
-                               ["default", "low", "default"]])
-        self.assertIn('h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))', src)
-        self.assertIn("-webkit-line-clamp: 2;", src)
-        # the fallback widths come first, and @supports names the effort too: its attribute selector would otherwise outrank width: auto
-        self.assertRegex(src, r'select\[data-focus="effort"\] \{ width: 10em; \}\n  @supports \(field-sizing: content\) \{ \.members select, \.members select\[data-focus="effort"\] \{ width: auto;')
 
     def test_page_chat_position_is_kept_per_team_and_member(self):
         page = page_text()
@@ -2046,23 +2042,23 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {} }), guard = f => f;
+let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = {};
 let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
-log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawTabs ran, only the DOM says
+log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, drawMembersTab = noop, closePanels = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop;
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
   const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("const TABS = "):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -2093,7 +2089,7 @@ const out = {};
   out.pinPending = [pinGone, oldest];
   reset(450); await loadLog(); pinGone = "x"; const j = jumpPin({ key: "t9" }); current = "other"; await j; current = "lead";  // left mid-jump: pins untouched
   out.pinLeft = [pinGone, oldest];
-  reset(450); await loadLog(); const q = older(); tab = "members"; await q; tab = "chat";  // hidden chat: the page is dropped, no scroll saved
+  reset(450); await loadLog(); const q = older(); tab = "settings"; await q; tab = "chat";  // hidden chat: the page is dropped, no scroll saved
   out.hidden = [oldest, msgs()[0]];
   // the "New" divider: [what follows each divider, its top in the log, pinned]
   const lines = () => boxes().flatMap((b, i) => b.cls === "unread-line" ? [[label(boxes()[i + 1]), b.getBoundingClientRect().top, pinned]] : []);
@@ -2107,7 +2103,7 @@ const out = {};
   out.beyond = (await open(450, "t100")).map(l => l[0]);
   await older(); out.beyondOlder = [lines().length, boxes()[boxes().findIndex(b => b.cls === "unread-line") + 1].kids[1]._key];
   // answered while another tab is shown: nothing is measured then, the scroll happens once the log shows
-  reset(450); log.scrollTop = 0; since = "t400"; const away = loadLog(); tab = "members"; await away;
+  reset(450); log.scrollTop = 0; since = "t400"; const away = loadLog(); tab = "settings"; await away;
   restoreScroll(); const still = lineWait !== null; tab = "chat"; restoreScroll();
   out.deferred = [still, ...lines()[0]];
   log.scrollTop = 0; pinned = false; lastTop = 0; restoreScroll(); out.once = log.scrollTop;
@@ -2116,16 +2112,16 @@ const out = {};
   const dropped = [msgs().length, since]; await loadLog();
   out.stale = [...dropped, lines()[0][0]];
   // another tab: a request still in flight draws into the hidden log; that reads nothing, the divider and the mark come with the return
-  const away2 = async () => { reset(5); restoreScroll(); since = null; await loadLog(); LOG.push(entry(5)); const r = loadLog(); tab = "members"; await r; };
+  const away2 = async () => { reset(5); restoreScroll(); since = null; await loadLog(); LOG.push(entry(5)); const r = loadLog(); tab = "settings"; await r; };
   await away2(); out.hiddenDraw = [seen["t/lead"], lines().length];
   tab = "chat"; restoreScroll(); out.shown = [seen["t/lead"], lines().map(l => l[0])];
   // nothing drawn while away: the first load after the return places it, before the first of them; the next return keeps it there
-  reset(450); await loadLog(); restoreScroll(); since = null; tab = "members"; LOG.push(...[450, 451, 452, 453].map(entry)); await loadLog();
+  reset(450); await loadLog(); restoreScroll(); since = null; tab = "settings"; LOG.push(...[450, 451, 452, 453].map(entry)); await loadLog();
   tab = "chat"; pinned = false; lastTop = 100; log.scrollTop = 0; restoreScroll(); out.kept = [log.scrollTop, lines().length];
   await loadLog(); out.fetched = [lines().map(l => l[0]), seen["t/lead"]];
-  tab = "members"; LOG.push(entry(455)); await loadLog(); tab = "chat"; restoreScroll(); await loadLog(); out.earlier = lines().map(l => l[0]);
+  tab = "settings"; LOG.push(entry(455)); await loadLog(); tab = "chat"; restoreScroll(); await loadLog(); out.earlier = lines().map(l => l[0]);
   // drawn while hidden and the reader had scrolled up: back on Chat it scrolls to the new divider
-  reset(450); await loadLog(); LOG.push(...Array.from({ length: 30 }, (_, i) => entry(450 + i))); const r = loadLog(); tab = "members"; pinned = false; lastTop = 100; await r;
+  reset(450); await loadLog(); LOG.push(...Array.from({ length: 30 }, (_, i) => entry(450 + i))); const r = loadLog(); tab = "settings"; pinned = false; lastTop = 100; await r;
   tab = "chat"; restoreScroll(); out.scrolled = lines()[0];
   // nothing new: the saved place stays
   reset(450); await loadLog(); pinned = false; lastTop = 100; restoreScroll(); await loadLog(); out.same = [log.scrollTop, lines().length];
@@ -2133,21 +2129,21 @@ const out = {};
   const say = (who, ...tss) => (LOGS[who] ||= []).push(...tss.map(ts => ({ ts, from: who, kind: "msg", text: who + ts })));
   const wait = () => new Promise(r => setTimeout(r)), go = async hash => { location.hash = hash; route(); await wait(); };
   const view_ = () => [lines().map(l => l[0]), seen["t/lead"], seen["t/qa"]];
-  const hiddenReply = async ts => { const p = loadLog(); tab = "members"; $("tab-chat").hidden = true; say("lead", ts); await p; };  // in flight when Members opens
+  const hiddenReply = async ts => { const p = loadLog(); tab = "settings"; $("tab-chat").hidden = true; say("lead", ts); await p; };  // in flight when Settings opens
   const fresh = async () => {
     LOGS = {}; say("lead", "t1"); say("qa", "t2", "t3"); seen = { "t/lead": "t1", "t/qa": "t2" };
     saved.clear(); current = logKey = null; since = null; log.replaceChildren(); members = [{ name: "lead" }, { name: "qa" }]; pinned = true; team = "t";
-    await go("#/teams/t/chat/lead"); await hiddenReply("t4"); await go("#/teams/t/members");
+    await go("#/teams/t/chat/lead"); await hiddenReply("t4"); await go("#/teams/t/settings");
   };
   await fresh(); const unshown = seen["t/lead"];
-  await go("#/teams/t/chat/qa"); out.otherLink = [unshown, ...view_()];  // QA's Chat link from Members: Lead was never shown
+  await go("#/teams/t/chat/qa"); out.otherLink = [unshown, ...view_()];  // QA's Chat link from Settings: Lead was never shown
   await go("#/teams/t/chat/lead"); out.cached = view_();
   await go("#/teams/t/chat/qa"); await go("#/teams/t/chat/lead"); out.reread = view_();  // nothing unread: the last visit's divider is gone
   await fresh(); await go("#/teams/u/chat/x"); const away_ = seen["t/lead"];
   await go("#/teams/t/chat/lead"); members = [{ name: "lead" }]; select("lead"); await wait(); out.teamBack = [away_, ...view_()];  // as loadMembers does
   await fresh(); await go("#/teams/t/chat/qa"); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i)));
   await go("#/teams/t/chat/lead"); out.cachedMore = [lines()[0], lines().length];  // one unread drawn, more to fetch: the divider stays in view
-  await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/members/lead"); out.notShown = seen["t/lead"];  // picked, but Members shows
+  await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/settings/lead"); out.notShown = seen["t/lead"];  // picked, but Settings shows
   await fresh(); await go("#/teams/t/chat"); pinned = false; log.scrollTop = lastTop = 0; say("lead", ...Array.from({ length: 30 }, (_, i) => "t5" + (10 + i))); await loadLog();
   out.scrolledUp = [log.scrollTop, lines().map(l => l[0])];  // scrolled up after the return: the next poll leaves the reader there
   // reopened on a divider with a screenful below it, then New messages ↓ while the load is pending: the reader stays at the bottom
@@ -3005,13 +3001,13 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), [[1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8], 11])  # toasts are checked on every poll
         chat = (ROOT / "chat.js").read_text()
         i = chat.index("let memSeq")
-        js = quiet + """let view = "team", team = "t", tab = "members", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
+        js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, render = () => out.push("render"), drawMembersTab = () => out.push("tab"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, render = () => out.push("render"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
-                         ["render", "tab", "tails", "tails", "render", "tab", "tails"])  # the same answer: tails only; a reset key (models arriving) draws
+                         ["render", "tails", "tails", "render", "tails"])  # the same answer: tails only; a reset key (models arriving) draws
         self.assertIn("delete lastDraw.members; loadMembers(); })();", (ROOT / "members.js").read_text())
         self.assertLess(src.index("drawLimits();"), src.index('if (unchanged("over"'))  # a reset passing mid-minute shows
         self.assertGreater(src.index('$("folders").replaceChildren'), src.index('if (unchanged("over"'))

@@ -88,11 +88,12 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
   <section id="v-team" hidden>
     <div class="thead">
       <div class="tname"><h1 id="t-name"></h1><div class="facts" id="t-facts"></div></div>
-      <div class="tabs" role="tablist" id="tabs"></div>
-      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button></div>
+      <div class="actions"><span class="muted" id="archived-note" hidden></span><button class="primary" id="restore" type="button" hidden>Restore</button>
+        <a class="btn" id="t-back" hidden>← Chat</a>
+        <a class="btn" id="t-gear" aria-label="Team settings" title="Team settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M10.3 2h3.4l.5 2.7 1.9.8 2.3-1.6 2.4 2.4-1.6 2.3.8 1.9 2.7.5v3.4l-2.7.5-.8 1.9 1.6 2.3-2.4 2.4-2.3-1.6-1.9.8-.5 2.7h-3.4l-.5-2.7-1.9-.8-2.3 1.6-2.4-2.4 1.6-2.3-.8-1.9L1.3 13.7v-3.4l2.7-.5.8-1.9-1.6-2.3 2.4-2.4 2.3 1.6 1.9-.8z"/></svg></a></div>
     </div>
 
-    <div id="tab-chat" role="tabpanel">
+    <div id="tab-chat" data-panel>
       <div id="lead-status" class="status" hidden></div>
       <div class="chat">
         <ul id="members" aria-label="Team members"></ul>
@@ -134,36 +135,27 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
       </div>
     </div>
 
-    <div id="tab-members" role="tabpanel" hidden>
-      <div class="head" style="margin-bottom:12px"><span class="muted">Everyone on the team, what they cost and where they work.</span>
-        <div class="actions"><select id="m-show" aria-label="Show members"><option value="active">Active</option><option value="fired">Fired</option><option value="all">All</option></select>
-        <button class="primary" id="hire-toggle" type="button" aria-expanded="false" aria-controls="hire-panel">Hire</button></div></div>
-      <div class="panel" id="hire-panel" hidden>
-        <h2>Hire a member</h2>
-        <form class="grid" id="hire">
-          <div class="two">
-            <label>Name <small>Letters, digits, spaces, - and _, starting with a letter.</small><input id="h-name" required pattern="[A-Za-z][A-Za-z0-9 _\-]{0,47}"></label>
-            <label>Runs on<select id="h-cli"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
-          </div>
-          <label>Role and instructions<textarea id="h-role" rows="4" required></textarea></label>
-          <div class="two three">
-            <label>Model <small>Optional.</small><select id="h-model"></select></label>
-            <label>Effort <small>Optional.</small><select id="h-effort"><option value="">CLI default</option></select></label>
-            <label>Groups <small>Optional, comma-separated.</small><input id="h-groups" placeholder="backend"></label>
-          </div>
-          <label>Icon <small>Optional; one emoji. Default: guessed from the role.</small><input id="h-icon" placeholder="🧪"></label>
-          <label>Git repo <small>Optional; default: the team's repo. The member gets its own worktree.</small><input id="h-repo" placeholder="~/code/myrepos/project"></label>
-          <label class="check"><input type="checkbox" id="h-perm"> Permanent <small>Can't be fired without --force.</small></label>
-          <div class="actions"><button class="primary" id="h-submit">Hire</button><button type="button" id="hire-cancel">Cancel</button><small id="h-off" hidden>Turn on a CLI in <a href="#/settings">Settings</a>.</small></div>
-        </form>
-      </div>
-      <table class="members">
-        <thead><tr><th>Member</th><th>Runs on</th><th>Now</th><th class="num">Turns</th><th class="num">Spend</th><th>Works in</th><th></th></tr></thead>
-        <tbody id="m-rows"></tbody>
-      </table>
+    <div class="panel" id="tab-hire" data-panel hidden>
+      <h2>Hire a member</h2>
+      <form class="grid" id="hire">
+        <div class="two">
+          <label>Name <small>Letters, digits, spaces, - and _, starting with a letter.</small><input id="h-name" required pattern="[A-Za-z][A-Za-z0-9 _\-]{0,47}"></label>
+          <label>Runs on<select id="h-cli"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
+        </div>
+        <label>Role and instructions<textarea id="h-role" rows="4" required></textarea></label>
+        <div class="two three">
+          <label>Model <small>Optional.</small><select id="h-model"></select></label>
+          <label>Effort <small>Optional.</small><select id="h-effort"><option value="">CLI default</option></select></label>
+          <label>Groups <small>Optional, comma-separated.</small><input id="h-groups" placeholder="backend"></label>
+        </div>
+        <label>Icon <small>Optional; one emoji. Default: guessed from the role.</small><input id="h-icon" placeholder="🧪"></label>
+        <label>Git repo <small>Optional; default: the team's repo. The member gets its own worktree.</small><input id="h-repo" placeholder="~/code/myrepos/project"></label>
+        <label class="check"><input type="checkbox" id="h-perm"> Permanent <small>Can't be fired without --force.</small></label>
+        <div class="actions"><button class="primary" id="h-submit">Hire</button><button type="button" id="hire-cancel">Cancel</button><small id="h-off" hidden>Turn on a CLI in <a href="#/settings">Settings</a>.</small></div>
+      </form>
     </div>
 
-    <div id="tab-settings" role="tabpanel" hidden>
+    <div id="tab-settings" data-panel hidden>
       <form class="grid" id="settings-form"></form>
       <div id="mg-box"></div>
       <section class="dzone" id="dzone" aria-labelledby="dzone-h">

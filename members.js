@@ -1,39 +1,10 @@
-// ---------- members tab ----------
-// Active rows come from the overview (live state), fired ones from /api/members. The filter is remembered in this browser.
-const SHOW = "coteam.membershow";
-let memShow = "active"; try { memShow = localStorage.getItem(SHOW) || "active"; } catch (e) {}
-$("m-show").onchange = () => { memShow = $("m-show").value; try { localStorage.setItem(SHOW, memShow); } catch (e) {} const t = teamOf(team); if (t) drawMembersTab(t); };
-function drawMembersTab(t) {
-  const show = t.archived ? "all" : memShow;  // everyone is fired on an archived team; the saved choice stays as it is
-  $("m-show").value = show; $("m-show").disabled = !!t.archived;
-  const fired = show === "active" ? [] : members.filter(m => m.state === "fired").map(m => ({ ...m, fired: true }));
-  const rows = [...(show === "fired" ? [] : t.members), ...fired];
-  setRows($("m-rows"), rows.map(m => {
-    const u = t.by_member[m.name], live = !m.fired && !t.archived;
-    const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
-    return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
-      h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
-      h("td", null, live ? runsOn(t.id, m) : badge(m)),
-      h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
-        : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
-      el("td", "num", String(u?.turns ?? 0)),
-      h("td", { class: "num", title: u?.estimate ? ESTIMATE : null }, !u ? "" : m.cli !== "codex" ? usd(u.cost_usd, u.estimate) : u.cost_usd ? `${usd(u.cost_usd, u.estimate)} · ${tok(u.tokens_in + u.tokens_out)} tokens` : `${tok(u.tokens_in + u.tokens_out)} tokens`),
-      el("td", "mono", m.branch || (m.fired && !m.repo ? "team folder" : "own worktree")),
-      h("td", { class: "acts" }, h("a", { class: "btn small", "data-focus": "chat", href: `#/teams/${t.id}/chat/${m.name}` }, m.fired ? "History" : "Chat"),
-        live && m.state === "working" && h("button", { class: "small danger", type: "button", "data-focus": "stop", "aria-label": `Stop ${m.display}`, title: "Stops the running turn and drops the queued messages", onclick: guard(async () => {  // the turn the page shows, as in the chat's Stop
-          const turn = members.find(x => x.name === m.name)?.turn;
-          if (!turn) throw new Error("The turn changed; try again.");
-          await api("/api/stop", { name: m.name, turn }, t.id);
-          loadMembers(); poll(loadOverview)();
-        }) }, "Stop")));
-  }).concat(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
-}
+// ---------- members: the CLI switch (the composer's menu) and hiring ----------
 // Moving a member between claude and codex starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
-// The composer's menu and the Members rows both offer it, only to a CLI that is on and installed.
+// The composer's menu offers it, only to a CLI that is on and installed.
 const CLI_NAMES = { claude: "Claude", codex: "Codex" };
 // The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
 const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };
-let cliArm = null;  // {team, name, to, who, session, timer}: the one armed switch, for the menu and the Members row alike
+let cliArm = null;  // {team, name, to, who, session, timer}: the one armed switch
 const cliRow = (t, name) => teamOf(t)?.members.find(x => x.name === name);
 const cliWho = m => JSON.stringify([m.session, m.cli, m.worked]);  // a rehire, a switch made elsewhere or a turn since: not what was confirmed
 const cliWorking = (t, m) => m.state === "working" || t === team && !!members.find(x => x.name === m.name)?.busy;  // the chat's poll may know of a turn before the overview does
@@ -49,11 +20,7 @@ function armedCli(t, name) {
   dropCliArm();
   return null;
 }
-function drawCliArm() {  // wherever the arm shows: the composer's menu or the Members tab
-  if (!$("runpop").hidden) drawRuns();
-  const t = view === "team" && tab === "members" && teamOf(team);
-  if (t) drawMembersTab(t);
-}
+function drawCliArm() { if (!$("runpop").hidden) drawRuns(); }
 function armCli(t, name, to) {  // to: null disarms
   dropCliArm();
   const m = cliRow(t, name);
@@ -77,58 +44,6 @@ async function switchCli(t, name, cli) {
   finally { await poll(loadOverview)(); await loadMembers(); }
   if (t === team && name === current) await poll(loadCommands)();  // the old session's slash commands are gone
 }
-// The Members row's "Runs on": the badge, a picker where there is somewhere to go, and the armed switch's confirmation.
-function cliPicker(t, m) {
-  const arm = armedCli(t, m.name), to = cliChoices(m.cli), busy = cliBusy(t, m);
-  if (!to.length) return [badge({ cli: m.cli }), null];
-  const sel = h("select", { class: `badge ${m.cli}`, "data-focus": "cli", disabled: !!busy, "aria-label": `CLI for ${m.display}`, title: busy || "Switching starts a new session" },
-    to.map(k => h("option", { value: k, selected: k === (arm || m.cli) }, CLI_NAMES[k])));
-  sel.onchange = () => { armCli(t, m.name, sel.value === m.cli ? null : sel.value); if (!cliArm) sel.value = m.cli; };  // a kept cell must not show what isn't armed
-  return [sel, arm && h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(m)),
-    h("button", { type: "button", class: "small primary", "data-focus": "cligo", onclick: guard(() => switchCli(t, m.name, arm)) }, "Switch"))];
-}
-// A row's model or effort choice. set: the roster's own value (none: the CLI's default).
-function picker(m, key, set) {
-  const t = team, model = key === "model", unset = model && unsetModel(m.cli, !set && m.ran);
-  const { dflt, levels } = model ? {} : effortChoices(m.cli, m.model_set, m.ran, set), shown = set || dflt || "";
-  const choices = model ? modelChoices(m.cli, set) : levels.map(v => [v, v === dflt ? `${v} · default` : v]);
-  // no pick would get back to the default: it is unknown, not among the levels, or the level already selected (no change event)
-  if (!model && set && (set === dflt || !levels.includes(dflt))) choices.push(["default", "clear"]);
-  const sel = h("select", { "data-focus": key, "aria-label": `${key} for ${m.display}`, title: `${key[0].toUpperCase() + key.slice(1)}: ${set || (unset || dflt ? `default (${unset || dflt})` : `default ${key}`)}. A change applies from ${m.display}'s next turn` },  // the value too, in full: the label is short
-    model ? h("option", { value: "" }, unset ? `${modelLabel(m.cli, unset)} (default)` : "default model")
-      : !levels.includes(shown) && h("option", { value: "", selected: true, disabled: true, hidden: true }, "effort"),  // unknown default: none picked
-    choices.map(([v, n]) => h("option", { value: v, selected: v === shown }, n)));
-  sel.onchange = guard(async () => {
-    try { await saveRun(key, m.name, !model && sel.value === dflt ? "default" : sel.value, t, m.cli); }
-    catch (e) { sel.value = shown; throw e; }
-    finally { loadMembers(); await poll(loadOverview)(); }
-  });
-  return sel;
-}
-function runsOn(t, m) {
-  const [cli, confirm] = cliPicker(t, m);
-  return [h("div", { class: "runs" }, cli, picker(m, "model", m.model_set), picker(m, "effort", m.effort)), confirm];
-}
-// Redraws only the cells that changed: polls must not close an open picker or take focus (or a click) from a button.
-function setRows(body, rows) {
-  const old = new Map([...body.children].map(r => [r.dataset.key, r]));
-  const next = rows.map(r => {
-    const o = r.dataset.key && old.get(r.dataset.key);
-    if (!o) return r;
-    o.className = r.className;
-    [...r.children].forEach((cell, i) => {
-      const was = o.children[i];
-      if (was.isEqualNode(cell)) return;
-      const key = was.contains(document.activeElement) && document.activeElement.dataset.focus;
-      was.replaceWith(cell);
-      const at = k => cell.querySelector(`[data-focus="${k}"]:not(:disabled)`);
-      if (key) (at(key) || key === "cligo" && at("cli") || o.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // an expired Switch leaves focus on its picker, a vanished Stop on Chat
-    });
-    return o;
-  });
-  for (const r of [...body.children]) if (!next.includes(r)) r.remove();  // first, so the rows that stay needn't move (moving one drops its focus)
-  next.forEach((r, i) => { if (body.children[i] !== r) body.insertBefore(r, body.children[i] || null); });
-}
 // Newest PAGE items of a list plus a "Show more" footer. The shown count survives redraws (polls) and resets when `key` (team + filter) changes.
 const PAGE = 50, shown = {};
 function paged(id, key, items, draw, redraw, tag = "div") {
@@ -150,20 +65,19 @@ function chatImages(text, files) {
   return files.filter(f => f.exists && IMG.test(f.path) && named.has(f.path));
 }
 const fileUrl = (f, t = team) => `/api/file?team=${encodeURIComponent(t)}&path=${encodeURIComponent(f.path)}`;
-function showHire(show) {
-  $("hire-panel").hidden = !show; $("hire-toggle").setAttribute("aria-expanded", String(show));
-  if (show) $("h-name").focus(); else $("hire").reset();
-}
-$("hire-toggle").onclick = () => showHire($("hire-panel").hidden);
-$("hire-cancel").onclick = () => showHire(false);
+$("hire-cancel").onclick = () => { $("hire").reset(); location.hash = `#/teams/${team}/chat`; };
 // "default" = the CLI's own, over the app default the form started with
 $("hire").onsubmit = guard(async ev => {
   ev.preventDefault();
+  const t = team;
   const r = await api("/api/hire", { name: $("h-name").value, role: $("h-role").value, cli: $("h-cli").value, model: $("h-model").value || "default", effort: $("h-effort").value || "default", icon: $("h-icon").value.trim(), permanent: $("h-perm").checked, repo: $("h-repo").value, groups: $("h-groups").value });
-  showHire(false);
-  wantMember = r.note;  // hire answers with the new member's id
-  location.hash = `#/teams/${team}/chat/${r.note}`;
-  await loadMembers(); poll(loadOverview)();
+  if (t === team) {  // a late answer leaves another team's form and page alone
+    $("hire").reset();
+    wantMember = r.note;  // hire answers with the new member's id
+    location.hash = `#/teams/${team}/chat/${r.note}`;
+    await loadMembers();
+  }
+  poll(loadOverview)();
 });
 function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...modelOptions($("h-cli").value, set, "CLI default")); $("h-model").value = set; }
 let effortList = { claude: [], codex: [] };
@@ -187,7 +101,7 @@ function hireClis(first) {  // only the CLIs that are on; the human's picks stay
 function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.model || ""); showEfforts(); $("h-effort").value = c.effort || ""; }
 $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
-guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the Members tab's pickers list them
+guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the composer's menu lists them
 
 // ---------- activity page (#/activity[/<team>]): every team's journal, merged by day ----------
 // journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for

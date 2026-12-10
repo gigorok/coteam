@@ -15,13 +15,14 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.
 - `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope,
   in load order: `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list,
-  rail, team header, routing), `chat.js`, `members.js` (members, the Activity and Artifacts pages),
-  `settings.js` (team settings tab, new team page, app Settings page with the theme, Automations); the server serves them from its `STATIC` route.
+  rail, team header, routing), `chat.js`, `members.js` (the hire form and the CLI switch, the Activity and Artifacts pages),
+  `settings.js` (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its `STATIC` route.
   No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General),
-  `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every live team's schedules, a New automation dialog; the team Settings tab has none),
+  `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every live team's schedules, a New automation dialog; the team settings panel has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way),
-  `#/teams/<id>/<chat|members|settings>[/<member>]`. The dashboard, teams list, rail and
+  `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
+  member list's + Hire the hire form in its place). The dashboard, teams list, rail and
   team header all draw from one poll of `/api/overview`; the chat keeps its own `/api/members`
   and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number). Unread answers are remembered in the browser's localStorage.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.

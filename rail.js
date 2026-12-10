@@ -275,7 +275,7 @@ function drawTeamHead() {
   const t = teamOf(team);
   const appeared = !!t && missingTeam === team;
   missingTeam = over && !t ? team : null;
-  $("v-team").classList.toggle("missing", !!over && !t);  // the tabs still hold the last team's values: hide them all
+  $("v-team").classList.toggle("missing", !!over && !t);  // the panels still hold the last team's values: hide them all
   if (!t) {
     $("t-name").textContent = over ? `No team ${team}` : ""; $("t-facts").replaceChildren();
     $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = true;  // not the last team's
@@ -292,17 +292,16 @@ function drawTeamHead() {
     el("span", "", `active ${ago(t.last)}`)]);
   $("t-facts").title = $("t-facts").textContent;  // truncated in a narrow row
   if (spendFocused) $("t-spend")?.focus({ preventScroll: true });  // a poll's redraw keeps keyboard focus
-  if ($("tabs").children[1]) $("tabs").children[1].textContent = tabName("members");
   const old = !!t.archived;
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
   $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
   $("settings-form").inert = $("mg-box").inert = old || !!t.unreadable;
-  if (appeared) drawTabs();  // load the open tab: its first load found no team
-  else if (tab === "members") drawMembersTab(t);
+  if (tab === "hire" && (old || t.unreadable)) location.replace(`#/teams/${team}/chat`);  // nothing to hire into
+  else if (appeared) drawPanel();  // load the open panel: its first load found no team
 }
 
-// ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<tab>[/<member>]] ----------
+// ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<chat|settings|hire>[/<member>]] ----------
 function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
@@ -313,9 +312,9 @@ function route() {
   setTitle("coteam");
   if (view === "team") {
     if (id !== team) switchTeam(id);
-    tab = TABS.includes(tb) ? tb : "chat";
+    tab = TEAM_PANELS.includes(tb) ? tb : "chat";
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
-    drawTabs();  // after select: showing the log reads it, so the member must be the one that ends up shown
+    drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
@@ -327,20 +326,25 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
-const TABS = ["chat", "members", "settings"];
-const tabName = x => x === "members" && teamOf(team) ? `Members (${teamOf(team).members.length})` : x[0].toUpperCase() + x.slice(1);  // active members only
-function drawTabs() {
-  $("tabs").replaceChildren(...TABS.map(x =>
-    h("a", { role: "tab", href: `#/teams/${team}/${x}`, "aria-selected": String(x === tab) }, tabName(x))));
-  for (const x of TABS) $(`tab-${x}`).hidden = x !== tab;
+// The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the member list's + Hire).
+const TEAM_PANELS = ["chat", "settings", "hire"];
+function drawPanel() {
+  const chat = `#/teams/${team}/chat`, back = $("t-back");
+  const from = document.activeElement, was = $("v-team").dataset.tab;
+  $("t-gear").href = `#/teams/${team}/settings`;
+  $("t-gear").setAttribute("aria-current", tab === "settings" ? "page" : "false");
+  back.href = chat; back.hidden = tab === "chat";
+  for (const x of TEAM_PANELS) $(`tab-${x}`).hidden = x !== tab;
   $("v-team").dataset.tab = tab;
+  // ← Chat and Cancel hide with their panel: focus goes back to what opened it
+  if (tab === "chat" && (from === back || from === $("hire-cancel"))) $(was === "hire" ? "hire-toggle" : "t-gear").focus();
   if (tab === "chat") { fit(); restoreScroll(); }
   if (tab === "settings") poll(fillSettings)();
-  if (tab === "members") { const t = teamOf(team); if (t) drawMembersTab(t); }
+  if (tab === "hire") $("h-name").focus();
 }
 
 function switchTeam(t) {
-  stash(); swapDraft(null); team = t;
+  stash(); swapDraft(null); team = t; firedOpen = false; $("hire").reset();  // a half-filled hire form is not the next team's
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
