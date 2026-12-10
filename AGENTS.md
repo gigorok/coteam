@@ -34,6 +34,10 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `replaceState`/`location.replace`, and a chat has one URL, with its member. Anything that navigates (an @name chip too) sets the hash. Each entry's
   `history.state.from` is the page it was opened from (rail.js), so a `replaceState` on a page that reads it passes `history.state` on.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+  Settings > General also has two text sizes (localStorage `coteam.uisize`, `coteam.chatsize`; the head script sets them
+  before paint): the interface size zooms `html` (`--z`; ⌘+ ⌘− ⌘0), chat text is `--chatfs`. Zoom doesn't scale viewport
+  units or media queries, so app.css uses `var(--vh)`/`var(--vw)`, and JS divides screen px (`clientX`, rects, `innerHeight`)
+  by `uiZoom()` before using them as CSS px.
 - `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
   keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.
 - `templates/`: shipped team templates (same JSON as saved ones). `ship_templates` copies each into `$COTEAM_HOME/templates` once (names in `templates/.shipped`; one already there is kept), after which it is a plain template: editable, renamable, deletable, never brought back. A test loads every file, so keep them valid.

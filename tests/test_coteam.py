@@ -1382,7 +1382,7 @@ console.log(JSON.stringify(out));
             "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
         css = (ROOT / "app.css").read_text()  # Safari 14 (the Mac app on macOS 11) has no :has(), so the chat's layout hangs off a class
         self.assertNotIn("main:has(", css)
-        self.assertIn("main.chat { display: flex; flex-direction: column; height: 100vh;", css)
+        self.assertIn("main.chat { display: flex; flex-direction: column; height: calc(100 * var(--vh));", css)
         self.assertIn('<main id="main">', page)
         self.assertRegex(css, r"#title \{ flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;")  # a long name leaves the buttons alone
 
@@ -1848,6 +1848,7 @@ const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) ou
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
 const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 let tplMembers = null;
+const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
@@ -1910,14 +1911,14 @@ $("h-cli").value = "claude";
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["failed"], [["Appearance theme for this browser  Auto  Light  Dark", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance theme for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
-        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True]])
+        self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
         self.assertEqual(out["refused"], ["a CLI path must be absolute", "/new/codex", 0])
         self.assertEqual((out["queued"], out["field"]), (1, ""))
@@ -1995,7 +1996,8 @@ $("insp").append($("insp-member"), $("insp-team"));
 const node = (tag, a, ...k) => { const n = new N(tag); n.tag = tag; n.a = a; n.classList_ = null; n.append(...k.filter(x => typeof x !== "string")); n.text = k.filter(x => typeof x === "string").join(""); return n; };
 const el = (tag, cls, text) => node(tag, { class: cls }, ...(text ? [text] : [])), h = node, tok = n => `${n / 1000}k`;
 const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } };
-let listen; const mq = { matches: false, addEventListener: (_, f) => { listen = f; } }, matchMedia = () => mq;
+let listen; const mq = { matches: false, addEventListener: (_, f) => { listen = f; } }, matchMedia = () => mq, window = { addEventListener() {} };
+let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
 let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", jumpPin = null, setPin = null;
 const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
@@ -2020,6 +2022,8 @@ const pin = key => ({ key, who: "you", ts: "t", text: key }), unpin = (i, cls = 
 pins = ["a", "b", "c"].map(pin); drawPins(); out.unpin = [unpin(0), unpin(1), unpin(0, ".jump")];
 tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), $("inspbtn").attrs["aria-expanded"]];
 tab = "chat"; mq.matches = true; listen(); out.narrow = [docked(), $("inspbtn").hidden];
+mq.matches = false; zoomed = 16 / 13; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
+innerWidth = 1280; drawInsp(); out.zoomed.push(docked()); zoomed = 1;
 const about = $("insp-member"), m = { cli: "claude", model: "opus", effort: null, context: { tokens: 1000, limit: 10000 }, workdir: "/w/qa", repo: "/r", branch: "b", groups: [] };
 const rows = () => about.lastElementChild.children;
 drawAbout(m, {}, "2 turns"); out.about = rows().map(r => r.text);
@@ -2040,6 +2044,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["again"], [True, "1"])
         self.assertEqual(out["settings"], [True, "true"])
         self.assertEqual(out["narrow"], [False, True])
+        self.assertEqual(out["zoomed"], [False, True, True])  # 1100px at size 16 is too narrow to dock; 1280 is not
         self.assertEqual(out["about"], ["Runs on", "Claude, opus", "Effort", "high (default)", "Context", "1k of 10k (10%)",
                                         "Folder", "worktree", "Branch", "b", "Spent", "2 turns"])
         self.assertEqual(out["kept"], [True, True, "3 turns"])  # only the changed row is written
@@ -2061,7 +2066,7 @@ console.log(JSON.stringify(out));
 const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
 const document = { documentElement: { classList: { add() {} }, style: { setProperty: (k, v) => { css[k] = v; }, removeProperty: k => { delete css[k]; } } } };
 const tree = { get offsetWidth() { return parseInt(css["--treew"]) || 248; }, getBoundingClientRect: () => ({ left: 72 }) };
-let held = false, fits = 0; const fit = () => fits++;
+let held = false, fits = 0, zoomed = 1; const fit = () => fits++, uiZoom = () => zoomed;
 const bar = { attrs: {}, classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, setPointerCapture() { held = true; }, hasPointerCapture: () => held };
 const $ = id => id === "tree" ? tree : bar, state = () => out.push([css["--treew"] ?? null, store["coteam.treew"] ?? null]);
 const boot = () => { delete css["--treew"]; """ + boot + """ };
@@ -2070,6 +2075,7 @@ const key = k => bar.onkeydown({ key: k, preventDefault() {} });
 bar.onpointermove({ clientX: 400, pointerId: 1 }); state();  // not pressed: nothing
 bar.onpointerdown({ button: 0, pointerId: 1, preventDefault() {} });
 for (const x of [472, 2000, 0]) { bar.onpointermove({ clientX: x, pointerId: 1 }); state(); }
+zoomed = 1.25; bar.onpointermove({ clientX: 472, pointerId: 1 }); state(); zoomed = 1;  // zoomed: screen px, CSS width
 boot(); state();
 key("ArrowRight"); state(); key("ArrowLeft"); key("ArrowLeft"); state(); out.push(bar.attrs["aria-valuenow"]);
 bar.ondblclick(); state(); boot(); state();
@@ -2079,12 +2085,54 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(res.returncode, 0, res.stderr)
         w = lambda n: [f"{n}px", str(n)]
         self.assertEqual(json.loads(res.stdout),
-                         [[None, None], w(400), w(480), w(200), w(200), w(216), w(200), 200, [None, None], [None, None], None])
+                         [[None, None], w(400), w(480), w(200), w(320), w(320), w(336), w(304), 304, [None, None], [None, None], None])
         # the width shown leaves the page 680px whatever was asked for; only the CSS clamps, so the saved one stays for a wider window
-        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100vw - 752px))", src)
+        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100 * var(--vw) - 752px))", src)
         self.assertIn("grid-template-columns: 72px var(--tree) minmax(0, 1fr)", src)
         self.assertIn("left: calc(72px + var(--tree) - 3px)", src)
         self.assertRegex(src, r'<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical"')
+
+    def test_page_text_sizes_are_restored_chosen_and_keyed(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        boot = re.search(r"<script>\n(// Text sizes, kept like the theme.*?)</script>", src, re.S)[1]
+        part = src[src.index("// Text sizes (index.html sets them"):src.index("// The lead's \"Needs you:\"")]
+        js = """const store = {}, css = {}, out = [], radios = {}; let keydown, resized = 0, MAC = true;
+const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
+const document = { documentElement: { style: { setProperty: (k, v) => { css[k] = v; } } }, addEventListener: (type, f) => { keydown = f; } };
+const window = { dispatchEvent: () => resized++ }, sizerNow = () => {}, $ = id => radios[id] = radios[id] || {};
+class Event {}
+store["coteam.uisize"] = "15"; store["coteam.chatsize"] = "999";
+""" + boot + part + """
+const state = () => out.push([textSize.ui, textSize.chat, store["coteam.uisize"] ?? null]);
+const press = (key, more) => { let stopped = false; keydown({ key, metaKey: true, preventDefault: () => { stopped = true; }, ...more }); return stopped; };
+state(); out.push(css);  // restored; a value that isn't offered reads as the default
+for (const k of ["+", "=", "+"]) press(k); state();  // clamped at the largest
+out.push(radios["uisize-16"].checked, uiZoom() === 16 / 13);
+for (let i = 0; i < 5; i++) press("-"); state();  // and at the smallest
+press("ß", { code: "Minus" }); press("=", { shiftKey: true }); state(); press("0"); state();
+press("à", { code: "Digit0" }); out.push([press("+", { metaKey: false }), press("+", { altKey: true }), press("k"), press("+", { metaKey: false, ctrlKey: true })]);
+MAC = false; out.push(press("+", { metaKey: false, ctrlKey: true })); state();
+chooseTextSize("chat", 18); state(); out.push(store["coteam.chatsize"], css["--chatfs"], resized > 0);
+console.log(JSON.stringify(out));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout),
+                         [[15, 13.5, "15"], {"--z": 14 / 13, "--chatfs": "18px"}, [16, 13.5, "16"], True, True, [13, 13.5, "13"], [14, 13.5, "14"], [13, 13.5, "13"],
+                          [False, False, False, False], True, [14, 13.5, "14"], [14, 18, "14"], "18", "18px", True])
+        css = (ROOT / "app.css").read_text()
+        self.assertEqual(re.findall(r"(?<!calc\()(?<![\w.-])\d+v[hw]\b", css.replace("calc(1vh / var(--z))", "").replace("calc(1vw / var(--z))", "")), [])  # vh/vw ignore zoom
+
+    def test_page_scripts_declare_no_global_twice(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        inline = re.findall(r"<script>(.*?)</script>", (ROOT / "index.html").read_text(), re.S)
+        js = "\n".join(inline + [(ROOT / f).read_text() for f in PAGE if f.endswith(".js")])  # as the browser's one global scope
+        res = subprocess.run(["node", "--check", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_page_back_returns_to_the_page_before_a_chat(self):
         import shutil
@@ -2170,6 +2218,7 @@ const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
 const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
+const uiZoom = () => 1;
 let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
 const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
@@ -2402,7 +2451,7 @@ let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, nameColor = () => "", time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };

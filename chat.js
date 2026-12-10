@@ -92,11 +92,12 @@ function drawStatus(box, m, o, which) {
 // The inspector, right of the chat, shows what otherwise sits above the log and under the team's name: the same nodes move
 // there and back, so nothing is drawn twice, and with it folded (or on another panel, or narrow) nothing is lost.
 const INSP = "coteam.insp", narrow = matchMedia("(max-width: 1000px)");  // app.css's one-column layout
+const noDock = () => narrow.matches || uiZoom() > 1 && innerWidth <= 1000 * uiZoom();  // the media query ignores the zoom
 let inspShut = false; try { inspShut = localStorage.getItem(INSP) === "0"; } catch (e) {}
 const docked = () => $("tab-chat").classList.contains("docked");
 function drawInsp() {
-  const on = tab === "chat" && !inspShut && !narrow.matches, at = document.activeElement;  // read first: a moved node blurs
-  $("inspbtn").hidden = narrow.matches;
+  const on = tab === "chat" && !inspShut && !noDock(), at = document.activeElement;  // read first: a moved node blurs
+  $("inspbtn").hidden = noDock();
   $("inspbtn").setAttribute("aria-expanded", String(!inspShut));
   $("insp").hidden = !on;
   if (on === docked()) return;  // only on a change: a moved node loses focus
@@ -116,6 +117,7 @@ $("inspbtn").onclick = () => {
   drawInsp();
 };
 narrow.addEventListener("change", drawInsp);
+window.addEventListener("resize", drawInsp);  // zoomed, the panel folds at a wider window; a new interface size fires this too
 // The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
 function drawAbout(m, o, usage) {
   const box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
@@ -292,7 +294,7 @@ let lineWait = null;  // a divider drawn while the log was hidden: scrolled to o
 function showFrom(box) {
   const l = $("log"), gap = () => box.getBoundingClientRect().top - l.getBoundingClientRect().top;
   if (gap() >= 10) return;
-  l.scrollTop += gap() - 10;
+  l.scrollTop += gap() / uiZoom() - 10;
   lastTop = l.scrollTop;
   unseen = true; pin(false);
 }
@@ -476,7 +478,7 @@ async function loadOlder() {
   oldest = d.start;
   if (!oldest) btn.remove();
   pin(false);  // reading history: new messages say so instead of pulling the log down
-  if (top) { log.scrollTop += top.getBoundingClientRect().top - y; lastTop = log.scrollTop; }  // the same message stays where it was
+  if (top) { log.scrollTop += (top.getBoundingClientRect().top - y) / uiZoom(); lastTop = log.scrollTop; }  // the same message stays where it was
   drawPins(); showThumbs();
 }
 
@@ -853,8 +855,8 @@ function openPanel(id, btn, draw) {
   const pop = $(id), r = $(btn).getBoundingClientRect();
   Object.assign(pop, { _name: current, _team: team, _sig: "", hidden: false });
   $(btn).setAttribute("aria-expanded", "true");
-  pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
-  pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
+  pop.style.right = `${(document.documentElement.clientWidth - r.right) / uiZoom()}px`;
+  pop.style.bottom = `${(window.innerHeight - r.top) / uiZoom() + 6}px`;
   draw();
   (pop.querySelector('[aria-pressed="true"]:not([data-key^="cli:"])') || pop.querySelector("button:not(:disabled)") || pop).focus();
 }
