@@ -202,7 +202,7 @@ def schedule_add(to, at, days, text, at_time=None, name=None, team=None):
 
 def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None, team=None):
     """Change only the given fields, checked as in schedule_add. A new team or member is checked together: the member must
-    be in the (new) team, which must be live. A new time/days follows the add rule: already past today = today done."""
+    be in the (new) team, which must be live. A changed time/days follows the add rule: already past today = today done."""
     if at is not None:
         check_at(at)
     if days is not None:
@@ -226,10 +226,13 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
             cur.pop("name", None)
         elif name:
             cur["name"] = name
-        for k, v in (("to", to), ("at", at), ("days", days and days.strip().lower()), ("text", text)):
+        # the page sends both on every save: the same value again must not skip a run that is due but not sent yet
+        new_at = None if at == cur.get("at") else at
+        new_days = None if days is None or days.strip().lower() == cur.get("days") else days.strip().lower()
+        for k, v in (("to", to), ("at", new_at), ("days", new_days), ("text", text)):
             if v is not None:
                 cur[k] = v
-        if at is not None or days is not None:
+        if new_at is not None or new_days is not None:
             due = schedule_due({"at": cur["at"], "days": cur.get("days") or "daily", "last": None}, at_time)
             if due:  # a run already done today (last) is never cleared: moving the time must not fire it twice
                 cur["last"] = at_time.date().isoformat()

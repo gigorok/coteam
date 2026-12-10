@@ -4656,7 +4656,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         mod.edit_schedules(lambda lst: lst[0].update(last="2026-01-01", paused=True))
         self.background_api()
         sent = lambda: [c for c in self.calls_list() if "[schedule] ping" in json.dumps(c)]
-        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True}))
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "main"}))
         self.wait_for(lambda: len(sent()) == 1, "the run")
         self.assertEqual([e for e in self.log("lead") if "[schedule] ping" in e.get("text", "")][0]["from"], "you")
         self.assertIn("sent to lead", self.coteam("schedule", "run", sid).stdout)
@@ -5115,6 +5115,33 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
             self.coteam("schedule", args[0], sid, *args[1:])
         self.assertEqual(json.loads((self.root / "automations.json").read_text()), [])
         self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "lead's turn")
+
+    def test_schedule_edit_same_time_keeps_todays_run(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_ssame")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.coteam("new-team", "Other")
+        sid = mod.schedule_add("lead", "09:00", "mon-fri", "go", datetime(2026, 11, 9, 8, 0))
+        late = datetime(2026, 11, 9, 9, 0, 10)  # due, and the runner hasn't been by yet
+        # the page sends every field on each save, also on a move to another team
+        mod.schedule_edit(sid, team="other", to="lead", at="09:00", days="Mon-Fri", text="go", at_time=late)
+        got = mod.schedules()[0]
+        self.assertEqual((got["team"], got["days"], got["last"]), ("other", "mon-fri", None))
+        self.assertTrue(mod.schedule_due(got, late))
+        for kw in ({"at": "08:00", "days": "mon-fri"}, {"at": "08:00", "days": "daily"}):  # a changed one still counts today as done
+            mod.schedule_edit(sid, at_time=late, **kw)
+            self.assertEqual(mod.schedules()[0]["last"], "2026-11-09", kw)
+            mod.core.write_json(self.root / "automations.json", [{**mod.schedules()[0], "last": None}])
+
+    def test_schedule_run_replies_with_the_automations_team(self):
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "schedule", "add", "lead", "--at", "09:00", "go")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+        self.background_api()
+        # a tab opened before it moved still says main
+        self.assertEqual(self.post("/api/schedule-run", {"team": "main", "id": sid}), (200, {"ok": True, "to": "lead", "started": True, "team": "other"}))
+        self.wait_for(lambda: any(c["prompt"] == "[schedule] go" for c in self.calls_list()), "the turn")
 
     def test_schedule_name(self):
         mod = load_coteam("coteam_sname")
