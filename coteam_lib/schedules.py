@@ -84,8 +84,7 @@ def load_store():
 
 def migrate():
     """Automations used to live in each team's team.json "schedules": all of them, archived teams' too, with their team, ids
-    (a clash gets a new one), paused and last. team.json keeps its old list, never read again: the store is the only write,
-    so a crash leaves either nothing migrated or everything."""
+    (a clash gets a new one), paused and last. Only reads: the store's one write makes it all happen or nothing."""
     # shortcut: a team.json unreadable at this moment has its schedules left behind; re-run by removing automations.json if that bites
     out, ids = [], set()
     for t in teams(with_archived=True):
@@ -100,6 +99,21 @@ def migrate():
     return out
 
 
+def drop_legacy():
+    """Once the store is written, take "schedules" out of every team.json, so a still-running old coteam stops sending them."""
+    # shortcut: until a team's list is cleared (a crash here, or a team.json that can't be written, leaves it) an old process
+    # still running can send from it too; nothing else reads it. Restart old processes after upgrading
+    for t in teams(with_archived=True):
+        home = home_of(t["id"])
+        try:
+            with locked(None, at=home / "locks" / "team.json"):  # the lock its writers take
+                info = json.loads((home / "team.json").read_text())
+                if info.pop("schedules", None) is not None:
+                    write_json(home / "team.json", info)
+        except (Err, OSError, ValueError, TypeError, AttributeError):
+            pass
+
+
 def edit_schedules(fn):
     """Read-modify-write the automations under their one lock (two servers and the CLI write them); the first use migrates.
     fn changes the list in place; the file is written only if it changed."""
@@ -112,6 +126,8 @@ def edit_schedules(fn):
         res = fn(lst)
         if json.dumps(lst) != before:
             write_json(store(), lst)
+            if before is None:
+                drop_legacy()
         return res
 
 
@@ -122,20 +138,30 @@ def automations():
         return edit_schedules(lambda lst: list(lst))
 
 
-def target(team, to):
-    """The team's id, if it is a live team (not missing, archived or unreadable) where `to` is an active member; else Err."""
+def live_team(team):
+    """The id and roster of a team that is there, readable and not archived; else Err."""
     tid = to_id(team, True)
     home = home_of(tid)
     if not (home / "roster.json").exists():
         raise Err(f"no team named {tid}")
-    if archived(home):
+    got = {}
+    for f in ("team.json", "roster.json"):  # a bad team.json can't say it isn't archived
+        try:
+            got[f] = json.loads((home / f).read_text())
+            if not isinstance(got[f], dict):
+                raise ValueError
+        except FileNotFoundError:
+            got[f] = {}
+        except (OSError, ValueError):
+            raise Err(f"team {tid}'s {f} can't be read") from None
+    if got["team.json"].get("archived") or got["team.json"].get("disbanded"):
         raise Err(f"team {tid} is archived")
-    try:
-        r = json.loads((home / "roster.json").read_text())
-        if not isinstance(r, dict):
-            raise ValueError
-    except (OSError, ValueError):
-        raise Err(f"team {tid}'s roster can't be read") from None
+    return tid, got["roster.json"]
+
+
+def target(team, to):
+    """The team's id, if it is a live team where `to` is an active member; else Err."""
+    tid, r = live_team(team)
     member(to, r)
     return tid
 
@@ -192,7 +218,9 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
         if team is not None or to is not None:
             tid = target(cur.get("team") if team is None else team, cur.get("to") if to is None else to)
             if tid != cur.get("team"):  # paused and last go along, so a run done today isn't sent again
-                cur.pop("kick", None)  # a retry for a message queued in the old team
+                k = cur.get("kick")
+                if k and not isinstance(k, dict):  # a message queued in the old team still needs its drainer: retried there
+                    cur["kick"] = {"team": cur.get("team"), "who": k if isinstance(k, str) else cur.get("to")}
                 cur["team"] = tid
         if name == "":
             cur.pop("name", None)
@@ -282,7 +310,7 @@ def schedule_run(sid, frm):
     from .teams import use_team
     sc = find(automations(), sid)
     to, text = sc.get("to"), sc.get("text")
-    use_team(sc.get("team"))  # refuses a missing or archived team
+    use_team(live_team(sc.get("team"))[0])
     member(to)
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
@@ -299,18 +327,23 @@ def run_schedules(at_time=None):
                 cur = next((x for x in lst if isinstance(x, dict) and x.get("id") == sc["id"]), None)
                 if cur is None:
                     return
+                k = cur.get("kick")
+                if k:  # queued on an earlier tick, but no drainer started: retry just the kick, where and for whom it was queued
+                    team, who = (k["team"], k["who"]) if isinstance(k, dict) else (cur["team"], k if isinstance(k, str) else cur["to"])
+                    try:
+                        use_team(live_team(team)[0])
+                    except (Err, OSError, ValueError):
+                        pass  # kept for when that team can be read again
+                    else:
+                        if roster().get(who, {}).get("state") != "active" or not queued(who):
+                            del cur["kick"]  # fired, or drained since
+                        elif not busy(who):  # busy (a drainer, or fire holding the lock): keep it for the next tick
+                            kick(who)
+                            del cur["kick"]
                 try:
-                    use_team(cur["team"])
-                    roster()
+                    use_team(live_team(cur["team"])[0])
                 except (Err, OSError, ValueError):
                     return
-                if cur.get("kick"):  # queued on an earlier tick, but no drainer started: retry just the kick
-                    who = cur["kick"] if isinstance(cur["kick"], str) else cur["to"]  # the member it was queued for, even if `to` was edited since
-                    if roster().get(who, {}).get("state") != "active" or not queued(who):
-                        del cur["kick"]  # fired, or drained since
-                    elif not busy(who):  # busy (a drainer, or fire holding the lock): keep it for the next tick
-                        kick(who)
-                        del cur["kick"]
                 if cur.get("paused") is True or not schedule_due(cur, at_time):
                     return
                 try:
