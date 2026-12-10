@@ -18,7 +18,7 @@
      Media queries ignore it too: index.html scales their px widths (top-level @media rules of this file only). */
   :root { --z: 1; --vh: calc(1vh / var(--z)); --vw: calc(1vw / var(--z)); --chatfs: 13.5px; }
   html { zoom: var(--z); }
-  body { --tree: max(200px, min(var(--treew, 248px), 100% - 752px)); margin: 0; min-height: calc(100 * var(--vh)); display: grid; grid-template-columns: 72px var(--tree) minmax(0, 1fr); font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); }
+  body { --tree: max(200px, min(var(--treew, 248px), 100% - 772px)); margin: 0; min-height: calc(100 * var(--vh)); display: grid; grid-template-columns: 72px var(--tree) minmax(0, 1fr); font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); }
   a { color: inherit; text-decoration: none; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   .mono { font-family: var(--mono); font-size: 12px; }
@@ -37,7 +37,7 @@
   #fold { margin-top: auto; border: 0; background: none; }
   .folded body { grid-template-columns: 72px minmax(0, 1fr); }
   .folded #tree, .folded #treesize { display: none; }
-  /* the tree's right edge: drag it, or ←/→ (app.js). --tree is the width asked for, short of leaving the page under 680px (the chat 380 beside Details); the saved one stays */
+  /* the tree's right edge: drag it, or ←/→ (app.js). --tree is the width asked for, short of leaving the page under 700px (the chat 380 beside Details); the saved one stays */
   #treesize { position: fixed; z-index: 2; top: 0; bottom: var(--limh, 0px); left: calc(72px + var(--tree) - 3px); width: 6px; cursor: col-resize; touch-action: none; }
   #treesize:hover, #treesize:focus-visible, #treesize.drag { background: linear-gradient(90deg, transparent 2px, var(--focus) 2px 4px, transparent 4px); }
   #treesize:focus-visible { outline-offset: -2px; border-radius: 0; }  /* a solid bar, not a box around it */
@@ -314,7 +314,8 @@
   #bg { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 4px 18px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; }
   /* each description truncates on its own, so its Stop shows; a new task goes after or below, so no Stop moves under the mouse */
   #bg .task { display: flex; align-items: center; min-width: 0; max-width: 100%; }
-  #bg .d { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 40ch; } #bg .n, #bg .t { flex: none; } #bg .t { white-space: pre; }
+  #bg .d { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 40ch; } #bg .n, #bg .t { flex: none; } #bg .t { margin-left: 8px; }
+  #bg .n::after { content: " running:"; }
   #bg .small { flex: none; padding: 0 6px; margin-left: 6px; font-size: 11px; }
   #bg button.d { padding: 0; border: 0; background: none; font: inherit; color: var(--text); cursor: pointer; text-align: left; white-space: nowrap; }
   #bg button.d::before { content: "▸ "; color: var(--muted); } #bg .open button.d::before { content: "▾ "; }
@@ -343,6 +344,7 @@
   @media (max-width: 600px) { .status .kv .k { flex-basis: 6.5rem; } }  /* phones: the text needs the width */
   .status .kv.kvyou .k { color: color-mix(in srgb, var(--work) 75%, var(--text)); }
   .status .kv.kvyou .v { color: color-mix(in srgb, var(--work) 35%, var(--text)); }
+  .status .kv .k .st { margin-right: 6px; }
   #queue { flex: none; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   #queue:not([hidden]) + #say { border-top: 0; }  /* the rule is above the queue line */
   #queue .sfold { gap: 4px; font-weight: 400; }
@@ -372,33 +374,45 @@
   #tab-chat.docked { flex-direction: row; }
   #tab-chat.docked #where { display: none; }  /* "This member" has it */
   #inspbtn[aria-expanded="true"] { background: var(--raise); }
-  #insp { flex: none; width: 300px; display: flex; flex-direction: column; overflow: auto; border-left: 1px solid var(--line); background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
-  #insp > * { flex: none; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  #insp h3, #insp #lead-status::before, #insp #pins::before, #insp #bg .n { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-  #insp #lead-status::before { content: "Team status"; }
-  #insp #lead-status, #insp #pins, #insp #bg { padding: 10px 14px; }  /* over the padding each has above the log */
+  #insp { flex: none; width: 320px; display: flex; flex-direction: column; overflow: auto; border-left: 1px solid var(--line); background: var(--bg); font-size: 13px; overflow-wrap: anywhere; }
+  #insp > * { flex: none; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  #insp h3, #insp .shead, #insp #pins::before, #insp #bg .n { display: block; margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  #insp .shead, #insp #bg .n { display: flex; justify-content: space-between; gap: 8px; }
+  .shead .when { font-size: 11px; font-weight: 400; }
+  #insp #lead-status, #insp #pins, #insp #bg { padding: 12px 14px; }  /* over the padding each has above the log */
   #insp #lead-status { max-height: none; background: none; border-left: 0; }
-  /* 300px is too narrow for columns: the age follows the headline, each key sits above its value */
+  /* the panel has no chevron (the headline still folds), and no "working for…" line unless it warns of a stall */
+  #insp .status .sfold .chev, #insp .status .live:not(:has(.stall)) { display: none; }
+  /* too narrow for columns: each key sits above its value */
   #insp .status:not(.sfolded) .sfold { align-items: baseline; }
-  #insp .status:not(.sfolded) .stale { display: block; }
-  #insp .status .kv { display: block; margin: 10px 0; }
+  #insp .status .notes > .kv { display: block; margin: 6px 0; }
   #insp .status .kv .k { display: block; }
+  #insp .status .kv:not(.kvyou) .k { font-weight: 600; color: var(--text); }
   #insp dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; }
   #insp dt { color: var(--muted); } #insp dd { margin: 0; }
-  #insp #bg { display: block; white-space: normal; overflow: visible; }
+  #insp #bg { display: block; white-space: normal; overflow: visible; font: 12px/1.45 var(--sans); }
+  #insp #bg .n::before { content: "Running in the background"; } #insp #bg .n::after { content: none; }
   #insp #bg .task { flex-wrap: wrap; padding: 2px 0; }
   #insp #bg .task::after { content: none; }
   #insp #bg .d { flex: 1 1 0; max-width: none; white-space: nowrap; }
+  #insp #bg .t { margin-left: auto; padding-left: 8px; font: 11px var(--mono); }
   #insp #bg .s:not(:empty) { order: 1; flex: 0 0 100%; max-width: none; margin: 0; white-space: nowrap; }
   #insp #bg .out { order: 2; }
-  #insp #pins { position: static; max-height: none; overflow: visible; background: none; border-left: 0; box-shadow: none; }
+  /* pins: quiet cards, Unpin in the corner on hover or focus; the heading's count is in data-n */
+  #insp #pins { position: relative; max-height: none; overflow: visible; background: none; border-left: 0; box-shadow: none; }
   #insp #pins::before { content: "Pinned"; }
-  #insp #pins li { margin: 6px 0 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  #insp #pins::after { content: attr(data-n); position: absolute; top: 12px; right: 14px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  #insp #pins li { display: block; position: relative; margin: 6px 0 0; padding: 6px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  #insp #pins .jump { display: block; width: 100%; }
+  #insp #pins .meta { padding-right: 52px; } #pins .meta b { color: var(--text); }
   #insp #pins .jump span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+  #insp #pins .small { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 11px; opacity: 0; }
+  #insp #pins li:is(:hover, :focus-within) .small { opacity: 1; }
   .conv.ro ~ #insp #pins .small { display: none; }
   #insp-team h3 { display: flex; align-items: center; justify-content: space-between; }
-  #insp #t-facts { display: grid; gap: 3px; margin: 0; padding: 0; overflow: visible; white-space: normal; }
-  #insp #t-facts span { margin: 0; justify-self: start; }
+  #insp #t-facts { margin: 0; padding: 0; overflow: visible; color: var(--text); white-space: normal; }
+  #insp #t-facts span { margin: 0; }
+  #insp dd .meter { margin-top: 4px; }
   #logbox { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #newmsg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 14px; font-size: 12px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #newmsg.round { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 16px; line-height: 1; border-radius: 50%; }

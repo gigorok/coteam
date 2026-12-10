@@ -67,10 +67,23 @@ function toggleStatus(w) {
 }
 // Fill a status panel from a member; redraws only when the text changed, so polling keeps scroll and selection.
 // o: the member in the overview; the icon and border follow its live state, not what the text says. which: "lead" or "member", whose headline is a button that folds the panel to one line. Only the lead's shows "Needs you".
+// The team status names its members: each such row gets that member's state icon, kept current in place.
+function mateIcons(box, list) {
+  for (const k of box.querySelectorAll(".notes > .kv > .k")) {
+    const name = k.textContent.replace(/\([^)]*\)/g, "").trim().replace(/^@/, "").toLowerCase();
+    const m = list.find(x => x.name === name || x.display?.toLowerCase() === name);
+    let i = k.querySelector(".st");
+    if (!m) continue;
+    if (!i) k.prepend(i = st(m.state));
+    i.className = `st ${m.state}`; i.setAttribute("aria-label", m.state);
+  }
+}
 function drawStatus(box, m, o, which) {
   const [head, ...rest] = (m?.status || "").trim().split("\n"), notes = rest.join("\n").trim();
   const sc = m ? liveState(m, o) : "", age = asOf(head, teamState(m?.name, sc, teamOf(team)?.members || members), m?.status_ts), live = m && progress(o);
-  const key = box.parentNode?.id === "insp" ? "dock" : which;
+  const dock = box.parentNode?.id === "insp", key = dock ? "dock" : which;
+  // in the panel the heading dates the status; above the log only a stale "working" is dated, after its headline
+  const when = dock && head && m?.status_ts ? `as of ${ago(m.status_ts)}` : "";
   const folded = !isOpen[key], need = folded && which === "lead" ? needsOf(m?.status) : "";
   const k = JSON.stringify([head, notes, key, folded, sc, age != null]);  // need comes from head and notes
   box.hidden = !head && !live;
@@ -78,13 +91,15 @@ function drawStatus(box, m, o, which) {
     const had = box.contains(document.activeElement);  // a click on the fold button redraws it: keep the focus
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: () => toggleStatus(key) },
-      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
-    box.replaceChildren(...(folded ? [line] : [line, el("div", "live ticker"),
-      notes && h("div", { class: "notes entry" }, ...md(notes, true))]).filter(Boolean));
+      el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), dock && age != null ? "" : age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
+    box.replaceChildren(...[dock && h("div", { class: "shead" }, "Team status", el("span", "when")), line,
+      !folded && el("div", "live ticker"), !folded && notes && h("div", { class: "notes entry" }, ...md(notes, true))].filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
-  const a = age != null && box.querySelector(".age");
+  const a = !dock && age != null && box.querySelector(".age"), w = dock && box.querySelector(".when");
   if (a) a.textContent = age;
+  if (w) w.textContent = when;
+  if (which === "lead") mateIcons(box, teamOf(team)?.members || []);
   const l = box.querySelector(".ticker");
   if (l) { l.replaceChildren(...live || []); l.hidden = !live; }
 }
@@ -112,6 +127,7 @@ function drawInsp() {
     if (at !== document.activeElement && $("pins").contains(at)) $("pinbtn").focus({ preventScroll: true });  // the pins folded into their button
     else if (at !== document.activeElement && $("t-facts").contains(at)) $("t-gear").focus({ preventScroll: true });  // the facts hid with the team's header
   }
+  drawFacts();  // after the focus above: it keeps the spend link's
   render(); fit();  // fit: the composer's width changed (on a window resize, after the resize handler measured)
 }
 $("inspbtn").onclick = () => {
@@ -122,8 +138,7 @@ window.addEventListener("resize", drawInsp);  // a new interface size fires this
 // The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
 function drawAbout(m, o, usage) {
   const box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
-  const rows = m ? [["Runs on", `${CLI_NAMES[m.cli]}, ${modelLabel(m.cli, shownModel(m, o))}`],
-    ["Effort", m.effort || (dflt ? `${dflt} (default)` : "default")],
+  const rows = m ? [["Runs on", [`${CLI_NAMES[m.cli]}, ${modelLabel(m.cli, shownModel(m, o))}`, m.effort || dflt && `${dflt} (default)`].filter(Boolean).join(" · ")],
     c && ["Context", cut ? `${tok(c.tokens)} of ${tok(cut)} (${ctxText(m).pct}%)` : `${tok(c.tokens)} tokens`],
     ["Folder", folderOf(m), m.workdir], m.branch && ["Branch", m.branch],
     m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
@@ -211,11 +226,11 @@ function render() {
       t.id && h("button", { class: "small", type: "button", title: "Stop this background command; the member is told you stopped it", onclick: guard(async () => {
         if (name !== current || t0 !== team) return;  // drawn for another member or team
         await api("/api/bgstop", { name, id: t.id }, t0); loadMembers(); }) }, "Stop")));
-    e.querySelector(".t").textContent = ` (${span(t.since)})`;
+    e.querySelector(".t").textContent = span(t.since);
     e.querySelector(".s").textContent = t.step || "";  // a subagent's latest tool call
     if (k) drawTail(e, t, k);
   });
-  box.firstChild.textContent = `${bg.length} running:`;
+  box.firstChild.textContent = bg.length;  // app.css words it: "2 running:", or the panel's heading with the count
   // The lead's status is the panel on top of the Chat tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, state("lead"), "lead");
@@ -576,6 +591,7 @@ async function sendMessage() {
 // which only collides for the same sender repeating the same text within one second (both get pinned together).
 // A pin older than the drawn window is loaded back to (jumpPin), so every message that still exists can be jumped to.
 let pins = [], pinsOpen = false, pinGone = "";
+const pinWhen = ts => new Date(ts).toDateString() === new Date().toDateString() ? time(ts) : new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
 const pinKey = e => { let x = 0; for (const c of e.text) x = (x * 31 + c.codePointAt(0)) | 0; return `${e.ts}|${e.from}|${x}`; };
 function drawPins() {
   for (const b of $("log").querySelectorAll(".pin-btn")) {
@@ -591,11 +607,11 @@ function drawPins() {
   btn.setAttribute("aria-expanded", String(pinsOpen));
   box.hidden = dock ? !pins.length : !pinsOpen;
   if (box.dataset.k === k) return;
-  box.dataset.k = k;
+  box.dataset.k = k; box.dataset.n = pins.length;
   const i = had ? [...box.querySelectorAll("li")].findIndex(li => li.contains(at)) : -1;
   box.replaceChildren(h("ul", null, ...pins.map(p => h("li", null,
     h("button", { class: "jump", type: "button", onclick: guard(() => jumpPin(p)) },
-      el("div", "meta", `${p.who} · ${time(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), el("span", "", p.text)),
+      h("div", { class: "meta" }, el("b", "", p.who), ` ${pinWhen(p.ts)}${pinGone === p.key ? " · no longer in the chat" : ""}`), h("span", null, inline(p.text, true))),
     h("button", { class: "small", type: "button", "aria-label": `Unpin: ${p.text.slice(0, 40)}`, onclick: guard(() => setPin(p, false)) }, "Unpin")))));
   if (had) {  // the focused button was redrawn away; in the inspector, go on to the same button of the pin now in its place, or the last
     const li = dock && i >= 0 && box.querySelectorAll("li")[Math.min(i, pins.length - 1)];
@@ -666,12 +682,13 @@ function mentions(p, list = members, id) {  // list, id: another team's members 
   });
 }
 function link(href, text) { return h("a", { class: "ext", href, target: "_blank", rel: "noopener noreferrer" }, text); }
-function inline(s) {  // odd parts are what the split captured; the rest is plain text
+function inline(s, flat) {  // odd parts are what the split captured; the rest is plain text. flat: inside a button, so links and @names stay words
   return s.split(/(`[^`\n]+`|\*\*[^*\n]+?\*\*|\[[^\]\n]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|https?:\/\/[^\s<>]+)/).map((p, i) => {
     if (p[0] === "`" && p.length > 2) return el("code", "", p.slice(1, -1));
-    if (p.startsWith("**") && p.length > 4) return h("b", null, inline(p.slice(2, -2)));
+    if (p.startsWith("**") && p.length > 4) return h("b", null, inline(p.slice(2, -2), flat));
     const m = i % 2 && p.match(/^\[([^\]]+)\]\((https?:\/\/.+)\)$/);
-    if (m) return link(m[2], m[1]);
+    if (m) return flat ? m[1] : link(m[2], m[1]);
+    if (flat) return p;
     if (i % 2 && /^https?:\/\/./.test(p)) {  // trailing punctuation is not part of the URL; ")" only if the URL has no "("
       const u = p.replace(p.includes("(") ? /[.,:;!?'"\]*_>]+$/ : /[.,:;!?'"\]*_>)]+$/, "");
       return [link(u, u), p.slice(u.length)];
