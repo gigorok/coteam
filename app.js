@@ -318,13 +318,15 @@ function toastCard(t, m) {
   box.append(card); arm();
 }
 function toastLeads() {
+  // visible isn't looked at: the user may work in another app beside this window
+  const looking = !document.hidden && document.hasFocus();
   for (const t of over.teams) {
     if (t.unreadable) continue;  // no members to read: an empty baseline would toast the old answer on recovery
     const m = t.members.find(m => m.name === "lead"), prev = leadTs[t.id], ts = m?.answer?.ts;
     // hidden (the app's 10 s refresh): a card would expire unseen, so the poll on return toasts; a notification waits
     if (document.hidden && prev !== undefined && !appNotify()) continue;
     leadTs[t.id] = ts || prev || "";  // a baseline for every team seen, so a first answer later still toasts
-    if (ts && prev !== undefined && ts > prev && !(!document.hidden && view === "team" && team === t.id)) toast(t, m, prev);  // a hidden page isn't looked at
+    if (ts && prev !== undefined && ts > prev && !(looking && view === "team" && team === t.id)) toast(t, m, prev);
   }
 }
 

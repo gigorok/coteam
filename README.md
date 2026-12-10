@@ -304,8 +304,9 @@ command line tools).
 
 - Opening it starts the server (replacing a `coteam ui` already on port 7777) and shows the page in its own window
   (Cmd+F finds text on the page, Cmd+G / Shift+Cmd+G step).
-- Another team's lead answering, and an automation's Run now, show as macOS notifications (it asks to allow them the
-  first time; refused, the page shows its own cards). Clicking one opens that chat.
+- A team's lead answering (the open team's only while coteam isn't the focused app or is hidden), and an
+  automation's Run now, show as macOS notifications (it asks to allow them the first time; refused, the page shows its
+  own cards). Clicking one opens that chat.
 - Closing it stops every turn and the server, after asking if anyone is working. Queued messages run when you reopen
   it.
 - To change the icon, replace `app/icon.png` (1024x1024) and rebuild. The app remembers this repo's path, so rebuild
