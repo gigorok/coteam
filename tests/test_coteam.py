@@ -2745,7 +2745,7 @@ $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel m
 let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attachedImages = () => [], drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -7897,6 +7897,7 @@ const document = { createElement: tag => ({ tag, kids: [], className: "", style:
 const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
+const brief = s => s;
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {};
 let replyTo; const $ = () => ({ replaceChildren() {}, focus() {} }), first = s => s.split("\\n")[0];
 """ + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
@@ -7908,7 +7909,8 @@ console.log(JSON.stringify([
   ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf),
   ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest", "> [!NOTE]\\n> careful", "> [lead]\\n> > [qa]\\n> > old\\n> \\n> new\\n\\nx"]
     .map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""])),
-  ["> [qa]\\n> old\\n\\nnew", "> hand\\n\\ntyped", "> [qa]\\n> only a quote"].map(s => (setReply("lead", s), replyTo.text))]));
+  ["> [qa]\\n> old\\n\\nnew", "> hand\\n\\ntyped", "> [qa]\\n> only a quote"].map(s => (setReply("lead", s), replyTo.text)),
+  ["> [you]\\n> look\\n> \\n> Attached files:\\n> - /t/upl…\\n\\nok", "> [you]\\n> \\n> \\n> Attached files:\\n> - /t/a\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title])]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -7923,6 +7925,7 @@ console.log(JSON.stringify([
                                   [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
                                   [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"]])  # a reply to a reply: its own words
         self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
+        self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"]])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
@@ -8171,18 +8174,22 @@ console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [["/w/a.png"], ["/w/a.png", "/w/d.JPG"], [], [], [], []])
 
-    def test_page_attached_images(self):
-        # attachedImages() from chat.js under node: image paths from the list that ends your message, nothing else
+    def test_page_attached_files(self):
+        # attached() and brief() from chat.js under node: your message's words, apart from the uploads listed at its end
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        js = src[src.index("const IMG ="):src.index("function chatImages")] + src[src.index("function attachedImages"):src.index("async function showThumbs")] + """
-console.log(JSON.stringify(["look\\n\\nAttached files:\\n- /my home/uploads/lead/é a.png\\n- /u/b.txt\\n- /u/c.svg\\n- /u/d.JPG",
-  "\\n\\nAttached files:\\n- /u/a.png", "see /u/a.png", "Attached files:\\n- /u/a.png\\nand more text"].map(attachedImages)));
+        js = src[src.index("function attached("):src.index("const fileChip")] + """
+const up = (n) => "/my home/uploads/lead/20261210-120000-0a1b2c-" + n, list = "\\n\\nAttached files:\\n- " + up("é a.png") + "\\n- " + up("b.txt");
+console.log(JSON.stringify([attached("look" + list), attached(list), attached("see\\n\\nAttached files:\\n- /u/a.png"),
+  attached("Attached files:\\n- " + up("a.png") + "\\nand more text"), [brief("look" + list), brief(list), brief("plain")]]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [["/my home/uploads/lead/é a.png", "/u/d.JPG"], ["/u/a.png"], [], []])
+        up = "/my home/uploads/lead/20261210-120000-0a1b2c-"
+        self.assertEqual(out, [["look", [up + "é a.png", up + "b.txt"]], ["", [up + "é a.png", up + "b.txt"]],
+                               ["see\n\nAttached files:\n- /u/a.png", []], [f"Attached files:\n- {up}a.png\nand more text", []],
+                               ["look", "é a.png, b.txt", "plain"]])
 
     def test_page_needs_you(self):
         # needsOf() from app.js under node: the lead's "Needs you:" line for the folded summary

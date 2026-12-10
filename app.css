@@ -472,9 +472,14 @@
   .unread-line { flex: none; display: flex; align-items: center; gap: 8px; margin-right: 44px; font: 600 11px/16px var(--sans); color: var(--block); }
   .unread-line::before { content: ""; flex: 1; border-top: 1px solid; }  /* the line, with the label at its right end */
   .entry { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
-  .thumbs a { display: block; margin-top: 8px; }
-  .thumbs img { display: block; max-width: 100%; max-height: 240px; border: 1px solid var(--line); border-radius: 6px; }
+  .thumbs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .thumbs a { display: block; margin-top: 8px; max-width: 100%; }
+  .thumbs img { display: block; max-width: 100%; max-height: 240px; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 10px; }
+  .thumbs a:not(.fchip) ~ a img, .thumbs a:has(~ a:not(.fchip)) img { max-width: 220px; max-height: 160px; }  /* several: smaller, side by side. A % here would leave the link box wider than the picture */
+  .thumbs a.fchip { padding: 4px 10px; font-size: 12px; color: var(--text); text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--panel); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 8px; }
+  .thumbs a.fchip:hover { background: var(--raise); }
+  #queue .thumbs a { margin-top: 4px; }
+  #queue .thumbs img { max-height: 48px; }
   #lightbox { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: transparent; color: var(--text); display: flex; flex-direction: column; }
   #lightbox:not([open]) { display: none; }
   #lightbox::backdrop { background: rgba(0, 0, 0, .88); }
