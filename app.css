@@ -86,6 +86,7 @@
   #tree button.folder > span:nth-child(2) { flex: 1; min-width: 0; }
   #tree button.folder .chev { width: 12px; text-align: center; }
   #tree .fgroup.favs { padding-bottom: 2px; border-bottom: 1px solid var(--line); }  /* the teams with no folder follow it, unlabelled */
+  #tree .fgroup.favs .team.open:last-child { border-bottom: 0; }  /* the group's own rule is right under it */
   #tree .fgroup.favs > button.folder > span:nth-child(2)::before { content: "★" / ""; margin-right: 7px; }
   #tree .fgroup:not(.archived, .favs) > button.folder > span:nth-child(2)::before { content: ""; display: inline-block; width: 13px; height: 8px; margin-right: 7px; border: 1.5px solid currentColor; border-radius: 1px 3px 3px 3px; box-shadow: 0 -2.5px 0 -1px currentColor; }
   #tree .fgroup .team { padding-left: 12px; }

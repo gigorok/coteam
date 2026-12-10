@@ -41,7 +41,7 @@ function byFolder(teams) {
   return [...m].sort((a, b) => rank(a[0]) - rank(b[0]) || ordAt(order.folders, a[0]) - ordAt(order.folders, b[0]) || a[0].localeCompare(b[0]));
 }
 // Drag and drop in the rail: a team within or into a folder, a folder among the folders. d: {el, pos: before|after|in, folder, id?}, the drop point.
-let drag = null, dragLate = false, dropMark = null, saving = false, drawn = [];  // drawn: the teams the rail last drew, what a drop is resolved against (a poll may have changed `over` since); saving: a drop's folder save is in flight  // drag: {kind: team|folder, id}; a redraw during it waits (it would replace the dragged element)
+let drag = null, held = false, dragLate = false, dropMark = null, saving = false, drawn = [];  // drawn: the teams the rail last drew, what a drop is resolved against (a poll may have changed `over` since); saving: a drop's folder save is in flight  // drag: {kind: team|folder, id}; held: the mouse button or Space is down on the tree. A redraw during either waits (it would replace the element)
 function placeOrder(dr, d) {  // the order after the drop (pure)
   const live = drawn.filter(t => !t.archived), groups = byFolder(live);
   if (dr.kind === "folder") {
@@ -62,7 +62,10 @@ function dropAt(e) {  // where the dragged item would land, or null
     return g && f !== ARCH && f !== FAVS && f !== drag.id ? { el: g, pos: half(g.getBoundingClientRect()), folder: f } : null;
   }
   const g = on(".fgroup.favs");  // dropping here only stars: its rows are copies, in no order of their own
-  if (g) return drawn.find(x => x.id === drag.id)?.favorite ? null : { el: g, pos: "in", folder: FAVS };
+  if (g) {
+    const t = drawn.find(x => x.id === drag.id);  // an unreadable team has no star, so a drop gives it none
+    return t && !t.favorite && !t.unreadable ? { el: g, pos: "in", folder: FAVS } : null;
+  }
   if (on("#rail-group")) return { el: $("rail-group"), pos: "in", folder: "" };
   const a = on("a[data-t]"), t = a && drawn.find(x => x.id === a.dataset.t);
   if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id } : null;
@@ -72,7 +75,7 @@ function dropAt(e) {  // where the dragged item would land, or null
 function dragEnd() {
   dropMark?.classList.remove("drop-before", "drop-after", "drop-in"); dropMark = null;
   document.querySelector("#tree .dragging")?.classList.remove("dragging");
-  drag = null;
+  drag = null; held = false;  // a native drag ends the press, whether or not the engine sent pointercancel
   if (dragLate) { dragLate = false; drawRail(); }
 }
 const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its error and leaves the order as it was
@@ -109,6 +112,14 @@ const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its err
   });
   nav.addEventListener("drop", e => { const d = dropAt(e), dr = drag; if (!d || saving) return; e.preventDefault(); dragEnd(); dropTeam(dr, d); });
   nav.addEventListener("dragend", dragEnd);
+  // a click is lost if its element is replaced between press and release, and the poll redraws the tree
+  nav.addEventListener("pointerdown", e => { if (!e.button) held = true; });
+  nav.addEventListener("keydown", e => { if (e.key === " ") held = true; });
+  for (const t of ["pointerup", "pointercancel", "keyup", "contextmenu", "blur"]) window.addEventListener(t, () => {
+    if (!held) return;
+    held = false;
+    setTimeout(() => { if (dragLate) { dragLate = false; drawRail(); } });  // after the click, which follows the release
+  });
 }
 const setFav = guard(async (id, on) => { await api("/api/settings", { favorite: on }, id); await loadOverview(); });
 // A team is unread when its lead has an answer not yet seen (archived teams never are); the tab title counts them.
@@ -154,7 +165,7 @@ function teamRows(t, p) {
   if (t.archived) return fired.map(row);
   const open = firedOpen.has(t.id);
   return [...t.members.map(row),
-    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${p}${t.id}` }, "+ Hire"),
+    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${p}${t.id}`, onclick: () => { hireFrom = p; } }, "+ Hire"),
     ...fired.length ? [h("button", { class: "act", type: "button", "data-k": `x:${p}${t.id}`, "aria-expanded": String(open), onclick: () => { open ? firedOpen.delete(t.id) : firedOpen.add(t.id); drawRail(); } },
       el("span", "chev", open ? "▾" : "▸"), `Fired (${fired.length})`),
       ...fired.filter(o => open || (onChat(t) && current === o.name)).map(row)] : []];
@@ -168,7 +179,7 @@ function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites, folde
       h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} drawRail(); } }, shut ? "▸" : "▾"),
       h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
-      t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${p}${t.id}`, "aria-pressed": String(fav), "aria-label": favLabel(fav), title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
+      t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${p}${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
     shut ? null : teamRows(t, p));
 }
 // a redraw replaces every node: keep keyboard focus on the same link or button, found by its data-k
@@ -182,7 +193,7 @@ function keepFocus(box, redraw) {
   to?.focus({ preventScroll: true });
 }
 function drawRail() {
-  if (drag) { dragLate = true; return; }
+  if (drag || held) { dragLate = true; return; }
   const teams = drawn = over?.teams || [], out = [];
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
   for (const [f, list] of favs.length ? [[FAVS, favs], ...groups] : groups) {
@@ -429,7 +440,7 @@ function drawTeamHead() {
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
   const fav = $("t-fav"), starred = !!t.favorite;
   fav.hidden = old || !!t.unreadable; fav.textContent = starred ? "★" : "☆"; fav.title = favLabel(starred);
-  fav.setAttribute("aria-pressed", String(starred)); fav.setAttribute("aria-label", favLabel(starred));
+  fav.setAttribute("aria-pressed", String(starred)); fav.setAttribute("aria-label", `Favorite ${t.name}`);
   $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
   $("settings-form").inert = $("mg-box").inert = old || !!t.unreadable;
@@ -480,6 +491,7 @@ window.addEventListener("hashchange", e => { if (!history.state) history.replace
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 // The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
+let hireFrom = "";  // "fav:" when the hire form was opened from a team's Favorites copy: Cancel goes back there
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
   const from = document.activeElement, was = $("v-team").dataset.tab;
@@ -498,7 +510,7 @@ function drawPanel() {
   // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
   // (then its chevron), and nothing in a folded tree takes focus (then the gear).
   if (tab === "chat" && (from === back || from === $("hire-cancel"))) {
-    const link = was === "hire" && ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${team}"]`)).find(e => e?.getClientRects().length);
+    const link = was === "hire" && [hireFrom, ""].flatMap(p => ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${p}${team}"]`))).find(e => e?.getClientRects().length);
     (link || $(docked() ? "insp-set" : "t-gear")).focus();  // docked: the gear gives way to the panel's Settings link
   }
   if (tab === "chat") { fit(); restoreScroll(); }
