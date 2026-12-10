@@ -2833,7 +2833,7 @@ const api = async url => {  // the server's slicing: after, or `limit` lines bef
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function jumpPin"):src.index("// Reply:")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -8191,6 +8191,71 @@ console.log(JSON.stringify([
         self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],
                                   ["<div>you: look then this</div>", "look\nthen this"], ["<div>you: look</div>", "look"],
                                   ["<div>you: mine Attached files: - /etc/hosts keep</div>", "mine\nAttached files:\n- /etc/hosts\nkeep"]])
+
+    def test_page_choices(self):
+        # an agent's ```choice blocks (chat.js) under node with a tiny fake DOM: parsing, answering with a click, closing once you wrote
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = page_text(), (ROOT / "app.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = """
+const document = { createElement: tag => ({ tag, kids: [], className: "", attrs: {}, on: new Set(),
+  get classList() { return { toggle: (c, v) => v ? this.on.add(c) : this.on.delete(c), remove: c => this.on.delete(c) }; },
+  setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); }, after(n) { this.next = n; } }) };
+""" + app[app.index("function h("):app.index("// Image viewer")] + """
+const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
+const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
+let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [];
+const $ = () => ({ children: log }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
+""" + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
+const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
+const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
+const bad = ["- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```");
+const parse = (t, on = true) => { const asks = [], out = md(t, false, on ? asks : null); return { asks, out }; };
+const seen = a => a.map(x => [x.q, x.options.map(o => [o.text, o.rec])]);
+console.log(JSON.stringify([seen(parse(one).asks), seen(parse(two).asks), parse(one).asks[0].buttons.map(text),
+  [...bad.map(b => parse(b)), parse(one, false)].map(r => [r.asks.length, r.out.map(n => n.className)])]));
+const entry = (t, name = "lead") => { const box = {}, asks = parse(t).asks; wireChoices(box, asks, name, t, "lead", "t"); return box; };
+const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "off" : "on"}${b.on.has("chosen") ? " chosen" : ""}`));
+(async () => {
+  const a = entry(one), seq = [];
+  await a._choices[0].buttons[1].onclick(); await a._choices[0].buttons[0].onclick();  // the second click sends nothing
+  seq.push(sent.map(x => x.slice(0, 3)), state(a), !!a._send);
+  sent = [];
+  const b = entry(two), [q1, q2] = b._choices;
+  seq.push(b._send.hidden, q2.node.next === b._send);
+  await q1.buttons[0].onclick(); await q2.buttons[1].onclick(); await q1.buttons[1].onclick();  // a pick can be changed
+  seq.push(sent.length, b._send.hidden, q1.buttons.map(x => x.attrs["aria-pressed"]));
+  fail = true; await b._send.onclick().catch(() => {}); seq.push(state(b), b._send.hidden);  // a failed send opens them again
+  fail = false; await b._send.onclick(); seq.push(sent[0][2].split("\\n\\n").pop(), state(b), b._send.hidden);
+  console.log(JSON.stringify(seq));
+  // your next message in the log closes the choices before it, not after it
+  const old = entry(two), typed = entry(one), late = entry(one);
+  log = [old, { _mine: "Ship?: Yes\\nTag?: No" }, typed, {}, { _mine: "use 120 a minute, not 1160 a minute" }, late];
+  settleChoices();
+  console.log(JSON.stringify([state(old), state(typed), state(late)]));
+  const pick = (own, ...opts) => pickedIn({ q: "Q", options: opts.map(text => ({ text })) }, own);
+  console.log(JSON.stringify([pick("Yesterday", "Yes", "No"), pick("160 a minute", "60 a minute"), pick("yes, `a+b` (x)", "`a+b` (x)", "c"), pick("Q: No\\nR: Yes", "Yes", "No")]));
+})();
+"""
+        out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
+        parsed, answered, settled, picked = out
+        self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
+        self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
+        self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])
+        self.assertEqual(parsed[3], [[0, ["codebox"]]] * 6)  # malformed, or not asked for (a draft, a note): an ordinary code block
+        quote = "> [lead]\n> ```choice\n> \n> Which limit?\n> - 60 a minute (recommended)\n> - 120 a minute\n> ```\n\n120 a minute"
+        off = ["off", "off chosen"]
+        self.assertEqual(answered, [
+            [["t", "lead", quote]], [off], False,  # one block: the click sends
+            True, True,  # several: Send is hidden, under the last block
+            0, False, ["false", "true"],
+            [["on", "on"], ["on", "on"]], False,
+            "Ship?: Yes, with logs\nTag?: No", [off, off], True])
+        self.assertEqual(settled, [[["off chosen", "off"], off], [off], [["on", "on"]]])
+        self.assertEqual(picked, [[], [], ["`a+b` (x)"], ["No"]])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
