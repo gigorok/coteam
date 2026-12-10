@@ -504,7 +504,6 @@ console.log(JSON.stringify([hues, hueOf({name: "qa"}) === HUES[3600 % 12], hues.
         if not shutil.which("node"):
             self.skipTest("node not installed")
         rail = (ROOT / "rail.js").read_text()
-        self.assertIn('if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);', rail)
         self.assertIn("showJournal(was !== view)", rail)  # opening the page loads, a filter change within it doesn't
         src = (ROOT / "members.js").read_text()
         js = r"""
@@ -1398,7 +1397,7 @@ const els = {}, $ = id => els[id] ||= {value: "", kids: [], replaceChildren(...k
 const h = (tag, props, ...kids) => ({tag, props: props || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 const over = {teams: [{id: "a", name: "A", members: [{name: "dev", display: "Dev"}]}, {id: "b", name: "B", archived: "2026-01-01", members: []}, {id: "c", name: "C", members: []}]};
 const byFolder = ts => [["", ts]], paged = (id, key, items, draw) => items.map(draw), history = {replaceState(s, t, url) { location.hash = url; }};
-const location = {hash: "", replace(url) { replaced.push(url); this.hash = url; }}, window = {scrollTo() {}}, replaced = [];
+const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => ts, viewImage = null, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const api = async (url, body, t) => {
   if (t === "c") throw new Error("boom");
@@ -1413,14 +1412,13 @@ const TABS = ["chat", "members", "settings"];
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const shown = () => $("f-list").kids.map(text);
 (async () => {
-  location.hash = "#/teams/b/links"; route(); route();
-  const out = [[...replaced], $("f-kind").value, artTeam, view];
+  location.hash = "#/artifacts/b"; $("f-kind").value = "links"; route();
+  const out = [artTeam, view];
   await loadArtifacts();
   out.push(shown(), $("f-team").kids.map(text), $("nav-artifacts").href);
   location.hash = "#/artifacts"; $("f-kind").value = ""; route(); out.push(shown(), $("f-note").textContent);
   $("f-team").value = "a"; $("f-team").onchange(); out.push(shown(), location.hash);
   artTeam = "nope"; drawArtifacts(); out.push($("f-note").textContent.split(". ")[0], shown().length);
-  location.hash = "#/teams/a/files-links"; route(); out.push(replaced.at(-1), $("f-kind").value);
   location.hash = "#/teams/a/chat"; route(); out.push($("nav-artifacts").href);
   console.log(JSON.stringify(out));
 })();
@@ -1428,12 +1426,11 @@ const shown = () => $("f-list").kids.map(text);
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         link, file = "PR 1 https://b/pr/1 B (archived) gone, 2026-01-02", " /x/a.png A Dev, 3 B, 2026-01-01"
         self.assertEqual(out, [
-            ["#/artifacts/b"], "links", "b", "artifacts",
+            "b", "artifacts",
             [link], ["All teams", "A", "B (archived)", "C"], "#/artifacts",
             [link, file], "Not loaded: C (boom)",  # newest first; a javascript: URL is dropped
             [file], "#/artifacts/a",
             'No team "nope": showing all teams', 2,
-            "#/artifacts/a", "",
             "#/artifacts/a"])
 
     def test_page_shows_the_logo_and_wordmark_inline_and_keeps_its_title(self):

@@ -21,7 +21,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every live team's schedules, a New automation dialog; the team Settings tab has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way),
-  `#/teams/<id>/<chat|members|settings>[/<member>]` (an old `.../activity` link goes to `#/activity/<id>`, `.../files-links`, `files` and `links` to `#/artifacts/<id>`). The dashboard, teams list, rail and
+  `#/teams/<id>/<chat|members|settings>[/<member>]`. The dashboard, teams list, rail and
   team header all draw from one poll of `/api/overview`; the chat keeps its own `/api/members`
   and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number). Unread answers are remembered in the browser's localStorage.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.

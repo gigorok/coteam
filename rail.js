@@ -305,13 +305,7 @@ function drawTeamHead() {
 // ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<tab>[/<member>]] ----------
 function route() {
   const hash = location.hash.slice(1);
-  if (hash && !hash.startsWith("/")) return location.replace(`#/teams/${hash}`);  // links from before: #<team id>
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
-  if (page === "teams" && tb === "activity") return location.replace(`#/activity/${id}`);  // links from before: Activity was a team tab
-  if (page === "teams" && ["files", "links", "files-links"].includes(tb)) {  // and so was Files & links; the old names preselect the kind
-    $("f-kind").value = tb === "files-links" ? "" : tb;
-    return location.replace(`#/artifacts/${id}`);
-  }
   const was = view;
   view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : page === "artifacts" ? "artifacts" : "dash";
   for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
