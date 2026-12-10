@@ -4397,6 +4397,8 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertEqual(none, "")
         self.assertEqual((tag["a"]["role"], tag["a"]["title"], tag["a"]["aria-label"]), ("img",) + ("Permanent: can't be fired without --force",) * 2)
         self.assertEqual([k["tag"] for k in tag["kids"]], ["svg"])  # no text: the word cut the tree row
+        short = re.search(r"#tree \.m \.nm\.short \{([^}]*)\}", (ROOT / "app.css").read_text()).group(1)
+        self.assertEqual(short.strip(), "min-width: 0;")  # flex: none would push a busy row's badge out of the tree
 
     def test_permanent(self):
         roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
