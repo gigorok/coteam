@@ -61,14 +61,14 @@ function dropAt(e) {  // where the dragged item would land, or null
     const g = on(".fgroup"), f = g?.querySelector("button.folder").dataset.folder;
     return g && f !== ARCH && f !== FAVS && f !== drag.id ? { el: g, pos: half(g.getBoundingClientRect()), folder: f } : null;
   }
-  const g = on(".fgroup.favs");  // dropping here only stars: its rows are copies, in no order of their own
-  if (g) {
-    const t = drawn.find(x => x.id === drag.id);  // an unreadable team has no star, so a drop gives it none
-    return t && !t.favorite && !t.unreadable ? { el: g, pos: "in", folder: FAVS } : null;
-  }
+  const a = on("a[data-t]"), t = a && drawn.find(x => x.id === a.dataset.t), g = on(".fgroup.favs"), dragged = g && drawn.find(x => x.id === drag.id);
+  // Dropped on Favorites, a team is starred, not moved (an unreadable one has no star, so gets none). A starred one only
+  // trades places there with a team of its own folder.
+  // shortcut: Favorites is ordered by folder, then the saved order; give it an order of its own if that's not enough
+  if (g && !dragged?.favorite) return dragged && !dragged.unreadable ? { el: g, pos: "in", folder: FAVS } : null;
+  if (g && !(t && (t.folder || "") === (dragged.folder || ""))) return null;
   if (on("#rail-group")) return { el: $("rail-group"), pos: "in", folder: "" };
-  const a = on("a[data-t]"), t = a && drawn.find(x => x.id === a.dataset.t);
-  if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id } : null;
+  if (t) return !t.archived && t.id !== drag.id ? { el: a, pos: half(a.getBoundingClientRect()), folder: t.folder || "", id: t.id, fav: !!g } : null;
   const b = on("button.folder");
   return b && b.dataset.folder !== ARCH ? { el: b, pos: "in", folder: b.dataset.folder } : null;
 }
@@ -79,6 +79,8 @@ function dragEnd() {
   if (dragLate) { dragLate = false; drawRail(); }
 }
 const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its error and leaves the order as it was
+  // A reorder inside Favorites never moves a team: if one of the two left that folder during the drag, nothing happens.
+  if (d.fav && [dr.id, d.id].some(id => { const x = drawn.find(y => y.id === id); return !x || (x.folder || "") !== d.folder; })) return;
   const t = drawn.find(x => x.id === dr.id), moved = dr.kind === "team" && (t.folder || "") !== d.folder;
   saving = true;
   try {
@@ -88,7 +90,7 @@ const dropTeam = guard(async (dr, d) => {  // a failed folder save shows its err
       order = placeOrder(dr, d);
       try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch (e) {}
     }
-    if (dr.kind === "team" && d.folder && folded[d.folder]) { folded[d.folder] = false; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} }  // the team shows up where it was dropped, and keeps focus
+    if (dr.kind === "team" && !d.fav && d.folder && folded[d.folder]) { folded[d.folder] = false; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} }  // the team shows up where it was dropped, and keeps focus
     delete lastDraw.over;  // every view that uses byFolder (rail, Teams page) redraws, even if a poll already saw the new folder
     await loadOverview();
   } finally { saving = false; }
@@ -141,28 +143,11 @@ function attn(teams) {
 const TREE = "coteam.treefold";
 let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
 const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} };
-// A Favorites copy opens like a team's own row: with its team on screen, but only after a click on the copy's own name,
-// which also undoes an earlier fold of it, and leaves the team's own row folded if it was, until its name is clicked.
-// Drawn after the click: a link taken off the page during it isn't followed.
-let favTeam = null;   // the team last opened that way
-let keptShut = null;  // that team, if its own row was folded at that click
-function openRow(id, copy, e) {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;  // opens elsewhere: this page's tree stays
-  if (!copy) keptShut = null;
-  else {
-    if (id !== team) keptShut = id;
-    favTeam = id;
-    if (treeShut["fav:" + id]) { delete treeShut["fav:" + id]; saveTree(); }
-  }
-  setTimeout(drawRail);
-}
-// The current team's Favorites copy is drawn open: the member on show is there, so its own row needn't mark or show it.
-const copyOpen = t => !!t.favorite && !t.archived && !folded[FAVS] && !(treeShut["fav:" + t.id] ?? t.id !== favTeam);
 const firedOpen = new Set();
 const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
 // o: from the overview; a fired one has only its name and icon there.
-function memberRow(t, o, p = "") {
+function memberRow(t, o) {
   const on = onChat(t) && current === o.name, need = o.name === "lead" && needsOf(o.status_text), nb = o.state ? nBlocked(t, o) : 0;
   const fresh = !t.archived && !on && unread(t, o), stall = stalled(o);
   const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.state === "working" && !stall && o.since && span(o.since.ts),
@@ -170,7 +155,7 @@ function memberRow(t, o, p = "") {
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
   const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
   const note = [stall?.textContent, what].filter(Boolean).join(" · ");  // the row can cut it: the tooltip has it whole
-  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${p}${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, status].filter(Boolean).join("\n") },
+  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, status].filter(Boolean).join("\n") },
     st(o.state || "idle"), avatar(o), h("span", { class: o.display.length <= 5 ? "nm short" : "nm" }, o.display), permTag(o),
     h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
@@ -178,52 +163,56 @@ function memberRow(t, o, p = "") {
 }
 // A team's rows under its name. In a live team: the members, + Hire, then the fired folded (their chats are read-only; the one
 // on screen shows anyway). In an archived one everybody is fired, so they just show.
-function teamRows(t, p) {
-  const row = o => memberRow(t, o, p), fired = t.fired || [];
+function teamRows(t) {
+  const row = o => memberRow(t, o), fired = t.fired || [];
   if (t.archived) return fired.map(row);
   const open = firedOpen.has(t.id);
   return [...t.members.map(row),
-    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${p}${t.id}`, onclick: () => { hireFrom = p; } }, "+ Hire"),
-    ...fired.length ? [h("button", { class: "act", type: "button", "data-k": `x:${p}${t.id}`, "aria-expanded": String(open), onclick: () => { open ? firedOpen.delete(t.id) : firedOpen.add(t.id); drawRail(); } },
+    t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire"),
+    ...fired.length ? [h("button", { class: "act", type: "button", "data-k": `x:${t.id}`, "aria-expanded": String(open), onclick: () => { open ? firedOpen.delete(t.id) : firedOpen.add(t.id); drawRail(); } },
       el("span", "chev", open ? "▾" : "▸"), `Fired (${fired.length})`),
       ...fired.filter(o => open || (onChat(t) && current === o.name)).map(row)] : []];
 }
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
-function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites
+function teamNode(t) {
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
-  const shut = treeShut[p + t.id] ?? (t.id !== team || (p ? t.id !== favTeam : t.id === keptShut)), fav = !!t.favorite;
+  const shut = treeShut[t.id] ?? t.id !== team, fav = !!t.favorite;
   return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
-      h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
-      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: (p || t.id === keptShut) && (e => openRow(t.id, !!p, e)),
-        // only a team's own row is ever "you are here": its settings or hire form, or its chat with the member on show nowhere
-        "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut && !copyOpen(t)) ? "page" : false },
+      h("button", { class: "tw", type: "button", "data-k": `c:${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
+      h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false,
+        // "you are here": its settings or hire form, or its chat with the member on show folded away
+        "aria-current": view === "team" && team === t.id && (tab !== "chat" || shut) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
-      t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${p}${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
-    shut ? null : teamRows(t, p));
+      t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
+    shut ? null : teamRows(t));
 }
 // a redraw replaces every node: keep keyboard focus on the same link or button, found by its data-k
 function keepFocus(box, redraw) {
-  const had = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  const was = box.contains(document.activeElement) ? document.activeElement : null, had = was?.dataset.k, pressed = was?.ariaPressed;
   redraw();
   if (!had) return;
   const find = k => [...box.querySelectorAll("a, button")].find(e => e.dataset.k === k);
   let to = find(had);
-  if (!to && had.includes(":fav:")) to = find(had.replace(":fav:", ":")) || box.querySelector("button");  // unstarred: the team's own row, else the tree's top
+  if (!to && had.startsWith("s:")) to = box.querySelector("button");  // starred or unstarred into a folded group: the tree's top
   to?.focus({ preventScroll: true });
+  // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
+  if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });
 }
 function drawRail() {
   if (drag || heldPtr || heldKey) { dragLate = true; return; }
   const teams = drawn = over?.teams || [], out = [];
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
-  for (const [f, list] of favs.length ? [[FAVS, favs], ...groups] : groups) {
+  // A starred live team shows in Favorites only. Its folder keeps its heading even when that leaves it empty: it is a drop target.
+  const rest = groups.map(([f, list]) => [f, f === ARCH ? list : list.filter(t => !t.favorite)]);
+  for (const [f, list] of favs.length ? [[FAVS, favs], ...rest] : rest) {
     if (!f) { out.push(...list.map(t => teamNode(t))); continue; }
     const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded
     const working = list.reduce((n, t) => n + t.members.filter(m => m.state === "working").length, 0), mark = shut ? attn(list) : null;
     out.push(h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" },
       h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH || f === FAVS ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, "data-k": `f:${f}`, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
         el("span", "chev", shut ? "▸" : "▾"), h("span", "", f === ARCH ? `Archived (${list.length})` : f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
-      f === FAVS ? (shut ? [] : list.map(t => teamNode(t, "fav:"))) : list.filter(t => !shut || (view === "team" && team === t.id && (tab !== "chat" || !copyOpen(t)))).map(t => teamNode(t))));
+      list.filter(t => !shut || (view === "team" && team === t.id)).map(t => teamNode(t))));
   }
   const rt = $("rail-teams");  // redrawn by a toggle and by the 3 s poll
   keepFocus(rt, () => rt.replaceChildren(...out));
@@ -504,7 +493,6 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("hashchange", () => { if (team !== favTeam) favTeam = keptShut = null; });  // left it: its copy folds, as its own row does
 // Each history entry remembers the page it was opened from (settings.js goes Back to a template list only if it is there).
 if (!history.state) history.replaceState({}, "");  // the one the page was loaded with came from nowhere
 window.addEventListener("hashchange", e => { if (!history.state) history.replaceState({ from: new URL(e.oldURL).hash }, ""); });
@@ -512,7 +500,6 @@ window.addEventListener("hashchange", e => { if (!history.state) history.replace
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 // The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
-let hireFrom = "";  // "fav:" when the hire form was opened from a team's Favorites copy: Cancel goes back there
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
   const from = document.activeElement, was = $("v-team").dataset.tab;
@@ -531,7 +518,7 @@ function drawPanel() {
   // ← Chat and Cancel hide with their panel: focus goes back to what opened it. + Hire is gone if its team is folded
   // (then its chevron), and nothing in a folded tree takes focus (then the gear).
   if (tab === "chat" && (from === back || from === $("hire-cancel"))) {
-    const link = was === "hire" && [hireFrom, ""].flatMap(p => ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${p}${team}"]`))).find(e => e?.getClientRects().length);
+    const link = was === "hire" && ["h", "c"].map(k => $("rail-teams").querySelector(`[data-k="${k}:${team}"]`)).find(e => e?.getClientRects().length);
     (link || $(docked() ? "insp-set" : "t-gear")).focus();  // docked: the gear gives way to the panel's Settings link
   }
   if (tab === "chat") { fit(); restoreScroll(); }
