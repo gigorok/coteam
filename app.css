@@ -324,7 +324,11 @@
   #insp #lead-status::before { content: "Team status"; }
   #insp #lead-status, #insp #pins, #insp #bg { padding: 10px 14px; }  /* over the padding each has above the log */
   #insp #lead-status { max-height: none; background: none; border-left: 0; }
-  #insp .status .kv .k { flex-basis: 5rem; }
+  /* 300px is too narrow for columns: the age follows the headline, each key sits above its value */
+  #insp .status:not(.sfolded) .sfold { align-items: baseline; }
+  #insp .status:not(.sfolded) .stale { display: block; }
+  #insp .status .kv { display: block; margin: 10px 0; }
+  #insp .status .kv .k { display: block; }
   #insp dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; }
   #insp dt { color: var(--muted); } #insp dd { margin: 0; }
   #insp #bg { display: block; white-space: normal; overflow: visible; }
