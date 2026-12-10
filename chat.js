@@ -771,7 +771,8 @@ function drawRuns() {
   const set = row.model_set, { dflt, levels } = effortChoices(row.cli, set, row.ran, row.effort), unset = unsetModel(row.cli, !set && row.ran);
   const choices = modelChoices(row.cli, set), listed = ["", ...choices.map(c => c[0])];
   const names = [unset && modelLabel(row.cli, unset), ...choices.map(([v, n]) => v === set && !modelEntry(row.cli, v) ? modelName(row.ran || v) : n)];
-  const sig = JSON.stringify([row.cli, row.display, set, row.effort, names, levels, dflt]);
+  const arm = armedCli(t, name), clis = cliChoices(row.cli), busy = cliBusy(t, row);
+  const sig = JSON.stringify([row.cli, row.display, set, row.effort, names, levels, dflt, clis, arm, busy]);
   if (sig === pop._sig) return;  // rebuilt only for a change, so a poll doesn't eat a press or the scroll position
   pop._sig = sig;
   const had = pop.contains(document.activeElement) ? document.activeElement.dataset.key : null;
@@ -781,12 +782,17 @@ function drawRuns() {
         try { await saveRun(key, name, key === "effort" && v === dflt ? "default" : v, t, row.cli); }  // the default one: back to following it
         finally { await poll(loadOverview)(); await loadMembers(); }  // the redraw is drawTools', and only for the member still shown
       }) }, label(v, i))))];
-  pop.replaceChildren(...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
+  pop.replaceChildren(...clis.length ? [h("h3", { id: "run-cli" }, "Runs on"), h("div", { role: "group", class: "seg", "aria-labelledby": "run-cli", title: busy },
+      clis.map(k => h("button", { type: "button", "data-key": `cli:${k}`, class: k === arm ? "armed" : null, "aria-pressed": String(k === row.cli), disabled: !!busy, title: busy || "Switching starts a new session",
+        onclick: () => armCli(t, name, k === row.cli ? null : k) }, CLI_NAMES[k])))] : [],
+    ...arm ? [h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(row)),
+      h("button", { type: "button", class: "go", "data-key": "cli-go", onclick: guard(() => switchCli(t, name, arm)) }, "Switch"))] : [],
+    ...group("model", "Model", null, set, listed, (v, i) => v ? names[i] : names[i] ? [names[i], h("span", { class: "muted" }, "· default")] : "Default"),
     // a default that is unknown or not among the levels has no button to get back to it: "clear" then
     ...levels.length ? group("effort", "Effort", "seg", row.effort || dflt, row.effort && !levels.includes(dflt) ? [...levels, "default"] : levels,
       v => v === dflt ? [v, h("small", {}, "default")] : v === "default" ? "clear" : v) : [],
     el("p", "", `Applies from ${row.display}'s next turn.`));
-  if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button"))?.focus();  // "clear" goes once used
+  if (had) (pop.querySelector(`[data-key="${had}"]`) || pop.querySelector("button:not(:disabled)"))?.focus();  // "clear" and an expired Switch go
 }
 // What the context ring says, with a button that sends /compact as the message box would (Codex's exec has no such command).
 function drawCtx() {
@@ -810,28 +816,31 @@ function drawCtx() {
 // The two panels above the message box's tool row: one at a time, for the member shown when it was opened.
 const PANELS = [["runpop", "runbtn", drawRuns], ["ctxpop", "ctxring", drawCtx]];
 function openPanel(id, btn, draw) {
-  closePanels();
+  closePanels(); dropCliArm();  // a reopened menu starts unarmed
   const pop = $(id), r = $(btn).getBoundingClientRect();
   Object.assign(pop, { _name: current, _team: team, _sig: "", hidden: false });
   $(btn).setAttribute("aria-expanded", "true");
   pop.style.right = `${document.documentElement.clientWidth - r.right}px`;
   pop.style.bottom = `${window.innerHeight - r.top + 6}px`;
   draw();
-  (pop.querySelector('[aria-pressed="true"]') || pop.querySelector("button:not(:disabled)") || pop).focus();
+  (pop.querySelector('[aria-pressed="true"]:not([data-key^="cli:"])') || pop.querySelector("button:not(:disabled)") || pop).focus();
 }
-function closePanels() { for (const [id, btn] of PANELS) { $(id).hidden = true; $(btn).setAttribute("aria-expanded", "false"); } }
+function closePanels() {
+  if (!$("runpop").hidden) dropCliArm();  // a confirmation doesn't outlive the menu it was made in
+  for (const [id, btn] of PANELS) { $(id).hidden = true; $(btn).setAttribute("aria-expanded", "false"); }
+}
 for (const [id, btn, draw] of PANELS) {
   $(btn).onclick = () => $(id).hidden ? openPanel(id, btn, draw) : closePanels();
   $(id).addEventListener("keydown", ev => {
-    const all = [...$(id).querySelectorAll("button")], at = document.activeElement, i = all.indexOf(at);
+    const all = [...$(id).querySelectorAll("button")].filter(b => !b.disabled), at = document.activeElement, i = all.indexOf(at);
     // The panels sit at the end of the form: tabbing past either end goes back to the panel's button (Tab then goes on from there).
     if (ev.key === "Tab" && (!all.length || i === (ev.shiftKey ? 0 : all.length - 1))) { closePanels(); $(btn).focus(); if (ev.shiftKey) ev.preventDefault(); return; }
     const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[ev.key];
     if (!step) return;
-    // Left/Right walk the effort row; Up/Down walk the list, the row counting as one stop (the focused or chosen effort)
-    const seg = b => !!b?.dataset?.key?.startsWith("effort:"), across = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
-    const stop = seg(at) ? at : all.find(b => seg(b) && b.getAttribute("aria-pressed") === "true") || all.find(seg);
-    const list = across ? all.filter(b => seg(at) && seg(b)) : all.filter(b => !seg(b) || b === stop);
+    // Left/Right walk a segmented row (CLI, effort); Up/Down walk the list, each row counting as one stop (the focused or chosen button)
+    const seg = b => /^(cli|effort):/.exec(b?.dataset?.key || "")?.[1], across = ev.key === "ArrowLeft" || ev.key === "ArrowRight";
+    const stop = r => seg(at) === r ? at : all.find(b => seg(b) === r && b.getAttribute("aria-pressed") === "true") || all.find(b => seg(b) === r);
+    const list = across ? all.filter(b => seg(at) && seg(b) === seg(at)) : all.filter(b => !seg(b) || b === stop(seg(b)));
     if (!list.length) return;
     ev.preventDefault(); list[(list.indexOf(at) + step + list.length) % list.length].focus();
   });

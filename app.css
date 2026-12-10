@@ -450,6 +450,9 @@
   #runpop .seg small { font-size: 9px; font-weight: 400; line-height: 1; }
   #runpop .seg button[aria-pressed="true"] { color: var(--on-focus); background: var(--focus); } #runpop .seg button::after { content: none; }
   @media (forced-colors: active) { #runpop .seg button[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; } }
+  #runpop .seg button:disabled { opacity: .4; cursor: default; background: none; } #runpop .seg button[aria-pressed="true"]:disabled { background: var(--focus); }
+  #runpop .seg button.armed { outline: 1px dashed var(--focus); outline-offset: -1px; }
+  #runpop .cliarm { padding: 6px 12px 2px; font-size: 12px; } #runpop .cliarm .go { justify-content: center; margin-top: 4px; padding: 3px 12px; font-weight: 600; color: var(--on-focus); background: var(--focus); border-radius: 6px; }
   #runpop p { margin: 6px 0 0; padding: 6px 12px 0; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
   #ctxpop p { margin: 0; padding: 0 12px; }
   #ctxpop .big { font-size: 20px; font-weight: 600; }
@@ -490,6 +493,13 @@
   .members select:hover, .members select:focus-visible { border-color: var(--line); background-color: var(--bg); }
   .members select[data-focus="effort"] { width: 10em; }
   @supports (field-sizing: content) { .members select, .members select[data-focus="effort"] { width: auto; field-sizing: content; } }
+  /* the CLI picker keeps the badge's look, with a white arrow */
+  .members select.badge { width: auto; padding: 0 16px 0 6px; font-size: 11px; font-weight: 500; color: #fff; border: 0; border-radius: 4px; }
+  .members select.badge.claude, .members select.badge.codex { background: linear-gradient(45deg, transparent 50%, #fff 50%) right 8px center / 4px 4px no-repeat,
+      linear-gradient(-45deg, transparent 50%, #fff 50%) right 4px center / 4px 4px no-repeat var(--claude); }
+  .members select.badge.codex { background-color: var(--codex); }
+  .members select.badge:disabled { opacity: .5; } .members select.badge option { color: CanvasText; background: Canvas; }
+  .members .cliarm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 330px; margin-top: 4px; font-size: 12px; }
   .members td:first-child { min-width: 130px; } .members td:first-child .role { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 24em; overflow: hidden; overflow-wrap: anywhere; }
   .members td.acts > * { margin: 0 6px 4px 0; } /* Stop goes under Chat when the row is short of room */
   .members tr.fired { color: var(--muted); } .members tr.fired .badge { opacity: .6; }

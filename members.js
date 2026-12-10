@@ -13,7 +13,7 @@ function drawMembersTab(t) {
     const now = [m.state === "working" && "working", m.queued && `${m.queued} queued`, subs(m)].filter(Boolean).join(" · ");
     return h("tr", { class: m.fired ? "fired" : "", "data-key": `${t.id}/${m.name}` },
       h("td", null, h("b", null, avatar(m), m.display), permTag(m), h("div", { class: "role", title: members.find(x => x.name === m.name)?.role || m.role }, first(m.role))),  // two lines (CSS); the overview has only the first line, /api/members all of it
-      h("td", null, live ? h("div", { class: "runs" }, badge({ cli: m.cli }), picker(m, "model", m.model_set), picker(m, "effort", m.effort)) : badge(m)),
+      h("td", null, live ? runsOn(t.id, m) : badge(m)),
       h("td", null, m.fired ? el("span", "state", m.fired_at ? `fired ${time(m.fired_at)}` : "fired")
         : [h("span", { class: "state" }, st(m.state), m.state === "failed" ? first(m.error.text) : headline(m.status || m.state, asOf(m.status, teamState(m.name, m.state, t.members), m.status_ts))), now && el("div", "role", now)]),
       el("td", "num", String(u?.turns ?? 0)),
@@ -27,6 +27,65 @@ function drawMembersTab(t) {
           loadMembers(); poll(loadOverview)();
         }) }, "Stop")));
   }).concat(rows.length ? [] : [h("tr", null, h("td", { colspan: 7, class: "muted" }, show === "fired" ? "No one has been fired." : "No members."))]));
+}
+// Moving a member between claude and codex starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
+// The composer's menu and the Members rows both offer it, only to a CLI that is on and installed.
+const CLI_NAMES = { claude: "Claude", codex: "Codex" };
+// The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
+const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };
+let cliArm = null;  // {team, name, to, who, session, timer}: the one armed switch, for the menu and the Members row alike
+const cliRow = (t, name) => teamOf(t)?.members.find(x => x.name === name);
+const cliWho = m => JSON.stringify([m.session, m.cli, m.worked]);  // a rehire, a switch made elsewhere or a turn since: not what was confirmed
+const cliWorking = (t, m) => m.state === "working" || t === team && !!members.find(x => x.name === m.name)?.busy;  // the chat's poll may know of a turn before the overview does
+const cliBusy = (t, m) => cliWorking(t, m) ? `${m.display} is working; stop them first` : null;
+const cliWarning = m => `Starts a new session: ${m.display} won't remember this conversation.`;
+const cliOn = k => !!(cfg[k]?.on && cfg[k]?.installed);
+function dropCliArm() { clearTimeout(cliArm?.timer); cliArm = null; }
+// The CLI armed for this member. An arm that no longer holds is dropped for good, not just hidden.
+function armedCli(t, name) {
+  if (cliArm?.team !== t || cliArm.name !== name) return null;
+  const m = cliRow(t, name);
+  if (m && !cliWorking(t, m) && cliWho(m) === cliArm.who && cliChoices(m.cli).includes(cliArm.to)) return cliArm.to;
+  dropCliArm();
+  return null;
+}
+function drawCliArm() {  // wherever the arm shows: the composer's menu or the Members tab
+  if (!$("runpop").hidden) drawRuns();
+  const t = view === "team" && tab === "members" && teamOf(team);
+  if (t) drawMembersTab(t);
+}
+function armCli(t, name, to) {  // to: null disarms
+  dropCliArm();
+  const m = cliRow(t, name);
+  if (to && m) {
+    cliArm = { team: t, name, to, who: cliWho(m), session: m.session, timer: setTimeout(() => { dropCliArm(); drawCliArm(); }, 8000) };
+    guard(async () => {  // the config may have changed in another tab
+      await loadCfg(); drawCliArm();
+      if (!cliOn(to)) throw new Error(`${CLI_NAMES[to]} is off or not installed`);
+    })();
+  }
+  drawCliArm();
+}
+// In the queue of the model and effort saves; the server checks the session, which can change while the request waits.
+// Read again after, so the menus take the new CLI's models and levels.
+// shortcut: once a CLI turned off has removed a picker, turning it on in another tab doesn't bring the picker back; a reload does.
+async function switchCli(t, name, cli) {
+  const arm = armedCli(t, name) === cli && cliArm;
+  armCli(t, name, null);
+  if (!arm) return;  // a stale button never sends
+  try { await inRunQ(() => api("/api/cli", { name, cli, session: arm.session }, t)); }
+  finally { await poll(loadOverview)(); await loadMembers(); }
+  if (t === team && name === current) await poll(loadCommands)();  // the old session's slash commands are gone
+}
+// The Members row's "Runs on": the badge, a picker where there is somewhere to go, and the armed switch's confirmation.
+function cliPicker(t, m) {
+  const arm = armedCli(t, m.name), to = cliChoices(m.cli), busy = cliBusy(t, m);
+  if (!to.length) return [badge({ cli: m.cli }), null];
+  const sel = h("select", { class: `badge ${m.cli}`, "data-focus": "cli", disabled: !!busy, "aria-label": `CLI for ${m.display}`, title: busy || "Switching starts a new session" },
+    to.map(k => h("option", { value: k, selected: k === (arm || m.cli) }, CLI_NAMES[k])));
+  sel.onchange = () => { armCli(t, m.name, sel.value === m.cli ? null : sel.value); if (!cliArm) sel.value = m.cli; };  // a kept cell must not show what isn't armed
+  return [sel, arm && h("div", { class: "cliarm", role: "status" }, h("span", {}, cliWarning(m)),
+    h("button", { type: "button", class: "small primary", "data-focus": "cligo", onclick: guard(() => switchCli(t, m.name, arm)) }, "Switch"))];
 }
 // A row's model or effort choice. set: the roster's own value (none: the CLI's default).
 function picker(m, key, set) {
@@ -46,6 +105,10 @@ function picker(m, key, set) {
   });
   return sel;
 }
+function runsOn(t, m) {
+  const [cli, confirm] = cliPicker(t, m);
+  return [h("div", { class: "runs" }, cli, picker(m, "model", m.model_set), picker(m, "effort", m.effort)), confirm];
+}
 // Redraws only the cells that changed: polls must not close an open picker or take focus (or a click) from a button.
 function setRows(body, rows) {
   const old = new Map([...body.children].map(r => [r.dataset.key, r]));
@@ -58,7 +121,8 @@ function setRows(body, rows) {
       if (was.isEqualNode(cell)) return;
       const key = was.contains(document.activeElement) && document.activeElement.dataset.focus;
       was.replaceWith(cell);
-      if (key) (cell.querySelector(`[data-focus="${key}"]`) || cell.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // a vanished Stop leaves focus on Chat
+      const at = k => cell.querySelector(`[data-focus="${k}"]:not(:disabled)`);
+      if (key) (at(key) || key === "cligo" && at("cli") || o.querySelector('[data-focus="chat"]'))?.focus({ preventScroll: true });  // an expired Switch leaves focus on its picker, a vanished Stop on Chat
     });
     return o;
   });
