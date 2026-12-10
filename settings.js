@@ -442,7 +442,7 @@ $("tpl-ed-del").onclick = () => {
   tplWrite(async () => {  // after the saves before it, so e.old is the name they left
     try { await api("/api/template-delete", { name: e.old }, null); } catch (x) { if (e === ed) $("tpl-err").textContent = x.message; return; }
     poll(drawTplList)();
-    if (e === ed) location.hash = "#/settings/templates";
+    if (e === ed) location.replace("#/settings/templates");  // Back must not open the deleted one
   });
 };
 

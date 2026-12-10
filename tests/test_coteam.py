@@ -1079,7 +1079,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
         self.assertIn("if (i.text) return message(i);", app)
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
-        self.assertIn("location.hash = i.href;", app)
+        self.assertIn("location.hash = canon(i.href);", app)
 
     def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
         if not shutil.which("node"):
@@ -2035,8 +2035,74 @@ console.log(JSON.stringify(out));
 
     def test_page_teams_tree_has_a_trigger_for_the_palette(self):
         page = page_text()
-        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog">Go to or message…</button>\s*<div id="rail-teams">')
+        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>\s*</div>\s*<div id="rail-teams">')
         self.assertIn('$("kbar").onclick = openSwitcher;', page)
+
+    def test_page_tree_width_is_dragged_or_keyed_and_restored(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        boot = re.search(r"<script>(try \{ if \(localStorage[^\n]*)</script>", src)[1]
+        part = src[src.index("// The tree's width"):src.index("// Unread answers are remembered")]
+        js = """const store = {}, css = {}, out = [];
+const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+const document = { documentElement: { classList: { add() {} }, style: { setProperty: (k, v) => { css[k] = v; }, removeProperty: k => { delete css[k]; } } } };
+const tree = { get offsetWidth() { return parseInt(css["--treew"]) || 248; }, getBoundingClientRect: () => ({ left: 72 }) };
+let held = false, fits = 0; const fit = () => fits++;
+const bar = { attrs: {}, classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, setPointerCapture() { held = true; }, hasPointerCapture: () => held };
+const $ = id => id === "tree" ? tree : bar, state = () => out.push([css["--treew"] ?? null, store["coteam.treew"] ?? null]);
+const boot = () => { delete css["--treew"]; """ + boot + """ };
+const key = k => bar.onkeydown({ key: k, preventDefault() {} });
+""" + part + """
+bar.onpointermove({ clientX: 400, pointerId: 1 }); state();  // not pressed: nothing
+bar.onpointerdown({ button: 0, pointerId: 1, preventDefault() {} });
+for (const x of [472, 2000, 0]) { bar.onpointermove({ clientX: x, pointerId: 1 }); state(); }
+boot(); state();
+key("ArrowRight"); state(); key("ArrowLeft"); key("ArrowLeft"); state(); out.push(bar.attrs["aria-valuenow"]);
+bar.ondblclick(); state(); boot(); state();
+store["coteam.treew"] = "9999"; boot(); out.push(css["--treew"] ?? null);
+console.log(JSON.stringify(out));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        w = lambda n: [f"{n}px", str(n)]
+        self.assertEqual(json.loads(res.stdout),
+                         [[None, None], w(400), w(480), w(200), w(200), w(216), w(200), 200, [None, None], [None, None], None])
+        self.assertIn("grid-template-columns: 72px var(--treew, 248px) minmax(0, 1fr)", src)
+        self.assertRegex(src, r'<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical"')
+
+    def test_page_back_returns_to_the_page_before_a_chat(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("// A chat's one URL names"):src.index("// The team page shows one of these")]
+        opened = re.search(r"\n(if \(!location\.hash\)[^\n]*)\n", src)[1]  # index.html, before the first route()
+        named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
+        js = """let stack = [""], at = 0, click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
+const push = v => stack.splice(++at, stack.length, v);
+const location = { get hash() { return stack[at]; }, set hash(v) { if (v !== stack[at]) { push(v); route(); } } };
+const history = { replaceState: (a, b, v) => { stack[at] = v; }, go: n => { at += n; route(); } };
+const document = { addEventListener: (type, f) => { click = f; } }, window = { addEventListener() {}, scrollTo() {} };
+const $ = () => ({ classList: { toggle() {} } }), setTitle = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
+const switchTeam = t => { team = t; current = wantMember = null; members = []; };
+function select(name) { if (name === current) return; current = name;
+""" + named + """ }
+const load = () => { members = [{ name: "lead" }, { name: "qa" }]; select(wantMember || "lead"); wantMember = null; };
+const follow = href => { let stop = false; click({ target: { closest: () => ({ getAttribute: () => href }) }, preventDefault: () => { stop = true; } }); if (!stop) location.hash = href; };
+""" + part + """
+const out = [], seen = () => out.push(stack.slice(0, at + 1));
+""" + opened + """
+route(); follow("#/"); seen();  // the app opens with no hash
+follow("#/teams/x"); load(); seen();
+history.go(-1); out.push(location.hash); history.go(1); load();
+follow("#/teams/x"); follow("#/teams/x/chat"); location.hash = canon("#/teams/x"); seen();  // the page on screen, spelled otherwise
+follow("#/teams/x/chat/qa"); follow("#/teams/x/settings"); follow("#/teams/x/chat"); seen();
+console.log(JSON.stringify(out));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        chat, qa, settings = "#/teams/x/chat/lead", "#/teams/x/chat/qa", "#/teams/x/settings"
+        self.assertEqual(json.loads(res.stdout), [["#/"], ["#/", chat], "#/", ["#/", chat], ["#/", chat, qa, settings, qa]])
 
     def test_page_composer_shows_the_members_model_context_and_folder(self):
         # checked in headless Chrome: one card, menu upward (keyboard, Escape, outside click), ring colours, light and dark
