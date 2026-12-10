@@ -55,7 +55,7 @@
   #tree .team { flex: none; padding-bottom: 2px; }
   #tree .team.open { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
   #tree .th { display: flex; align-items: center; padding: 4px 4px 0; }
-  #tree .tw { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
+  #tree .tw { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; position: relative; }  /* over the current link, which reaches 4px under it */
   #tree .fav { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
   #tree .fav:hover { color: var(--text); }
   #tree .fav[aria-pressed="false"] { opacity: 0; }  /* the empty star shows with the row's hover or focus; it keeps its place and its tab stop */
@@ -77,6 +77,7 @@
   #tree :is(.m, .act, .th a, button.folder):hover { color: var(--text); background: var(--raise); }
   #tree :is(.tw, .act, .fav):focus-visible, #tree button.folder:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   #tree [aria-current="page"] { background: color-mix(in srgb, var(--focus) 14%, transparent); box-shadow: inset 2px 0 var(--focus); }
+  #tree .th a[aria-current="page"] { margin-left: -4px; padding-left: 8px; }  /* a team row's box grows to the left, so the bar has room before the name */
   /* a team or member that needs you or has something unread: bold */
   #tree :is(a.un, button.folder.un) .nm, #tree button.folder.un > span:nth-child(2) { color: var(--text); font-weight: 700; }
   #tree .dragging { opacity: .45; }
