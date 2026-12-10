@@ -8156,23 +8156,30 @@ console.log(JSON.stringify(out));
         self.assertIn('window.addEventListener("click", limOutside, true)', src)
 
     def test_page_limit_panels_open_above_their_item(self):
-        # limPlace(): the note or panel starts where its button does, kept 8px inside the window, in CSS px under a text zoom
+        # limPlace(): the note or panel starts where its button does, kept 8px inside the window, in CSS px under a text zoom;
+        # hidden while the narrow row doesn't show its button, and no taller than the room above the bar
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
         js = """let zoom = 1, limOpen = "codex 5h", x = 0, w = 0, open = true; const uiZoom = () => zoom, note = {style: {}, getBoundingClientRect: () => ({width: w * zoom})};
-const btn = (lim, left) => ({dataset: {lim}, getBoundingClientRect: () => ({left: left()})});
+let row = null;  // the plan items' scrollable row; the count and Awake are outside it
+const btn = (lim, left) => ({dataset: {lim}, getBoundingClientRect: () => ({left: left(), right: left() + 100 * zoom}), closest: () => row});
 const lims = {querySelector: () => open ? note : null, querySelectorAll: () => [btn("claude 5h", () => 0), btn("codex 5h", () => x * zoom)],
-  getBoundingClientRect: () => ({left: 0, width: 1680 * zoom})}, $ = () => lims;
+  getBoundingClientRect: () => ({left: 0, top: 160 * zoom, width: 1680 * zoom})}, $ = () => lims;
 """ + src[src.index("function limPlace"):src.index("function limFocus")] + """
 const out = [[900, 360], [1600, 360], [-40, 360], [900, 1664]].map(([a, b]) => { x = a; w = b; limPlace(); return note.style.left; });
 zoom = 2; x = 1600; w = 360; limPlace(); out.push(note.style.left);
 open = false; note.style.left = "kept"; limPlace(); out.push(note.style.left);
+open = true; out.push(note.style.maxHeight);
+row = {getBoundingClientRect: () => ({left: 20 * zoom, right: 800 * zoom})};
+out.push([900, 800, 799, -80, -79, -100].map(a => { x = a; limPlace(); return note.hidden; }));
+row = null; x = 900; limPlace(); out.push(note.hidden);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["900px", "1312px", "8px", "8px", "1312px", "kept"])
+        self.assertEqual(out, ["900px", "1312px", "8px", "8px", "1312px", "kept", "min(calc(60 * var(--vh)), 152px)",
+                               [True, True, False, True, False, True], False])
         self.assertNotRegex((ROOT / "app.css").read_text(), r"\.lim(note|panel) \{[^}]*right:")  # a fixed side would beat limPlace's left
 
     def test_page_chat_images(self):
