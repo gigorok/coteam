@@ -310,7 +310,13 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
     @objc func reload() { web.reload() }
 
     // The find bar: WKWebView has no system one. shortcut: matches inside collapsed elements are not found.
-    @objc func showFind() { findBar.isHidden = false; window.makeFirstResponder(findField) }
+    // On a chat the page searches the whole log itself, so it is asked first (coteamFind, chat.js).
+    @objc func showFind() {
+        web.evaluateJavaScript("window.coteamFind?.()") { opened, _ in
+            if opened as? Bool == true { return self.hideFind() }  // the keys go to the page's field
+            self.findBar.isHidden = false; self.window.makeFirstResponder(self.findField)
+        }
+    }
     @objc func hideFind() { findBar.isHidden = true; window.makeFirstResponder(web) }
     @objc func findChanged() { find(false) }
     @objc func findStep(_ sender: NSSegmentedControl) { find(sender.selectedSegment == 0) }

@@ -550,7 +550,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
-    box._key = pinKey(e);
+    box._key = pinKey(e); box._e = e;  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());
       unseenAfter = null;
@@ -730,13 +730,14 @@ async function setPin(p, on) {
   if (name === current && t === team) { pins = r.note; drawPins(); }
 }
 const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: brief(e.text) }, btn.textContent === "Pin"));
-// The log's entry with this key, loading older pages back to it. null: not in the chat; undefined: the chat was left meanwhile.
-async function entryOf(key) {
-  const l = $("log"), name = current, t = team, find = () => [...l.children].find(x => x._key === key);
+// The log's entry that `match` picks, loading older pages back to it. null: not in the chat; undefined: the chat was left,
+// or live() turned false, meanwhile.
+async function entryOf(match, live = () => true) {
+  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match);
   while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // older than the window: load back to it
     const was = oldest;
     await older();
-    if (name !== current || t !== team || view !== "team" || tab !== "chat") return;
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !live()) return;
     if (oldest === was) break;
   }
   return find() || null;
@@ -748,7 +749,7 @@ function showEntry(b) {  // scrolls the log to it and flashes it
   b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
 }
 async function jumpPin(p) {
-  const b = await entryOf(p.key);
+  const b = await entryOf(x => x._key === p.key);
   if (b === undefined) return;  // this chat's jump is over
   pinGone = b ? "" : p.key; drawPins();
   if (!b) return;  // the panel stays open to say so
@@ -788,8 +789,8 @@ async function runSearch(q) {
   if (seq === searchSeq && name === current && t === team) drawHits(r.hits, r.more, q);  // not one for older words or a chat we left
 }
 const pickHit = guard(async p => {
-  const seq = searchSeq, b = await entryOf(pinKey(p));
-  if (b === undefined || seq !== searchSeq) return;  // left, closed or typed on while older pages loaded
+  const seq = searchSeq, b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => seq === searchSeq);
+  if (b === undefined) return;  // left, closed or typed on while older pages loaded
   if (!b) { $("searchnote").textContent = "That message is no longer in the chat."; return; }
   hideSearch(); $("searchbtn").focus({ preventScroll: true }); showEntry(b);
 });
@@ -807,9 +808,9 @@ function openSearch() {
 $("searchbtn").onclick = () => $("search").hidden ? openSearch() : hideSearch();
 $("searchq").oninput = () => {
   clearTimeout(searchTimer); searchSeq++;
+  drawHits();  // the old words' hits must not be picked while the new ones are on their way
   const q = $("searchq").value.trim();
-  if ([...q].length < 2) return drawHits();
-  searchTimer = setTimeout(guard(() => runSearch(q)), 250);
+  if ([...q].length >= 2) searchTimer = setTimeout(guard(() => runSearch(q)), 250);
 };
 $("searchq").onkeydown = e => {
   if (e.isComposing || e.keyCode === 229) return;  // 229: WebKit's Enter that ends an IME composition
@@ -821,11 +822,15 @@ $("searchq").onkeydown = e => {
   else pickHit(hits[hitAt]);
 };
 $("searchbtn").title = `Search this chat (${MAC ? "⌘F" : "Ctrl F"})`;
-// ⌘F searches the chat while one is shown; elsewhere it stays the browser's find.
+// ⌘F searches the chat while one is shown; elsewhere it stays the browser's find. The Mac app's Find menu asks here too (app/main.swift).
+function coteamFind() {
+  if (view !== "team" || tab !== "chat" || !current || document.querySelector("dialog[open]")) return false;
+  openSearch();
+  return true;
+}
 document.addEventListener("keydown", e => {
   if (e.isComposing || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !(e.key.toLowerCase() === "f" || e.code === "KeyF" && !/^[a-z]$/i.test(e.key))) return;
-  if (view !== "team" || tab !== "chat" || !current || document.querySelector("dialog[open]")) return;
-  e.preventDefault(); openSearch();
+  if (coteamFind()) e.preventDefault();
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || $("search").hidden || !$("search").offsetParent || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;

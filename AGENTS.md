@@ -31,7 +31,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
   team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
   On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (chat.js); a hit jumps
-  to its entry the way a pin does (`entryOf` loads older pages until the entry with that `pinKey` is there). Elsewhere ⌘F stays the browser's.
+  to its entry the way a pin does (`entryOf` loads older pages until the entry with that `pinKey` is there). Elsewhere ⌘F stays the browser's; the Mac app's Find menu calls the page's `coteamFind()` first and shows its own bar only if that returns false.
   A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with Details
   shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into `#conv-head`. The dashboard, teams list, tree and
   team header all draw from one poll of `/api/overview` (the dashboard's Next automations card also reads
