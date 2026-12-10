@@ -1043,24 +1043,37 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         src, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s;
-let over = null;
-""" + cut(app, "const needsOf", "\n};\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "function switchItems", "\n}\n") + cut(app, "const noMatch", "\n") + """
+let over = null, view = "dash", team = null;
+""" + cut(app, "const needsOf", "\n};\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "const PAGES", "\n") + cut(app, "function switchItems", "\n}\n") + """
 const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
-const empty = switchItems("").length;
+const pages = switchItems("").map(i => i.name);
 over = {teams: [
   {id: "old", name: "Old web", archived: "1", members: []},
   {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
-  {id: "ops", name: "Ops", members: [m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
-const got = q => switchItems(q).map(i => [i.href.slice(8), i.mark || ""]);
-console.log(JSON.stringify([empty, got("  "), got("WEB"), got("ann"), got("QA"), got("zzz"), switchItems("old")[0].sub, [noMatch(" "), noMatch("zzz")]]));"""
-        empty, every, web, ann, qa, none, sub, texts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(empty, 0)  # opened before the first overview
-        # newest need first; an unread answer is no need; then teams with their members, archived last
-        self.assertEqual(every, [["ops/chat/rita", "blocked"], ["ops/chat/bob", "failed"], ["web/chat/lead", "needs"], ["web", ""], ["web/chat/qa", ""], ["ops", ""], ["ops/chat/webby", ""], ["old", ""]])
-        # typed: the plain order; a team's name finds its members too
-        self.assertEqual(web, [["web", ""], ["web/chat/lead", "needs"], ["web/chat/qa", ""], ["ops/chat/webby", ""], ["old", ""]])
-        self.assertEqual((ann, qa, none, sub), ([["web/chat/qa", ""]], [["web/chat/qa", ""]], [], "archived team"))
-        self.assertEqual(texts, ["No teams yet.", "Nothing matches."])
+  {id: "ops", name: "Ops", members: [m("lead"), m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
+const got = (q, to) => switchItems(q, to).map(i => i.sub === "page" ? i.name : [i.href.slice(8), i.mark || "", ...i.text ? [i.name, i.text] : []].join(" ").trim());
+const out = {pages, every: got("  ").slice(0, 11), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
+  space: got("@lead "), msg: got("@Lead  hi there "), picked: got("@lead hi", {team: "web", name: "lead"}), other: got("@qa hi", {team: "ops", name: "lead"}), partial: got("@le hi")};
+view = "team"; team = "web"; out.here = got("@lead hi");
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        pages = ["Dashboard", "Teams", "Activity", "Artifacts", "Automations", "Settings", "New team"]
+        self.assertEqual(out["pages"], pages)  # also before the first overview
+        # newest need first; an unread answer is no need; then pages, then live teams with their members
+        self.assertEqual(out["every"], ["ops/chat/rita blocked", "ops/chat/bob failed", "web/chat/lead needs", *pages, "web"])
+        # typed: the plain order; a team's name finds its members too; archived teams are left out
+        self.assertEqual(out["web"], ["web", "web/chat/lead needs", "web/chat/qa", "ops/chat/webby"])
+        self.assertEqual((out["act"], out["ann"], out["qa"], out["none"]), (["Activity", "Artifacts"], ["web/chat/qa"], ["web/chat/qa"], []))
+        # "@name": members; with a space, that name only; with text, a message to them
+        self.assertEqual(out["at"], ["web/chat/lead needs", "ops/chat/lead"])
+        self.assertEqual(out["space"], out["at"])
+        web, ops = "web/chat/lead needs Message lead hi", "ops/chat/lead  Message lead hi"
+        self.assertEqual(out["msg"], [web + " there", ops + " there"])
+        self.assertEqual((out["picked"], out["here"], out["partial"]), ([web], [web, ops], []))  # Tab's pick; the open team first
+        self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
+        self.assertIn("if (i.text) return message(i);", app)
+        self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
+        self.assertIn("location.hash = i.href;", app)
 
     def test_page_rail_order_from_drag_and_drop(self):
         if not shutil.which("node"):

@@ -330,23 +330,34 @@ function toastLeads() {
   }
 }
 
-// Quick switcher: Cmd+K (Ctrl+K off Mac) jumps to any team or active member in the overview.
-// With nothing typed, members who need you (needsYou() in rail.js: a "Needs you" line, blocked, failed) come first.
-function switchItems(q) {
-  const teams = over?.teams || [], urgent = needsYou(teams).filter(n => ["needs", "failed", "blocked"].includes(n.st));
-  const items = byFolder(teams).flatMap(([, list]) => list).flatMap(t => [{ href: `#/teams/${t.id}`, name: t.name, sub: t.archived ? "archived team" : "team", texts: [t.name] },
-    ...t.members.map(m => ({ m, href: `#/teams/${t.id}/chat/${m.name}`, name: m.display, sub: t.name, mark: urgent.find(n => n.m === m)?.st, texts: [t.name, m.name, m.display] }))]);
-  const s = q.trim().toLowerCase();
-  if (s) return items.filter(i => i.texts.some(x => x.toLowerCase().includes(s)));
-  const rank = i => (urgent.findIndex(n => n.m === i.m) + 1) || urgent.length + 1;  // teams have no m: never found
+// Quick switcher (command palette): Cmd+K (Ctrl+K off Mac) goes to a page, a live team or an active member, and sends
+// "@member text" to one. With nothing typed, members who need you (needsYou() in rail.js) come first.
+const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Settings", "#/settings"], ["New team", "#/new"]];
+// to: {team, name} of the member Tab picked, as members of many teams share a name (every lead)
+// shortcut: substring match, no fuzzy ranking
+function switchItems(q, to) {
+  const teams = (over?.teams || []).filter(t => !t.archived), urgent = needsYou(teams).filter(n => ["needs", "failed", "blocked"].includes(n.st));
+  const items = [...PAGES.map(([name, href]) => ({ href, name, sub: "page", texts: [name] })),
+    ...byFolder(teams).flatMap(([, list]) => list).flatMap(t => [{ href: `#/teams/${t.id}`, name: t.name, sub: "team", texts: [t.name] },
+      ...t.members.map(m => ({ m, t, href: `#/teams/${t.id}/chat/${m.name}`, name: m.display, sub: t.name, mark: urgent.find(n => n.m === m)?.st, texts: [t.name, m.name, m.display] }))])];
+  const [, at, body] = /^\s*@(\S*)(\s[\s\S]*)?$/.exec(q) || [];
+  const s = (at ?? q).trim().toLowerCase(), has = (i, texts) => texts.some(x => x.toLowerCase().includes(s));
+  if (body !== undefined) {  // "@name " and on: that member only, the open team's first
+    const here = view === "team" ? team : null, text = body.trim();
+    return items.filter(i => i.m && i.m.name === s && (to?.name !== s || to.team === i.t.id))
+      .sort((a, b) => (b.t.id === here) - (a.t.id === here))
+      .map(i => text ? { ...i, name: `Message ${i.name}`, text } : i);
+  }
+  if (at !== undefined) return items.filter(i => i.m && has(i, [i.m.name, i.m.display]));
+  if (s) return items.filter(i => has(i, i.texts));
+  const rank = i => (urgent.findIndex(n => n.m === i.m) + 1) || urgent.length + 1;  // pages and teams have no m: never found
   return items.sort((a, b) => rank(a) - rank(b));
 }
-const noMatch = q => q.trim() ? "Nothing matches." : "No teams yet.";
 const MARKS = { needs: "needs you", failed: "failed", blocked: "blocked" };
 let switcher;
 function openSwitcher() {
   if (!switcher) {
-    switcher = h("dialog", { id: "switcher", class: "modal", "aria-label": "Jump to a team or member" });
+    switcher = h("dialog", { id: "switcher", class: "modal", "aria-label": "Go to or message" });
     switcher.onclick = e => {  // the backdrop only: the dialog's own padding has the same target
       const r = switcher.getBoundingClientRect();
       if (e.target === switcher && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) switcher.close();
@@ -355,10 +366,27 @@ function openSwitcher() {
     document.body.append(switcher);
   }
   // shortcut: the list is made on opening and on typing, not by the 3 s poll; redraw from loadOverview if it ever stays open that long
-  let items = [], pick = 0;
-  const go = i => { switcher.close(); location.hash = i.href; };
-  const input = h("input", { type: "text", role: "combobox", "aria-label": "Jump to a team or member", "aria-controls": "sw-list", "aria-expanded": "true", "aria-autocomplete": "list", placeholder: "Jump to a team or member", autocomplete: "off", spellcheck: "false" });
-  const list = h("ul", { id: "sw-list", role: "listbox", "aria-label": "Teams and members" }), none = h("p", { class: "muted", role: "status" });
+  let items = [], pick = 0, to = null, sending = false;
+  const go = i => {
+    if (i.text) return message(i);
+    switcher.close(); location.hash = i.href;
+  };
+  // the palette stays open, with the text, until the server has it: a failed send loses nothing
+  const message = async i => {
+    if (sending) return;
+    sending = true;
+    const open = () => switcher.open && input.isConnected;  // not closed, or reopened, meanwhile
+    try {
+      await sendTo(i.t.id, i.m.name, i.text);
+      if (open()) switcher.close();
+      toast(i.t, { name: i.m.name, answer: { text: `Sent to ${i.m.display}` } });
+    } catch (e) {
+      if (open()) none.textContent = e.message;
+      else $("err").textContent = `Not sent to ${i.m.display}: ${e.message}`;
+    } finally { sending = false; }
+  };
+  const input = h("input", { type: "text", role: "combobox", "aria-label": "Go to or message", "aria-controls": "sw-list", "aria-expanded": "true", "aria-autocomplete": "list", placeholder: "Go to or message… (@name text sends)", autocomplete: "off", spellcheck: "false" });
+  const list = h("ul", { id: "sw-list", role: "listbox", "aria-label": "Pages, teams and members" }), none = h("p", { class: "muted", role: "status" });
   const select = n => {
     pick = n;
     [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === n)));
@@ -367,14 +395,19 @@ function openSwitcher() {
     list.children[n].scrollIntoView({ block: "nearest" });
   };
   const draw = () => {
-    items = switchItems(input.value);
+    items = switchItems(input.value, to);
     list.replaceChildren(...items.map((i, n) => h("li", { id: `sw-${n}`, role: "option", onclick: () => go(i), onmousedown: e => e.preventDefault() },  // focus stays in the input
-      i.m ? st(i.m.state) : el("span", "sw-team"), el("b", "", i.name), el("span", "muted", i.sub), i.mark && el("span", `tag ${i.mark}`, MARKS[i.mark]))));
-    none.textContent = items.length ? "" : noMatch(input.value);
+      i.m ? st(i.m.state) : i.sub === "page" ? h("span", { class: "sw-page", "aria-hidden": "true" }, "→") : el("span", "sw-team"), el("b", "", i.name), el("span", "muted", i.sub), i.mark && el("span", `tag ${i.mark}`, MARKS[i.mark]))));
+    none.textContent = items.length ? "" : "Nothing matches.";
     select(0);
   };
-  input.oninput = draw;
+  input.oninput = () => { if (!/^\s*@/.test(input.value)) to = null; draw(); };
   input.onkeydown = e => {
+    const m = e.key === "Tab" && !e.shiftKey && items[pick]?.m && items[pick];
+    if (m) {  // Tab on a member: write to them
+      e.preventDefault(); to = { team: m.t.id, name: m.m.name };
+      input.value = `@${m.m.name} ${/^\s*@\S*\s+([\s\S]*)$/.exec(input.value)?.[1] ?? ""}`; draw(); return;
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) select((pick + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length); }
     else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (items[pick]) go(items[pick]); }  // 229: WebKit's Enter that ends an IME composition
   };
