@@ -156,6 +156,8 @@ function openRow(id, copy, e) {
   }
   setTimeout(drawRail);
 }
+// The current team's Favorites copy is drawn open: the member on show is there, so its own row needn't mark or show it.
+const copyOpen = t => !!t.favorite && !t.archived && !folded[FAVS] && !(treeShut["fav:" + t.id] ?? t.id !== favTeam);
 const firedOpen = new Set();
 const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
@@ -190,14 +192,12 @@ const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t, p = "") {  // p: "fav:" for the copy under Favorites
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
   const shut = treeShut[p + t.id] ?? (t.id !== team || (p ? t.id !== favTeam : t.id === keptShut)), fav = !!t.favorite;
-  // its Favorites copy is drawn open, so the member shown is marked there
-  const copyOpen = fav && !t.archived && !folded[FAVS] && !(treeShut["fav:" + t.id] ?? t.id !== favTeam);
   return h("div", { class: shut ? "team" : "team open" },  // only an open team has a rule under it
     h("div", { class: "th" },
       h("button", { class: "tw", type: "button", "data-k": `c:${p}${t.id}`, "aria-expanded": String(!shut), "aria-label": `Members of ${t.name}`, onclick: () => { treeShut[p + t.id] = !shut; saveTree(); drawRail(); } }, shut ? "▸" : "▾"),
       h("a", { href: `#/teams/${t.id}`, title: t.name, "data-t": t.id, "data-k": `t:${p}${t.id}`, draggable: t.archived ? "false" : "true", class: mark ? "un" : false, onclick: (p || t.id === keptShut) && (e => openRow(t.id, !!p, e)),
         // only a team's own row is ever "you are here": its settings or hire form, or its chat with the member on show nowhere
-        "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut && !copyOpen) ? "page" : false },
+        "aria-current": !p && view === "team" && team === t.id && (tab !== "chat" || shut && !copyOpen(t)) ? "page" : false },
         h("span", "", el("span", "nm", t.name), mark), t.members.some(m => openBlocks(t, m).length) && bdot(), el("span", "n", working ? `${working} working` : "")),
       t.archived || t.unreadable ? null : h("button", { class: "fav", type: "button", "data-k": `s:${p}${t.id}`, "aria-pressed": String(fav), "aria-label": `Favorite ${t.name}`, title: favLabel(fav), onclick: () => setFav(t.id, !fav) }, fav ? "★" : "☆")),
     shut ? null : teamRows(t, p));
@@ -223,7 +223,7 @@ function drawRail() {
     out.push(h("div", { class: f === ARCH ? "fgroup archived" : f === FAVS ? "fgroup favs" : "fgroup" },
       h("button", { class: mark ? "folder un" : "folder", draggable: f === ARCH || f === FAVS ? "false" : "true", "aria-expanded": String(!shut), "data-folder": f, "data-k": `f:${f}`, onclick: () => { folded[f] = !shut; try { localStorage.setItem(FOLDED, JSON.stringify(folded)); } catch (e) {} drawRail(); } },
         el("span", "chev", shut ? "▸" : "▾"), h("span", "", f === ARCH ? `Archived (${list.length})` : f.trim(), mark), el("span", "n", shut && working ? `${working} working` : "")),
-      f === FAVS ? (shut ? [] : list.map(t => teamNode(t, "fav:"))) : list.filter(t => !shut || (view === "team" && team === t.id)).map(t => teamNode(t))));
+      f === FAVS ? (shut ? [] : list.map(t => teamNode(t, "fav:"))) : list.filter(t => !shut || (view === "team" && team === t.id && (tab !== "chat" || !copyOpen(t)))).map(t => teamNode(t))));
   }
   const rt = $("rail-teams");  // redrawn by a toggle and by the 3 s poll
   keepFocus(rt, () => rt.replaceChildren(...out));

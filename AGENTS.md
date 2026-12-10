@@ -25,7 +25,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
   each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default; a Favorites
   group on top copies the starred live teams (fold and `data-k` keys prefixed `fav:`; a copy opens by its chevron, or while its
-  team is on screen after a click on its name, which leaves the team's own row folded if it was; only a team's own row is ever marked `aria-current`, and not on a chat while its copy is open); its right
+  team is on screen after a click on its name, which leaves the team's own row folded if it was; only a team's own row is ever marked `aria-current`, and not on a chat while its copy is open; a folded folder still shows the current team's row, except on its chat while that copy is open); its right
   edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 700px) and the
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
   team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
