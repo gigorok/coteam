@@ -393,6 +393,13 @@ function drawTeamHead() {
 }
 
 // ---------- routing: #/  #/teams  #/new  #/teams/<id>[/<chat|settings|hire>[/<member>]] ----------
+// A chat's one URL names its member. Another spelling of the one on screen (the tree's team link) is no place to go: Back would stand still.
+const canon = hash => view === "team" && tab === "chat" && current && (hash === `#/teams/${team}` || hash === `#/teams/${team}/chat`) ? `#/teams/${team}/chat/${current}` : hash;
+document.addEventListener("click", e => {
+  const href = e.target.closest?.('a[href^="#/"]')?.getAttribute("href");
+  if (href && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && canon(href) === location.hash) e.preventDefault();
+});
+
 function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
@@ -407,6 +414,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
+  if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
   $("main").classList.toggle("chat", view === "team" && tab === "chat");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
@@ -417,6 +425,9 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+// Each history entry remembers the page it was opened from (settings.js goes Back to a template list only if it is there).
+if (!history.state) history.replaceState({}, "");  // the one the page was loaded with came from nowhere
+window.addEventListener("hashchange", e => { if (!history.state) history.replaceState({ from: new URL(e.oldURL).hash }, ""); });
 
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 const TEAM_PANELS = ["chat", "settings", "hire"];

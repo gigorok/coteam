@@ -13,7 +13,7 @@
     --work: #b7780f; --done: #2f8f60; --block: #c4473a; --queue: #3c6fc2; --idle: #a3acb9; --focus: #2b63d9; --on-focus: #fff; --sunk: #e9ecf1; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 72px 248px minmax(0, 1fr); font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); }
+  body { --tree: max(200px, min(var(--treew, 248px), 100vw - 752px)); margin: 0; min-height: 100vh; display: grid; grid-template-columns: 72px var(--tree) minmax(0, 1fr); font: 13px/1.45 var(--sans); color: var(--text); background: var(--bg); }
   a { color: inherit; text-decoration: none; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   .mono { font-family: var(--mono); font-size: 12px; }
@@ -31,21 +31,29 @@
   /* fold hides the tree; the class is set in <head> so a reload doesn't flash it */
   #fold { margin-top: auto; border: 0; background: none; }
   .folded body { grid-template-columns: 72px minmax(0, 1fr); }
-  .folded #tree { display: none; }
+  .folded #tree, .folded #treesize { display: none; }
+  /* the tree's right edge: drag it, or ←/→ (app.js). --tree is the width asked for, short of leaving the page under 680px (the chat 380 beside Details); the saved one stays */
+  #treesize { position: fixed; z-index: 2; top: 0; bottom: var(--limh, 0px); left: calc(72px + var(--tree) - 3px); width: 6px; cursor: col-resize; touch-action: none; }
+  #treesize:hover, #treesize:focus-visible, #treesize.drag { background: linear-gradient(90deg, transparent 2px, var(--focus) 2px 4px, transparent 4px); }
+  #treesize:focus-visible { outline-offset: -2px; border-radius: 0; }  /* a solid bar, not a box around it */
   /* the tree */
   #tree { background: var(--panel); font-size: 13px; line-height: 1.45; }
   #rail-group { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; color: var(--muted); }
   #ver { margin-top: auto; padding: 8px 12px; font: 11px var(--mono); color: var(--muted); }
-  #kbar { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted); background: var(--bg); cursor: pointer; }
+  #navrow { flex: none; display: flex; align-items: center; margin: 0 12px 8px; }
+  .hist { all: unset; box-sizing: border-box; flex: none; width: 22px; align-self: stretch; margin-right: 4px; text-align: center; font-size: 17px; line-height: 22px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: var(--bg); cursor: pointer; }
+  .hist:hover { color: var(--text); } .hist:focus-visible { outline: 2px solid var(--focus); }
+  #kbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #kbar { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--muted); background: var(--bg); cursor: pointer; }
   #kbar:hover { color: var(--text); } #kbar:focus-visible { outline: 2px solid var(--focus); }
-  #kbar kbd { font: 11px var(--mono); }
+  #kbar kbd { flex: none; font: 11px var(--mono); }
   #tree .team { flex: none; padding-bottom: 2px; }
   #tree .team.open { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
   #tree .th { display: flex; align-items: center; padding: 4px 12px 0 4px; }
   #tree .tw { all: unset; flex: none; width: 20px; line-height: 24px; text-align: center; color: var(--muted); cursor: pointer; border-radius: 4px; }
   #tree .th a { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px; border-radius: 5px; font-weight: 600; }
   #tree .th a > span:first-child { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-  #tree .th .n { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }  /* "2 working" gives way before the name */
+  #tree .th .n { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }  /* "2 working" takes only what the name leaves */
   #tree .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #tree .m { display: flex; align-items: center; gap: 7px; margin: 0 6px; padding: 4px 8px 4px 20px; border-radius: 5px; white-space: nowrap; }
   #tree .m .mav { flex: none; margin: 0; }
@@ -626,7 +634,7 @@
     nav { position: static; height: auto; flex-flow: row wrap; align-items: center; border-right: 0; background: var(--panel); }
     .brand { margin: 0 8px 0 0; }
     #tree, .folded #tree { position: static; display: flex; height: auto; max-height: 240px; border-right: 0; border-block: 1px solid var(--line); }
-    #fold { display: none; }
+    #fold, #treesize { display: none; }
     main { padding: 14px max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
     /* viewport-fit=cover lets the page run under the iPhone status bar: start below it, and hide what scrolls up there behind an opaque strip in the nav's colour, so no seam at scroll 0 (iOS blurs whatever shows under the bar) */
     body { padding-top: env(safe-area-inset-top); }

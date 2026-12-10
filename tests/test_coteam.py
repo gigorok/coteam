@@ -63,6 +63,18 @@ def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
 
+# A browser's history for node: entries with their state, hashchange with oldURL; `location`, `history` and `window` for the page.
+FAKE_HISTORY = """let stack = [{ url: "", state: null }], at = 0, listeners = [];
+const fire = old => listeners.forEach(f => f({ oldURL: "http://x/" + old }));
+const move = n => { const old = stack[at].url; at += n; fire(old); };
+const goTo = (url, push) => { const old = stack[at].url; if (url === old && push) return; if (push) stack.splice(++at, stack.length); stack[at] = { url, state: null }; fire(old); };
+const location = { get hash() { return stack[at].url; }, set hash(v) { goTo(v, true); }, replace: v => goTo(v, false) };
+const history = { get state() { return stack[at].state; }, replaceState: (state, _, url) => { stack[at] = { url: url ?? stack[at].url, state }; }, go: move, back: () => move(-1) };
+const window = { addEventListener: (type, f) => listeners.push(f), scrollTo() {} };
+const urls = () => stack.slice(0, at + 1).map(e => e.url);
+"""
+
+
 def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions, effortChoices
     return src[src.index("// Model names come from"):src.index("const badge = ")]
 
@@ -1079,7 +1091,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
         self.assertIn("if (i.text) return message(i);", app)
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
-        self.assertIn("location.hash = i.href;", app)
+        self.assertIn("location.hash = canon(i.href);", app)
 
     def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
         if not shutil.which("node"):
@@ -1683,7 +1695,7 @@ const opens = () => all($("f-prev"), "a").filter(a => a.props.class === "btn").m
         self.assertIn("(?<=\\W)", fn)  # word start only: a@qa.com stays text
         self.assertIn('class: "mention"', fn)
         self.assertIn("mention(m.name, t, id)", fn)
-        self.assertIn('view === "team" && tab === "chat" ? select(name) : (location.hash = `#/teams/${t || team}/chat/${name}`)', fn)  # from Activity too
+        self.assertIn('onclick: () => { location.hash = `#/teams/${t || team}/chat/${name}`; }', fn)  # a link, from Activity too
         journal = page[page.index("function drawJournal"):]
         self.assertIn("[mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text)", journal)  # Activity lines use the same chips
         self.assertIn("named ? named.test(l) : journalLine(l, j.members).by?.name === who", journal)  # by author, unless "mentioning" is picked
@@ -2035,8 +2047,107 @@ console.log(JSON.stringify(out));
 
     def test_page_teams_tree_has_a_trigger_for_the_palette(self):
         page = page_text()
-        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog">Go to or message…</button>\s*<div id="rail-teams">')
+        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>\s*</div>\s*<div id="rail-teams">')
         self.assertIn('$("kbar").onclick = openSwitcher;', page)
+
+    def test_page_tree_width_is_dragged_or_keyed_and_restored(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        boot = re.search(r"<script>(try \{ if \(localStorage[^\n]*)</script>", src)[1]
+        part = src[src.index("// The tree's width"):src.index("// Unread answers are remembered")]
+        js = """const store = {}, css = {}, out = [];
+const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+const document = { documentElement: { classList: { add() {} }, style: { setProperty: (k, v) => { css[k] = v; }, removeProperty: k => { delete css[k]; } } } };
+const tree = { get offsetWidth() { return parseInt(css["--treew"]) || 248; }, getBoundingClientRect: () => ({ left: 72 }) };
+let held = false, fits = 0; const fit = () => fits++;
+const bar = { attrs: {}, classList: { add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, setPointerCapture() { held = true; }, hasPointerCapture: () => held };
+const $ = id => id === "tree" ? tree : bar, state = () => out.push([css["--treew"] ?? null, store["coteam.treew"] ?? null]);
+const boot = () => { delete css["--treew"]; """ + boot + """ };
+const key = k => bar.onkeydown({ key: k, preventDefault() {} });
+""" + part + """
+bar.onpointermove({ clientX: 400, pointerId: 1 }); state();  // not pressed: nothing
+bar.onpointerdown({ button: 0, pointerId: 1, preventDefault() {} });
+for (const x of [472, 2000, 0]) { bar.onpointermove({ clientX: x, pointerId: 1 }); state(); }
+boot(); state();
+key("ArrowRight"); state(); key("ArrowLeft"); key("ArrowLeft"); state(); out.push(bar.attrs["aria-valuenow"]);
+bar.ondblclick(); state(); boot(); state();
+store["coteam.treew"] = "9999"; boot(); out.push(css["--treew"] ?? null);
+console.log(JSON.stringify(out));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        w = lambda n: [f"{n}px", str(n)]
+        self.assertEqual(json.loads(res.stdout),
+                         [[None, None], w(400), w(480), w(200), w(200), w(216), w(200), 200, [None, None], [None, None], None])
+        # the width shown leaves the page 680px whatever was asked for; only the CSS clamps, so the saved one stays for a wider window
+        self.assertIn("--tree: max(200px, min(var(--treew, 248px), 100vw - 752px))", src)
+        self.assertIn("grid-template-columns: 72px var(--tree) minmax(0, 1fr)", src)
+        self.assertIn("left: calc(72px + var(--tree) - 3px)", src)
+        self.assertRegex(src, r'<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical"')
+
+    def test_page_back_returns_to_the_page_before_a_chat(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("// A chat's one URL names"):src.index("// The team page shows one of these")]
+        opened = re.search(r"\n(if \(!location\.hash\)[^\n]*)\n", src)[1]  # index.html, before the first route()
+        named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
+        mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
+        js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
+const document = { addEventListener: (type, f) => { click = f; } };
+const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
+const switchTeam = t => { team = t; current = wantMember = null; members = []; };
+function select(name) { if (name === current) return; current = name;
+""" + named + """ }
+const load = () => { members = [{ name: "lead" }, { name: "qa" }]; select(wantMember || "lead"); wantMember = null; };
+const clicked = (href, mods) => { let stop = false; click({ ...mods, target: { closest: () => ({ getAttribute: () => href }) }, preventDefault: () => { stop = true; } }); return stop; };
+const follow = href => { if (!clicked(href)) location.hash = href; };
+""" + part + mention + """
+const out = [], seen = () => out.push(urls());
+""" + opened + """
+route(); follow("#/"); seen();  // the app opens with no hash
+follow("#/teams/x"); load(); seen();
+history.go(-1); out.push(location.hash); history.go(1); load();
+follow("#/teams/x"); follow("#/teams/x/chat"); location.hash = canon("#/teams/x"); seen();  // the page on screen, spelled otherwise
+follow("#/teams/x/chat/qa"); follow("#/teams/x/settings"); follow("#/teams/x/chat"); seen();
+mention("lead", "@lead").onclick(); out.push(current); history.go(-1); out.push([location.hash, current]);  // an @name is a link: Back to qa
+out.push([{ altKey: true }, { metaKey: true }, {}].map(mods => clicked(location.hash, mods)));  // modified clicks are the browser's
+console.log(JSON.stringify(out));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        chat, qa, settings = "#/teams/x/chat/lead", "#/teams/x/chat/qa", "#/teams/x/settings"
+        self.assertEqual(json.loads(res.stdout), [["#/"], ["#/", chat], "#/", ["#/", chat], ["#/", chat, qa, settings, qa],
+                                                  "lead", [qa, "qa"], [False, False, True]])
+
+    def test_page_template_delete_goes_back_to_the_list_it_came_from(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        listeners = src[src.index("// Each history entry remembers"):src.index("// The team page shows one of these")]
+        delete = src[src.index('$("tpl-ed-del").onclick'):]
+        delete = delete[:delete.index("\n};\n") + 4]
+        self.assertIn('history.replaceState(history.state, "", tplHash(e.old))', src)  # a rename keeps where it was opened from
+        js = FAKE_HISTORY + """const list = "#/settings/templates", editor = list + "/web", els = {}, $ = id => els[id] ||= {};
+let ed, done;
+const arm = () => true, tplWrite = f => { done = f(); }, api = async () => ({}), poll = () => () => {}, drawTplList = () => {};
+const follow = url => { location.hash = url; }, remove = async () => { ed = { old: "web" }; els["tpl-ed-del"].onclick(); await done; };
+stack[0].url = editor;  // opened by its link, then to the list and Back
+""" + listeners + delete + """
+(async () => {
+  const out = [];
+  follow(list); history.go(-1); await remove(); out.push(urls());  // no list before it: the list takes its place
+  follow("#/"); follow(list); follow(editor); await remove(); out.push(urls()); history.go(-1); out.push(location.hash);
+  history.go(1); follow(editor); follow("#/"); history.go(-1); await remove(); out.push(urls());  // Back to the editor from elsewhere
+  follow("#/"); follow(editor); await remove(); out.push(urls());  // opened from the dashboard
+  console.log(JSON.stringify(out));
+})();"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lst = "#/settings/templates"
+        self.assertEqual(json.loads(res.stdout), [[lst], [lst, "#/", lst], "#/", [lst, "#/", lst], [lst, "#/", lst, "#/", lst]])
 
     def test_page_composer_shows_the_members_model_context_and_folder(self):
         # checked in headless Chrome: one card, menu upward (keyboard, Escape, outside click), ring colours, light and dark

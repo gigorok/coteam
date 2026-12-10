@@ -23,12 +23,16 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
-  each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default) and the
+  each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default; its right
+  edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 680px) and the
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
   team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice. The dashboard, teams list, tree and
   team header all draw from one poll of `/api/overview` (the dashboard's Next automations card also reads each live team's
   `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own `/api/members`
   and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number). Unread answers are remembered in the browser's localStorage.
+  The tree's ‹ › and ⌘[ ⌘] are the browser's history, so only real navigation may add an entry: a rewrite or redirect uses
+  `replaceState`/`location.replace`, and a chat has one URL, with its member. Anything that navigates (an @name chip too) sets the hash. Each entry's
+  `history.state.from` is the page it was opened from (rail.js), so a `replaceState` on a page that reads it passes `history.state` on.
   The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
 - `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
   keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.

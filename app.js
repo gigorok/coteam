@@ -278,6 +278,27 @@ fold.onclick = () => {
 };
 drawFold();
 
+// The tree's width: drag its right edge, or ←/→ on it; double-click puts it back. Kept here; index.html sets it before paint.
+const sizer = $("treesize");
+const sizerNow = () => sizer.setAttribute("aria-valuenow", $("tree").offsetWidth);
+function setTreeWidth(w) {  // null: the default, app.css's
+  const css = document.documentElement.style;
+  if (w == null) css.removeProperty("--treew"); else css.setProperty("--treew", `${w = Math.round(Math.min(480, Math.max(200, w)))}px`);
+  try { w == null ? localStorage.removeItem("coteam.treew") : localStorage.setItem("coteam.treew", w); } catch (e) {}
+  sizerNow(); fit();  // the composer's height depends on the width left to it
+}
+sizer.onfocus = sizerNow;
+sizer.onpointerdown = e => { if (e.button) return; e.preventDefault(); sizer.focus(); sizer.setPointerCapture(e.pointerId); sizer.classList.add("drag"); };
+sizer.onpointermove = e => { if (sizer.hasPointerCapture(e.pointerId)) setTreeWidth(e.clientX - $("tree").getBoundingClientRect().left); };
+sizer.onlostpointercapture = () => sizer.classList.remove("drag");
+sizer.ondblclick = () => setTreeWidth(null);
+sizer.onkeydown = e => {
+  const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+  if (!d || e.metaKey || e.ctrlKey || e.altKey) return;  // ⌘← is the browser's Back
+  e.preventDefault();
+  setTreeWidth($("tree").offsetWidth + d * 16);
+};
+
 // Unread answers are remembered in this browser. The first visit counts everything as read.
 const SEEN = "coteam.seen";
 let seen = JSON.parse(localStorage.getItem(SEEN) || "null");
@@ -369,7 +390,7 @@ function openSwitcher() {
   let items = [], pick = 0, to = null, token;  // token: the name typed after @
   const go = i => {
     if (i.text) return message(i);
-    switcher.close(); location.hash = i.href;
+    switcher.close(); location.hash = canon(i.href);
   };
   // the palette stays open, with the text, until the server has it: a failed send loses nothing
   const message = async i => {
@@ -435,6 +456,19 @@ document.addEventListener("keydown", e => {
   e.preventDefault();
   if (switcher?.open) switcher.close();
   else if (!document.querySelector("dialog[open]")) openSwitcher();  // never on top of another dialog
+});
+
+// ‹ › and ⌘[ ⌘]: the browser's history, which the Mac app has no buttons for.
+$("hist-back").onclick = () => history.back();
+$("hist-fwd").onclick = () => history.forward();
+$("hist-back").title = `Back (${MAC ? "⌘[" : "Ctrl ["})`; $("hist-fwd").title = `Forward (${MAC ? "⌘]" : "Ctrl ]"})`;
+document.addEventListener("keydown", e => {
+  if (e.isComposing || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return;
+  const code = /^[^\x00-\x7f]$/.test(e.key) ? e.code : "";  // a non-Latin layout types a letter on a bracket key
+  const step = e.key === "[" || code === "BracketLeft" ? -1 : e.key === "]" || code === "BracketRight" ? 1 : 0;
+  if (!step) return;
+  e.preventDefault();  // the browser has the same keys: one step, not two
+  if (!document.querySelector("dialog[open]")) history.go(step);
 });
 
 // The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.

@@ -647,8 +647,8 @@ function quoted(r, text) {  // shortcut: cuts at 300 characters, not at a word
 // Links: [text](http(s) url) and bare http(s) URLs; anything else stays text.
 // shortcut: no nested inline marks beyond bold-around-code, lists nest one level, no list continuation lines.
 // @name of a team member (only at a word start, whole names) becomes a chip that opens their chat.
-// The chip itself; outside the team's chat (the Activity page) selecting alone would show nothing, so it goes to the chat.
-const mention = (name, text, t) => h("button", { type: "button", class: "mention", onclick: () => view === "team" && tab === "chat" ? select(name) : (location.hash = `#/teams/${t || team}/chat/${name}`) }, text);
+// The chip itself: it navigates like a link (route() selects the member), so Back returns to the chat it was in.
+const mention = (name, text, t) => h("button", { type: "button", class: "mention", onclick: () => { location.hash = `#/teams/${t || team}/chat/${name}`; } }, text);
 function mentions(p, list = members, id) {  // list, id: another team's members and id
   return p.split(/((?:^|(?<=\W))@\w+(?:-\w+)*)/).map(t => {
     const m = t[0] === "@" && list.find(x => x.name === t.slice(1));

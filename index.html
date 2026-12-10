@@ -13,7 +13,7 @@ var pref = "auto"; try { pref = localStorage.getItem("coteam.theme") || "auto"; 
 applyTheme(["light", "dark"].includes(pref) ? pref : "auto");
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => applyTheme(document.documentElement.dataset.pref));
 </script>
-<script>try { if (localStorage.getItem("coteam.fold") === "1") document.documentElement.classList.add("folded"); } catch (e) {}</script>
+<script>try { if (localStorage.getItem("coteam.fold") === "1") document.documentElement.classList.add("folded"); const w = +localStorage.getItem("coteam.treew"); if (w >= 200 && w <= 480) document.documentElement.style.setProperty("--treew", `${w}px`); } catch (e) {}</script>
 </head>
 <body>
 <nav aria-label="Main">
@@ -36,10 +36,14 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 </nav>
 <aside id="tree" aria-label="Teams">
   <div id="rail-group"><b>Teams</b><a href="#/new" class="btn small" data-view="new">+ New team</a></div>
-  <button id="kbar" type="button" aria-haspopup="dialog">Go to or message…</button>
+  <div id="navrow">
+    <button id="hist-back" class="hist" type="button" aria-label="Back">‹</button><button id="hist-fwd" class="hist" type="button" aria-label="Forward">›</button>
+    <button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>
+  </div>
   <div id="rail-teams"></div>
   <div id="ver" title="coteam version"></div>
 </aside>
+<div id="treesize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the teams tree" aria-valuemin="200" aria-valuemax="480"></div>
 
 <main id="main">
   <div id="lims" role="group" aria-label="Plan limits, working members and keep awake" hidden></div>
@@ -183,6 +187,7 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => app
 <script src="/members.js"></script>
 <script src="/settings.js"></script>
 <script>
+if (!location.hash) history.replaceState(null, "", "#/");  // else the Dashboard link adds a second entry for the page the app opened on
 route();
 poll(loadOverview)();
 const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000]];
