@@ -24,7 +24,8 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
   each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default; a Favorites
-  group on top copies the starred live teams, each copy folded until opened (fold and `data-k` keys prefixed `fav:`); its right
+  group on top copies the starred live teams (fold and `data-k` keys prefixed `fav:`; a copy opens by its chevron, or while its
+  team is on screen after a click on its name; only a team's own row is ever marked `aria-current`); its right
   edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 700px) and the
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
   team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).

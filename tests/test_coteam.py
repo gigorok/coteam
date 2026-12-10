@@ -1305,7 +1305,7 @@ const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEvent
 const attn = () => null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
 const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = () => { throw new Error("moved"); }, FOLDED = "f", ORDER = "o";
-""" + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
+""" + cut("const saveTree", "\n") + cut("let favTeam", "\n}\n") + cut('window.addEventListener("hashchange", () =>', "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
             cut("function teamNode", "\n}\n") + cut("function keepFocus", "\n}\n") + cut("function drawRail", "\n}\n") + cut("function dragEnd", "\n}\n") + "{\n" + cut('const nav = $("tree");', "\n}\n") + r"""
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
 const T = (id, o) => ({id, name: id, folder: "", members: [], ...o});
@@ -1326,6 +1326,18 @@ drag = {kind: "team", id: "c"}; const d = dropAt(e); out.push(d.folder);
 drag = {kind: "team", id: "b"}; out.push(dropAt(e));  // already a favorite
 drag = {kind: "team", id: "bad"}; out.push(dropAt(e));  // unreadable: it has no star
 drag = {kind: "folder", id: "Work"}; target[".fgroup"] = {querySelector: () => ({dataset: {folder: FAVS}})}; out.push(dropAt(e));
+// team b's two rows, copy first: [marked as here, unfolded]
+const at = k => every(x => x.a["data-k"] === k)[0].a, bs = () => ["fav:b", "b"].map(k => [at("t:" + k)["aria-current"], at("c:" + k)["aria-expanded"]]);
+const flush = () => later.splice(0).forEach(f => f()), see = [];
+drag = null; view = "team"; team = "b"; folded[FAVS] = false; drawRail(); see.push(bs());  // opened from its folder
+tab = "settings"; drawRail(); see.push(bs());
+tab = "chat"; treeShut["fav:b"] = true;  // a click with a modifier opens elsewhere: nothing here changes
+["metaKey", "ctrlKey", "shiftKey", "altKey"].forEach(m => at("t:fav:b").onclick({[m]: true})); see.push([later.length, Object.keys(treeShut), favTeam]); delete treeShut["fav:b"];
+at("t:fav:b").onclick({}); const waits = bs()[0][1]; flush(); see.push([waits, ...bs()]);  // a click on the copy's name
+at("c:fav:b").onclick(); see.push(bs()[0]); at("t:fav:b").onclick({}); flush(); see.push([bs()[0], Object.keys(treeShut)]);  // over an earlier fold
+team = "a"; on.hashchange(); drawRail(); see.push(bs()[0]); team = "b"; on.hashchange(); drawRail(); see.push(bs());  // left, and back by the folder
+out.push(see, at("t:b").onclick);
+team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects it
 (async () => {
   await dropTeam({kind: "team", id: "c"}, d); out.push(calls, folded[FAVS]);  // starred and the group opened, not moved
   const btn = k => ({dataset: {k}, focus() { out.push("focus " + k); }});
@@ -1347,7 +1359,11 @@ drag = {kind: "folder", id: "Work"}; target[".fgroup"] = {querySelector: () => (
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        shown, stars, clicks, head, shut, none, drop, again, unreadable, folder, calls, folded, own, top, press = out
+        shown, stars, clicks, head, shut, none, drop, again, unreadable, folder, see, plain, calls, folded, own, top, press = out
+        no, here = [False, "false"], [False, "true"]
+        # a copy is never marked, and only a click on its name opens it, until its team is left; the team's own row is as ever
+        self.assertEqual(see, [[no, here], [no, ["page", "true"]], [0, ["fav:b"], None], ["false", here, here], no, [here, []], no, [no, here]])
+        self.assertFalse(plain)  # an ordinary row's click is the link alone
         self.assertEqual(shown, [["fgroup favs", ["fav:b"]], ["team", ["a"]], ["team", ["bad"]], ["fgroup", ["b", "c"]], ["fgroup archived", ["old"]]])
         # no star on an archived or unreadable team; the name stays, aria-pressed has the state
         self.assertEqual(stars, [["s:fav:b", "true", "Favorite b", "★"], ["s:a", "false", "Favorite a", "☆"], ["s:b", "true", "Favorite b", "★"], ["s:c", "false", "Favorite c", "☆"]])
@@ -2404,7 +2420,7 @@ console.log(JSON.stringify([...out, lost]));"""
         opened = re.search(r"\n(if \(!location\.hash\)[^\n]*)\n", src)[1]  # index.html, before the first route()
         named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
-        js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
+        js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam, favTeam = null;
 const document = { addEventListener: (type, f) => { click = f; } };
 const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };
