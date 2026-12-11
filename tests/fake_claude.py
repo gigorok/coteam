@@ -51,6 +51,9 @@ TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_T
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
+    # /compact as the real CLI streams it: a status event when it starts and one when it ends (a gate holds it between), then the boundary
+    *([{"type": "system", "subtype": "status", "status": "compacting"}, *([{"type": "gate"}] if os.environ.get("FAKE_GATE") else []),
+       {"type": "system", "subtype": "status", "status": None, "compact_result": "success"}] if prompt == "/compact" else []),
     {"type": "system", "subtype": "init", "slash_commands": ["work-report", "ponytail:ponytail-help", "compact", "doctor"],
      "terminal_slash_commands": ["doctor"]},
     *([{"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 900, "post_tokens": 100}}]

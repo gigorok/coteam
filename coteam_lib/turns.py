@@ -207,6 +207,9 @@ def run_turn(name, msg):
     tokensfile = path("logs", f"{name}.tokens.json")  # output tokens generated so far this turn; the page polls it
     with contextlib.suppress(Err, OSError):
         unlink_safe(tokensfile)
+    compactfile = path("logs", f"{name}.compacting.json")  # when this turn's compaction began (a JSON string); the page polls it
+    with contextlib.suppress(Err, OSError):
+        unlink_safe(compactfile)
     tok_past = tok_out = 0  # output tokens: of the earlier messages, and of the latest one
     tok_open, tok_at = None, None  # the streaming message's parts (None between messages); when the file was last written
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
@@ -340,8 +343,13 @@ def run_turn(name, msg):
                     log(name, "coteam", f"a later result failed: {value}", "error")
                 else:
                     error = value
+            elif kind == "compacting":
+                with contextlib.suppress(Err, OSError):
+                    replace_safe(compactfile, json.dumps(now())) if value else unlink_safe(compactfile)
             elif kind == "compacted":
                 log(name, "coteam", value, "event")  # /compact's own result is empty: this is its answer
+                with contextlib.suppress(Err, OSError):
+                    unlink_safe(compactfile)
             elif kind == "file":
                 written.append(value)
             elif kind == "suggestion":
@@ -388,7 +396,7 @@ def run_turn(name, msg):
     rc = proc.wait()
     unlink_safe(bgfile)
     drop_draft()
-    for f in (planfile, tokensfile):
+    for f in (planfile, tokensfile, compactfile):
         with contextlib.suppress(Err, OSError):
             unlink_safe(f)
     unlink_safe(pidfile)
