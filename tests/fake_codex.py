@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 prompt = sys.stdin.buffer.read().decode()  # UTF-8 whatever the locale, like the real CLI
@@ -61,7 +62,17 @@ for event in (
     *([fetch[0], *command(command="pwd", exit_code=0), fetch[1]] if "BLOCKME" in last else []),
     *(command(command="cat doc.md", exit_code=0, status="completed", aggregated_output=
         'Network access to "github.com" was blocked: domain is not on the allowlist for the current sandbox mode.') if "OKTEXT" in last else []),
+    *([{"type": "item.started", "item": {"id": "p", "type": "todo_list", "items": [{"text": "Read the code", "completed": False}]}},
+        {"type": "item.updated", "item": {"id": "p", "type": "todo_list", "items": [
+            {"text": "Read the code", "completed": True}, {"text": "Fix it", "completed": False}]}},
+        {"type": "gate"}] if "TODOS" in last else []),
     {"type": "item.completed", "item": {"type": "agent_message", "text": "codex: " + last}},
     {"type": "turn.completed", "usage": {"input_tokens": 2000 * turns, "cached_input_tokens": 1500 * turns, "output_tokens": 30 * turns}},
 ):
+    if event["type"] == "gate":  # hold the turn until the test writes FAKE_GATE
+        for _ in range(1200):
+            if os.path.exists(os.environ["FAKE_GATE"]):
+                break
+            time.sleep(0.05)
+        continue
     print(json.dumps(event), flush=True)

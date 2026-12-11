@@ -178,7 +178,13 @@ def run_turn(name, msg):
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
-    env = {**team_env(), "COTEAM_MEMBER": name,
+    # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
+    # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
+    # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
+    # shortcut: a project's settings.json "env" isn't read for it; read it too if anyone sets the list id there
+    todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
+    env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
+           **team_env(), "COTEAM_MEMBER": name,
            "PATH": turn_path()}
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
     unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
@@ -195,6 +201,9 @@ def run_turn(name, msg):
         with contextlib.suppress(Err, OSError):
             unlink_safe(draftfile)
     drop_draft()
+    planfile = path("logs", f"{name}.plan.json")  # this turn's checklist, replaced whole; the page polls it
+    with contextlib.suppress(Err, OSError):
+        unlink_safe(planfile)
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
     tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
     # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
@@ -273,6 +282,9 @@ def run_turn(name, msg):
             elif kind == "tool":
                 log(name, name, value, "tool")
                 last_tool = value
+            elif kind == "plan":
+                with contextlib.suppress(Err, OSError):
+                    replace_safe(planfile, json.dumps(value))
             elif kind == "ran":  # a Codex command ended, maybe after a later one started
                 last_tool = value
             elif kind == "blocked" and value not in hit:  # once per domain and turn; the page shows Allow
@@ -351,6 +363,8 @@ def run_turn(name, msg):
     rc = proc.wait()
     unlink_safe(bgfile)
     drop_draft()
+    with contextlib.suppress(Err, OSError):
+        unlink_safe(planfile)
     unlink_safe(pidfile)
     if stopped():
         return

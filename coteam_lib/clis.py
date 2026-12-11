@@ -184,6 +184,12 @@ def blocked_hosts(text):
 CLAUDE_LIMIT_LABELS = {"five_hour": "5h", "seven_day": "week", "seven_day_overage_included": "Fable week"}
 
 
+def plan_steps(pairs):
+    """A member's checklist as the page gets it, [{text, status}], from (text, status) pairs. Capped: the model writes them."""
+    return [{"text": t[:200], "status": s if s in ("in_progress", "completed") else "pending"}
+            for t, s in pairs if isinstance(t, str) and t.strip()][:100]
+
+
 def claude_events(e):
     r = e.get("tool_use_result") if e.get("type") == "user" else None
     if isinstance(r, dict) and r.get("backgroundTaskId"):  # a Bash command sent to the background (a Monitor's says taskId): stoppable
@@ -236,6 +242,9 @@ def claude_events(e):
                 yield "text", c["text"]
             elif c.get("type") == "tool_use":
                 yield "tool", f"{c['name']}: {brief(c.get('input'))}"
+                if c["name"] == "TodoWrite" and isinstance(c.get("input"), dict) and isinstance(c["input"].get("todos"), list):
+                    yield "plan", plan_steps((t.get("status") == "in_progress" and t.get("activeForm") or t.get("content"), t.get("status"))
+                                             for t in c["input"]["todos"] if isinstance(t, dict))
                 if c["name"] in ("Agent", "Task") and isinstance(c.get("input"), dict) and not c["input"].get("run_in_background"):
                     yield "agent", (c.get("id"), str(c["input"].get("description") or "subagent"))  # a foreground subagent: not in the CLI's background list
                 if c["name"] in ("Write", "Edit", "NotebookEdit") and isinstance(c.get("input"), dict):
@@ -301,6 +310,12 @@ def codex_events(e):
         yield "started", e["thread_id"]
     elif t == "item.completed" and item.get("type") == "agent_message":
         yield "text", item.get("text", "")
+    elif t in ("item.started", "item.updated", "item.completed") and item.get("type") == "todo_list" and isinstance(item.get("items"), list):  # update_plan
+        # shortcut: exec --json gives only `completed`, so a Codex plan has no in_progress step
+        yield "plan", plan_steps((s.get("text"), "completed" if s.get("completed") else "pending")
+                                 for s in item["items"] if isinstance(s, dict))
+        if t == "item.completed":
+            yield "tool", f"todo_list: {brief(item)}"
     elif t in ("item.started", "item.completed") and item.get("type") == "command_execution":
         # logged when it starts, so a long command shows while it runs; its end only says which command a block belongs to
         yield "tool" if t == "item.started" else "ran", f"shell: {item.get('command', '')}"[:300]

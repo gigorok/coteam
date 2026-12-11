@@ -80,6 +80,12 @@ for event in (
        # STREAMERR: the message ends, then the turn fails with no full text (as a stopped or refused message does)
        *([{"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": None}] if "STREAMERR" in prompt else []),
        {"type": "gate"}] if "STREAM" in prompt else []),
+    # TODOS: a checklist, then hold the turn. The real CLI has TodoWrite on newer models only when asked for it
+    *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": [
+        {"content": "Read the code", "status": "completed", "activeForm": "Reading the code"},
+        {"content": "Fix it", "status": "in_progress", "activeForm": "Fixing it"},
+        {"content": "Test it", "status": "pending", "activeForm": "Testing it"}]}}]}}, {"type": "gate"}]
+      if "TODOS" in prompt and os.environ.get("CLAUDE_CODE_ENABLE_TODO_TOOLS") == "1" and os.environ.get("CLAUDE_CODE_ENABLE_TASKS") == "0" else []),
     *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}}] if "STREAMERR" not in prompt else []),
     # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
