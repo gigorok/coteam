@@ -233,6 +233,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
+- A member's report that starts with `Branch:` or `Commit:` lines (then `Tests:`, `Screenshots:`, `Not checked:`)
+  shows them as a card: copy the commit, see the test result and the screenshots; Original shows the message as
+  written. It is what the member wrote: coteam doesn't check it against git or run the tests.
 - When a member asks you to choose, the options show as buttons: click one to answer (with several questions in one
   message, pick each, then Send), or just write your own answer.
 - Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest

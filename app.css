@@ -583,9 +583,31 @@
   .entry .choice-send:not([hidden]) { display: flex; width: max-content; margin: 0 0 8px; }  /* its own line */
   :is(#v-team.archived, #v-team.unreadable, .conv.ro) .entry .choice-send { display: none; }
   .entry ul, .entry ol { margin: 4px 0; padding-left: 22px; white-space: normal; }
-  .entry.peer .body { padding-left: 10px; border-left: 2px solid var(--who, var(--queue)); }  /* --queue stays for non-members, e.g. coteam */
+  .entry .rc + .body, .entry.peer .body { padding-left: 10px; border-left: 2px solid var(--who, var(--queue)); }  /* --queue stays for non-members, e.g. coteam */
   .entry.peer .body.fold { max-height: 5.3em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 calc(100% - 1em), transparent); }  /* 3 lines and a faded bit of the 4th */
-  .entry.peer .more { margin-top: 4px; }
+  .entry .more { margin-top: 4px; }
+  .entry:not(.as-written) .more ~ .more { margin-left: 6px; }
+  /* a report's card (reportCard in chat.js): what the member wrote, so it stays quiet */
+  .rc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 1px 0 9px 10px; border-left: 2px solid var(--who, var(--queue)); font-size: 12.5px; line-height: 1.5; white-space: normal; color: var(--text); }
+  .rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .rc-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-height: 22px; max-width: 100%; padding: 0 7px; font: 12px/18px var(--mono); overflow-wrap: anywhere; color: var(--text); background: var(--panel); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 5px; }
+  button.rc-chip { cursor: pointer; } button.rc-chip:hover { background: var(--raise); } button.rc-chip:focus-visible { outline: 2px solid var(--focus); }
+  .rc-chip svg { flex: none; width: 11px; height: 11px; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  .rc-chip.t { font: 600 12px/18px var(--sans); }
+  .rc-chip.t .st { scale: .9; }
+  .rc-chip i { font-style: normal; font-weight: 400; color: var(--muted); }
+  .rc-chip.t.bad { color: color-mix(in srgb, var(--block) 80%, var(--text)); background: color-mix(in srgb, var(--block) 11%, var(--panel)); border-color: color-mix(in srgb, var(--block) 50%, transparent); }
+  .rc-shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+  .rc-shots a { display: grid; grid-template-columns: 112px; gap: 3px; font: 11px/1.4 var(--mono); color: var(--muted); text-decoration: none; }
+  .rc-shots a:focus-visible { outline: 2px solid var(--focus); }
+  .rc-shots a span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .rc-shots a.fchip { display: block; max-width: 100%; overflow-wrap: anywhere; }  /* the picture didn't load */
+  .rc-shots img { display: block; box-sizing: border-box; width: 112px; height: 70px; object-fit: cover; object-position: top; border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 6px; }
+  .rc-nc b { font-weight: 600; color: color-mix(in srgb, var(--work) 70%, var(--text)); }
+  .entry .rc + .body { padding-top: 8px; box-shadow: inset 0 1px var(--line); }
+  .entry .rc + .body:empty { display: none; }
+  .entry.peer .rc + .body.fold { max-height: calc(5.3em + 8px); }
+  .entry:not(.as-written) > .original, .entry.as-written > :is(.rc, .body, .more:not(.orig)) { display: none; }
   .entry.error { padding-left: 109px; color: var(--block); border-left: 3px solid var(--block); }
   .entry.tool { align-self: flex-start; margin: 0 44px 0 112px; padding-left: 10px; color: var(--muted); font: 12px/1.6 var(--mono); border-left: 2px solid var(--line); }
   .entry.tool .meta { display: none; }
