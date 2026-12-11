@@ -7975,6 +7975,33 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         log.write_text('{"ts": "t", "from": "you", "kind": "msg", "text": "a"}\nnot json\n{"ts": "t", "from": "you", "kind": "msg", "text": "b"}\n')
         self.assertEqual(read(0, 2), (["b"], 1, 3))  # a bad line counts as a line but isn't an entry
 
+    def test_search_log(self):
+        mod = load_coteam("coteam_mod_search")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.core.TEAM = "main"
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        line = lambda text, kind="msg": json.dumps({"ts": "t", "from": "you", "kind": kind, "text": text, "extra": 1}) + "\n"
+        texts = lambda q: [h["text"] for h in mod.search_log("lead", q)["hits"]]
+        log.write_text(line("Fix the Login page") + "not json\n[1]\n" + line("login tool", "tool") + line("login result", "result")
+                       + line("LOGIN reply", "reply") + line("login error", "error") + line("login event", "event")
+                       + line("Проверь ЛОГИН") + line("login unfinished")[:-1])  # no newline yet: not a line, as in /api/log
+        self.assertEqual(mod.search_log("lead", "  login "), {"more": False, "hits": [
+            {"ts": "t", "from": "you", "kind": k, "text": t} for k, t in
+            (("event", "login event"), ("error", "login error"), ("reply", "LOGIN reply"), ("msg", "Fix the Login page"))]})
+        self.assertEqual(texts("логин"), ["Проверь ЛОГИН"])
+        self.assertEqual(texts("ПРОВЕРЬ"), ["Проверь ЛОГИН"])
+        for q in ("", " a ", "ß"):
+            with self.assertRaises(mod.Err):
+                mod.search_log("lead", q)
+        log.write_text("".join(line(f"hit {i}") for i in range(50)))
+        self.assertEqual((len(texts("hit")), mod.search_log("lead", "hit")["more"]), (50, False))
+        log.write_text("".join(line(f"hit {i}") for i in range(51)))
+        self.assertEqual((texts("hit"), mod.search_log("lead", "hit")["more"]), ([f"hit {i}" for i in range(50, 0, -1)], True))
+        self.assertEqual(mod.search_log("nobody", "hit"), {"hits": [], "more": False})  # as /api/log: no log, nothing
+        with self.assertRaises(mod.Err):
+            mod.search_log("../lead", "hit")
+
     def test_ui(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -8035,6 +8062,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: any(e["text"] == "echo: hi" for e in json.loads(call("/api/log/lead?after=0")[1])["entries"]),
                       "lead's answer via the API")
         self.wait_idle("lead")
+        status, body = call("/api/search/lead?q=ECHO%3A+hi")
+        self.assertEqual((status, [h["text"] for h in json.loads(body)["hits"]]), (200, ["echo: hi"]))
+        self.assertEqual(call("/api/search/lead?q=h")[0], 400)  # too short
+        self.assertEqual(call("/api/search/lead")[0], 400)
 
         js = {"Content-Type": "application/json"}
         # overview: every team at once, with states, tapes, spend, today's figures and the activity feed

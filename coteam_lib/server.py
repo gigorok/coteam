@@ -161,6 +161,9 @@ def serve(port):
                 m = re.fullmatch(r"/api/pins/([a-z0-9-]+)", u.path)
                 if m:
                     return self.reply(200, read_pins(m[1]))
+                m = re.fullmatch(r"/api/search/([a-z0-9-]+)", u.path)
+                if m:
+                    return self.reply(200, search_log(m[1], q.get("q", "")))
                 m = re.fullmatch(r"/api/log/([a-z0-9-]+)", u.path)
                 if m:
                     return self.reply(200, read_log(m[1], int(q.get("after", 0)), int(q.get("limit", 0)), int(q["before"]) if "before" in q else None))
