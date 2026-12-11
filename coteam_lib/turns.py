@@ -179,8 +179,11 @@ def run_turn(name, msg):
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
-    # one whose call carries the whole list (the member's "plan"). A value already in the environment stays.
-    env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if cli == "claude" else {}),
+    # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
+    # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
+    # shortcut: a project's settings.json "env" isn't read for it; read it too if anyone sets the list id there
+    todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
+    env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
            **team_env(), "COTEAM_MEMBER": name,
            "PATH": turn_path()}
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")

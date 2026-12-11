@@ -6212,6 +6212,30 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         for t in ("item.started", "item.updated", "item.completed"):
             self.assertEqual(plans(codex_events({"type": t, "item": item})), want)
         self.assertEqual([k for k, _ in codex_events({"type": "item.updated", "item": item})], ["plan"])  # no log line until it ends
+        for items in (True, 3, "ab", {"a": 1}, None):  # not a list: no plan, and no failed turn
+            for t in ("item.started", "item.updated", "item.completed"):
+                self.assertEqual(plans(codex_events({"type": t, "item": {"type": "todo_list", "items": items}})), [])
+
+    def test_a_shared_task_list_keeps_the_task_tools(self):
+        self.env.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)
+        self.env.pop("CLAUDE_CODE_ENABLE_TASKS", None)
+        self.env.pop("CLAUDE_CODE_TASK_LIST_ID", None)
+        self.env["FAKE_GATE"] = str(self.tmp / "gate")
+        (self.tmp / "gate").write_text("")
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+
+        def todo_writes(text, **env):  # the fake CLI writes a todo list only when asked for TodoWrite, like the real one
+            self.coteam("say", "rita", text, COTEAM_MEMBER="lead", **env)
+            self.wait_for(lambda: any(e["kind"] == "msg" and e["text"].startswith("echo:") and text in e["text"] for e in self.log("rita")), text)
+            self.wait_idle("rita")
+            return sum(e["kind"] == "tool" and e["text"].startswith("TodoWrite") for e in self.log("rita"))
+
+        self.assertEqual(todo_writes("TODOS one"), 1)
+        self.assertEqual(todo_writes("TODOS two", CLAUDE_CODE_TASK_LIST_ID="shared"), 1)
+        settings = Path(self.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"env": {"CLAUDE_CODE_TASK_LIST_ID": "shared"}}')
+        self.assertEqual(todo_writes("TODOS three"), 1)
 
     def test_a_working_member_shows_its_plan_until_the_turn_ends(self):
         self.env.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)

@@ -310,10 +310,10 @@ def codex_events(e):
         yield "started", e["thread_id"]
     elif t == "item.completed" and item.get("type") == "agent_message":
         yield "text", item.get("text", "")
-    elif t in ("item.started", "item.updated", "item.completed") and item.get("type") == "todo_list":  # update_plan
+    elif t in ("item.started", "item.updated", "item.completed") and item.get("type") == "todo_list" and isinstance(item.get("items"), list):  # update_plan
         # shortcut: exec --json gives only `completed`, so a Codex plan has no in_progress step
         yield "plan", plan_steps((s.get("text"), "completed" if s.get("completed") else "pending")
-                                 for s in item.get("items") or [] if isinstance(s, dict))
+                                 for s in item["items"] if isinstance(s, dict))
         if t == "item.completed":
             yield "tool", f"todo_list: {brief(item)}"
     elif t in ("item.started", "item.completed") and item.get("type") == "command_execution":
