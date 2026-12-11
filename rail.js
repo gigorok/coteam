@@ -4,6 +4,8 @@ async function loadOverview() {
   const n = ++overSeq, d = await api("/api/overview");
   if (n !== overSeq) return;  // a newer load started meanwhile (a poll, the refresh on return): its data wins
   over = d;
+  const sv = Date.parse(d.now);
+  if (!isNaN(sv)) skew = sv - Date.now();
   for (const t of over.teams) if (t.archived) dropTeamDrafts(t.id);  // however it was archived: this page, another, the CLI
   if (!seen) {  // first visit: start with nothing unread
     seen = {};
@@ -155,7 +157,7 @@ function memberRow(t, o) {
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
   const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn
   const note = [stall?.textContent, what].filter(Boolean).join(" · ");  // the row can cut it: the tooltip has it whole
-  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, o.state === "working" && (o.compacting ? "compacting context" : outTok(o)), status].filter(Boolean).join("\n") },
+  return h("a", { class: need || fresh ? "m un" : "m", href: `#/teams/${t.id}/chat/${o.name}`, "data-k": `m:${t.id}/${o.name}`, "aria-current": on ? "page" : false, title: [o.display, note, tip, o.state === "working" && (compacting(null, o) ? "compacting context" : outTok(o)), status].filter(Boolean).join("\n") },
     st(o.state || "idle"), h("span", { class: o.display.length <= 5 ? "nm short" : "nm" }, o.display), permTag(o),
     h("span", { class: "n" }, stall, what && (stall ? ` · ${what}` : what)),
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,

@@ -265,7 +265,7 @@ function drawState(now, o, m) {
   $("cstate").replaceChildren(...c ? ["compacting ", ctime(c)] : [now === "working" && o?.since ? `working ${span(o.since.ts)}` : now,
     ...n ? [h("span", { class: "muted", title: "output tokens generated in this turn" }, ` · ${n}`)] : []]);
 }
-const ctime = ts => h("span", { class: "ctime", "data-since": ts }, mmss(ts));
+const ctime = ts => h("span", { class: "ctime", "data-since": ts, "aria-hidden": "true" }, mmss(ts));  // the ticking time stays out of the live region: "compacting" is announced once
 setInterval(() => document.querySelectorAll(".ctime").forEach(e => { e.textContent = mmss(e.dataset.since); }), 1000);
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
