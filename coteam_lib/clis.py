@@ -37,6 +37,10 @@ def system_prompt(name, m):
         "When you need the human (not a member) to choose between options, put a ```choice block in your message, one per "
         "question: the question on the first line, then 2+ \"- option\" lines; end at most one with \" (recommended)\" "
         "(that word always in English; the rest in the human's language).",
+        "When you report finished work, start the report with those of these lines that apply, in this order, each on its own "
+        "line: \"Branch: <name>\", \"Commit: <sha>\", \"Tests: <the test run's summary>\", \"Screenshots: <absolute paths, "
+        "separated by a comma and a space>\", \"Not checked: <one line>\" (these labels always in English, as plain text at the "
+        "start of the line: no bullets or bold, not \"- **Branch:**\"); then a blank line and the rest.",
         f"Shared context for the whole team:\n{read('shared.md')}",
     ]
     info = team_info(core.HOME)
