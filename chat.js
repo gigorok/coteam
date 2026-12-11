@@ -153,7 +153,7 @@ function drawAbout(m, o, usage) {
   while (dl.children.length > 2 * rows.length) dl.lastElementChild.remove();
 }
 
-// The shown member's plan (Claude's TodoWrite, Codex's update_plan), from the overview; it lasts as long as the turn.
+// The shown member's plan (Claude's TodoWrite, Codex's update_plan), from /api/members; it lasts as long as the turn.
 // In Details it is a section of its own; with them shut, a line above the composer that opens to the list.
 let planOpen = false;
 try { planOpen = localStorage.getItem("coteam.planopen") === "1"; } catch (e) {}
@@ -183,7 +183,8 @@ function drawPlan(plan) {
   const dock = docked();
   fillPlan($("insp-plan"), dock ? plan : [], () => [h("div", { class: "shead" }, "Plan", el("span", "when", planCount(plan))), planList(plan)]);
   fillPlan($("plan"), dock ? [] : plan, () => {
-    const now = plan.find(i => i.status === "in_progress");
+    // a Codex plan never has an in_progress step: then the first one not completed is the current
+    const now = plan.find(i => i.status === "in_progress") || plan.find(i => i.status !== "completed");
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(planOpen), onclick: () => {
       planOpen = !planOpen;
       try { localStorage.setItem("coteam.planopen", planOpen ? "1" : "0"); } catch (e) {}
@@ -274,7 +275,7 @@ function render() {
     if (k) drawTail(e, t, k);
   });
   box.firstChild.textContent = bg.length;  // app.css words it: "2 running:", or the panel's heading with the count
-  drawPlan(m && state(m.name)?.plan);
+  drawPlan(m?.plan);
   // The lead's status is the panel on top of the Chat tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, state("lead"), "lead");

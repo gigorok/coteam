@@ -8730,11 +8730,18 @@ drawPlan(plan); out.push([strip.hidden, side.hidden, text(strip), find(strip, "b
 const same = strip.kids[0]; drawPlan(plan); out.push(strip.kids[0] === same);  // a poll with nothing new keeps the nodes
 find(strip, "button").onclick(); out.push([find(strip, "button").attrs["aria-expanded"], marks(strip), store["coteam.planopen"]]);
 find(strip, "button").onclick(); out.push([find(strip, "ol"), store["coteam.planopen"]]);
+find(strip, "button").onclick(); find(strip, "button").onclick();
+const line = statuses => { drawPlan(statuses.map((status, i) => ({ status, text: "s" + i }))); const b = find(strip, "button"); return [text(b), b.kids[3]?.attrs["aria-label"] ?? null]; };
+const steps = [line(["completed", "pending", "pending"]), line(["pending", "completed", "in_progress"]), line(["completed", "completed"])];
 dock = true; drawPlan(plan); out.push([strip.hidden, side.hidden, text(side.kids[0]), marks(side).length]);
 for (const none of [undefined, null, []]) { drawPlan(plan); drawPlan(none); out.push([strip.hidden, side.hidden, strip.kids.length + side.kids.length]); }
+out.push(steps);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        current = out.pop()  # the line's step: the one in progress, else the first not done (a Codex plan has none in progress)
+        self.assertEqual(current, [["▸ Plan 1 of 3 done  s1", "not started"], ["▸ Plan 1 of 3 done  s2", "in progress"], ["▸ Plan 2 of 2 done", None]])
+        self.assertIn("drawPlan(m?.plan);", src)  # /api/members' member, not the overview's
         self.assertEqual(out[:3], ["2/5 · 13 min", "13 min", "13 min"])
         self.assertEqual(out[3], [False, True, "▸ Plan 2 of 5 done  add the toggle", "false"])
         self.assertTrue(out[4])
