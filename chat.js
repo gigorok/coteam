@@ -238,11 +238,13 @@ function paintBlock(box) {
       act(`Allow ${domain}`, async () => { await setDomains(t, l => l.includes(domain) ? l : [...l, domain]); box._until = Date.now() + 8000; redraw(); }, "primary"),
       act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
 }
-// The "spend cap reached" note that holds the team's turns gets the raise buttons: the latest one, with no turn after it.
+// The "spend cap reached" note that holds the member's turns gets the raise buttons: the latest one, with no turn after it,
+// while a message of theirs still waits.
 function paintCap() {
   const log = $("log"), last = [...log.querySelectorAll(".entry.capnote, .entry.msg:not(.draft), .entry.reply, .entry.tool")].pop();
+  const t = teamOf(team), waiting = t?.members.find(m => m.name === current)?.queued;
   for (const box of log.querySelectorAll(".entry.capnote")) {
-    const acts = box === last ? capActs(teamOf(team)) : [], sig = acts.map(a => a.textContent).join();
+    const acts = box === last && waiting ? capActs(t) : [], sig = acts.map(a => a.textContent).join();
     if ((box._cap || "") === sig) continue;  // unchanged: a rebuild would drop focus
     box._cap = sig;
     box.querySelector(".capacts")?.remove();

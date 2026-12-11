@@ -410,14 +410,18 @@ const toCap = id => e => {
 };
 // A reached spend cap can be raised where it's reported. +$ goes above what is spent, so turns run even after an overshoot.
 // No +$ for a reached token cap or an unreadable ledger: more dollars can't help there.
+const usdHelps = t => !!t?.over && !t.archived && !spendUnknown(t) && !(t.cap_tokens != null && t.total.tokens_in + t.total.tokens_out >= t.cap_tokens);
 function capActs(t) {
   if (!t?.over || t.archived) return [];
-  const id = t.id, usdHelps = !spendUnknown(t) && !(t.cap_tokens != null && t.total.tokens_in + t.total.tokens_out >= t.cap_tokens);
+  const id = t.id;
   const raise = n => h("button", { class: "small", type: "button", title: `Set the cap to $${n} more than is spent`, "data-k": `cap:${id}:${n}`, onclick: guard(async () => {
-    await api("/api/settings", { cap_usd: String(Math.round((teamOf(id).total.cost_usd + n) * 100) / 100) }, id);  // this key only
+    // This page may be behind (a cap raised elsewhere), so read again: a click never lowers the cap.
+    // shortcut: a save between these two requests is overwritten; have the server add to the cap if that ever happens
+    const now = (await api("/api/overview", undefined, null)).teams.find(x => x.id === id);
+    if (usdHelps(now)) await api("/api/settings", { cap_usd: String(Math.round((Math.max(now.cap_usd ?? 0, now.total.cost_usd) + n) * 100) / 100) }, id);  // this key only
     poll(loadOverview)();
   }) }, `+$${n}`);
-  return [...usdHelps ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: `#/teams/${id}/settings`, "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
+  return [...usdHelps(t) ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: `#/teams/${id}/settings`, "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
 }
 
 // The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.

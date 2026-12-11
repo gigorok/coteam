@@ -199,7 +199,9 @@ $("tpl-form").onsubmit = guard(async ev => {
 });
 $("settings-form").onsubmit = guard(async ev => {
   ev.preventDefault();
-  const t = team, sent = formValues();
+  // Only the edited fields: the others may be behind what is stored (a cap raised with +$, a domain allowed in the chat).
+  const t = team, sent = Object.fromEntries(Object.entries(formValues()).filter(([k, v]) => v !== was[k]));
+  if ("repo" in sent) sent.base = $("s-base").value;  // the server checks the base against a new repo only when it gets it
   await api("/api/settings", sent, t);
   $("err").textContent = ""; poll(loadOverview)();
   if (t === team) {
