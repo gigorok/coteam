@@ -3710,8 +3710,9 @@ const out = {};
         self.assertIn('put a ```choice block in your message, one per question: the question on the first line, then 2+ "- option" '
                       'lines; end at most one with " (recommended)" (that word always in English; the rest in the human\'s language).', system)
         self.assertIn('start the report with those of these lines that apply, in this order, each on its own line: "Branch: <name>", '
-                      '"Commit: <sha>", "Tests: <the test run\'s summary>", "Screenshots: <absolute paths, comma-separated>", '
-                      '"Not checked: <one line>" (these labels always in English); then a blank line and the rest.', system)
+                      '"Commit: <sha>", "Tests: <the test run\'s summary>", "Screenshots: <absolute paths, separated by a comma and a space>", '
+                      '"Not checked: <one line>" (these labels always in English, as plain text at the start of the line: no bullets '
+                      'or bold, not "- **Branch:**"); then a blank line and the rest.', system)
         self.wait_for(lambda: any(e["text"] == "echo: -v again" for e in self.log("rita")), "rita's answer in the log")
         self.assertIn({"from": "rita", "kind": "tool", "text": "Bash: ls"},
                       [{k: e[k] for k in ("from", "kind", "text")} for e in self.log("rita")])
