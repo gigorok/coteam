@@ -74,14 +74,13 @@ func openInBrowser(_ url: URL?) {
     if let url = url, ["http", "https"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }
 }
 
-class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDelegate, WKUIDelegate, WKNavigationDelegate,
+class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate,
            WKScriptMessageHandlerWithReply, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process?
     var stopping = false
     var titleWatch: NSKeyValueObservation?
-    let findField = NSSearchField(), findBar = NSStackView()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = menuBar()
@@ -108,23 +107,8 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
         window.isReleasedWhenClosed = false  // we still use it while quitting
         window.delegate = self
         window.title = "coteam"
-        findField.delegate = self
-        findField.target = self
-        findField.action = #selector(findChanged)
-        findField.sendsSearchStringImmediately = true
-        findField.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let steps = NSSegmentedControl(images: ["chevron.left", "chevron.right"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil)! },
-                                       trackingMode: .momentary, target: self, action: #selector(findStep(_:)))
-        let done = NSButton(title: "Done", target: self, action: #selector(hideFind))
-        findBar.setViews([NSView(), findField, steps, done], in: .leading)  // the empty view takes the slack, so the rest sits right
-        findBar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        findBar.isHidden = true
-        // Not a titlebar accessory: its vibrant appearance makes an NSSearchField draw as a white box in dark mode.
-        let column = NSStackView(views: [findBar, web])
-        column.orientation = .vertical
-        column.spacing = 0
-        web.setContentHuggingPriority(.init(1), for: .vertical)  // the page takes the height the bar leaves
-        window.contentView = column
+        window.contentView = web
+        window.makeFirstResponder(web)  // so ⌘F before a first click types into the page
         window.center()
         window.setFrameAutosaveName("main")
         window.makeKeyAndOrderFront(nil)
@@ -309,28 +293,8 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
 
     @objc func reload() { web.reload() }
 
-    // The find bar: WKWebView has no system one. shortcut: matches inside collapsed elements are not found.
-    @objc func showFind() { findBar.isHidden = false; window.makeFirstResponder(findField) }
-    @objc func hideFind() { findBar.isHidden = true; window.makeFirstResponder(web) }
-    @objc func findChanged() { find(false) }
-    @objc func findStep(_ sender: NSSegmentedControl) { find(sender.selectedSegment == 0) }
-    @objc func findNext() { find(false) }
-    @objc func findPrevious() { find(true) }
-    func setFindColor(_ color: NSColor) { findField.textColor = color; (findField.currentEditor() as? NSTextView)?.textColor = color }  // the live editor keeps its own color
-    func find(_ backwards: Bool) {
-        setFindColor(.labelColor)
-        guard !findField.stringValue.isEmpty else { return }
-        let config = WKFindConfiguration()
-        config.backwards = backwards
-        config.wraps = true
-        web.find(findField.stringValue, configuration: config) { if !$0.matchFound { self.setFindColor(.systemRed) } }  // no count: WKWebView gives none
-    }
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        if command == #selector(NSResponder.insertNewline(_:)) { find(NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false); return true }
-        if command != #selector(NSResponder.cancelOperation(_:)) { return false }
-        hideFind()
-        return true
-    }
+    // Find is the chat's own search (coteamFind, chat.js); elsewhere ⌘F does nothing.
+    @objc func showFind() { web.evaluateJavaScript("window.coteamFind?.()") }
 
     // Cmd-C and Cmd-V only reach a WKWebView through menu items.
     func menuBar() -> NSMenu {
@@ -347,8 +311,7 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSSearchFieldDeleg
         bar.addItem(menu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
                                   ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
                                   ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a"),
-                                  ("Find…", #selector(showFind), "f"), ("Find Next", #selector(findNext), "g"),
-                                  ("Find Previous", #selector(findPrevious), "G")]))
+                                  ("Find…", #selector(showFind), "f")]))
         let view = menu("View", [("Reload", #selector(reload), "r")])
         view.submenu?.items[0].target = self  // explicit, so it works whatever has focus
         bar.addItem(view)

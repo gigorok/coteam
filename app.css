@@ -517,6 +517,18 @@
   #pins .meta { font-size: 12px; color: var(--muted); }
   #pins .small { flex: none; }
   .entry.hl { outline: 2px solid var(--focus); outline-offset: -2px; }
+  /* search in this chat: over the top of the log, like the pins */
+  #search { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; flex-direction: column; gap: 6px; max-height: 75%; padding: 8px 18px; background: var(--raise); border-bottom: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  #searchhits { min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+  #searchhits:empty, #searchnote:empty { display: none; }
+  #searchhits li { padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+  #searchhits li:hover { background: var(--panel); }
+  #searchhits li[aria-selected="true"] { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+  #searchhits .meta { font-size: 12px; color: var(--muted); } #searchhits .meta b { color: var(--text); }
+  #searchhits .snip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #searchhits mark { color: inherit; background: color-mix(in srgb, var(--work) 40%, transparent); border-radius: 2px; }
+  @media (forced-colors: active) { #searchhits li[aria-selected="true"] { outline: 2px solid CanvasText; outline-offset: -2px; } }  /* the fill is dropped */
+  #searchnote { font-size: 12px; }
   .entry .answers { all: unset; display: block; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--muted); }
   .entry .answers:hover { color: var(--text); } .entry .answers:focus-visible { outline: 2px solid var(--focus); }
   .entry.quiet { color: var(--muted); font-size: 13px; } .entry.msg.quiet, .entry.reply.quiet { font-size: calc(var(--chatfs) - .5px); } .entry.quiet:hover, .entry.quiet:focus-within { color: var(--text); }

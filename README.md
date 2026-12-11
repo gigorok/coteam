@@ -325,7 +325,7 @@ macOS 26.4 or newer. `app/build.sh && cp -R app/build/Coteam.app /Applications/`
 command line tools).
 
 - Opening it starts the server (replacing a `coteam ui` already on port 7777) and shows the page in its own window
-  (Cmd+F finds text on the page, Cmd+G / Shift+Cmd+G step).
+  (on a chat, Cmd+F searches that member's messages).
 - A team's lead answering (the open team's only while coteam isn't the focused app or is hidden), and an
   automation's Run now, show as macOS notifications (it asks to allow them the first time; refused, the page shows its
   own cards). Clicking one opens that chat.

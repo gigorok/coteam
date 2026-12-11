@@ -242,6 +242,7 @@ function render() {
   $("stop").hidden = !m;
   $("terminal").hidden = !m || m.state === "fired" || !!ot?.archived;  // like Fire: an active member of a live team
   $("fire").hidden = !m || m.name === "lead";
+  $("searchbtn").hidden = !m;
   // The CLI's guess at the next prompt, shown as the empty composer's placeholder; Tab takes it.
   suggestion = m && !m.busy && !m.queued ? m.suggestion || "" : "";
   if ($("msg").placeholder !== hint()) fit();  // not on every poll: refitting would jump a scrolled box
@@ -249,7 +250,7 @@ function render() {
 
 function select(name) {
   if (name === current) return;
-  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels();
+  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -549,7 +550,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
-    box._key = pinKey(e);
+    box._key = pinKey(e); box._e = e;  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());
       unseenAfter = null;
@@ -714,7 +715,7 @@ function closePins() {
   pinsOpen = false; drawPins();
   if (back && pins.length) $("pinbtn").focus({ preventScroll: true });
 }
-$("pinbtn").onclick = () => { pinsOpen = !pinsOpen; drawPins(); };
+$("pinbtn").onclick = () => { pinsOpen = !pinsOpen; if (pinsOpen) hideSearch(); drawPins(); };
 // A dialog, or a field that took the key (the composer's command list), keeps its Escape.
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || !pinsOpen || !$("pins").offsetParent || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
@@ -729,22 +730,115 @@ async function setPin(p, on) {
   if (name === current && t === team) { pins = r.note; drawPins(); }
 }
 const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: brief(e.text) }, btn.textContent === "Pin"));
-async function jumpPin(p) {
-  const l = $("log"), name = current, t = team, find = () => [...l.children].find(x => x._key === p.key);
-  while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // a pin older than the window: load back to it
+// The log's entry that `match` picks, loading older pages back to it. null: not in the chat; undefined: the chat was left,
+// or live() turned false, meanwhile.
+async function entryOf(match, live = () => true) {
+  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match);
+  while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // older than the window: load back to it
     const was = oldest;
     await older();
-    if (name !== current || t !== team || view !== "team" || tab !== "chat") return;  // left meanwhile: this chat's jump is over
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !live()) return;
     if (oldest === was) break;
   }
-  const b = find();
-  pinGone = b ? "" : p.key; drawPins();
-  if (!b) return;  // the panel stays open to say so
-  closePins();
+  return find() || null;
+}
+function showEntry(b) {  // scrolls the log to it and flashes it
+  const l = $("log");
   l.scrollTop = b.offsetTop - l.offsetTop - 6;
   lastTop = l.scrollTop; pin(false);
   b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
 }
+async function jumpPin(p) {
+  const b = await entryOf(x => x._key === p.key);
+  if (b === undefined) return;  // this chat's jump is over
+  pinGone = b ? "" : p.key; drawPins();
+  if (!b) return;  // the panel stays open to say so
+  closePins(); showEntry(b);
+}
+
+// Search in this chat: /api/search reads the member's whole log, and picking a hit jumps to it as a pin does.
+let hits = [], hitAt = 0, searchSeq = 0, searchTimer = 0;
+function snippet(text, q) {  // [before, match, after] on one line, around the first match
+  const line = text.replace(/\s+/g, " ").trim(), m = new RegExp(q.replace(/\s+/g, " ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu").exec(line);
+  if (!m) return [line.slice(0, 160), "", ""];  // the server folds case further than a RegExp does (ß, SS)
+  const from = Math.max(0, m.index - 30), end = m.index + m[0].length;
+  return [(from ? "…" : "") + line.slice(from, m.index), m[0], line.slice(end, end + 160)];
+}
+function selectHit(i) {
+  const box = $("searchq"), items = [...$("searchhits").children];
+  hitAt = i;
+  items.forEach((li, n) => li.setAttribute("aria-selected", String(n === i)));
+  if (!items[i]) return box.removeAttribute("aria-activedescendant");
+  box.setAttribute("aria-activedescendant", `hit-${i}`);
+  items[i].scrollIntoView({ block: "nearest" });
+}
+function drawHits(found = [], more = false, q = "") {
+  hits = found;
+  $("searchhits").replaceChildren(...hits.map((p, i) => {
+    const [before, match, after] = snippet(p.text, q);
+    return h("li", { id: `hit-${i}`, role: "option", onclick: () => pickHit(p), onmousedown: e => e.preventDefault() },  // focus stays in the field
+      h("div", { class: "meta", title: stamp(p.ts) }, el("b", "", nameOf(p.from)), ` ${pinWhen(p.ts)}`),
+      h("div", { class: "snip" }, before, match && el("mark", "", match), after));
+  }));
+  $("searchnote").textContent = more ? `The ${hits.length} newest matches; there are more.` : q && !hits.length ? "No matches." : "";
+  selectHit(0);
+}
+async function runSearch(q) {
+  const seq = searchSeq, name = current, t = team;
+  const r = await api(`/api/search/${name}?q=${encodeURIComponent(q)}`);
+  if (seq === searchSeq && name === current && t === team) drawHits(r.hits, r.more, q);  // not one for older words or a chat we left
+}
+const pickHit = guard(async p => {
+  const seq = searchSeq, b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => seq === searchSeq);
+  if (b === undefined) return;  // left, closed or typed on while older pages loaded
+  if (!b) { $("searchnote").textContent = "That message is no longer in the chat."; return; }
+  hideSearch(); $("searchbtn").focus({ preventScroll: true }); showEntry(b);
+});
+function hideSearch() {  // the words stay for the next ⌘F in this chat
+  clearTimeout(searchTimer); searchSeq++;
+  $("search").hidden = true; $("searchbtn").setAttribute("aria-expanded", "false");
+}
+function closeSearch() { hideSearch(); $("searchq").value = ""; drawHits(); }  // another chat
+function openSearch() {
+  pinsOpen = false; drawPins();  // they share the top of the log
+  $("search").hidden = false; $("searchbtn").setAttribute("aria-expanded", "true");
+  $("searchq").focus(); $("searchq").select();
+  $("searchq").oninput();  // again: there may be new messages
+}
+$("searchbtn").onclick = () => $("search").hidden ? openSearch() : hideSearch();
+$("searchq").oninput = () => {
+  clearTimeout(searchTimer); searchSeq++;
+  drawHits();  // the old words' hits must not be picked while the new ones are on their way
+  const q = $("searchq").value.trim();
+  if ([...q].length >= 2) searchTimer = setTimeout(guard(() => runSearch(q)), 250);
+};
+$("searchq").onkeydown = e => {
+  if (e.isComposing || e.keyCode === 229) return;  // 229: WebKit's Enter that ends an IME composition
+  const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if (!step && e.key !== "Enter") return;
+  e.preventDefault();
+  if (!hits.length) return;
+  if (step) selectHit((hitAt + step + hits.length) % hits.length);
+  else pickHit(hits[hitAt]);
+};
+$("searchbtn").title = `Search this chat (${MAC ? "⌘F" : "Ctrl F"})`;
+// ⌘F searches the chat while one is shown; elsewhere it stays the browser's find. The Mac app's Find menu asks here too (app/main.swift).
+function coteamFind() {
+  if (view !== "team" || tab !== "chat" || !current || document.querySelector("dialog[open]")) return false;
+  openSearch();
+  return true;
+}
+document.addEventListener("keydown", e => {
+  if (e.isComposing || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || !(e.key.toLowerCase() === "f" || e.code === "KeyF" && !/^[a-z]$/i.test(e.key))) return;
+  if (coteamFind()) e.preventDefault();
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || $("search").hidden || !$("search").offsetParent || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+  e.preventDefault();
+  const at = document.activeElement, back = !at || at === document.body || $("search").contains(at);  // never out of another field
+  hideSearch();
+  if (back) $("searchbtn").focus({ preventScroll: true });
+});
 
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
