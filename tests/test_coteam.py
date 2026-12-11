@@ -2405,6 +2405,7 @@ let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
 let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
 const drawFacts = () => {}, inline = s => s;
+const compacting = () => null, ctime = () => "t";
 const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
 """ + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
 const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
@@ -4008,13 +4009,16 @@ console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progr
         src, app = page_text(), (ROOT / "app.js").read_text()
         line = lambda a: app[app.index(a):app.index("\n", app.index(a)) + 1]  # noqa: E731
         js = """const el = {replaceChildren(...k) { this.kids = k; }}, $ = () => el, span = () => "13 min", h = (tag, a, text) => text;
-""" + line("const tok =") + line("const outTok") + src[src.index("function drawState"):src.index("function render()")] + """
-const draw = (now, n) => { drawState(now, {since: {ts: 1}}, {out_tokens: n}); return el.kids.join(""); };
+""" + line("const tok =") + line("const outTok") + line("const mmss") + line("const compacting") + src[src.index("function drawState"):src.index("setInterval(", src.index("function drawState"))] + """
+const draw = (now, n, c) => { drawState(now, {since: {ts: 1}}, {out_tokens: n, compacting: c}); return el.kids.join(""); };
+const ago = s => new Date(Date.now() - s * 1000).toISOString();
 console.log(JSON.stringify([[0, 950, 1000, 1234, 9949, 9950, 12345, 1234567].map(n => outTok({out_tokens: n}).split(" ")[1]),
-  draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5)]));"""
+  draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5),
+  draw("working", 1234, ago(42)), draw("idle", 0, ago(42)), draw("working", null, null), [5, 3723, 600].map(s => mmss(ago(s)))]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [["0", "950", "1.0k", "1.2k", "9.9k", "10k", "12k", "1.2M"],
-                               "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle"])
+                               "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle",
+                               "compacting 0:42", "idle", "working 13 min", ["0:05", "1:02:03", "10:00"]])  # compacting replaces the working time and token count
 
     def test_page_header_spend_warns_with_what_is_left_from_70_percent_of_a_cap(self):
         if not shutil.which("node"):

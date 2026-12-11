@@ -161,7 +161,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
         </form>
       </div>
       <aside id="insp" aria-label="Details" hidden>
-        <section id="insp-member"><h3>This member</h3><dl></dl></section>
+        <section id="insp-member"><h3>This member</h3><div id="compact" role="status" hidden><span></span><i></i></div><dl></dl></section>
         <section id="insp-plan" hidden></section>
         <section id="insp-team"><h3>Team <a class="btn small" id="insp-set">Settings</a></h3></section>
       </aside>
