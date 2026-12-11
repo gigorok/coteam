@@ -80,6 +80,30 @@ for event in (
        # STREAMERR: the message ends, then the turn fails with no full text (as a stopped or refused message does)
        *([{"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": None}] if "STREAMERR" in prompt else []),
        {"type": "gate"}] if "STREAM" in prompt else []),
+    # TOKENS: output tokens. A redacted-thinking message with an exact count at its end, then one still being written; the gate holds it.
+    # TOKENS3: a result, then a third message. TOKENSDIE: the CLI dies with no result
+    *([{"type": "stream_event", "event": {"type": "message_start", "message": {"content": [], "usage": {"output_tokens": 1}}}, "parent_tool_use_id": None},
+       {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 300, "estimated_tokens_delta": 300},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": ""}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 640}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "message_stop"}, "parent_tool_use_id": None},
+       {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 9000, "estimated_tokens_delta": 9000},  # between messages: not the member's
+       {"type": "stream_event", "event": {"type": "message_delta", "usage": {"output_tokens": 5000}}, "parent_tool_use_id": "fg1"},
+       {"type": "stream_event", "event": {"type": "message_start", "message": {"content": []}}, "parent_tool_use_id": None},
+       # the same thinking told twice: the estimate counts, not its text too
+       {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50, "estimated_tokens_delta": 50},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "t" * 400}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "x" * 400}}, "parent_tool_use_id": None},
+       {"type": "delay"},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "y" * 40}}, "parent_tool_use_id": None},
+       # a third message, with no estimate: its thinking counts by its text
+       *([result("midway", False),
+          {"type": "stream_event", "event": {"type": "message_start", "message": {"content": []}}, "parent_tool_use_id": None},
+          {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "t" * 80}}, "parent_tool_use_id": None},
+          {"type": "delay"},
+          {"type": "stream_event", "event": {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "z" * 40}}, "parent_tool_use_id": None}]
+         if "TOKENS3" in prompt else []),
+       {"type": "die" if "TOKENSDIE" in prompt else "gate"}] if "TOKENS" in prompt else []),
     # TODOS: a checklist, then hold the turn. The real CLI has TodoWrite on newer models only when asked for it
     *([{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": [
         {"content": "Read the code", "status": "completed", "activeForm": "Reading the code"},

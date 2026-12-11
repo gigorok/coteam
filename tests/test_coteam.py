@@ -4370,7 +4370,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     def test_claude_events_turn_text_deltas_into_a_draft(self):
         mod = load_coteam("coteam_mod3")
         delta = lambda d, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": d}}  # noqa: E731
-        ev = lambda e: list(mod.claude_events(e))  # noqa: E731
+        ev = lambda e: [x for x in mod.claude_events(e) if x[0] == "draft"]  # noqa: E731
         self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start", "message": {}}}), [("draft", None)])
         self.assertEqual(ev(delta({"type": "text_delta", "text": "Hel"})), [("draft", "Hel")])
         self.assertEqual(ev(delta({"type": "text_delta", "text": "x"}, "fg1")), [])  # a subagent's
@@ -4413,6 +4413,78 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         for text in ('{"text": "old", "ts": "t"}', "{nope", '{"text": 3, "ts": "t"}'):
             (self.home / "logs" / "rita.draft.json").write_text(text)
             self.assertIsNone(member()["draft"])
+
+    def test_a_working_member_counts_its_output_tokens(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "TOKENS", COTEAM_MEMBER="lead")
+        self.background_api()
+        get = lambda q: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/{q}").read())
+        count = lambda: self.api_member()["out_tokens"]
+        # 640 (the first message's exact figure) + the one being written: 50 thinking (not its 400 characters too) + (400 + 40) / 4
+        self.wait_for(lambda: count() == 800, "the count while working")
+        overview = {m["name"]: m["out_tokens"] for m in get("overview")["teams"][0]["members"]}
+        self.assertEqual(overview, {"lead": None, "rita": 800, "bob": None})
+        f = self.home / "logs" / "rita.tokens.json"
+        for bad in ('"750"', "true", "-1", "1.5", "9" * 100, "[" * 100, "{nope"):  # the member can write it
+            f.write_text(bad)
+            self.assertIsNone(count(), bad)
+        f.write_text("800")
+        pid = self.root / "teams" / ".run-main" / "rita.pid"
+        saved = pid.read_text()
+        pid.unlink()  # busy, but no CLI on record: a file left by an earlier crash must not show
+        self.assertIsNone(count())
+        pid.write_text(saved)
+        gate.write_text("")
+        self.wait_idle("rita")
+        self.assertIsNone(count())
+        self.assertFalse(f.exists())
+        # Codex gives no live count, working or not
+        gate.unlink()
+        self.coteam("say", "bob", "TODOS", COTEAM_MEMBER="lead")  # the fake codex holds the turn
+        bob = lambda: next(m for m in get("members?team=main") if m["name"] == "bob")
+        self.wait_for(lambda: bob()["plan"], "bob working")
+        (self.home / "logs" / "bob.tokens.json").write_text("5")  # a codex member has no count, whatever its file says
+        self.assertEqual((bob()["busy"], bob()["out_tokens"]), (True, None))
+        self.assertIsNone(next(m for m in get("overview")["teams"][0]["members"] if m["name"] == "bob")["out_tokens"])
+        gate.write_text("")
+        self.wait_idle("bob")
+
+    def test_a_result_between_messages_keeps_the_token_count(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "TOKENS3", COTEAM_MEMBER="lead")
+        self.background_api()
+        # 640 + 160 (the second message) + the third's 80 thinking characters and 40 of text, / 4 each
+        self.wait_for(lambda: self.api_member()["out_tokens"] == 830, "the count after a result")
+        gate.write_text("")
+        self.wait_idle("rita")
+
+    def test_a_turn_with_streamed_messages_and_no_result_still_fails(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("say", "rita", "TOKENSDIE", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: any("(turn failed" in c["prompt"] for c in self.calls_list()), "the failure reply to the sender")
+        self.wait_idle("rita")
+        self.assertTrue(any(e["kind"] == "error" and e["text"].startswith("turn failed (exit 3)") for e in self.log("rita")), self.log("rita"))
+
+    def test_claude_events_count_output_tokens(self):
+        mod = load_coteam("coteam_mod3")
+        tokens = lambda e: [v for k, v in mod.claude_events(e) if k == "tokens"]  # noqa: E731
+        stream = lambda ev, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": ev}  # noqa: E731
+        delta = lambda **d: stream({"type": "content_block_delta", "index": 0, "delta": d})  # noqa: E731
+        self.assertEqual(tokens(stream({"type": "message_start", "message": {"usage": {"output_tokens": 1}}})), [("start", 0)])
+        self.assertEqual(tokens(delta(type="thinking_delta", thinking="hmm")), [("think_chars", 3)])
+        self.assertEqual(tokens(delta(type="input_json_delta", partial_json="{}")), [("chars", 2)])
+        self.assertEqual(tokens(delta(type="signature_delta", signature="abc")), [])
+        self.assertEqual(tokens(stream({"type": "message_delta", "usage": {"output_tokens": 9}})), [("exact", 9)])
+        self.assertEqual(tokens(stream({"type": "message_delta", "usage": {"output_tokens": 9}}, "fg1")), [])  # a subagent's
+        for usage in (None, 3, {}, {"output_tokens": "9"}):
+            self.assertEqual(tokens(stream({"type": "message_delta", "usage": usage})), [])
+        self.assertEqual(tokens({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50, "estimated_tokens_delta": 20}), [("think_tokens", 20)])
+        self.assertEqual(tokens({"type": "system", "subtype": "thinking_tokens"}), [])
 
     def test_a_bad_draft_file_never_fails_a_turn(self):
         # a folder where the draft goes (a member can plant one in logs/): no draft, but the turn, its answer and its end are fine

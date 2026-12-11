@@ -204,6 +204,11 @@ def run_turn(name, msg):
     planfile = path("logs", f"{name}.plan.json")  # this turn's checklist, replaced whole; the page polls it
     with contextlib.suppress(Err, OSError):
         unlink_safe(planfile)
+    tokensfile = path("logs", f"{name}.tokens.json")  # output tokens generated so far this turn; the page polls it
+    with contextlib.suppress(Err, OSError):
+        unlink_safe(tokensfile)
+    tok_past = tok_out = 0  # output tokens: of the earlier messages, and of the latest one
+    tok_open, tok_at = None, None  # the streaming message's parts (None between messages); when the file was last written
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
     tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
     # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
@@ -274,6 +279,26 @@ def run_turn(name, msg):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
                             replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now()}))
+            elif kind == "tokens":
+                what, n = value
+                if what == "start":
+                    tok_past, tok_out, tok_open = tok_past + tok_out, 0, {"think_tokens": 0, "think_chars": 0, "chars": 0}
+                elif tok_open is None:  # between messages the member generates nothing: a subagent's thinking estimate, say
+                    continue
+                elif what == "stop":
+                    tok_open = None
+                    continue
+                elif what == "exact":
+                    tok_out = n
+                else:
+                    tok_open[what] += n
+                    # thinking counts once: the CLI's estimate where it sends one, else the streamed text
+                    # shortcut: about 4 characters a token, until the message's exact count
+                    tok_out = (tok_open["think_tokens"] or tok_open["think_chars"] // 4) + tok_open["chars"] // 4
+                if what == "exact" or tok_at is None or time.monotonic() - tok_at >= DRAFT_EVERY:
+                    tok_at = time.monotonic()
+                    with contextlib.suppress(Err, OSError):
+                        replace_safe(tokensfile, str(tok_past + tok_out))
             elif kind == "text" and value.strip():
                 draft = ""
                 drop_draft()
@@ -363,8 +388,9 @@ def run_turn(name, msg):
     rc = proc.wait()
     unlink_safe(bgfile)
     drop_draft()
-    with contextlib.suppress(Err, OSError):
-        unlink_safe(planfile)
+    for f in (planfile, tokensfile):
+        with contextlib.suppress(Err, OSError):
+            unlink_safe(f)
     unlink_safe(pidfile)
     if stopped():
         return
