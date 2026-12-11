@@ -50,13 +50,16 @@ def attach(name, text, files):
 
 
 def brief_message(text):
-    """For a one-line notice: the first 200 characters of the words, then attach()'s list as bare file names. Only a list of
-    upload names counts, so a typed one stays as it is."""
+    """For a one-line notice: the words on one line, cut at 200 characters with "…", then attach()'s list as bare file names.
+    Only a list of upload names counts, so a typed one is just words."""
     m = re.search(r"\n\nAttached files:\n((?:- [^\n]*/uploads/[^/\n]+/\d{8}-\d{6}-[0-9a-f]{6}-[^/\n]+(?:\n|\Z))+)\Z", text)
+    words = " ".join((text[:m.start()] if m else text).split())  # newlines, tabs and U+2028 too
+    if len(words) > 200:
+        words = words[:200] + "…"
     if not m:
-        return text[:200]
+        return words
     names = ", ".join(line.rsplit("/", 1)[1].split("-", 3)[3] for line in m[1].rstrip("\n").split("\n"))  # not splitlines(): a path may hold U+2028
-    return f"{text[:m.start()][:200]} [{names}]".lstrip()
+    return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
 def send(name, text, frm=None, kind="msg", first=False, held=False):
