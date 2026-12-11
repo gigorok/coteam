@@ -6194,6 +6194,51 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
         self.assertEqual(self.bgtail("bg1")[0], 400)  # not running any more
 
+    def test_plan_events(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import claude_events, codex_events
+        plans = lambda ev: [v for k, v in ev if k == "plan"]  # noqa: E731
+        todos = [{"content": "a", "status": "completed", "activeForm": "A-ing"}, {"content": "b", "status": "in_progress", "activeForm": "B-ing"},
+                 {"content": "c", "status": "nope"}, {"content": 3, "status": "pending"}, "junk"]
+        call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": todos}}]}}
+        self.assertEqual(plans(claude_events(call)), [[{"text": "a", "status": "completed"}, {"text": "B-ing", "status": "in_progress"},
+                                                       {"text": "c", "status": "pending"}]])
+        self.assertEqual(plans(claude_events({**call, "parent_tool_use_id": "t1"})), [])  # a subagent's list isn't the member's
+        long = [{"content": "x" * 999, "status": "pending"}] * 150
+        call["message"]["content"][0]["input"] = {"todos": long}
+        self.assertEqual([len(plans(claude_events(call))[0]), len(plans(claude_events(call))[0][0]["text"])], [100, 200])
+        item = {"type": "todo_list", "items": [{"text": "a", "completed": True}, {"text": "b", "completed": False}]}
+        want = [[{"text": "a", "status": "completed"}, {"text": "b", "status": "pending"}]]
+        for t in ("item.started", "item.updated", "item.completed"):
+            self.assertEqual(plans(codex_events({"type": t, "item": item})), want)
+        self.assertEqual([k for k, _ in codex_events({"type": "item.updated", "item": item})], ["plan"])  # no log line until it ends
+
+    def test_a_working_member_shows_its_plan_until_the_turn_ends(self):
+        self.env.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)
+        self.env.pop("CLAUDE_CODE_ENABLE_TASKS", None)
+        self.env["FAKE_GATE"] = str(self.tmp / "gate")
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "cody", "--role", "x", "--cli", "codex", "--repo", str(self.repo))
+        self.background_api()
+        get = lambda p: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{p}").read())  # noqa: E731
+        rows = lambda: {m["name"]: m["plan"] for m in get("/api/members?team=main")}  # noqa: E731
+        tree = lambda: {m["name"]: m["plan"] for t in get("/api/overview")["teams"] for m in t["members"]}  # noqa: E731
+        claude = [{"text": "Read the code", "status": "completed"}, {"text": "Fixing it", "status": "in_progress"},
+                  {"text": "Test it", "status": "pending"}]
+        codex = [{"text": "Read the code", "status": "completed"}, {"text": "Fix it", "status": "pending"}]
+        for name in ("rita", "cody"):
+            self.coteam("say", name, "TODOS", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: rows()["rita"] == claude and rows()["cody"] == codex, "both plans")
+        self.assertEqual((tree()["rita"], tree()["cody"], tree()["lead"]), (claude, codex, []))
+        (self.tmp / "gate").write_text("")
+        for name in ("rita", "cody"):
+            self.wait_idle(name)
+            self.assertFalse((self.home / "logs" / f"{name}.plan.json").exists())
+            self.assertEqual((rows()[name], tree()[name]), ([], []))
+        # a file left behind (a crash, or a member's own writing) counts for nothing while it isn't working
+        (self.home / "logs" / "rita.plan.json").write_text('[{"text": "old", "status": "pending"}]')
+        self.assertEqual(rows()["rita"], [])
+
     def test_codex_command_is_a_step_from_its_start(self):
         sys.path.insert(0, str(ROOT))
         from coteam_lib.clis import codex_events
