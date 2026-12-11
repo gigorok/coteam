@@ -8275,7 +8275,9 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
             self.skipTest("node not installed")
         src, app = page_text(), (ROOT / "app.js").read_text()
         cut = lambda a, b: src[src.index(a):src.index(b)]
-        self.assertIn('evaluateJavaScript("window.coteamFind?.()")', (ROOT / "app" / "main.swift").read_text())  # the Mac app's ⌘F
+        swift = (ROOT / "app" / "main.swift").read_text()
+        self.assertIn('evaluateJavaScript("window.coteamFind?.()")', swift)  # the Mac app's ⌘F
+        self.assertNotRegex(swift, "NSSearchField|findNext")  # and no whole-page find of its own
         js = """
 const document = { createElement: tag => ({ tag, kids: [], attrs: {}, set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); }, setAttribute(k, v) { this.attrs[k] = v; }, scrollIntoView() {} }),
   addEventListener() {}, querySelector: () => null };
@@ -8325,7 +8327,7 @@ const box = e => ({ _e: e, _key: pinKey(e), offsetTop: 0, classList: { add: () =
     p = runSearch("far"); answer({ hits: [hit("far back")], more: false }); await p; $("search").hidden = false; enter(); await wait(); await wait();
     seq.push([loads, jumped.splice(0), $("search").hidden, $("searchnote").textContent]);
   }
-  // the Mac app's menu: the chat's search where a chat is shown, else its own find bar
+  // ⌘F and the Mac app's menu: the chat's search where a chat is shown, else nothing
   openSearch = () => seq.push("opened");
   seq.push(coteamFind(), (tab = "hire", coteamFind()), (tab = "chat", view = "dash", coteamFind()));
   console.log(JSON.stringify(seq));
