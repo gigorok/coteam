@@ -150,7 +150,7 @@ const onChat = t => view === "team" && tab === "chat" && team === t.id;
 function memberRow(t, o) {
   const on = onChat(t) && current === o.name, need = o.name === "lead" && needsOf(o.status_text), nb = o.state ? nBlocked(t, o) : 0;
   const fresh = !t.archived && !on && unread(t, o), stall = stalled(o);
-  const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.state === "working" && !stall && o.since && span(o.since.ts),
+  const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.plan?.length && `${doneIn(o.plan)}/${o.plan.length}`, o.state === "working" && !stall && o.since && span(o.since.ts),
     o.queued && `${o.queued} queued`, o.bg && `${o.bg} bg`, subs(o)].filter(Boolean).join(" · ") || (o.cli === "codex" ? "codex" : "");
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
   const status = o.status && o.status + (asOf(o.status, teamState(o.name, o.state, t.members), o.status_ts) || "");  // "working" outlives a stopped turn

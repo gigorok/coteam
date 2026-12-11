@@ -194,8 +194,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### The page
 
 - An icon rail (Dashboard, Teams, Activity, Artifacts, Automations; Settings at the bottom) and next to it the
-  Teams tree: every live team, in its folders, with its members under it (state, how long they have worked, unread
-  dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; drag the tree's right
+  Teams tree: every live team, in its folders, with its members under it (state, their plan's count, how long they have
+  worked, unread dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; drag the tree's right
   edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
   and forward.
 - Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header; with Details open on a chat, the Settings link there); Artifacts: a table of every team's files and links,
@@ -205,6 +205,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
+- While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
+  done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
+  that opens to the list.
 - Right of a chat, the Details panel has the lead's status, the member's model, effort, context, folder and spend,
   their background tasks, the pinned messages and the team's facts. Its button folds it, and they show above the chat
   and in the team's header instead, as they do in a window narrower than 1000 px (more at a larger Interface size: about 1231 px at 16).

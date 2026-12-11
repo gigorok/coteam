@@ -135,6 +135,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
         <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="search" role="search" hidden><input id="searchq" type="search" role="combobox" aria-label="Search this chat" aria-controls="searchhits" aria-expanded="true" aria-autocomplete="list" placeholder="Search this chat" autocomplete="off" spellcheck="false"><ul id="searchhits" role="listbox" aria-label="Messages found"></ul><div id="searchnote" class="muted" role="status"></div></div><div id="log" role="log" aria-live="off"></div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
+        <div id="plan" hidden></div>
         <div id="queue" hidden></div>
         <form id="say">
           <ul id="cmds" role="listbox" aria-label="Skills, commands and members" hidden></ul>
@@ -161,6 +162,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
       </div>
       <aside id="insp" aria-label="Details" hidden>
         <section id="insp-member"><h3>This member</h3><dl></dl></section>
+        <section id="insp-plan" hidden></section>
         <section id="insp-team"><h3>Team <a class="btn small" id="insp-set">Settings</a></h3></section>
       </aside>
     </div>

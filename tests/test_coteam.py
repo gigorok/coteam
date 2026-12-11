@@ -2311,6 +2311,7 @@ class N {
   contains(n) { return !!n && (n === this || this.kids.some(c => c.contains(n))); }
   querySelectorAll(sel) { const hit = n => sel === "li" ? n.tag === "li" : sel[0] === "." && n.classes.includes(sel.slice(1)); return this.kids.flatMap(c => [...(hit(c) ? [c] : []), ...c.querySelectorAll(sel)]); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener() {}
   focus() { for (let n = this; n; n = n.parent) if (n.hidden) return; document.activeElement = this; }
 }
 const $ = id => els[id] ||= new N(id), kids = id => $(id).kids.map(n => n.id).join(" ");
@@ -2322,7 +2323,7 @@ $("insp").append($("insp-member"), $("insp-team"));
 const node = (tag, a, ...k) => { const n = new N(tag); n.tag = tag; n.a = a; n.classList_ = null; n.append(...k.filter(x => typeof x !== "string")); n.text = k.filter(x => typeof x === "string").join(""); return n; };
 const el = (tag, cls, text) => node(tag, { class: cls }, ...(text ? [text] : [])), h = node, tok = n => `${n / 1000}k`;
 const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } };
-let listen; const window = { addEventListener: (_, f) => { listen = f; } };
+let listen; const window = { addEventListener: (t, f) => { if (t === "resize") listen = f; } };  // the plan line listens for releases too
 let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
 let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
@@ -8770,6 +8771,74 @@ console.log(JSON.stringify([
                                "", "", "", "", "", "", "", "", "", "", "a b c",
                                "", "", "", "", "", "",
                                "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"])
+
+    def test_page_plan(self):
+        # a member's plan under node: the tree row's count, the line above the composer that opens to the list, and the Details section
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = page_text(), (ROOT / "app.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = """
+const find = (n, tag) => n.kids.filter(k => typeof k !== "string").reduce((hit, k) => hit || (k.tag === tag ? k : find(k, tag)), null);
+const mk = tag => ({ tag, kids: [], attrs: {}, dataset: {}, scrollTop: 0, set textContent(v) { this.kids = [v]; },
+  get children() { return this.kids; }, append(...k) { for (const e of k) { if (typeof e !== "string") e.offsetTop = 500 + 20 * this.kids.length; this.kids.push(e); } },
+  setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(t, f) { (this.on ||= {})[t] = f; }, replaceChildren(...k) { this.kids = k; }, contains: () => false, querySelector(s) { return find(this, s); } });
+const document = { createElement: mk, activeElement: null }, window = mk("window");
+let redraws = 0; const render = () => redraws++;
+""" + app[app.index("function h("):app.index("// Image viewer")] + app[app.index("const spin"):app.index("const nameOf")] + """
+const els = {}, $ = id => els[id] ||= mk("div"), store = {}, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v };
+let team = "t", current = "front", view = "team", tab = "chat", dock = false;
+const docked = () => dock;
+""" + cut("// The shown member's plan", "// Sandbox blocks:") + cut("const onChat", "// A team's rows under its name") + """
+const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "";
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
+const plan = [["completed", "<img src=x>"], ["completed", "two"], ["in_progress", "add the toggle"], ["pending", "four"], ["pending", "five"]].map(([status, text]) => ({ status, text }));
+const row = o => memberRow({ id: "t", members: [] }, { name: "front", display: "front", state: "working", since: { ts: 1 }, ...o });
+const note = o => text(row(o).kids.find(k => k.attrs.class === "n" || k.className === "n"));
+const marks = box => find(box, "ol").kids.map(li => [li.className, li.kids[0].attrs["aria-label"], li.kids[1].kids[0]]);
+const strip = $("plan"), side = $("insp-plan"), out = [note({ plan }), note({ plan: [] }), note({})];
+drawPlan(plan); out.push([strip.hidden, side.hidden, text(strip), find(strip, "button").attrs["aria-expanded"]]);
+const same = strip.kids[0]; drawPlan(plan); out.push(strip.kids[0] === same);  // a poll with nothing new keeps the nodes
+find(strip, "button").onclick(); out.push([find(strip, "button").attrs["aria-expanded"], marks(strip), store["coteam.planopen"]]);
+find(strip, "button").onclick(); out.push([find(strip, "ol"), store["coteam.planopen"]]);
+find(strip, "button").onclick(); find(strip, "button").onclick();
+const line = statuses => { drawPlan(statuses.map((status, i) => ({ status, text: "s" + i }))); const b = find(strip, "button"); return [text(b), b.kids[3]?.attrs["aria-label"] ?? null]; };
+const steps = [line(["completed", "pending", "pending"]), line(["pending", "completed", "in_progress"]), line(["completed", "completed"])];
+// the open list: it starts at the current step, then keeps its scroll for that member (0 too); another member starts at theirs
+planOpen = true; drawPlan([]);
+const at = (...statuses) => { drawPlan(statuses.map((status, i) => ({ status, text: "s" + i }))); return find(strip, "ol"); };
+const D = "completed", P = "pending", W = "in_progress", tops = [at(D, D, P, P).scrollTop, at(D, D, D, P).scrollTop];
+find(strip, "ol").scrollTop = 0; tops.push(at(D, D, D, W).scrollTop);
+current = "back"; tops.push(at(D, P, W).scrollTop); current = "front"; tops.push(at(D, D).scrollTop);
+const shown = strip.kids[0];  // the chat hidden: the same member's list is left alone
+tab = "settings"; at(P); tops.push(strip.kids[0] === shown); tab = "chat"; view = "dash"; at(P); tops.push(strip.kids[0] === shown); view = "team";
+strip.on.pointerdown(); const pressed = strip.kids[0]; at(D);  // a press on the line: the button stays until the release, then the chat redraws
+const held = [strip.kids[0] === pressed]; window.on.pointerup(); window.on.pointerup(); await new Promise(r => setTimeout(r)); at(D);
+held.push(redraws, strip.kids[0] === pressed); steps.push(held);
+planOpen = false; steps.push(tops);
+dock = true; drawPlan(plan); out.push([strip.hidden, side.hidden, text(side.kids[0]), marks(side).length]);
+for (const none of [undefined, null, []]) { drawPlan(plan); drawPlan(none); out.push([strip.hidden, side.hidden, strip.kids.length + side.kids.length]); }
+out.push(steps);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
+        current = out.pop()
+        self.assertEqual(current.pop(-2), [True, 1, False])  # held while pressed, redrawn once after
+        # the Details list is capped too, or scrolling it to the current step does nothing
+        self.assertRegex((ROOT / "app.css").read_text(), r":is\(#plan, #insp-plan\) \.plan \{ max-height: [^;]+; overflow: auto;")
+        self.assertEqual(current.pop(), [40, 40, 0, 40, 0, True, True])  # the open list's scrollTop; not rebuilt while hidden
+        # The line's step: the one in progress, else the first not done (a Codex plan has none in progress)
+        self.assertEqual(current, [["▸ Plan 1 of 3 done  s1", "not started"], ["▸ Plan 1 of 3 done  s2", "in progress"], ["▸ Plan 2 of 2 done", None]])
+        self.assertIn("drawPlan(m?.plan);", src)  # /api/members' member, not the overview's
+        self.assertEqual(out[:3], ["2/5 · 13 min", "13 min", "13 min"])
+        self.assertEqual(out[3], [False, True, "▸ Plan 2 of 5 done  add the toggle", "false"])
+        self.assertTrue(out[4])
+        self.assertEqual(out[5], ["true", [["completed", "done", "<img src=x>"], ["completed", "done", "two"], ["in_progress", "in progress", "add the toggle"],
+                                           ["pending", "not started", "four"], ["pending", "not started", "five"]], "1"])
+        self.assertEqual(out[6], [None, "0"])
+        self.assertEqual(out[7], [True, False, "Plan 2 of 5 done", 5])
+        self.assertEqual(out[8:], [[True, True, 0]] * 3)
 
 
 if __name__ == "__main__":
