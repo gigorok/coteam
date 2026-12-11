@@ -51,10 +51,14 @@ TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_T
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
+    # /compact as the real CLI streams it: a status event when it starts and one when it ends (a gate holds it between), then the boundary
+    *([{"type": "system", "subtype": "status", "status": "compacting"}, *([{"type": "gate"}] if os.environ.get("FAKE_GATE") else []),
+       {"type": "system", "subtype": "status", "status": None, **({} if os.environ.get("FAKE_BARE") else {"compact_result": "success"})},  # FAKE_BARE: no compact_result, no boundary, and the CLI stays up (FAKE_GATE2)
+       *([{"type": "gate", "env": "FAKE_GATE2"}] if os.environ.get("FAKE_BARE") else [])] if prompt == "/compact" else []),
     {"type": "system", "subtype": "init", "slash_commands": ["work-report", "ponytail:ponytail-help", "compact", "doctor"],
      "terminal_slash_commands": ["doctor"]},
     *([{"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 900, "post_tokens": 100}}]
-      if prompt == "/compact" else []),
+      if prompt == "/compact" and not os.environ.get("FAKE_BARE") else []),
     {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1793905200, "rateLimitType": "seven_day",
      "unifiedWindows": {"seven_day": {"utilization": 0.06, "resetsAt": 1793905200, "status": "allowed"}}}},
     {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}},
@@ -163,6 +167,7 @@ for event in (
         open(os.environ["FAKE_CALLS"] + ".bg", "w").write(json.dumps({"task": child.pid, "decoys": [d.pid for d in decoys]}))
         continue
     if event["type"] == "gate":  # the background command runs until the test creates FAKE_GATE (or it's killed); a Stop can catch a last result in the pipe
+        gate = os.environ[event.get("env", "FAKE_GATE")]
         child, decoys = globals().get("child"), globals().get("decoys", [])
 
         def reap(*procs):
@@ -171,9 +176,9 @@ for event in (
                     os.killpg(c.pid, signal.SIGKILL)
         # FAKE_KEEP_BG: a TERMed CLI leaves its background commands running (they have sessions of their own): coteam must stop them
         signal.signal(signal.SIGTERM, lambda *_: (child and not os.environ.get("FAKE_KEEP_BG") and reap(child, *decoys), print(json.dumps(result("after stop", False)), flush=True), os._exit(143)))
-        open(os.environ["FAKE_GATE"] + ".reached", "w").close()  # for tests: everything before the gate is printed
+        open(gate + ".reached", "w").close()  # for tests: everything before the gate is printed
         for _ in range(1200):
-            if os.path.exists(os.environ["FAKE_GATE"]) or child and child.poll() is not None:
+            if os.path.exists(gate) or child and child.poll() is not None:
                 break
             time.sleep(0.05)
         if child:

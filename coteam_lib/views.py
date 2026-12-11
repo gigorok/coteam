@@ -324,6 +324,23 @@ def out_tokens(name, m):
     return n if type(n) is int and 0 <= n < 10 ** 12 else None
 
 
+def compacting(name, m):
+    """When the running turn's compaction began (ISO time), or None: no compaction, not working, Codex. Like out_tokens(),
+    only with a CLI on record, and shape-checked: the member can write the file."""
+    if m.get("cli", "claude") != "claude" or not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
+        return None
+    try:
+        with open_safe(path("logs", f"{name}.compacting.json"), "rb") as f:
+            t = json.loads(f.read(100))
+    except (OSError, Err, ValueError, RecursionError):
+        return None
+    try:
+        datetime.strptime(t, "%Y-%m-%dT%H:%M:%S+00:00")  # what now() writes, and a real date
+    except (TypeError, ValueError):
+        return None
+    return t
+
+
 TAIL_BYTES = 16384
 TMP_ROOT = []  # [path, fd] of the CLI's temp root, resolved and opened once: a later swap of that path can't move bg_tail's walk
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]")  # CSI, OSC, other escapes, control chars but \t \n
@@ -405,7 +422,7 @@ def members():
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -652,7 +669,7 @@ def member_view(name, m, now):
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
             "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg), "bg": sum(not t.get("agent") for t in bg),
             "step": last_step(name, entries) if working else None,
-            "plan": plan(name), "out_tokens": out_tokens(name, m),
+            "plan": plan(name), "out_tokens": out_tokens(name, m), "compacting": compacting(name, m),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,
             "error": pick(lambda e: e["kind"] == "error"),

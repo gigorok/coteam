@@ -223,6 +223,8 @@ def claude_events(e):
     if e.get("type") == "system" and e.get("subtype") == "init" and isinstance(e.get("slash_commands"), list):
         terminal_only = set(e.get("terminal_slash_commands") or [])  # e.g. doctor, reload-plugins: no use in -p
         yield "commands", [c for c in e["slash_commands"] if c not in terminal_only]  # for autocomplete
+    if e.get("type") == "system" and e.get("subtype") == "status":
+        yield "compacting", e.get("status") == "compacting"  # real runs: {"status": "compacting"} at the start, {"status": null, "compact_result": "success"} at the end; any other status ends it
     if e.get("type") == "system" and e.get("subtype") == "compact_boundary":  # /compact, or the CLI's own at a turn's start
         c = e.get("compact_metadata") or {}
         yield "compacted", f"context compacted ({c.get('trigger')}): {c.get('pre_tokens')} -> {c.get('post_tokens')} tokens"

@@ -4540,6 +4540,65 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         gate.write_text("")
         self.wait_idle("bob")
 
+    def test_a_member_compacting_its_context_says_since_when(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "bob", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)
+        self.coteam("say", "rita", "/compact")  # from the human: the CLI gets the bare command
+        self.background_api()
+        get = lambda q: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/{q}").read())
+        since = lambda: self.api_member()["compacting"]
+        self.wait_for(since, "compaction started")
+        started = since()
+        self.assertRegex(started, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
+        overview = {m["name"]: m["compacting"] for m in get("overview")["teams"][0]["members"]}
+        self.assertEqual(overview, {"lead": None, "rita": started, "bob": None})
+        f = self.home / "logs" / "rita.compacting.json"
+        for bad in ("3", "true", "null", '"x' + "9" * 100 + '"', '"not a time"', '"-"', '"2026-99-99T99:99:99+00:00"', '"2026-12-11 22:26:24+00:00"', "[" * 100, "{nope"):  # the member can write it
+            f.write_text(bad)
+            self.assertIsNone(since(), bad)
+        f.write_text(json.dumps(started))
+        pid = self.root / "teams" / ".run-main" / "rita.pid"
+        saved = pid.read_text()
+        pid.unlink()  # busy, but no CLI on record: a file left by an earlier crash must not show
+        self.assertIsNone(since())
+        pid.write_text(saved)
+        gate.write_text("")
+        self.wait_idle("rita")
+        self.assertIsNone(since())
+        self.assertFalse(f.exists())
+        self.assertTrue(any(e["kind"] == "event" and e["text"].startswith("context compacted (manual)") for e in self.log("rita")))
+        # a file left behind by a crash counts for nothing once the member isn't working; Codex has none whatever its file says
+        f.write_text(json.dumps(started))
+        (self.home / "logs" / "bob.compacting.json").write_text(json.dumps(started))
+        self.assertIsNone(since())
+        gate.unlink()
+        self.coteam("say", "bob", "TODOS", COTEAM_MEMBER="lead")
+        bob = lambda: next(m for m in get("members?team=main") if m["name"] == "bob")
+        self.wait_for(lambda: bob()["plan"], "bob working")
+        self.assertEqual((bob()["busy"], bob()["compacting"]), (True, None))
+        gate.write_text("")
+        self.wait_idle("bob")
+        # the next turn starts clean: no old file survives it
+        self.env.pop("FAKE_GATE")
+        self.coteam("say", "rita", "hello", COTEAM_MEMBER="lead")
+        self.wait_idle("rita")
+        self.assertFalse(f.exists())
+
+    def test_a_bare_status_event_ends_compaction_while_the_turn_goes_on(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate, gate2 = self.tmp / "gate", self.tmp / "gate2"
+        self.env.update(FAKE_GATE=str(gate), FAKE_GATE2=str(gate2), FAKE_BARE="1")  # {status: null} and no compact_result or boundary; the CLI stays alive
+        self.coteam("say", "rita", "/compact")
+        self.background_api()
+        self.wait_for(lambda: self.api_member()["compacting"], "compaction started")
+        gate.write_text("")
+        self.wait_for(lambda: self.api_member()["compacting"] is None, "the bare status event")
+        self.assertTrue(self.api_member()["busy"])  # the turn is still running
+        gate2.write_text("")
+        self.wait_idle("rita")
+
     def test_a_result_between_messages_keeps_the_token_count(self):
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
         gate = self.tmp / "gate"
