@@ -233,8 +233,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
-- When a member asks you to choose, the options show as buttons: click one to answer (with several questions, pick
-  each, then Send), or just write your own answer.
+- When a member asks you to choose, the options show as buttons: click one to answer (with several questions in one
+  message, pick each, then Send), or just write your own answer.
 - Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest
   first; a click on a hit jumps to it.
 
