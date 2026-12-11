@@ -1330,7 +1330,7 @@ let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, se
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
-""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + \
+""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
@@ -1350,9 +1350,11 @@ const stopped = {status: "working: y", status_ts: "T"};  // the lead's holds whi
 out.push(tips(T("web", {members: [m("lead", stopped), m("bob", stopped)]})), tips(T("web", {members: [m("lead", stopped), m("bob", {state: "working"})]})));
 out.push([teamNode(web).a.class, teamNode(T("new")).a.class]);  // the CSS rules off an open team only (no :has in the Mac app's WebKit)
 out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", last: "2000-01-01", queued: 2})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
+out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", out_tokens: 1234})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting = out
+        self.assertEqual(counting, "bob\nOpus\n↓ 1.2k tokens")  # the tooltip only: the row is full
         self.assertEqual(classes, ["team open", "team"])
         self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
         self.assertEqual(alone, ["working: y · as of T ago"] * 2)
@@ -3970,6 +3972,20 @@ console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progr
         got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(got, [False, ["working for 20 min", ", ", "stall:no step for 14 min"],
                                ["working for 20 min", ", ", "last step 2 min ago"], None, None])
+
+    def test_page_a_working_members_header_counts_its_output_tokens(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = page_text(), (ROOT / "app.js").read_text()
+        line = lambda a: app[app.index(a):app.index("\n", app.index(a)) + 1]  # noqa: E731
+        js = """const el = {replaceChildren(...k) { this.kids = k; }}, $ = () => el, span = () => "13 min", h = (tag, a, text) => text;
+""" + line("const tok =") + line("const outTok") + src[src.index("function drawState"):src.index("function render()")] + """
+const draw = (now, n) => { drawState(now, {since: {ts: 1}}, {out_tokens: n}); return el.kids.join(""); };
+console.log(JSON.stringify([[0, 950, 1000, 1234, 9949, 9950, 12345, 1234567].map(n => outTok({out_tokens: n}).split(" ")[1]),
+  draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5)]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["0", "950", "1.0k", "1.2k", "9.9k", "10k", "12k", "1.2M"],
+                               "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle"])
 
     def test_page_header_spend_warns_with_what_is_left_from_70_percent_of_a_cap(self):
         if not shutil.which("node"):
@@ -8844,7 +8860,7 @@ const els = {}, $ = id => els[id] ||= mk("div"), store = {}, localStorage = { ge
 let team = "t", current = "front", view = "team", tab = "chat", dock = false;
 const docked = () => dock;
 """ + cut("// The shown member's plan", "// Sandbox blocks:") + cut("const onChat", "// A team's rows under its name") + """
-const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "";
+const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "", outTok = () => "";
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const plan = [["completed", "<img src=x>"], ["completed", "two"], ["in_progress", "add the toggle"], ["pending", "four"], ["pending", "five"]].map(([status, text]) => ({ status, text }));
 const row = o => memberRow({ id: "t", members: [] }, { name: "front", display: "front", state: "working", since: { ts: 1 }, ...o });
