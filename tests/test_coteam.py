@@ -3150,10 +3150,12 @@ const out = {};
         stamped = "x\n\nAttached files:\n- /tmp/20261210-120000-abcdef-notes.txt"  # stamped, but not under uploads/
         odd = "hi\n\nAttached files:\n- /t/uploads/lead\u2028x/20261210-120000-abcdef-a.txt"  # U+2028 is no line break here
         for text, want in ((mod.attach("lead", "look at this", files), "look at this [dash-board.png, log.txt]"),
-                           (stamped, stamped), (odd, "hi [a.txt]"),
+                           (stamped, " ".join(stamped.split())), (odd, "hi [a.txt]"),
                            (mod.attach("lead", "", files[:1]), "[dash-board.png]"),
-                           (mod.attach("lead", "y" * 300, files[1:]), "y" * 200 + " [log.txt]"),
-                           (typed, typed), ("z" * 300, "z" * 200)):
+                           (mod.attach("lead", "y" * 300, files[1:]), "y" * 200 + "… [log.txt]"),
+                           (typed, " ".join(typed.split())), ("z" * 300, "z" * 200 + "…"), ("z" * 200, "z" * 200),
+                           ("fix:\n\n```py\n\tx = 1\n```\u2028| a |", "fix: ```py x = 1 ``` | a |"),
+                           ("row one\n" * 40, ("row one " * 25) + "…")):
             with unittest.mock.patch.object(mod.messages, "kick"):
                 mod.send("lead", text, "you")
             e = mod.queue_list("lead")[0]
