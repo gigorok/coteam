@@ -29,7 +29,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `aria-current` on settings, the hire form, or a chat with its members folded away, and shows even in a folded folder; its right
   edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's `--tree` shows less where the page would get under 700px) and the
   view, which uses the whole width. On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and
-  team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
+  team facts into the inspector `#insp` on the right (fold in localStorage `coteam.insp`; a member's `plan` from the overview is drawn by `drawPlan`, as a section there or, shut, a line above the composer, and as a count in the tree row) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
   On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (chat.js); a hit jumps
   to its entry the way a pin does (`entryOf` loads older pages until the entry with that `pinKey` is there). Elsewhere ⌘F stays the browser's; in the Mac app, whose Find menu calls the page's `coteamFind()`, it does nothing there.
   A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with Details

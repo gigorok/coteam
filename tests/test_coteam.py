@@ -8702,6 +8702,48 @@ console.log(JSON.stringify([
                                "", "", "", "", "", "",
                                "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"])
 
+    def test_page_plan(self):
+        # a member's plan under node: the tree row's count, the line above the composer that opens to the list, and the Details section
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src, app = page_text(), (ROOT / "app.js").read_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = """
+const find = (n, tag) => n.kids.filter(k => typeof k !== "string").reduce((hit, k) => hit || (k.tag === tag ? k : find(k, tag)), null);
+const mk = tag => ({ tag, kids: [], attrs: {}, dataset: {}, set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); },
+  setAttribute(k, v) { this.attrs[k] = v; }, replaceChildren(...k) { this.kids = k; }, contains: () => false, querySelector(s) { return find(this, s); } });
+const document = { createElement: mk, activeElement: null };
+""" + app[app.index("function h("):app.index("// Image viewer")] + app[app.index("const spin"):app.index("const nameOf")] + """
+const els = {}, $ = id => els[id] ||= mk("div"), store = {}, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v };
+let team = "t", current = "front", view = "team", tab = "chat", dock = false;
+const docked = () => dock;
+""" + cut("// The shown member's plan", "// Sandbox blocks:") + cut("const onChat", "// A team's rows under its name") + """
+const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "";
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
+const plan = [["completed", "<img src=x>"], ["completed", "two"], ["in_progress", "add the toggle"], ["pending", "four"], ["pending", "five"]].map(([status, text]) => ({ status, text }));
+const row = o => memberRow({ id: "t", members: [] }, { name: "front", display: "front", state: "working", since: { ts: 1 }, ...o });
+const note = o => text(row(o).kids.find(k => k.attrs.class === "n" || k.className === "n"));
+const marks = box => find(box, "ol").kids.map(li => [li.className, li.kids[0].attrs["aria-label"], li.kids[1].kids[0]]);
+const strip = $("plan"), side = $("insp-plan"), out = [note({ plan }), note({ plan: [] }), note({})];
+drawPlan(plan); out.push([strip.hidden, side.hidden, text(strip), find(strip, "button").attrs["aria-expanded"]]);
+const same = strip.kids[0]; drawPlan(plan); out.push(strip.kids[0] === same);  // a poll with nothing new keeps the nodes
+find(strip, "button").onclick(); out.push([find(strip, "button").attrs["aria-expanded"], marks(strip), store["coteam.planopen"]]);
+find(strip, "button").onclick(); out.push([find(strip, "ol"), store["coteam.planopen"]]);
+dock = true; drawPlan(plan); out.push([strip.hidden, side.hidden, text(side.kids[0]), marks(side).length]);
+for (const none of [undefined, null, []]) { drawPlan(plan); drawPlan(none); out.push([strip.hidden, side.hidden, strip.kids.length + side.kids.length]); }
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[:3], ["2/5 · 13 min", "13 min", "13 min"])
+        self.assertEqual(out[3], [False, True, "▸ Plan 2 of 5 done  add the toggle", "false"])
+        self.assertTrue(out[4])
+        self.assertEqual(out[5], ["true", [["completed", "done", "<img src=x>"], ["completed", "done", "two"], ["in_progress", "in progress", "add the toggle"],
+                                           ["pending", "not started", "four"], ["pending", "not started", "five"]], "1"])
+        self.assertEqual(out[6], [None, "0"])
+        self.assertEqual(out[7], [True, False, "Plan 2 of 5 done", 5])
+        self.assertEqual(out[8:], [[True, True, 0]] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -153,6 +153,47 @@ function drawAbout(m, o, usage) {
   while (dl.children.length > 2 * rows.length) dl.lastElementChild.remove();
 }
 
+// The shown member's plan (Claude's TodoWrite, Codex's update_plan), from the overview; it lasts as long as the turn.
+// In Details it is a section of its own; with them shut, a line above the composer that opens to the list.
+let planOpen = false;
+try { planOpen = localStorage.getItem("coteam.planopen") === "1"; } catch (e) {}
+function planMark(s) {
+  const [cls, label] = s === "completed" ? ["ck", "done"] : s === "in_progress" ? ["st working", "in progress"] : ["st idle", "not started"];
+  return h("span", { class: cls, role: "img", "aria-label": label, style: s === "in_progress" && spin("working") });
+}
+const planList = plan => h("ol", { class: "plan", "aria-label": "Plan" }, plan.map(i => h("li", { class: i.status }, planMark(i.status), el("span", "", i.text))));
+const planCount = plan => `${doneIn(plan)} of ${plan.length} done`;
+// Redrawn only on a change: a poll must not reset the list's scroll, a selection or the focus.
+function fillPlan(box, plan, parts) {
+  const who = `${team}/${current}`, k = plan.length ? JSON.stringify([who, plan, planOpen]) : "";
+  box.hidden = !plan.length;
+  if (box.dataset.k === k) return;
+  box.dataset.k = k;
+  const at = box.contains(document.activeElement) && document.activeElement.tagName.toLowerCase();
+  const top = box._who === who && box.querySelector("ol")?.scrollTop;
+  box._who = who;
+  box.replaceChildren(...plan.length ? parts() : []);
+  const list = box.querySelector("ol");
+  if (list && list.scrollHeight > list.clientHeight) list.tabIndex = 0;  // a capped list scrolls from the keyboard too
+  if (list && top) list.scrollTop = top;
+  if (at) (box.querySelector(at) || box.querySelector("button"))?.focus({ preventScroll: true });
+}
+function drawPlan(plan) {
+  plan = plan || [];  // none: absent, null or empty
+  const dock = docked();
+  fillPlan($("insp-plan"), dock ? plan : [], () => [h("div", { class: "shead" }, "Plan", el("span", "when", planCount(plan))), planList(plan)]);
+  fillPlan($("plan"), dock ? [] : plan, () => {
+    const now = plan.find(i => i.status === "in_progress");
+    const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(planOpen), onclick: () => {
+      planOpen = !planOpen;
+      try { localStorage.setItem("coteam.planopen", planOpen ? "1" : "0"); } catch (e) {}
+      drawPlan(plan);
+    } }, el("span", "chev", planOpen ? "▾" : "▸"), el("b", "", "Plan"), el("span", "cnt", planCount(plan)),
+      !planOpen && now ? [planMark(now.status), h("span", { class: "cur", title: now.text }, now.text)] : null);
+    return planOpen ? [line, planList(plan)] : [line];
+  });
+}
+
 // Sandbox blocks: the server logs a "block" entry (domain, then the command) when a turn's command hit a domain not on allow_domains.
 // A block is open while its domain isn't allowed and it's newer than the last Dismiss (kept in this browser, like unread).
 const BLK = "coteam.blockgone";
@@ -233,6 +274,7 @@ function render() {
     if (k) drawTail(e, t, k);
   });
   box.firstChild.textContent = bg.length;  // app.css words it: "2 running:", or the panel's heading with the count
+  drawPlan(m && state(m.name)?.plan);
   // The lead's status is the panel on top of the Chat tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, state("lead"), "lead");

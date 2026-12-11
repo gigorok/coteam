@@ -104,6 +104,7 @@ function permTag(m) {
 // A working dot turns (app.css). A redraw replaces its node, so each is set to the clock's phase and goes on where the old one was; 2400 is the turn's length there.
 const spin = s => s === "working" && `animation-delay: ${-(Date.now() % 2400)}ms`;
 const st = s => h("span", { class: `st ${s}`, role: "img", "aria-label": s, style: spin(s) });
+const doneIn = plan => plan.filter(i => i.status === "completed").length;  // a member's plan: [{text, status}], only while its turn runs
 const nameOf = id => members.find(m => m.name === id)?.display ?? id;  // log entries carry ids
 const teamOf = id => over?.teams.find(t => t.id === id);
 // 24-hour clock, whatever the locale. stamp: date and time in full, for tooltips

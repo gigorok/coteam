@@ -311,7 +311,7 @@
   #v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }
   #tab-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   /* short window, or a large interface size: the status and the queue scroll first, then a long message, so Send stays on screen */
-  .conv > :is(.status, #queue) { flex: 0 100 auto; min-height: 36px; }
+  .conv > :is(.status, #queue, #plan) { flex: 0 100 auto; min-height: 36px; }
   #say, #compose, #msgbox { min-height: 0; }
   .mav { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 50%; font-size: 13px; line-height: 1; vertical-align: middle; font-weight: normal; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); }
@@ -369,6 +369,21 @@
   #queue li { margin: 4px 0; } #queue .meta { font-size: 12px; color: var(--muted); }
   #queue .qt { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   #queue .qt.all { display: block; }
+  /* a member's plan: a section in Details; with them shut, one line above the composer that opens to the list */
+  #plan { flex: none; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  #plan:not([hidden]) ~ :is(#queue, #say) { border-top: 0; }
+  #plan .sfold { font-weight: 400; }
+  #plan .sfold :is(.chev, .cnt, .st, b) { flex: none; }
+  #plan .sfold b { font-weight: 600; }
+  #plan .sfold .cur { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  .plan { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+  .plan li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+  .plan li > :first-child { flex: none; translate: 0 1px; }
+  .plan .completed { color: var(--muted); }
+  .plan .in_progress { font-weight: 600; }
+  #plan .plan { max-height: calc(25 * var(--vh)); overflow: auto; margin: 6px 0 0 18px; font-size: 13px; color: var(--text); }
+  .ck { display: inline-flex; width: 10px; height: 10px; }  /* a tick drawn with borders, so it shows in forced colors */
+  .ck::before { content: ""; width: 4px; height: 8px; margin-left: 3px; border: solid var(--done); border-width: 0 1.5px 1.5px 0; rotate: 40deg; }
   .sfold { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; font-weight: 600; cursor: pointer; }
   .sfold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sfold .chev { flex: none; width: 10px; font-size: 10px; color: var(--muted); }
