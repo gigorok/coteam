@@ -4555,7 +4555,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         overview = {m["name"]: m["compacting"] for m in get("overview")["teams"][0]["members"]}
         self.assertEqual(overview, {"lead": None, "rita": started, "bob": None})
         f = self.home / "logs" / "rita.compacting.json"
-        for bad in ("3", "true", "null", '"x' + "9" * 100 + '"', '"not a time"', "[" * 100, "{nope"):  # the member can write it
+        for bad in ("3", "true", "null", '"x' + "9" * 100 + '"', '"not a time"', '"-"', '"2026-99-99T99:99:99+00:00"', '"2026-12-11 22:26:24+00:00"', "[" * 100, "{nope"):  # the member can write it
             f.write_text(bad)
             self.assertIsNone(since(), bad)
         f.write_text(json.dumps(started))
@@ -4585,6 +4585,19 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.coteam("say", "rita", "hello", COTEAM_MEMBER="lead")
         self.wait_idle("rita")
         self.assertFalse(f.exists())
+
+    def test_a_bare_status_event_ends_compaction_while_the_turn_goes_on(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        gate, gate2 = self.tmp / "gate", self.tmp / "gate2"
+        self.env.update(FAKE_GATE=str(gate), FAKE_GATE2=str(gate2), FAKE_BARE="1")  # {status: null} and no compact_result or boundary; the CLI stays alive
+        self.coteam("say", "rita", "/compact")
+        self.background_api()
+        self.wait_for(lambda: self.api_member()["compacting"], "compaction started")
+        gate.write_text("")
+        self.wait_for(lambda: self.api_member()["compacting"] is None, "the bare status event")
+        self.assertTrue(self.api_member()["busy"])  # the turn is still running
+        gate2.write_text("")
+        self.wait_idle("rita")
 
     def test_a_result_between_messages_keeps_the_token_count(self):
         self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))

@@ -334,7 +334,11 @@ def compacting(name, m):
             t = json.loads(f.read(100))
     except (OSError, Err, ValueError, RecursionError):
         return None
-    return t if isinstance(t, str) and len(t) <= 40 and re.fullmatch(r"[0-9T:+.Z-]+", t) else None
+    try:
+        datetime.strptime(t, "%Y-%m-%dT%H:%M:%S+00:00")  # what now() writes, and a real date
+    except (TypeError, ValueError):
+        return None
+    return t
 
 
 TAIL_BYTES = 16384
