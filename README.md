@@ -224,7 +224,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
-  them like any file (Claude reads images and PDFs from a path).
+  them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.
 - A click on an image link or thumbnail opens it in a viewer; its × button, Escape or a click outside it closes it.
 - Artifacts lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
   files, video, zip, csv; not source code) and work links (pull/merge requests, issues, commits, CI runs, releases,
@@ -233,6 +233,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
+- When a member asks you to choose, the options show as buttons: click one to answer (with several questions in one
+  message, pick each, then Send), or just write your own answer.
+- Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest
+  first; a click on a hit jumps to it.
 
 ### Templates
 
