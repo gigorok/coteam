@@ -8711,7 +8711,8 @@ console.log(JSON.stringify([
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = """
 const find = (n, tag) => n.kids.filter(k => typeof k !== "string").reduce((hit, k) => hit || (k.tag === tag ? k : find(k, tag)), null);
-const mk = tag => ({ tag, kids: [], attrs: {}, dataset: {}, set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); },
+const mk = tag => ({ tag, kids: [], attrs: {}, dataset: {}, scrollTop: 0, set textContent(v) { this.kids = [v]; },
+  get children() { return this.kids; }, append(...k) { for (const e of k) { if (typeof e !== "string") e.offsetTop = 500 + 20 * this.kids.length; this.kids.push(e); } },
   setAttribute(k, v) { this.attrs[k] = v; }, replaceChildren(...k) { this.kids = k; }, contains: () => false, querySelector(s) { return find(this, s); } });
 const document = { createElement: mk, activeElement: null };
 """ + app[app.index("function h("):app.index("// Image viewer")] + app[app.index("const spin"):app.index("const nameOf")] + """
@@ -8733,13 +8734,24 @@ find(strip, "button").onclick(); out.push([find(strip, "ol"), store["coteam.plan
 find(strip, "button").onclick(); find(strip, "button").onclick();
 const line = statuses => { drawPlan(statuses.map((status, i) => ({ status, text: "s" + i }))); const b = find(strip, "button"); return [text(b), b.kids[3]?.attrs["aria-label"] ?? null]; };
 const steps = [line(["completed", "pending", "pending"]), line(["pending", "completed", "in_progress"]), line(["completed", "completed"])];
+// the open list: it starts at the current step, then keeps its scroll for that member (0 too); another member starts at theirs
+planOpen = true; drawPlan([]);
+const at = (...statuses) => { drawPlan(statuses.map((status, i) => ({ status, text: "s" + i }))); return find(strip, "ol"); };
+const D = "completed", P = "pending", W = "in_progress", tops = [at(D, D, P, P).scrollTop, at(D, D, D, P).scrollTop];
+find(strip, "ol").scrollTop = 0; tops.push(at(D, D, D, W).scrollTop);
+current = "back"; tops.push(at(D, P, W).scrollTop); current = "front"; tops.push(at(D, D).scrollTop);
+const shown = strip.kids[0];  // the chat hidden: the same member's list is left alone
+tab = "settings"; at(P); tops.push(strip.kids[0] === shown); tab = "chat"; view = "dash"; at(P); tops.push(strip.kids[0] === shown); view = "team";
+planOpen = false; steps.push(tops);
 dock = true; drawPlan(plan); out.push([strip.hidden, side.hidden, text(side.kids[0]), marks(side).length]);
 for (const none of [undefined, null, []]) { drawPlan(plan); drawPlan(none); out.push([strip.hidden, side.hidden, strip.kids.length + side.kids.length]); }
 out.push(steps);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        current = out.pop()  # the line's step: the one in progress, else the first not done (a Codex plan has none in progress)
+        current = out.pop()
+        self.assertEqual(current.pop(), [40, 40, 0, 40, 0, True, True])  # the open list's scrollTop; not rebuilt while hidden
+        # The line's step: the one in progress, else the first not done (a Codex plan has none in progress)
         self.assertEqual(current, [["▸ Plan 1 of 3 done  s1", "not started"], ["▸ Plan 1 of 3 done  s2", "in progress"], ["▸ Plan 2 of 2 done", None]])
         self.assertIn("drawPlan(m?.plan);", src)  # /api/members' member, not the overview's
         self.assertEqual(out[:3], ["2/5 · 13 min", "13 min", "13 min"])

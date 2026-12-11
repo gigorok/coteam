@@ -161,21 +161,26 @@ function planMark(s) {
   const [cls, label] = s === "completed" ? ["ck", "done"] : s === "in_progress" ? ["st working", "in progress"] : ["st idle", "not started"];
   return h("span", { class: cls, role: "img", "aria-label": label, style: s === "in_progress" && spin("working") });
 }
+// Where the plan is: the step in progress, else (a Codex plan never has one) the first not completed.
+const currentStep = plan => plan.find(i => i.status === "in_progress") || plan.find(i => i.status !== "completed");
 const planList = plan => h("ol", { class: "plan", "aria-label": "Plan" }, plan.map(i => h("li", { class: i.status }, planMark(i.status), el("span", "", i.text))));
 const planCount = plan => `${doneIn(plan)} of ${plan.length} done`;
 // Redrawn only on a change: a poll must not reset the list's scroll, a selection or the focus.
 function fillPlan(box, plan, parts) {
   const who = `${team}/${current}`, k = plan.length ? JSON.stringify([who, plan, planOpen]) : "";
   box.hidden = !plan.length;
-  if (box.dataset.k === k) return;
+  // a hidden list loses its scroll when rebuilt: the same member's waits until the chat is back
+  if (box.dataset.k === k || (k && box._who === who && (view !== "team" || tab !== "chat"))) return;
   box.dataset.k = k;
   const at = box.contains(document.activeElement) && document.activeElement.tagName.toLowerCase();
-  const top = box._who === who && box.querySelector("ol")?.scrollTop;
+  const kept = box._who === who ? box.querySelector("ol")?.scrollTop : undefined;  // read before the list goes
   box._who = who;
   box.replaceChildren(...plan.length ? parts() : []);
   const list = box.querySelector("ol");
   if (list && list.scrollHeight > list.clientHeight) list.tabIndex = 0;  // a capped list scrolls from the keyboard too
-  if (list && top) list.scrollTop = top;
+  const now = list && kept === undefined && list.children[plan.indexOf(currentStep(plan))];
+  if (kept !== undefined && list) list.scrollTop = kept;
+  else if (now) list.scrollTop = now.offsetTop - list.children[0].offsetTop;  // a list that just opened shows where the plan is
   if (at) (box.querySelector(at) || box.querySelector("button"))?.focus({ preventScroll: true });
 }
 function drawPlan(plan) {
@@ -183,8 +188,7 @@ function drawPlan(plan) {
   const dock = docked();
   fillPlan($("insp-plan"), dock ? plan : [], () => [h("div", { class: "shead" }, "Plan", el("span", "when", planCount(plan))), planList(plan)]);
   fillPlan($("plan"), dock ? [] : plan, () => {
-    // a Codex plan never has an in_progress step: then the first one not completed is the current
-    const now = plan.find(i => i.status === "in_progress") || plan.find(i => i.status !== "completed");
+    const now = currentStep(plan);
     const line = h("button", { class: "sfold", type: "button", "aria-expanded": String(planOpen), onclick: () => {
       planOpen = !planOpen;
       try { localStorage.setItem("coteam.planopen", planOpen ? "1" : "0"); } catch (e) {}
