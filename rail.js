@@ -325,7 +325,7 @@ function drawDash() {
             st(n.st), h("div", { title: `${n.what} in ${n.t.name}` }, el("span", "what", n.what), " ", el("span", "muted", `in ${n.t.name}`)),
             h("div", { class: "quote", title: n.quote }, n.quote), h("span", { class: "when", title: n.when ? stamp(n.when) : false }, agoShort(n.when)),
             n.settings
-              ? h("a", { class: "btn small", href: `#/teams/${n.t.id}/settings`, "data-k": `n:${n.st}:${n.t.id}` }, "Open settings")
+              ? h("span", { class: "capacts" }, capActs(n.t))
               : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat"))))
           : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and spend caps show up here."))),
         h("section", { class: "card", "aria-labelledby": "tapes-h" },
@@ -396,15 +396,28 @@ function spendFact(t) {
   const text = spendText(t).replace(/(\$\d{3,})\.\d\d/g, "$1") + (note && ` · ${note}`);
   const cls = t.over ? "over" : low || none && !t.archived && t.total.cost_usd > 50 ? "warn" : "";
   if (t.archived) return h("span", { class: cls, title: full }, text);
-  return h("span", null, h("a", { id: "t-spend", class: cls, href, title: full, onclick: e => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
-    e.preventDefault();
-    if (tab !== "settings") {  // already open: route() would reload the forms over unsaved edits
-      history.pushState(null, "", href);
-      route();  // now, not on hashchange: the field must be visible to take focus
-    }
-    showCap();
-  } }, text));
+  return h("span", null, h("a", { id: "t-spend", class: cls, href, title: full, onclick: toCap(t.id) }, text));
+}
+// A plain click on a link to a team's cap: opens its Settings, with the field focused.
+const toCap = id => e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
+  e.preventDefault();
+  if (view !== "team" || team !== id || tab !== "settings") {  // already open: route() would reload the forms over unsaved edits
+    history.pushState(null, "", `#/teams/${id}/settings`);
+    route();  // now, not on hashchange: the field must be visible to take focus
+  }
+  showCap();
+};
+// A reached spend cap can be raised where it's reported. +$ goes above what is spent, so turns run even after an overshoot.
+// No +$ for a reached token cap or an unreadable ledger: more dollars can't help there.
+function capActs(t) {
+  if (!t?.over || t.archived) return [];
+  const id = t.id, usdHelps = !spendUnknown(t) && !(t.cap_tokens != null && t.total.tokens_in + t.total.tokens_out >= t.cap_tokens);
+  const raise = n => h("button", { class: "small", type: "button", title: `Set the cap to $${n} more than is spent`, "data-k": `cap:${id}:${n}`, onclick: guard(async () => {
+    await api("/api/settings", { cap_usd: String(Math.round((teamOf(id).total.cost_usd + n) * 100) / 100) }, id);  // this key only
+    poll(loadOverview)();
+  }) }, `+$${n}`);
+  return [...usdHelps ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: `#/teams/${id}/settings`, "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
 }
 
 // The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.

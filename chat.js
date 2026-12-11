@@ -238,7 +238,18 @@ function paintBlock(box) {
       act(`Allow ${domain}`, async () => { await setDomains(t, l => l.includes(domain) ? l : [...l, domain]); box._until = Date.now() + 8000; redraw(); }, "primary"),
       act("Dismiss", async () => { blkGone[`${t}/${name}/${domain}`] = ts; try { localStorage.setItem(BLK, JSON.stringify(blkGone)); } catch (e) {} redraw(); }, "")));
 }
-const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
+// The "spend cap reached" note that holds the team's turns gets the raise buttons: the latest one, with no turn after it.
+function paintCap() {
+  const log = $("log"), last = [...log.querySelectorAll(".entry.capnote, .entry.msg:not(.draft), .entry.reply, .entry.tool")].pop();
+  for (const box of log.querySelectorAll(".entry.capnote")) {
+    const acts = box === last ? capActs(teamOf(team)) : [], sig = acts.map(a => a.textContent).join();
+    if ((box._cap || "") === sig) continue;  // unchanged: a rebuild would drop focus
+    box._cap = sig;
+    box.querySelector(".capacts")?.remove();
+    if (sig) box.append(h("span", { class: "capacts" }, acts));
+  }
+}
+const paintBlocks = () => { document.querySelectorAll("#log .entry.block").forEach(paintBlock); paintCap(); };
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
 // The header's state: how long it has been working and how much the model has written, so long thinking doesn't look stuck.
@@ -685,6 +696,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if (!src._open) box.querySelector(".acts").after(h("button", { class: "answers", type: "button", onclick: () => src.scrollIntoView({ block: "center" }) }, `↳ ${name === "lead" && src._in.from !== "you" ? "after " : ""}${nameOf(src._in.from)}: ${words.length > 60 ? words.slice(0, 60) + "…" : words}`));
       src._open = true;
     }
+    if (e.kind === "event" && e.from === "coteam" && e.text.startsWith("spend cap reached")) box.classList.add("capnote");
     box._key = pinKey(e); box._e = e;  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());
@@ -698,6 +710,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
     }
   }
+  paintCap();
 }
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.

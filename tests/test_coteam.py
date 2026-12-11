@@ -1110,7 +1110,7 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         self.assertIn('$("tab-settings").append($("dzone"))', page)
         fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
         self.assertIn("none && !t.archived && t.total.cost_usd > 50", fact)
-        self.assertIn('if (tab !== "settings") {', fact)  # route() would reload the forms over unsaved edits
+        self.assertIn('team !== id || tab !== "settings") {', fact)  # already open: route() would reload the forms over unsaved edits
         self.assertEqual(fact.count("route();"), 1)
         head = page[page.index("function drawTeamHead"):]
         self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
@@ -2879,7 +2879,7 @@ let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
@@ -4045,6 +4045,39 @@ console.log(JSON.stringify([t("872.01", { cap_usd: "1000.00" }), t("99.60"), t("
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
         self.assertIn("not 'lead' or 'you'", res.stderr)
         self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything is made
+
+    def test_page_raises_a_reached_spend_cap_from_the_chat_note_and_needs_you(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
+        js = """
+const h = (tag, p, ...kids) => ({ tag, ...p, textContent: kids.join("") }), guard = fn => fn, poll = fn => fn, loadOverview = () => {};
+const posts = [], api = async (url, body, t) => { posts.push([url, body, t]); };
+const teams = {}, teamOf = id => teams[id];
+""" + cut("const spendUnknown", "function meter") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"spend cap reached\" note", "const paintBlocks") + """
+const t = (o = {}) => teams.a = { id: "a", over: "$10.00 of $10.00", cap_usd: 10, cap_tokens: null, total: { cost_usd: 12.3456, tokens_in: 900, tokens_out: 100 }, ...o };
+const labels = o => capActs(t(o)).map(a => a.textContent);
+console.log(JSON.stringify([labels(), labels({ cap_tokens: 5000 }), labels({ cap_tokens: 1000 }), labels({ over: "spend unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true })]));
+// the chat: a note keeps the buttons only while it is the latest and no turn came after it
+const mk = cls => ({ cls, kids: [], querySelector() { return this.kids[0] && { remove: () => { this.kids = []; } }; }, append(k) { this.kids = [k]; } });
+let entries = [];
+const log = { querySelectorAll: sel => entries.filter(e => sel.replace(":not(.draft)", "").split(", ").includes(".entry." + e.cls)) }, $ = () => log, team = "a";
+t();
+const old = mk("capnote"), last = mk("capnote"), shown = () => [old, last].map(b => b.kids.length);
+const seen = [];
+entries = [old, last]; paintCap(); seen.push(shown());
+entries = [old, last, mk("msg")]; paintCap(); seen.push(shown());
+entries = [old]; paintCap(); seen.push(shown());
+t({ over: null }); paintCap(); seen.push(shown());
+console.log(JSON.stringify(seen));
+t();
+capActs(teams.a)[1].onclick().then(() => console.log(JSON.stringify(posts)));"""
+        labels, notes, posts = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
+        both = ["+$20", "+$50", "Settings"]
+        self.assertEqual(labels, [both, both, ["Settings"], ["Settings"], [], []])  # a reached token cap or unknown spend: no +$
+        self.assertEqual(notes, [[0, 1], [0, 0], [1, 0], [0, 0]])
+        self.assertEqual(posts, [["/api/settings", {"cap_usd": "62.35"}, "a"]])  # spent so far + $50, and no other setting
 
     def test_page_needs_you_skips_a_members_answer_to_someone_else(self):
         import shutil
