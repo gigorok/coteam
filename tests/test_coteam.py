@@ -1080,7 +1080,8 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
   poll(fillSettings)(); await tick(); await finish("old");
   // a load is in flight, a save succeeds, then the load answers with the old value
   poll(fillSettings)(); await tick(); const late = take("/api/settings");
-  $("s-context").value = "new"; $("settings-form").onsubmit({ preventDefault() {} }); await answer(take("/api/settings", true), {});
+  $("s-context").value = "new"; $("settings-form").onsubmit({ preventDefault() {} }); const save = take("/api/settings", true); await answer(save, {});
+  out.sent = save.body;  // the edited field only, not the name
   await answer(late, { context: "old" }); out.afterLate = $("s-context").value;
   await finish("new"); out.afterSave = $("s-context").value;
   // a refresh whose templates request fails: the template form stays locked
@@ -1093,7 +1094,32 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, {"afterLate": "new", "afterSave": "new", "tpl": [True, ["tpl"]], "left": []})
+        self.assertEqual(out, {"sent": {"context": "new"}, "afterLate": "new", "afterSave": "new", "tpl": [True, ["tpl"]], "left": []})
+
+    def test_page_settings_form_saves_only_edited_fields(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        code = page[page.index('$("settings-form").onsubmit = guard'):page.index("const cliOk")]
+        js = """
+const els = {}, $ = id => els[id] ??= { value: "main", querySelector: () => ({}) }, guard = f => f, poll = () => () => {};
+const loadOverview = () => {}, fillSettings = () => {}, setTimeout = () => {}, team = "a", posts = [];
+const api = async (url, body) => { posts.push(body); };
+const filled = { cap_usd: "10", folder: "", repo: "/r", base: "main", name: "N" };
+let was, form;
+const formValues = () => ({ ...form });
+""" + code + """
+(async () => {
+  for (const edit of [{ folder: "Apps" }, { cap_usd: "" }, { repo: "/s" }]) {
+    was = { ...filled }; form = { ...filled, ...edit };
+    await $("settings-form").onsubmit({ preventDefault() {} });
+  }
+  console.log(JSON.stringify(posts));
+})();
+"""
+        posts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        # a stale cap isn't written back; "" still clears; a new repo takes the base along, for the server to check
+        self.assertEqual(posts, [{"folder": "Apps"}, {"cap_usd": ""}, {"repo": "/s", "base": "main"}])
 
     def test_page_a_missing_team_that_appears_loads_the_open_panel(self):
         page = page_text()
@@ -1110,7 +1136,7 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         self.assertIn('$("tab-settings").append($("dzone"))', page)
         fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
         self.assertIn("none && !t.archived && t.total.cost_usd > 50", fact)
-        self.assertIn('if (tab !== "settings") {', fact)  # route() would reload the forms over unsaved edits
+        self.assertIn('team !== id || tab !== "settings") {', fact)  # already open: route() would reload the forms over unsaved edits
         self.assertEqual(fact.count("route();"), 1)
         head = page[page.index("function drawTeamHead"):]
         self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
@@ -2879,7 +2905,7 @@ let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
@@ -4045,6 +4071,49 @@ console.log(JSON.stringify([t("872.01", { cap_usd: "1000.00" }), t("99.60"), t("
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
         self.assertIn("not 'lead' or 'you'", res.stderr)
         self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything is made
+
+    def test_page_raises_a_reached_spend_cap_from_the_chat_note_and_needs_you(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
+        js = """
+const h = (tag, p, ...kids) => ({ tag, ...p, textContent: kids.join("") }), guard = fn => fn, poll = fn => fn, loadOverview = () => {};
+let stored;  // what the server's overview says now; null: the same as the page's
+const posts = [], api = async (url, body, t) => url === "/api/overview" ? { teams: [stored || teams.a] } : void posts.push([url, body, t]);
+const teams = {}, teamOf = id => teams[id];
+""" + cut("const spendUnknown", "function meter") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"spend cap reached\" note", "const paintBlocks") + """
+const t = (o = {}) => teams.a = { id: "a", over: "$10.00 of $10.00", cap_usd: 10, cap_tokens: null, total: { cost_usd: 12.3456, tokens_in: 900, tokens_out: 100 }, members: [{ name: "lead", queued: 1 }], ...o };
+const labels = o => capActs(t(o)).map(a => a.textContent);
+console.log(JSON.stringify([labels(), labels({ cap_tokens: 5000 }), labels({ cap_tokens: 1000 }), labels({ over: "spend unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true })]));
+// the chat: a note keeps the buttons only while it is the latest and no turn came after it
+const mk = cls => ({ cls, kids: [], querySelector() { return this.kids[0] && { remove: () => { this.kids = []; } }; }, append(k) { this.kids = [k]; } });
+let entries = [];
+const log = { querySelectorAll: sel => entries.filter(e => sel.replace(":not(.draft)", "").split(", ").includes(".entry." + e.cls)) }, $ = () => log, team = "a", current = "lead";
+t();
+const old = mk("capnote"), last = mk("capnote"), shown = () => [old, last].map(b => b.kids.length);
+const seen = [];
+entries = [old, last]; paintCap(); seen.push(shown());
+entries = [old, last, mk("msg")]; paintCap(); seen.push(shown());
+entries = [old]; paintCap(); seen.push(shown());
+t({ over: null }); paintCap(); seen.push(shown());
+t(); paintCap(); seen.push(shown());
+t({ members: [{ name: "lead", queued: 0 }] }); paintCap(); seen.push(shown());  // the queue was emptied
+console.log(JSON.stringify(seen));
+(async () => {
+  const click = async (page, now) => { t(page); stored = now && { ...t(now) }; t(page); await capActs(teams.a)[1].onclick(); };
+  await click();
+  await click({}, { cap_usd: 1000, over: null });  // raised elsewhere: no longer over, nothing to save
+  await click({}, { cap_usd: 20, total: { cost_usd: 25, tokens_in: 0, tokens_out: 0 } });  // spent more since
+  await click({}, { cap_usd: 5, cap_tokens: 1000 });  // now over its token cap
+  console.log(JSON.stringify(posts));
+})();"""
+        labels, notes, posts = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
+        both = ["+$20", "+$50", "Settings"]
+        self.assertEqual(labels, [both, both, ["Settings"], ["Settings"], [], []])  # a reached token cap or unknown spend: no +$
+        self.assertEqual(notes, [[0, 1], [0, 0], [1, 0], [0, 0], [1, 0], [0, 0]])
+        # spent so far (as read at the click) + $50 and no other setting; nothing once the team isn't over, or $ can't help
+        self.assertEqual(posts, [["/api/settings", {"cap_usd": "62.35"}, "a"], ["/api/settings", {"cap_usd": "75"}, "a"]])
 
     def test_page_needs_you_skips_a_members_answer_to_someone_else(self):
         import shutil

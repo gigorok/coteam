@@ -175,6 +175,8 @@
   .need .quote { color: var(--muted); }
   .need .when { font: 11px/20px var(--mono); color: var(--muted); white-space: nowrap; text-align: right; }
   .need .btn { justify-self: end; }
+  .capacts { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
+  .need .capacts { grid-column: 3 / -1; justify-content: flex-start; margin: 0 0 2px; }
   .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: #0d1420; background: var(--work); }
   .count.bad { color: var(--on-focus); background: var(--block); }  /* something broke or is held; amber when it only waits for an answer */
   .planrow { display: grid; grid-template-columns: 46px 40px minmax(32px, 1fr) auto; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; white-space: nowrap; }

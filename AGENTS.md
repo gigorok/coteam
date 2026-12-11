@@ -142,6 +142,8 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   id); a stale one is refused ("nothing was switched"). `coteam cli` sends none, so it isn't checked.
 - Spend: each turn appends to the team's `usage.jsonl`. Claude's `$` is the API list price
   (an estimate on a subscription); rows carry the session id, so a rehired name's new session isn't undercounted by the spend cap; Codex reports tokens only, so `usage_rows` prices them from `CODEX_PRICES` (API list prices, by hand); `estimate` on a row marks a guess (older row without cached tokens, or model taken from the roster: `price_model`, which `set_cli` keeps when a member leaves codex, else their current one) and the page shows `~$`.
+- A reached spend cap gets +$20, +$50 and Settings buttons (`capActs`, rail.js) in Needs you and on the member's latest "spend cap reached" chat note with no turn after it while a message of theirs still waits (`paintCap`, chat.js, which finds the note by that prefix of `drain`'s event). +$N reads the overview again and saves only `cap_usd`: the higher of the cap and what is spent, plus N, or nothing if the team is no longer over; a reached token cap or an unreadable ledger leaves just Settings.
+- The team Settings form saves only the fields that differ from what it last filled (`was`, settings.js; `base` goes with a changed `repo`), so it doesn't undo a change made elsewhere.
 - Spend history, the skills list and Codex's model list come from the CLIs' own output and files
   (`~/.claude/projects/*/<id>.jsonl` with `cost-state` records, `~/.codex/sessions/**/rollout-*-<id>.jsonl`
   with `token_count`). These formats are not public APIs: keep the readers tolerant and fall back
