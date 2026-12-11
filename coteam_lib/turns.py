@@ -204,6 +204,11 @@ def run_turn(name, msg):
     planfile = path("logs", f"{name}.plan.json")  # this turn's checklist, replaced whole; the page polls it
     with contextlib.suppress(Err, OSError):
         unlink_safe(planfile)
+    tokensfile = path("logs", f"{name}.tokens.json")  # output tokens generated so far this turn; the page polls it
+    with contextlib.suppress(Err, OSError):
+        unlink_safe(tokensfile)
+    done = out = thought = chars = 0  # done: the earlier messages' tokens; out: the open one's, from its thought and chars
+    live, counted = False, None  # live: a message is open; counted: when the file was last written
     since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
     tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
     # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
@@ -274,6 +279,24 @@ def run_turn(name, msg):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
                             replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now()}))
+            elif kind == "tokens":
+                what, n = value
+                if what == "start":
+                    done, out, thought, chars, live = done + out, 0, 0, 0, True
+                elif not live:  # between messages the member generates nothing: a subagent's thinking estimate, say
+                    continue
+                elif what == "stop":
+                    live = False
+                    continue
+                elif what == "exact":
+                    out = n
+                else:
+                    thought, chars = thought + (n if what == "thought" else 0), chars + (n if what == "chars" else 0)
+                    out = thought + chars // 4  # shortcut: about 4 characters a token, until the message's exact count
+                if what == "exact" or counted is None or time.monotonic() - counted >= DRAFT_EVERY:
+                    counted = time.monotonic()
+                    with contextlib.suppress(Err, OSError):
+                        replace_safe(tokensfile, str(done + out))
             elif kind == "text" and value.strip():
                 draft = ""
                 drop_draft()
@@ -363,8 +386,9 @@ def run_turn(name, msg):
     rc = proc.wait()
     unlink_safe(bgfile)
     drop_draft()
-    with contextlib.suppress(Err, OSError):
-        unlink_safe(planfile)
+    for f in (planfile, tokensfile):
+        with contextlib.suppress(Err, OSError):
+            unlink_safe(f)
     unlink_safe(pidfile)
     if stopped():
         return
