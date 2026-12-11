@@ -140,6 +140,9 @@ function span(ts) {  // how long since ts, for things happening now: "8 s", "12 
 // A turn with no new log line for 10 minutes and nothing running in the background may be stuck (or in one long command: the step says which).
 const stalled = o => o?.state === "working" && !o.bg_running && o.last && Date.now() - new Date(o.last) > 6e5 ? el("span", "stall", `no step for ${span(o.last)}`) : null;
 const workingFor = o => `working${o.since ? ` for ${span(o.since.ts)}` : ""}`;
+let skew = 0;  // server clock minus this one (ms), from the overview's now: the compaction clock counts from a server time, and a LAN client's clock can be off
+const mmss = ts => { const s = Math.max(0, Math.round((Date.now() + skew - Date.parse(ts)) / 1000)); return `${s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}` : Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const compacting = (m, o) => { const c = m && m.compacting !== undefined ? m.compacting : o?.compacting; return c && !isNaN(Date.parse(c)) ? c : null; };  // when Claude began compacting the context (ISO time), else null: the member's own answer wins even as null (the overview's is older), and a time that doesn't parse is none
 // Output tokens of the running turn, "↓ 1.2k tokens"; out_tokens is null when idle or without a live count (Codex).
 const outTok = m => typeof m?.out_tokens !== "number" ? "" : `↓ ${m.out_tokens >= 1e3 && m.out_tokens < 9950 ? `${(m.out_tokens / 1e3).toFixed(1)}k` : tok(m.out_tokens)} tokens`;
 const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", stalled(o) || o.last && `last step ${span(o.last)} ago`].filter(Boolean) : null;

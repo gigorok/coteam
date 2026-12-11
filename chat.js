@@ -144,6 +144,9 @@ function drawAbout(m, o, usage) {
     ["Folder", folderOf(m), m.workdir], m.branch && ["Branch", m.branch],
     m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
   box.hidden = !m;
+  const since = compacting(m, o), cbox = $("compact"), was = cbox.querySelector(".ctime")?.dataset.since;
+  cbox.hidden = !since;
+  if (since && was !== since) cbox.firstChild.replaceChildren("Compacting context… ", ctime(since));  // not on every poll: the bar's animation would restart
   const dl = box.lastElementChild;
   rows.flatMap(([name, v, title]) => [["dt", name], ["dd", v, title]]).forEach(([tag, text, title], i) => {
     const e = dl.children[i] || dl.appendChild(el(tag));
@@ -255,12 +258,15 @@ const paintBlocks = () => { document.querySelectorAll("#log .entry.block").forEa
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
 // The header's state: how long it has been working and how much the model has written, so long thinking doesn't look stuck.
+// Compacting the context says so instead (Claude gives no progress figure, only when it began); its clock ticks on its own (below).
 function drawState(now, o, m) {
-  const n = now === "working" && outTok(m);
+  const n = now === "working" && outTok(m), c = now === "working" && compacting(m, o);
   $("cstate").className = now;
-  $("cstate").replaceChildren(now === "working" && o?.since ? `working ${span(o.since.ts)}` : now,
-    ...n ? [h("span", { class: "muted", title: "output tokens generated in this turn" }, ` · ${n}`)] : []);
+  $("cstate").replaceChildren(...c ? ["compacting ", ctime(c)] : [now === "working" && o?.since ? `working ${span(o.since.ts)}` : now,
+    ...n ? [h("span", { class: "muted", title: "output tokens generated in this turn" }, ` · ${n}`)] : []]);
 }
+const ctime = ts => h("span", { class: "ctime", "data-since": ts, "aria-hidden": "true" }, mmss(ts));  // the ticking time stays out of the live region: "compacting" is announced once
+setInterval(() => document.querySelectorAll(".ctime").forEach(e => { e.textContent = mmss(e.dataset.since); }), 1000);
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];

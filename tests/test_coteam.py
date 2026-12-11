@@ -1356,7 +1356,7 @@ let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, se
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
-""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + \
+""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
@@ -2405,6 +2405,7 @@ let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
 Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
 let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
 const drawFacts = () => {}, inline = s => s;
+const compacting = () => null, ctime = () => "t";
 const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
 """ + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
 const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
@@ -4008,13 +4009,35 @@ console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progr
         src, app = page_text(), (ROOT / "app.js").read_text()
         line = lambda a: app[app.index(a):app.index("\n", app.index(a)) + 1]  # noqa: E731
         js = """const el = {replaceChildren(...k) { this.kids = k; }}, $ = () => el, span = () => "13 min", h = (tag, a, text) => text;
-""" + line("const tok =") + line("const outTok") + src[src.index("function drawState"):src.index("function render()")] + """
-const draw = (now, n) => { drawState(now, {since: {ts: 1}}, {out_tokens: n}); return el.kids.join(""); };
+""" + line("const tok =") + line("const outTok") + line("let skew") + line("const mmss") + line("const compacting") + src[src.index("function drawState"):src.index("setInterval(", src.index("function drawState"))] + """
+const draw = (now, n, c) => { drawState(now, {since: {ts: 1}}, {out_tokens: n, compacting: c}); return el.kids.join(""); };
+const ago = s => new Date(Date.now() - s * 1000).toISOString();
 console.log(JSON.stringify([[0, 950, 1000, 1234, 9949, 9950, 12345, 1234567].map(n => outTok({out_tokens: n}).split(" ")[1]),
-  draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5)]));"""
+  draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5),
+  draw("working", 1234, ago(42)), draw("idle", 0, ago(42)), draw("working", null, null), [5, 3723, 600].map(s => mmss(ago(s)))]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [["0", "950", "1.0k", "1.2k", "9.9k", "10k", "12k", "1.2M"],
-                               "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle"])
+                               "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle",
+                               "compacting 0:42", "idle", "working 13 min", ["0:05", "1:02:03", "10:00"]])  # compacting replaces the working time and token count
+
+    def test_page_compaction_uses_the_members_own_answer_the_server_clock_and_ignores_a_bad_time(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, rail, chat = [(ROOT / f).read_text() for f in ("app.js", "rail.js", "chat.js")]
+        line = lambda a: app[app.index(a):app.index("\n", app.index(a)) + 1]  # noqa: E731
+        js = line("let skew") + line("const mmss") + line("const compacting") + """
+const ago = s => new Date(Date.now() - s * 1000).toISOString();
+const t = ago(42), behind = new Date(Date.now() + 120000 - 42000).toISOString();  // 42 s ago by a server clock 2 min ahead of ours
+const none = mmss(behind); skew = 120000;
+console.log(JSON.stringify([compacting({compacting: null}, {compacting: t}), compacting({}, {compacting: t}), compacting(null, {compacting: t}),
+  compacting({compacting: t}, {compacting: null}), compacting({compacting: "-"}, {compacting: t}), compacting(null, {compacting: "-"}), compacting({compacting: ""}, null),
+  none, mmss(behind)]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[:7], [None, out[1], out[1], out[3], None, None, None])
+        self.assertTrue(out[1] and out[3])  # the overview's time only where the member's answer lacks the field; null wins, a time that doesn't parse is none
+        self.assertEqual(out[7:], ["0:00", "0:42"])  # without the offset a slow client clock shows 0:00; with it, the real time
+        self.assertIn("skew = sv - Date.now()", rail)  # the overview's now sets it
+        self.assertIn('"aria-hidden": "true" }, mmss(ts)', chat)  # the ticking time stays out of the live region
 
     def test_page_header_spend_warns_with_what_is_left_from_70_percent_of_a_cap(self):
         if not shutil.which("node"):
@@ -9063,7 +9086,7 @@ const els = {}, $ = id => els[id] ||= mk("div"), store = {}, localStorage = { ge
 let team = "t", current = "front", view = "team", tab = "chat", dock = false;
 const docked = () => dock;
 """ + cut("// The shown member's plan", "// Sandbox blocks:") + cut("const onChat", "// A team's rows under its name") + """
-const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "", outTok = () => "";
+const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "", outTok = () => "", compacting = () => null;
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const plan = [["completed", "<img src=x>"], ["completed", "two"], ["in_progress", "add the toggle"], ["pending", "four"], ["pending", "five"]].map(([status, text]) => ({ status, text }));
 const row = o => memberRow({ id: "t", members: [] }, { name: "front", display: "front", state: "working", since: { ts: 1 }, ...o });
