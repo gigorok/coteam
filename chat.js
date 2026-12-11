@@ -183,7 +183,12 @@ function fillPlan(box, plan, parts) {
   else if (now) list.scrollTop = now.offsetTop - list.children[0].offsetTop;  // a list that just opened shows where the plan is
   if (at) (box.querySelector(at) || box.querySelector("button"))?.focus({ preventScroll: true });
 }
+// A press on the line: a redraw now would swap the button and lose its click, so it waits for the release (as the limits strip does).
+let planHeld = false;
+$("plan").addEventListener("pointerdown", () => { planHeld = true; });
+for (const t of ["pointerup", "pointercancel", "blur"]) window.addEventListener(t, () => { if (planHeld) { planHeld = false; setTimeout(render); } });  // after the click
 function drawPlan(plan) {
+  if (planHeld) return;
   plan = plan || [];  // none: absent, null or empty
   const dock = docked();
   fillPlan($("insp-plan"), dock ? plan : [], () => [h("div", { class: "shead" }, "Plan", el("span", "when", planCount(plan))), planList(plan)]);

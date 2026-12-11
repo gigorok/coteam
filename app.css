@@ -381,7 +381,8 @@
   .plan li > :first-child { flex: none; translate: 0 1px; }
   .plan .completed { color: var(--muted); }
   .plan .in_progress { font-weight: 600; }
-  #plan .plan { max-height: calc(25 * var(--vh)); overflow: auto; margin: 6px 0 0 18px; font-size: 13px; color: var(--text); }
+  :is(#plan, #insp-plan) .plan { max-height: calc(25 * var(--vh)); overflow: auto; }  /* in Details too: the list scrolls to its step, not the panel */
+  #plan .plan { margin: 6px 0 0 18px; font-size: 13px; color: var(--text); }
   .ck { display: inline-flex; width: 10px; height: 10px; }  /* a tick drawn with borders, so it shows in forced colors */
   .ck::before { content: ""; width: 4px; height: 8px; margin-left: 3px; border: solid var(--done); border-width: 0 1.5px 1.5px 0; rotate: 40deg; }
   .sfold { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; font-weight: 600; cursor: pointer; }
