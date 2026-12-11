@@ -59,7 +59,7 @@ def brief_message(text):
     if not m:
         return words
     names = ", ".join(line.rsplit("/", 1)[1].split("-", 3)[3] for line in m[1].rstrip("\n").split("\n"))  # not splitlines(): a path may hold U+2028
-    return f"{words} [{names}]".lstrip()
+    return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
 def send(name, text, frm=None, kind="msg", first=False, held=False):
