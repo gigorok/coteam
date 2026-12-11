@@ -396,11 +396,11 @@ $("log").onscroll = ev => {
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
 $("newmsg").onclick = () => { toBottom(); };
-function thumb(f) {
-  const url = fileUrl(f), chip = f.upload && fileChip(f.path);  // both made now: an image can fail after a switch to another team
+function thumb(f, chip = f.upload && fileChip(f.path)) {
+  const url = fileUrl(f);  // both made now: an image can fail after a switch to another team
   const a = h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
     h("img", { src: url, alt: fileName(f.path), loading: "lazy",
-      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable
+      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable; a report's path stays readable
   return a;
 }
 // A message of yours ends with the server's "Attached files:" list (attach() in messages.py). Agents need the paths; the page shows the files.
@@ -572,7 +572,7 @@ const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].
 // A report of finished work starts with labelled lines (the member prompt asks for them): the chat shows those as a card.
 const REPORT = /^(Branch|Commit|Tests|Screenshots|Not checked):(.*)$/;
 function reportOf(text) {  // {Branch, ..., rest}, or null: no Branch or Commit among its first lines
-  const lines = text.split("\n"), r = {};
+  const lines = text.split(/\r?\n/), r = {};
   let i = 0;
   for (; i < lines.length; i++) {
     const [, k, raw = ""] = REPORT.exec(lines[i]) || [];
@@ -585,8 +585,11 @@ function reportOf(text) {  // {Branch, ..., rest}, or null: no Branch or Commit 
   return r.Branch || r.Commit ? r : null;
 }
 // {ok} or {bad}, with the skipped count, from a test run's summary; null: wording not known for sure, so it is shown as written.
+// Green only when no other failure is mentioned: a false green is the one thing the badge must never do.
 // shortcut: one unittest run or one "X passed, Y failed"; add wordings when members use others
 function testResult(s) {
+  const clean = !/fail|error|crash|abort|timed?[ -]?out|interrupt/i.test(
+    s.replace(/\bexpected failures=\d+|(?<!\d[/.,]|of )\b0 (failed|failures?|errors?)\b/g, ""));
   const all = re => [...s.matchAll(re)];
   const skipped = +(/\bskipped=(\d+)/.exec(s)?.[1] ?? /\b(\d+) skipped\b/.exec(s)?.[1] ?? 0);
   const ran = all(/\bRan (\d+) tests?\b/g);
@@ -597,7 +600,8 @@ function testResult(s) {
       const k = [...failed[1].matchAll(/(?:^|, )(?:failures|errors|unexpected successes)=(\d+)/g)].reduce((a, m) => a + +m[1], 0);
       return k ? { bad: `${k} of ${n} failed`, skipped } : null;
     }
-    return /\bOK\b/.test(s) && !/FAIL|\b[1-9]\d* (failed|errors?)\b/.test(s) ? { ok: `${n - skipped} passed`, skipped } : null;
+    const expected = +(/\bexpected failures=(\d+)/.exec(s)?.[1] ?? 0);  // they failed, as the test said they would
+    return /\bOK\b/.test(s) && clean ? { ok: `${n - skipped - expected} passed`, skipped } : null;
   }
   const count = word => {  // not the "214" of "212/214 passed", "2 of 214 failed" or "1,214 passed"
     const m = all(new RegExp(`(?<!\\d[/.,]|of )\\b(\\d+) ${word}\\b`, "g"));
@@ -606,10 +610,11 @@ function testResult(s) {
   const passed = count("passed"), failed = count("failed"), errors = count("errors?");
   if (passed === null || [passed, failed, errors].some(Number.isNaN)) return null;
   if (failed + errors) return { bad: `${failed + errors} of ${passed + failed + errors} failed`, skipped };
-  return passed && !/FAIL/.test(s) ? { ok: `${passed} passed`, skipped } : null;
+  return passed && clean ? { ok: `${passed} passed`, skipped } : null;
 }
 // A screenshot the page may load (an upload, or one of the team's files): showThumbs() puts it in place of the path chip.
-const shot = path => { const a = thumb({ path, upload: true }); a.title = path; a.append(el("span", "", fileName(path))); return a; };
+// Another team's upload looks the same and is a 404: then the path is shown, not a dead link.
+const shot = path => { const a = thumb({ path, upload: true }, el("span", "rc-chip path", path)); a.title = path; a.append(el("span", "", fileName(path))); return a; };
 function reportCard(r, ts) {
   const t = r.Tests && testResult(r.Tests), sha = r.Commit && el("span", "", r.Commit.slice(0, 7));
   const copy = async () => {

@@ -1969,15 +1969,18 @@ const badge = s => testResult(s);
 const card = reportCard(report, new Date().toISOString());
 const chips = find(card, "rc-chip").map(c => [c.tag, text(c)]);
 const waiting = thumbWait.map(p => p.path), chip = thumbWait[0].chip;
+const gone = find(card, "rc-shots")[0].kids[1];  // another team's upload: the picture is a 404
+gone.kids[0].onerror();
 (async () => {
   await showThumbs();
   const early = [!!chip.now, thumbWait.length];
   files = [{ path: "/tmp/a.png", exists: true }];
   await showThumbs();
   console.log(JSON.stringify({ report, none, chips, waiting, early, late: [chip.now.tag, chip.now.title, thumbWait.length], nc: text(find(card, "rc-nc")[0]),
-    shots: find(card, "rc-shots")[0].kids.map(k => k.tag),
-    tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error"].map(badge),
-    unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL"].map(badge) }));
+    shots: find(card, "rc-shots")[0].kids.map(k => k.tag), gone: [gone.now.tag, gone.now.class, text(gone.now)], crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"),
+    tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(badge),
+    unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
+      "5 passed, 1 failure", "5 passed, 2 of 7 failed", "Ran 3 tests OK; 1 failure in lint", "5 passed, 1 timed out"].map(badge) }));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1986,12 +1989,14 @@ const waiting = thumbWait.map(p => p.path), chip = thumbWait[0].chip;
         self.assertEqual(out["none"], [None] * 8)  # anything else stays plain text
         self.assertEqual(out["chips"], [["span", "coteam/front-x"], ["button", "4d86ae5"], ["span", "320 passed1 skipped"], ["span", "/tmp/a.png"], ["span", "/tmp/run.log"]])
         self.assertEqual(out["shots"], ["span", "a", "span"])  # an upload is a thumbnail at once
+        self.assertEqual(out["gone"], ["span", "rc-chip path", "/x/uploads/front/20260101-120000-abcdef-b.png"])  # not a dead link
+        self.assertEqual(out["crlf"], {"Branch": "x", "Commit": "4d86ae5", "rest": "done"})
         self.assertEqual(out["waiting"], ["/tmp/a.png"])  # a .log is never a picture
         self.assertEqual((out["early"], out["late"]), ([False, 1], ["a", "/tmp/a.png", 0]))  # a team file once the list has it
         self.assertEqual(out["nc"], "Not checked: WebKit")
         self.assertEqual(out["tests"], [{"ok": "5 passed", "skipped": 0}, {"bad": "2 of 214 failed", "skipped": 2}, {"bad": "2 of 214 failed", "skipped": 0},
-                                        {"ok": "212 passed", "skipped": 1}, {"bad": "1 of 13 failed", "skipped": 0}])
-        self.assertEqual(out["unsure"], [None] * 9)  # never a green badge on a guess
+                                        {"ok": "212 passed", "skipped": 1}, {"bad": "1 of 13 failed", "skipped": 0}, {"ok": "3 passed", "skipped": 0}])
+        self.assertEqual(out["unsure"], [None] * 13)  # never a green badge on a guess
         self.assertIn('const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text)', src)  # agents' words only
 
     def test_page_folds_only_long_messages_from_other_members(self):
