@@ -93,12 +93,16 @@ function effortChoices(cli, set, ran, effort) {
   return { dflt: x?.effort || null, levels: effort && !levels.includes(effort) ? [effort, ...levels] : levels };
 }
 const badge = (m, v = m.model) => el("span", `badge ${m.cli}`, (m.cli === "codex" ? "Codex" : "Claude") + (v || v === "" ? ` ${modelLabel(m.cli, v)}` : "") + (m.effort ? ` · ${m.effort}` : ""));
+const lineIcon = (size, d) => {
+  const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  const icon = svg("svg", { viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true" });
+  icon.append(svg("path", { d }));
+  return icon;
+};
 // a permanent member's padlock, a line icon like the page's others
 function permTag(m) {
   if (!m.permanent) return "";
-  const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
-  const icon = svg("svg", { viewBox: "0 0 14 14", "aria-hidden": "true" }), label = "Permanent: can't be fired without --force";
-  icon.append(svg("path", { d: "M2.5 6h9v6.5h-9zM4.5 6V4.5a2.5 2.5 0 0 1 5 0V6" }));
+  const icon = lineIcon(14, "M2.5 6h9v6.5h-9zM4.5 6V4.5a2.5 2.5 0 0 1 5 0V6"), label = "Permanent: can't be fired without --force";
   return h("span", { class: "perm", role: "img", title: label, "aria-label": label }, icon);
 }
 // A working dot turns (app.css). A redraw replaces its node, so each is set to the clock's phase and goes on where the old one was; 2400 is the turn's length there.

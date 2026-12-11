@@ -1950,6 +1950,55 @@ const api = async url => url === "/api/files" ? [{path: "/h/teams/a/docs/plan.md
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_page_report_card(self):
+        src, members = page_text(), (ROOT / "members.js").read_text()
+        js = """const h = (tag, props, ...kids) => ({ tag, ...props, kids: kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""), replaceWith(n) { this.now = n; }, append(...k) { this.kids.push(...k); } });
+const el = (tag, cls, text) => h(tag, { class: cls }, text), lineIcon = () => h("svg"), md = s => s, copyText = async () => {}, uiZoom = () => 1;
+const fileUrl = f => f.path, viewImage = () => {}, toBottom = () => {};
+let thumbWait = [], thumbsBusy = false, pinned = false, view = "team", team = "t", files = [];
+const api = async () => files, chatImages = () => [];
+""" + re.search(r"^const IMG = .*", members, re.M).group() + "\n" + src[src.index("function thumb("):src.index("// Messages waiting for the selected member")] \
+            + src[src.index("// A report of finished work"):src.index("function draw(")] + r"""
+const text = c => typeof c === "string" ? c : c.kids.map(text).join("");
+const find = (n, cls, out = []) => { if (n.class?.split(" ").includes(cls)) out.push(n); for (const k of n.kids || []) if (k.kids) find(k, cls, out); return out; };
+const full = "Branch: `coteam/front-x`\nCommit: 4d86ae5f00\nTests: Ran 321 tests in 20s OK (skipped=1)\nScreenshots: /tmp/a.png, /x/uploads/front/20260101-120000-abcdef-b.png, /tmp/run.log\nNot checked: WebKit\n\nWhat changed:\n- a card";
+const report = reportOf(full), none = [
+  "Done.\nBranch: x", "Tests: 3 passed\n\nmore", "Commit: message wording fixed", "Branch: new parser for reports", " Branch: x", "branch: x", "Branch:", "Not checked: x\n"].map(reportOf);
+const badge = s => testResult(s);
+const card = reportCard(report, new Date().toISOString());
+const chips = find(card, "rc-chip").map(c => [c.tag, text(c)]);
+const waiting = thumbWait.map(p => p.path), chip = thumbWait[0].chip;
+const gone = find(card, "rc-shots")[0].kids[1];  // another team's upload: the picture is a 404
+gone.kids[0].onerror();
+(async () => {
+  await showThumbs();
+  const early = [!!chip.now, thumbWait.length];
+  files = [{ path: "/tmp/a.png", exists: true }];
+  await showThumbs();
+  console.log(JSON.stringify({ report, none, chips, waiting, early, late: [chip.now.tag, chip.now.title, thumbWait.length], nc: text(find(card, "rc-nc")[0]),
+    shots: find(card, "rc-shots")[0].kids.map(k => k.tag), gone: [gone.now.tag, gone.now.class, text(gone.now)], crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"),
+    tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(badge),
+    unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
+      "5 passed, 1 failure", "5 passed, 2 of 7 failed", "Ran 3 tests OK; 1 failure in lint", "5 passed, 1 timed out"].map(badge) }));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["report"], {"Branch": "coteam/front-x", "Commit": "4d86ae5f00", "Tests": "Ran 321 tests in 20s OK (skipped=1)", "Not checked": "WebKit",
+                                         "Screenshots": "/tmp/a.png, /x/uploads/front/20260101-120000-abcdef-b.png, /tmp/run.log", "rest": "What changed:\n- a card"})
+        self.assertEqual(out["none"], [None] * 8)  # anything else stays plain text
+        self.assertEqual(out["chips"], [["span", "coteam/front-x"], ["button", "4d86ae5"], ["span", "320 passed1 skipped"], ["span", "/tmp/a.png"], ["span", "/tmp/run.log"]])
+        self.assertEqual(out["shots"], ["span", "a", "span"])  # an upload is a thumbnail at once
+        self.assertEqual(out["gone"], ["span", "rc-chip path", "/x/uploads/front/20260101-120000-abcdef-b.png"])  # not a dead link
+        self.assertEqual(out["crlf"], {"Branch": "x", "Commit": "4d86ae5", "rest": "done"})
+        self.assertEqual(out["waiting"], ["/tmp/a.png"])  # a .log is never a picture
+        self.assertEqual((out["early"], out["late"]), ([False, 1], ["a", "/tmp/a.png", 0]))  # a team file once the list has it
+        self.assertEqual(out["nc"], "Not checked: WebKit")
+        self.assertEqual(out["tests"], [{"ok": "5 passed", "skipped": 0}, {"bad": "2 of 214 failed", "skipped": 2}, {"bad": "2 of 214 failed", "skipped": 0},
+                                        {"ok": "212 passed", "skipped": 1}, {"bad": "1 of 13 failed", "skipped": 0}, {"ok": "3 passed", "skipped": 0}])
+        self.assertEqual(out["unsure"], [None] * 13)  # never a green badge on a guess
+        self.assertIn('const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text)', src)  # agents' words only
+
     def test_page_folds_only_long_messages_from_other_members(self):
         page = page_text()
         self.assertIn('from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(', page)
@@ -4631,10 +4680,10 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_page_permanent_is_a_labelled_lock_not_a_word(self):
         src = page_text()
-        at = src.index("function permTag")
+        at = src.index("const lineIcon")
         js = """const document = { createElementNS: (ns, tag) => ({ tag, a: {}, kids: [], setAttribute(k, v) { this.a[k] = v; }, append(k) { this.kids.push(k); } }) };
 const h = (tag, a, ...kids) => ({ tag, a, kids });
-""" + src[at:src.index("\n}", at) + 2] + """
+""" + src[at:src.index("\n}", src.index("function permTag")) + 2] + """
 console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         none, tag = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(none, "")

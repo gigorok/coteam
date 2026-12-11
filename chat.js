@@ -396,11 +396,11 @@ $("log").onscroll = ev => {
 // A pinned log stays at the bottom when its box changes height (status, queue or Pinned rows appearing).
 new ResizeObserver(() => { if (pinned && $("log").offsetParent) toBottom(); }).observe($("log"));
 $("newmsg").onclick = () => { toBottom(); };
-function thumb(f) {
-  const url = fileUrl(f), chip = f.upload && fileChip(f.path);  // both made now: an image can fail after a switch to another team
+function thumb(f, chip = f.upload && fileChip(f.path)) {
+  const url = fileUrl(f);  // both made now: an image can fail after a switch to another team
   const a = h("a", { href: url, target: "_blank", rel: "noopener", onclick: viewImage },
     h("img", { src: url, alt: fileName(f.path), loading: "lazy",
-      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable
+      onload: () => { if (pinned) toBottom(); }, onerror: () => chip ? a.replaceWith(chip) : a.remove() }));  // a sent file stays reachable; a report's path stays readable
   return a;
 }
 // A message of yours ends with the server's "Attached files:" list (attach() in messages.py). Agents need the paths; the page shows the files.
@@ -427,8 +427,9 @@ async function showThumbs() {
     const files = await api(`/api/files?team=${encodeURIComponent(t)}`);
     if (t !== team) return;
     thumbWait = thumbWait.filter(p => {
-      const found = chatImages(p.text, files);
-      p.box.replaceChildren(...found.map(f => thumb(f)));
+      const found = p.path ? files.filter(f => f.path === p.path && f.exists) : chatImages(p.text, files);
+      if (!p.path) p.box.replaceChildren(...found.map(f => thumb(f)));
+      else if (found.length) p.chip.replaceWith(shot(p.path));  // a report card's screenshot
       return !found.length && Date.now() - Date.parse(p.ts) < 60000;
     });
     if (pinned) toBottom();
@@ -549,8 +550,9 @@ function foldTool(log, box, text) {
 
 // A long message from another member shows its first lines and a Show more button.
 function foldPeer(box, log) {
-  const body = h("div", { class: "body fold" }, ...[...box.childNodes].filter(n => !n.classList?.contains("meta") && !n.classList?.contains("acts") && !n.classList?.contains("thumbs")));
-  box.querySelector(".acts").after(body);
+  let body = box.querySelector(":scope > .body");  // a report has its text there already, under the card
+  if (!body) box.querySelector(".acts").after(body = h("div", { class: "body" }, ...[...box.childNodes].filter(n => !n.classList?.contains("meta") && !n.classList?.contains("acts") && !n.classList?.contains("thumbs"))));
+  body.classList.add("fold");
   log.append(box);  // measured in place; the caller's append of a node already here just moves it to the same spot
   const line = parseFloat(getComputedStyle(body).lineHeight) || 20;  // hide only when the rest is worth a click: more than a line
   if (body.scrollHeight <= body.clientHeight + line) return body.classList.remove("fold");
@@ -567,6 +569,79 @@ let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier 
 // Turn ticks (end of file): a turn starts at an entry the log marks `incoming` (a coteam notice or the member's own message to itself among them); older
 // entries have no mark, there it is anyone else's message. Its answer is the first thing the member says after it (_said).
 const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
+// A report of finished work starts with labelled lines (the member prompt asks for them): the chat shows those as a card.
+const REPORT = /^(Branch|Commit|Tests|Screenshots|Not checked):(.*)$/;
+function reportOf(text) {  // {Branch, ..., rest}, or null: no Branch or Commit among its first lines
+  const lines = text.split(/\r?\n/), r = {};
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const [, k, raw = ""] = REPORT.exec(lines[i]) || [];
+    let v = raw.trim();
+    if (k === "Branch" || k === "Commit") v = v.replace(/^`(.*)`$/, "$1");
+    if (!k || k in r || !v || k === "Branch" && /\s/.test(v) || k === "Commit" && !/^[0-9a-f]{7,40}$/i.test(v)) break;
+    r[k] = v;
+  }
+  r.rest = lines.slice(i).join("\n").replace(/^\n+/, "").trimEnd();
+  return r.Branch || r.Commit ? r : null;
+}
+// {ok} or {bad}, with the skipped count, from a test run's summary; null: wording not known for sure, so it is shown as written.
+// Green only when no other failure is mentioned: a false green is the one thing the badge must never do.
+// shortcut: one unittest run or one "X passed, Y failed"; add wordings when members use others
+function testResult(s) {
+  const clean = !/fail|error|crash|abort|timed?[ -]?out|interrupt/i.test(
+    s.replace(/\bexpected failures=\d+|(?<!\d[/.,]|of )\b0 (failed|failures?|errors?)\b/g, ""));
+  const all = re => [...s.matchAll(re)];
+  const skipped = +(/\bskipped=(\d+)/.exec(s)?.[1] ?? /\b(\d+) skipped\b/.exec(s)?.[1] ?? 0);
+  const ran = all(/\bRan (\d+) tests?\b/g);
+  if (ran.length > 1) return null;  // several runs: which one counts?
+  if (ran.length) {
+    const n = +ran[0][1], failed = /\bFAILED \(([^)]*)\)/.exec(s);
+    if (failed) {
+      const k = [...failed[1].matchAll(/(?:^|, )(?:failures|errors|unexpected successes)=(\d+)/g)].reduce((a, m) => a + +m[1], 0);
+      return k ? { bad: `${k} of ${n} failed`, skipped } : null;
+    }
+    const expected = +(/\bexpected failures=(\d+)/.exec(s)?.[1] ?? 0);  // they failed, as the test said they would
+    return /\bOK\b/.test(s) && clean ? { ok: `${n - skipped - expected} passed`, skipped } : null;
+  }
+  const count = word => {  // not the "214" of "212/214 passed", "2 of 214 failed" or "1,214 passed"
+    const m = all(new RegExp(`(?<!\\d[/.,]|of )\\b(\\d+) ${word}\\b`, "g"));
+    return m.length > 1 ? NaN : m.length ? +m[0][1] : null;
+  };
+  const passed = count("passed"), failed = count("failed"), errors = count("errors?");
+  if (passed === null || [passed, failed, errors].some(Number.isNaN)) return null;
+  if (failed + errors) return { bad: `${failed + errors} of ${passed + failed + errors} failed`, skipped };
+  return passed && clean ? { ok: `${passed} passed`, skipped } : null;
+}
+// A screenshot the page may load (an upload, or one of the team's files): showThumbs() puts it in place of the path chip.
+// Another team's upload looks the same and is a 404: then the path is shown, not a dead link.
+const shot = path => { const a = thumb({ path, upload: true }, el("span", "rc-chip path", path)); a.title = path; a.append(el("span", "", fileName(path))); return a; };
+function reportCard(r, ts) {
+  const t = r.Tests && testResult(r.Tests), sha = r.Commit && el("span", "", r.Commit.slice(0, 7));
+  const copy = async () => {
+    try { await copyText(r.Commit); sha.textContent = "Copied"; } catch (e) { sha.textContent = "Failed"; }
+    setTimeout(() => { sha.textContent = r.Commit.slice(0, 7); }, 1500);
+  };
+  const tests = !r.Tests ? null : !t ? h("span", { class: "rc-chip", title: r.Tests }, el("i", "", "Tests"), r.Tests.length > 60 ? r.Tests.slice(0, 60) + "…" : r.Tests)
+    : h("span", { class: `rc-chip t${t.bad ? " bad" : ""}`, title: r.Tests }, h("span", { class: `st ${t.bad ? "failed" : "done"}`, "aria-hidden": "true" }), t.bad || t.ok, t.skipped > 0 && el("i", "", `${t.skipped} skipped`));
+  const shots = (r.Screenshots || "").split(", ").map(p => p.trim().replace(/^`(.*)`$/, "$1")).filter(Boolean).map(path => {
+    if (IMG.test(path) && UPLOAD.test(`- ${path}`)) return shot(path);
+    const chip = el("span", "rc-chip path", path);
+    if (IMG.test(path)) thumbWait.push({ chip, path, ts });
+    return chip;
+  });
+  const row = [r.Branch && h("span", { class: "rc-chip" }, lineIcon(12, "M3 1.5v9M3 7.5c0-2 6-1 6-4M9 1.5v2"), r.Branch),
+    r.Commit && h("button", { class: "rc-chip", type: "button", title: `Copy the full sha: ${r.Commit}`, "aria-label": `Copy commit ${r.Commit}`, onclick: copy }, sha, lineIcon(12, "M4.5 4.5h6v6h-6zM2 7.5h-.5v-6h6V2")),
+    tests];
+  return h("div", { class: "rc" }, h("div", { class: "rc-row" }, row), shots.length > 0 && h("div", { class: "rc-shots" }, shots),
+    r["Not checked"] && h("div", { class: "rc-nc" }, el("b", "", "Not checked:"), ` ${r["Not checked"]}`));
+}
+// The card, the rest of the report, and a button that shows the message as it was written instead.
+function reportParts(r, text, ts) {
+  const b = h("button", { class: "small more orig", type: "button", title: "Show the message as it was written", onclick: () => {
+    b.textContent = b.closest(".entry").classList.toggle("as-written") ? "Card" : "Original";
+  } }, "Original");
+  return [reportCard(r, ts), h("div", { class: "body" }, md(r.rest, false, r.asks)), el("div", "original", text), b];
+}
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
     const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
@@ -577,17 +652,19 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       continue;
     }
     const thumbs = el("div", "thumbs");
-    if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(e.text)) thumbWait.push({ box: thumbs, text: e.text, ts: e.ts });
+    const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text), told = report ? report.rest : e.text;  // the card shows its own screenshots
+    if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(told)) thumbWait.push({ box: thumbs, text: told, ts: e.ts });
     const [words, paths] = e.from === "you" && e.kind === "msg" ? attached(e.text) : [e.text, []];
     thumbs.append(...paths.map(attachment));  // uploads: no files list to wait for
     const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
     const parts = e.from === "you" ? quoteParts(words) : [words], asks = [];
     const asking = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && asks;  // an agent's own words
+    if (report) report.asks = asks;
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
-      ...parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
+      ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, nameOf(e.from), e.text, name, t);
     if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
