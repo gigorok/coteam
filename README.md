@@ -165,7 +165,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 ### Spend
 
 - A team can cap spend in `$` (at API list prices), in tokens, or both. Once it reaches a cap, new turns don't start;
-  messages wait in their queues until the cap is raised or cleared.
+  messages wait in their queues until the cap is raised or cleared. The page's Needs you, and the chat's "spend cap
+  reached" note while that member's messages wait, then offer +$20, +$50 and Settings: +$N sets the cap to N more than
+  the higher of the cap and what is spent. At a token cap, or when the spend can't be read, only Settings.
 - The dashboard shows the five live teams that spent most this week, with what each spent; a capped team also shows its all-time spend against the cap.
   From 70% of a cap used, the team's header turns the spend amber and says what % is left.
 - A status bar at the bottom of the window shows the % left and the time to the next reset of each Claude and Codex
@@ -233,6 +235,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
+- While a Claude member works, the chat's header and a hover on their row in the tree show "↓ N tokens": the output of
+  the running turn, estimated while a message is being written. Codex members show none.
 - A member's report that starts with `Branch:` or `Commit:` lines (then `Tests:`, `Screenshots:`, `Not checked:`)
   shows them as a card: copy the commit, see the test result and the screenshots; Original shows the message as
   written. It is what the member wrote: coteam doesn't check it against git or run the tests.
