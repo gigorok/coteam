@@ -140,6 +140,8 @@ function span(ts) {  // how long since ts, for things happening now: "8 s", "12 
 // A turn with no new log line for 10 minutes and nothing running in the background may be stuck (or in one long command: the step says which).
 const stalled = o => o?.state === "working" && !o.bg_running && o.last && Date.now() - new Date(o.last) > 6e5 ? el("span", "stall", `no step for ${span(o.last)}`) : null;
 const workingFor = o => `working${o.since ? ` for ${span(o.since.ts)}` : ""}`;
+// Output tokens of the running turn, "↓ 1.2k tokens"; out_tokens is null when idle or without a live count (Codex).
+const outTok = m => typeof m?.out_tokens !== "number" ? "" : `↓ ${m.out_tokens >= 1e3 && m.out_tokens < 9950 ? `${(m.out_tokens / 1e3).toFixed(1)}k` : tok(m.out_tokens)} tokens`;
 const progress = o => o?.state === "working" ? [workingFor(o), o.last && ", ", stalled(o) || o.last && `last step ${span(o.last)} ago`].filter(Boolean) : null;
 const spendText = t => t.unreadable ? "unreadable files" : usd(t.total.cost_usd, t.total.estimate) + (t.cap_usd != null ? ` of ${usd(t.cap_usd)}` : "") + (t.cap_tokens != null ? ` or ${tok(t.cap_tokens)} tokens` : "");
 // Plan limits (over.limits, from the last turns' CLI output) in a status bar at the bottom of the window, by % left (and who is working).

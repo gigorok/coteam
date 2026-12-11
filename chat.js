@@ -241,6 +241,13 @@ function paintBlock(box) {
 const paintBlocks = () => document.querySelectorAll("#log .entry.block").forEach(paintBlock);
 const liveState = (m, o) => o?.state || (m.busy ? "working" : m.queued ? "queued" : "idle");  // before the overview has them, and for fired members
 const subs = m => m.subagents ? `${m.subagents} subagent${m.subagents > 1 ? "s" : ""}` : "";  // a turn's running subagents: a count only, they are not members
+// The header's state: how long it has been working and how much the model has written, so long thinking doesn't look stuck.
+function drawState(now, o, m) {
+  const n = now === "working" && outTok(m);
+  $("cstate").className = now;
+  $("cstate").replaceChildren(now === "working" && o?.since ? `working ${span(o.since.ts)}` : now,
+    ...n ? [h("span", { class: "muted", title: "output tokens generated in this turn" }, ` · ${n}`)] : []);
+}
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
@@ -250,8 +257,7 @@ function render() {
   $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("title").title = m?.display || "";  // truncated in a narrow header
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
-  $("cstate").className = now;
-  $("cstate").textContent = now === "working" && o?.since ? `working ${span(o.since.ts)}` : now;
+  drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
   const usage = u ? [`${u.turns} turn${u.turns === 1 ? "" : "s"}`, `${tok(u.tokens_in + u.tokens_out)} tokens`, (m.cli !== "codex" || u.cost_usd) && usd(u.cost_usd, u.estimate)].filter(Boolean).join(", ") : "";
   // folder and branch sit under the composer; a read-only chat has none, so there they stay up here
