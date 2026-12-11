@@ -236,7 +236,7 @@ def claude_events(e):
                                         "resets": w.get("resetsAt")} for k, w in wins.items() if isinstance(w, dict)}, True)
     # output tokens so far (run_turn adds them up): the CLI's estimate while thinking is redacted (nothing else streams then)
     if e.get("type") == "system" and e.get("subtype") == "thinking_tokens" and type(e.get("estimated_tokens_delta")) is int:
-        yield "tokens", ("thought", e["estimated_tokens_delta"])
+        yield "tokens", ("think_tokens", e["estimated_tokens_delta"])
     ev = e.get("event") if e.get("type") == "stream_event" and e.get("parent_tool_use_id") is None else None  # a subagent's text isn't the member's
     if isinstance(ev, dict) and ev.get("type") in ("message_start", "message_stop"):
         yield "draft", None  # a message starts or ends (an error result has no full text to clear it): its draft is over
@@ -247,7 +247,7 @@ def claude_events(e):
             yield "draft", str(d.get("text") or "")  # the text so far is the sum of these
         grown = d.get({"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(d.get("type")))
         if isinstance(grown, str) and grown:
-            yield "tokens", ("chars", len(grown))
+            yield "tokens", ("think_chars" if d["type"] == "thinking_delta" else "chars", len(grown))
     elif isinstance(ev, dict) and ev.get("type") == "message_delta" and isinstance(ev.get("usage"), dict) and type(ev["usage"].get("output_tokens")) is int:
         yield "tokens", ("exact", ev["usage"]["output_tokens"])  # the message's count, cumulative
     if e.get("type") == "assistant":
