@@ -197,8 +197,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 - An icon rail (Dashboard, Teams, Activity, Artifacts, Automations; Settings at the bottom) and next to it the
   Teams tree: every live team, in its folders, with its members under it (state, their plan's count, how long they have
-  worked, unread dot, ⛔ for a blocked domain). Click a member to open their chat; drag a team onto a folder; drag the tree's right
-  edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
+  worked, unread dot for the lead's answers and answers to you, ⛔ for a blocked domain). Click a member to open their
+  chat; drag a team onto a folder; drag the tree's right edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
   and forward.
 - Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header; with Details open on a chat, the Settings link there); Artifacts: a table of every team's files and links,
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click

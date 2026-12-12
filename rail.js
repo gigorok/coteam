@@ -151,7 +151,7 @@ const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // o: from the overview; a fired one has only its name and icon there.
 function memberRow(t, o) {
   const on = onChat(t) && current === o.name, need = o.name === "lead" && needsOf(o.status_text), nb = o.state ? nBlocked(t, o) : 0;
-  const fresh = !t.archived && !on && unread(t, o), stall = stalled(o);
+  const fresh = !t.archived && !on && unreadForYou(t, o), stall = stalled(o);
   const what = [need && "needs you", ["failed", "blocked"].includes(o.state) && o.state, o.plan?.length && `${doneIn(o.plan)}/${o.plan.length}`, o.state === "working" && !stall && o.since && span(o.since.ts),
     o.queued && `${o.queued} queued`, o.bg && `${o.bg} bg`, subs(o)].filter(Boolean).join(" · ") || (o.cli === "codex" ? "codex" : "");
   const tip = [o.state && [modelLabel(o.cli, shownModel(o, o)), o.effort].filter(Boolean).join(" · "), o.state === "working" ? o.step : o.worked && `worked ${ago(o.worked)}`].filter(Boolean).join(", ");
@@ -256,7 +256,7 @@ function needsYou(teams = over.teams) {
     for (const m of t.members) {
       const need = m.name === "lead" && needsOf(m.status_text);
       if (need) items.push({ st: "needs", t, m, what: `${m.display} needs you`, when: m.status_ts, quote: need });
-      if (unread(t, m) && (m.name === "lead" || m.answer.to === "you")) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
+      if (unreadForYou(t, m)) items.push({ st: "unread", t, m, what: `${m.display} answered`, when: m.answer.ts, quote: first(m.answer.text) });
       if (m.state === "failed") items.push({ st: "failed", t, m, what: `${m.display}'s turn failed`, when: m.error.ts, quote: first(m.error.text) });
       if (m.state === "blocked") items.push({ st: "blocked", t, m, what: `${m.display} is blocked`, when: m.last, quote: m.status });
     }

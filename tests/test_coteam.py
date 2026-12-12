@@ -1207,7 +1207,7 @@ const formValues = () => ({ ...form });
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s, h = (tag, a, text) => [a.class, text, a["aria-label"]];
 let over, document = {};
-""" + cut(app, "const needsOf", "\n};\n") + cut(src, "const leadUnread", "\n") + cut(src, "let baseTitle", "\n") + cut(src, "function setTitle", "\n") + cut(src, "const ATTN", "\n") + cut(src, "function attn", "\n}\n") + cut(src, "function needsYou", "\n}\n") + """
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const unreadForYou", "\n") + cut(src, "const leadUnread", "\n") + cut(src, "let baseTitle", "\n") + cut(src, "function setTitle", "\n") + cut(src, "const ATTN", "\n") + cut(src, "function attn", "\n}\n") + cut(src, "function needsYou", "\n}\n") + """
 const m = o => ({name: "lead", display: "lead", queued: 0, state: "idle", ...o});
 const team = (name, o, more = {}) => ({name, members: [m(o)], ...more});
 const need = team("a", {last: "0", status_ts: "2", status_text: "idle\\n**Needs you:** pick one"}), blue = team("b", {answer: {ts: "1", text: "t"}}), red = team("c", {state: "blocked", status: "blocked"});
@@ -1231,7 +1231,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s;
 let over = null, view = "dash", team = null;
-""" + cut(app, "const needsOf", "\n};\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "const PAGES", "\n") + cut(app, "function switchItems", "\n}\n") + """
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const unreadForYou", "\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "const PAGES", "\n") + cut(app, "function switchItems", "\n}\n") + """
 const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
 const pages = switchItems("").map(i => i.name);
 over = {teams: [
@@ -1389,11 +1389,11 @@ let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, se
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
-""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + \
+""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
-const m = (name, o) => ({name, display: name, cli: "claude", state: "idle", queued: 0, status: "", status_text: "", ...o});
+const m = (name, o) => ({name, display: name, cli: "claude", state: "idle", queued: 0, status: "", status_text: "", answer: {to: "you"}, ...o});
 const T = (id, o) => ({id, name: id, members: [m("lead"), m("bob", {state: "working", since: {ts: 1}, queued: 2, status: "working: x", step: "Bash: ls"})], fired: [{name: "ann", display: "ann"}], ...o});
 const rows = t => all(teamNode(t), n => ["m", "m un", "act"].includes(n.a.class)).map(n => [n.a.href || "button", text(n)]);
 const web = T("web"), out = [rows(web), rows(T("ops"))];
@@ -4270,14 +4270,20 @@ console.log(JSON.stringify(seen));
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        src = (ROOT / "rail.js").read_text()
-        i = src.index("function needsYou")
-        js = """const unread = (t, m) => !!m.answer, first = s => s, needsOf = () => "";
+        src, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
+        i, j, k = src.index("function needsYou"), app.index("const unreadForYou"), src.index("const onChat")
+        js = """const unread = (t, m) => !!m.answer, first = s => s, needsOf = () => "", nBlocked = () => 0, stalled = () => null, subs = () => "", permTag = () => null, st = () => null, modelLabel = () => "", shownModel = () => "", teamState = () => "";
+const view = "dash", tab = "", team = "", current = "", h = (tag, a, ...kids) => ({ ...a, kids });
+""" + app[j:app.index("\n", j) + 1] + src[k:src.index("\n}\n", src.index("function memberRow", k)) + 3] + """
 const m = (name, to) => ({name, display: name, queued: 0, state: "done", answer: {ts: "1", text: "t", to}});
-const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null)]}]};
+const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null), m("sue")]}]};
 """ + src[i:src.index("\n}\n", i) + 3] + """
-console.log(JSON.stringify(needsYou().map(n => n.m.name)));"""
-        self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["lead", "rita"])
+const dot = o => { const r = memberRow({ id: "t", members: [] }, o); return [o.name, r.class, r.kids.some(k => k?.class === "dot")]; };
+console.log(JSON.stringify([needsYou().map(n => n.m.name), over.teams[0].members.map(dot)]));"""
+        need, rows = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(need, ["lead", "rita", "pam", "sue"])
+        # the tree's blue dot too: not one member's answer to another; an unknown asker (older than the log tail) counts as you
+        self.assertEqual(rows, [["lead", "m un", True], ["rita", "m un", True], ["lou", "m", False], ["bob", "m", False], ["pam", "m un", True], ["sue", "m un", True]])
 
     def test_page_polls_pause_while_hidden(self):
         import shutil
@@ -9214,7 +9220,7 @@ let redraws = 0; const render = () => redraws++;
 const els = {}, $ = id => els[id] ||= mk("div"), store = {}, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v };
 let team = "t", current = "front", view = "team", tab = "chat", dock = false;
 const docked = () => dock;
-""" + cut("// The shown member's plan", "// Sandbox blocks:") + cut("const onChat", "// A team's rows under its name") + """
+""" + cut("// The shown member's plan", "// Sandbox blocks:") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + cut("const onChat", "// A team's rows under its name") + """
 const needsOf = () => "", nBlocked = () => 0, unread = () => false, stalled = () => null, span = () => "13 min", ago = () => "", subs = () => "", permTag = () => null, modelLabel = () => "", shownModel = () => "", asOf = () => "", teamState = () => "", outTok = () => "", compacting = () => null;
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const plan = [["completed", "<img src=x>"], ["completed", "two"], ["in_progress", "add the toggle"], ["pending", "four"], ["pending", "five"]].map(([status, text]) => ({ status, text }));
