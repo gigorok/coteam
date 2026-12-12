@@ -99,6 +99,7 @@
   #tree a.m.asst { padding-left: 9px; gap: 8px; margin-top: 4px; }
   #tree a.m.asst .nm { font-weight: 600; color: var(--text); }
   #tree a.m.asst .attn { margin-left: 0; }
+  #tree .asst-setup { flex: none; align-self: flex-start; margin: 8px 14px 0; }
   #tree .asst-sep { flex: none; margin: 6px 14px 4px; border-top: 1px solid var(--line); }
   #tree .dragging { opacity: .45; }
   #tree .drop-before { box-shadow: 0 -2px var(--focus) !important; } #tree .drop-after { box-shadow: 0 2px var(--focus) !important; } #tree .drop-in { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
@@ -519,6 +520,14 @@
   #turnpop .q { -webkit-line-clamp: 2; font-weight: 600; }
   #turnpop .a { -webkit-line-clamp: 3; margin-top: 4px; color: #a9b3c2; }
   #log > .older { align-self: center; flex: none; }
+  /* What the assistant's chat is for, over the middle of its log until the first message: something is drawn (so not while loading), none of it a message.
+     shortcut: it clears the one line a new team has ("hired by you"); more would sit under it until that message. */
+  #asst-hint { display: none; position: absolute; inset: 40px 0 8px; margin: auto; box-sizing: border-box; width: min(34rem, 100% - 48px); height: fit-content; max-height: calc(100% - 48px); overflow: auto; text-align: center; color: var(--muted); }
+  #asst-hint b { color: var(--text); }
+  #asst-hint p:first-child { margin-top: 0; }
+  #asst-hint ul { padding: 0; list-style: none; text-align: left; }
+  #asst-hint li + li { margin-top: 8px; }
+  #conv-head.asst ~ #logbox:has(> #log > .entry):not(:has(> #log > :is(.msg, .reply, .older))) > #asst-hint { display: block; }
   .unread-line { flex: none; display: flex; align-items: center; gap: 8px; margin-right: 44px; font: 600 11px/16px var(--sans); color: var(--block); }
   .unread-line::before { content: ""; flex: 1; border-top: 1px solid; }  /* the line, with the label at its right end */
   .entry { white-space: pre-wrap; overflow-wrap: anywhere; }

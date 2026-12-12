@@ -1408,9 +1408,10 @@ let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = f
 const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
 """ + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + \
-            cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
+            cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
-const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id;
+const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, loadOverview = async () => {}, location = {hash: ""};
+const calls = [], api = async (...a) => { calls.push(a); return {id: "assistant"}; };
 const m = (name, o) => ({name, state: "idle", queued: 0, status_text: "", ...o});
 const T = (id, o) => ({id, name: id, folder: "", members: [m("lead")], ...o});
 const asks = {status_text: "waiting\nNeeds you: a review"}, held = T("c", {over: "cap", members: [m("lead", {queued: 1})]});
@@ -1426,19 +1427,37 @@ asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; d
 over = {teams: [T("a")]}; drawRail(); out.push(shown());
 folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
 over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
-console.log(JSON.stringify(out));"""
+over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
+over = {teams: []}; drawRail(); const setup = tree[0];
+Promise.all([setup.a.onclick(), setup.a.onclick()]).then(() => { out.push([setup.kids, calls, location.hash]); console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        says, shown, row, awake, without, archived, names = out[8:]
+        says, shown, row, awake, without, archived, names, loading, setup = out[8:]
         self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
         self.assertEqual(shown, ["asst", "asst-sep", "favs", "a"])  # pinned above everything, and nowhere else though starred
         self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
         self.assertEqual(awake, [False, "av", ["4 min"]])
-        self.assertEqual((without, archived), (["a"], ["archived"]))
+        # no assistant: the slot offers to make one; an archived one is left alone; two presses make one team and open its chat
+        self.assertEqual((loading, without, archived), ([], ["asst-setup", "asst-sep", "a"], ["archived"]))
+        self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead"])
         # a drawing for every state and both faces, in the page's template
         art = cut((ROOT / "index.html").read_text(), '<template id="pip-art">', "</template>")
         self.assertEqual(re.findall(r'class="pet pip ([^"]+)"', art), ["idle", "working", "needs", "cap", "compact", "av", "av idle"])
         self.assertEqual(sorted(says), sorted(["idle", "working", "needs", "cap", "compact"]))
+
+    def test_page_assistant_chat_says_what_it_is_for_until_the_first_message(self):
+        page = (ROOT / "index.html").read_text()
+        hint = page[page.index('<div id="asst-hint">'):page.index('<div id="turnmap"')]
+        self.assertEqual([t.strip() for t in re.findall(r"<(?:p|li)>(.*?)</(?:p|li)>", hint)], [
+            "<b>Your assistant</b>",
+            "One chat for everything, across all your teams.",
+            '<b>Ask what\'s going on.</b> "What needs me today?" "How far is web-app with the login page?"',
+            '<b>Hand work to a team.</b> "Ask api\'s lead to add rate limits." It shows you the team and the exact message, and sends it only after your yes.',
+            "<b>Think out loud.</b> Ideas, plans, priorities, or questions that aren't about any team.",
+            "It reads every team's status and history, but doesn't write code or change team settings unless you ask. Answers from a team show up in that team's chat."])
+        css = (ROOT / "app.css").read_text()
+        self.assertIn("#asst-hint { display: none;", css)
+        self.assertIn("#conv-head.asst ~ #logbox:has(> #log > .entry):not(:has(> #log > :is(.msg, .reply, .older))) > #asst-hint { display: block; }", css)
 
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
@@ -1449,7 +1468,7 @@ console.log(JSON.stringify(out));"""
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, heldPtr = false, heldKey = false, dropMark = null, over, tree = [], starred = [], calls = [];
 const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
-const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a), isAssistant = () => false;
+const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a), asstSlot = () => [], isAssistant = () => false;
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
 const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = (dr, d) => { calls.push(["order", dr.id, d.id]); return order; }, FOLDED = "f", ORDER = "o";
 """ + cut("const saveTree", "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \

@@ -183,6 +183,24 @@ function asstRow(t) {
     pipArt(awake ? "av" : "av idle"), el("span", "nm", "Assistant"), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
     el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
 }
+// One team per press: a poll redraws the button while the request is out. The id the name gives (ASSISTANT) is what hands its lead the assistant's rules.
+let settingUp = false;
+async function setupAssistant() {
+  if (settingUp) return;
+  settingUp = true;
+  try {
+    const { id } = await api("/api/teams", { name: "Assistant" }, null);
+    await loadOverview();
+    location.hash = `#/teams/${id}/chat/lead`;
+  } finally { settingUp = false; }
+}
+// The slot above folders and teams: the assistant's row, a button to set one up while there is none, nothing for an archived one.
+function asstSlot(all) {
+  const t = all.find(isAssistant);
+  const top = t ? asstRow(t) : over && !all.some(t => t.id === ASSISTANT)
+    && h("button", { class: "small asst-setup", type: "button", "data-k": "asst-setup", onclick: guard(setupAssistant) }, "Set up assistant");
+  return top ? [top, el("div", "asst-sep")] : [];
+}
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t) {
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
@@ -211,11 +229,10 @@ function keepFocus(box, redraw) {
 }
 function drawRail() {
   if (drag || heldPtr || heldKey) { dragLate = true; return; }
-  const all = over?.teams || [], asst = all.find(isAssistant), teams = drawn = all.filter(t => t !== asst), out = [];
+  const all = over?.teams || [], teams = drawn = all.filter(t => !isAssistant(t)), out = asstSlot(all);
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
   // A starred live team shows in Favorites only. Its folder keeps its heading even when that leaves it empty: it is a drop target.
   const rest = groups.map(([f, list]) => [f, f === ARCH ? list : list.filter(t => !t.favorite)]);
-  if (asst) out.push(asstRow(asst), el("div", "asst-sep"));
   for (const [f, list] of favs.length ? [[FAVS, favs], ...rest] : rest) {
     if (!f) { out.push(...list.map(t => teamNode(t))); continue; }
     const shut = f === ARCH ? folded[f] ?? true : folded[f];  // Archived starts folded

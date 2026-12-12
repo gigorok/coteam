@@ -134,7 +134,16 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
         <div id="lead-status" class="status" hidden></div>
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
-        <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="search" role="search" hidden><input id="searchq" type="search" role="combobox" aria-label="Search this chat" aria-controls="searchhits" aria-expanded="true" aria-autocomplete="list" placeholder="Search this chat" autocomplete="off" spellcheck="false"><ul id="searchhits" role="listbox" aria-label="Messages found"></ul><div id="searchnote" class="muted" role="status"></div></div><div id="log" role="log" aria-live="off"></div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
+        <div id="logbox"><div id="pins" role="region" aria-label="Pinned messages" hidden></div><div id="search" role="search" hidden><input id="searchq" type="search" role="combobox" aria-label="Search this chat" aria-controls="searchhits" aria-expanded="true" aria-autocomplete="list" placeholder="Search this chat" autocomplete="off" spellcheck="false"><ul id="searchhits" role="listbox" aria-label="Messages found"></ul><div id="searchnote" class="muted" role="status"></div></div><div id="log" role="log" aria-live="off"></div><div id="asst-hint">
+          <p><b>Your assistant</b></p>
+          <p>One chat for everything, across all your teams.</p>
+          <ul>
+            <li><b>Ask what's going on.</b> "What needs me today?" "How far is web-app with the login page?"</li>
+            <li><b>Hand work to a team.</b> "Ask api's lead to add rate limits." It shows you the team and the exact message, and sends it only after your yes.</li>
+            <li><b>Think out loud.</b> Ideas, plans, priorities, or questions that aren't about any team.</li>
+          </ul>
+          <p>It reads every team's status and history, but doesn't write code or change team settings unless you ask. Answers from a team show up in that team's chat.</p>
+        </div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
         <div id="plan" hidden></div>
         <div id="queue" hidden></div>
         <form id="say">
