@@ -3785,6 +3785,8 @@ const out = {};
         self.assertIn("Security reviewer", system)
         self.assertIn("We use Postgres.", system)
         self.assertNotIn("Needs you:", system)
+        self.assertNotIn("\nNow: <", system)  # a member's status keeps the free form
+        self.assertIn("then short notes: what you did", system)
         self.assertNotIn("coteam effort", system)
         self.assertNotIn("Don't wait inside your turn", system)
         self.assertIn("write @name (e.g. @qa)", system)
@@ -4831,6 +4833,9 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertEqual(Path(lead_call["cwd"]).resolve(), web.resolve())
         self.assertIn("member of team web", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertIn("`Needs you:`", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
+        lead_system = lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1]
+        self.assertIn(">\nNow: <what is going on now>\nNeeds you: <what only the human can unblock, or none>\nOpen: <", lead_system)
+        self.assertNotIn("then short notes", lead_system)  # one status rule for the lead, not two
         self.assertIn("coteam effort <name> <level>", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertIn("Don't wait inside your turn", lead_call["argv"][lead_call["argv"].index("--append-system-prompt") + 1])
         self.assertEqual(Path(reply_call["cwd"]).resolve(), (web / "worktrees" / "rita").resolve())
