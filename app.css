@@ -79,6 +79,27 @@
   #tree .th a[aria-current="page"] { margin-left: -4px; padding-left: 8px; }  /* a team row's box grows to the left, so the bar has room before the name */
   /* a team or member that needs you or has something unread: bold */
   #tree :is(a.un, button.folder.un) .nm, #tree button.folder.un > span:nth-child(2) { color: var(--text); font-weight: 700; }
+  /* Pip, the assistant's pet (index.html #pip-art): one solid shape in the page's colours, the whole colour is the state */
+  .pet { flex: none; width: 28px; height: 28px; overflow: visible; color: var(--text); --petbg: var(--panel); }
+  .pet.idle { color: var(--muted); }
+  .pet.needs { color: var(--work); }
+  .pet.cap { color: var(--block); }
+  .pet :is(.ln, .sh, .q, .w) { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .pet .sh { fill: var(--petbg); }
+  .pet .ink { fill: currentColor; }
+  .pet .q { stroke: var(--muted); stroke-width: 1.3; }
+  .pet .w { stroke: var(--work); }
+  .pet .cut { fill: var(--petbg); }
+  .pet .cutl { fill: none; stroke: var(--petbg); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .pet.av { width: 18px; height: 18px; }
+  @media (prefers-reduced-motion: no-preference) {  /* the only motion: the raised arm tips once every six seconds */
+    .pet .wave { transform-box: view-box; transform-origin: 24.3px 17.5px; animation: petwave 6s ease-in-out infinite; }
+    @keyframes petwave { 0%, 80%, 100% { rotate: 0deg; } 85%, 95% { rotate: -9deg; } 90% { rotate: 5deg; } }
+  }
+  #tree a.m.asst { padding-left: 9px; gap: 8px; margin-top: 4px; }
+  #tree a.m.asst .nm { font-weight: 600; color: var(--text); }
+  #tree a.m.asst .attn { margin-left: 0; }
+  #tree .asst-sep { flex: none; margin: 6px 14px 4px; border-top: 1px solid var(--line); }
   #tree .dragging { opacity: .45; }
   #tree .drop-before { box-shadow: 0 -2px var(--focus) !important; } #tree .drop-after { box-shadow: 0 2px var(--focus) !important; } #tree .drop-in { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
   /* a folder: chevron, icon, name, count; its teams are indented under it */
@@ -326,6 +347,10 @@
   #c-team:hover { color: var(--text); }
   #title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
   #cstate { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+  #title > .pipbox { display: inline-block; vertical-align: middle; margin: -8px 8px -5px 0; }
+  #title > .pipbox .pet { display: block; }
+  #conv-head.asst :is(#c-team, #c-team + span) { display: none; }
+  #conv-head.asst ~ #lead-status.status .sfold::after { content: "Status"; }
   #title > .muted { font-size: 12px; font-weight: 400; }  /* "fired 18:20" */
   #compact { margin: 0 0 10px; font-size: 12px; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--work) 75%, var(--text)); }
   #compact i { display: block; height: 3px; margin-top: 6px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--work) 22%, transparent); }

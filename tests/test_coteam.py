@@ -1300,7 +1300,7 @@ console.log(JSON.stringify(out));"""
 const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
   get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
 const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, unseen = false, jumps = 0, shown = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
-const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, hueOf = () => 1, toBottom = () => jumps++, drawJump = () => shown++;
+const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, whoOf = n => n, hueOf = () => 1, toBottom = () => jumps++, drawJump = () => shown++;
 """ + fn + """
 const kinds = () => log.children.map(c => c.cls).join(), out = [];
 drawDraft({text: "Hel", ts: "t"}); out.push(kinds(), jumps);              // shown, and follows the bottom
@@ -1398,6 +1398,48 @@ console.log(JSON.stringify(out));"""
             self.assertRegex(css, rf"\n  \.st\.{state} \{{")
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
 
+    def test_page_assistant_has_its_own_row_and_pip_says_what_all_teams_do(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        rail, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
+        cut = lambda src, a, b: src[src.index(a):src.index(b, src.index(a)) + len(b)]  # noqa: E731
+        js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
+let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant";
+const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
+const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + \
+            cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
+            cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
+const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id;
+const m = (name, o) => ({name, state: "idle", queued: 0, status_text: "", ...o});
+const T = (id, o) => ({id, name: id, folder: "", members: [m("lead")], ...o});
+const asks = {status_text: "waiting\nNeeds you: a review"}, held = T("c", {over: "cap", members: [m("lead", {queued: 1})]});
+const busy = T("b", {members: [m("lead", {state: "working"})]}), packing = T("p", {members: [m("bob", {state: "working", compacting: "2026-01-01T00:00:00Z"})]}), ask = T("n", {members: [m("lead", asks)]});
+const out = [[T("a")], [T("a"), busy], [busy, packing], [packing, held, busy], [held, ask, packing],
+  [T("o", {over: "cap"})], [T("w", {members: [m("bob", asks)]})], [{...ask, archived: "1"}, {...held, archived: "1"}]].map(pipState);
+out.push(Object.keys(PIP_SAYS));
+const shown = () => tree.map(n => n.a.team || (n.a.class || "").split(" ").pop());
+const asst = T("assistant", {folder: "Work", favorite: true});
+over = {teams: [T("a"), asst, T("b", {favorite: true})]}; drawRail();
+const row = tree[0]; out.push(shown(), [row.a.href, row.a["aria-current"], row.kids[0].a.class]);
+asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; drawRail(); out.push([tree[0].a["aria-current"], tree[0].kids[0].a.class, tree[0].kids.at(-1).kids]);
+over = {teams: [T("a")]}; drawRail(); out.push(shown());
+folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
+over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
+console.log(JSON.stringify(out));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
+        says, shown, row, awake, without, archived, names = out[8:]
+        self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
+        self.assertEqual(shown, ["asst", "asst-sep", "favs", "a"])  # pinned above everything, and nowhere else though starred
+        self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
+        self.assertEqual(awake, [False, "av", ["4 min"]])
+        self.assertEqual((without, archived), (["a"], ["archived"]))
+        # a drawing for every state and both faces, in the page's template
+        art = cut((ROOT / "index.html").read_text(), '<template id="pip-art">', "</template>")
+        self.assertEqual(re.findall(r'class="pet pip ([^"]+)"', art), ["idle", "working", "needs", "cap", "compact", "av", "av idle"])
+        self.assertEqual(sorted(says), sorted(["idle", "working", "needs", "cap", "compact"]))
+
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
         if not shutil.which("node"):
@@ -1407,7 +1449,7 @@ console.log(JSON.stringify(out));"""
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, heldPtr = false, heldKey = false, dropMark = null, over, tree = [], starred = [], calls = [];
 const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
-const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a);
+const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a), isAssistant = () => false;
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
 const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = (dr, d) => { calls.push(["order", dr.id, d.id]); return order; }, FOLDED = "f", ORDER = "o";
 """ + cut("const saveTree", "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
@@ -2911,7 +2953,7 @@ let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
@@ -3899,7 +3941,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, render = () => out.push("render"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails");
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),

@@ -8,7 +8,7 @@ async function loadMembers() {
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList)) render();  // ot: rows show the overview's state too
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipState(over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -20,7 +20,7 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
   if (!dr || !m || tab !== "chat") return gone();
   if (draftBox?._who !== who || draftBox._text !== dr.text) {
     gone();
-    draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
+    draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", whoOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
   }
   if (draftBox.parentNode !== log || draftBox.nextSibling) {
@@ -267,14 +267,23 @@ function drawState(now, o, m) {
 }
 const ctime = ts => h("span", { class: "ctime", "data-since": ts, "aria-hidden": "true" }, mmss(ts));  // the ticking time stays out of the live region: "compacting" is announced once
 setInterval(() => document.querySelectorAll(".ctime").forEach(e => { e.textContent = mmss(e.dataset.since); }), 1000);
+// The assistant chat's pet, all teams at once. Every redraw makes a new node, so the arm's tip goes on by the clock (6000: app.css).
+function pipHead(state) {
+  const art = pipArt(state), label = `All teams: ${PIP_SAYS[state]}`, wave = art.querySelector(".wave");
+  if (wave) wave.style.animationDelay = `-${Date.now() % 6000}ms`;
+  return h("span", { class: "pipbox", role: "img", title: label, "aria-label": label }, art);
+}
+const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? "Assistant" : nameOf(from);  // the log's and header's name for it
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = readOnly(m, ot);
   lockChoices();
-  $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
-  $("title").title = m?.display || "";  // truncated in a narrow header
+  const pet = m?.name === "lead" && isAssistant(ot) ? pipState(over.teams) : null;
+  $("conv-head").classList.toggle("asst", !!pet);  // its name stands alone, with no team before it (app.css)
+  $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  $("title").title = m ? whoOf(m.name) : "";  // truncated in a narrow header
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
@@ -693,7 +702,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const asking = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && asks;  // an agent's own words
     if (report) report.asks = asks;
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
-      h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
+      h("div", { class: "meta" }, el("span", "who", whoOf(e.from)), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
