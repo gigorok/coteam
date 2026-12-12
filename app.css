@@ -605,7 +605,7 @@
   .rc-chip.t { font: 600 12px/18px var(--sans); }
   .rc-chip.prose { font: 12px/18px var(--sans); }
   .rc-chip.t .st { scale: .9; }
-  .rc-chip i { font-style: normal; font-weight: 400; color: var(--muted); }
+  .rc-chip i { flex: none; font-style: normal; font-weight: 400; color: var(--muted); }
   .rc-chip.t.bad { color: color-mix(in srgb, var(--block) 80%, var(--text)); background: color-mix(in srgb, var(--block) 11%, var(--panel)); border-color: color-mix(in srgb, var(--block) 50%, transparent); }
   .rc-shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
   .rc-shots a { display: grid; grid-template-columns: 112px; gap: 3px; font: 11px/1.4 var(--mono); color: var(--muted); text-decoration: none; }

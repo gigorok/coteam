@@ -2005,7 +2005,7 @@ gone.kids[0].onerror();
   files = [{ path: "/tmp/a.png", exists: true }];
   await showThumbs();
   const prose = s => { const c = find(reportCard({ Branch: "x", Tests: s }, ""), "prose")[0]; return [c.title === s, c.kids[1].kids.map(k => typeof k === "string" ? k : [k.tag, text(k)])]; };
-  console.log(JSON.stringify({ prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "one ` stray"].map(prose), report, none, chips, waiting, early, late: [chip.now.tag, chip.now.title, thumbWait.length], nc: text(find(card, "rc-nc")[0]),
+  console.log(JSON.stringify({ prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "x".repeat(59) + "`tail`", "x".repeat(55) + "`code`", "one ` stray"].map(prose), report, none, chips, waiting, early, late: [chip.now.tag, chip.now.title, thumbWait.length], nc: text(find(card, "rc-nc")[0]),
     shots: find(card, "rc-shots")[0].kids.map(k => k.tag), gone: [gone.now.tag, gone.now.class, text(gone.now)], crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"),
     tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(badge),
     unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
@@ -2028,7 +2028,8 @@ gone.kids[0].onerror();
         self.assertEqual(out["unsure"], [None] * 13)  # never a green badge on a guess
         self.assertEqual(out["prose"], [[True, [["code", "./check.sh"], " green"]],  # words it can't read: text, with `code` as code
                                         [True, ["./tools/check.sh green, build ", ["code", "proto/build/obby-yard-slice-l"], "…"]],  # the cut closes its code span
-                                        [True, ["x" * 59, "…"]], [True, ["one ` stray"]]])
+                                        [True, ["x" * 59 + "`", "…"]],  # a stray one, with none past the cut, stays
+                                        [True, ["x" * 59, "…"]], [True, ["x" * 55, ["code", "code"], "…"]], [True, ["one ` stray"]]])
         self.assertIn('const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text)', src)  # agents' words only
 
     def test_page_folds_only_long_messages_from_other_members(self):
