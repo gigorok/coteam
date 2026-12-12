@@ -175,6 +175,32 @@ function teamRows(t) {
       el("span", "chev", open ? "▾" : "▸"), `Fired (${fired.length})`),
       ...fired.filter(o => open || (onChat(t) && current === o.name)).map(row)] : []];
 }
+// The assistant's own row, above folders and teams: Pip is awake while its lead works.
+function asstRow(t) {
+  const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
+  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: awake ? "Assistant: working" : "Assistant: not working",
+    "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
+    pipArt(awake ? "av" : "av idle"), el("span", "nm", "Assistant"), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
+    el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
+}
+// One team per press: a poll redraws the button while the request is out. The id the name gives (ASSISTANT) is what hands its lead the assistant's rules.
+let settingUp = false;
+async function setupAssistant() {
+  if (settingUp) return;
+  settingUp = true;
+  try {
+    const { id } = await api("/api/teams", { name: "Assistant" }, null);
+    await poll(loadOverview)();  // its failure must not keep the chat from opening: the next poll catches up
+    location.hash = `#/teams/${id}/chat/lead`;
+  } finally { settingUp = false; }
+}
+// The slot above folders and teams: the assistant's row, a button to set one up while there is none, nothing for an archived one.
+function asstSlot(all) {
+  const t = all.find(isAssistant);
+  const top = t ? asstRow(t) : over && !all.some(t => t.id === ASSISTANT)
+    && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
+  return top ? [top, el("div", "asst-sep")] : [];
+}
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t) {
   const working = t.members.filter(m => m.state === "working").length, mark = attn([t]);
@@ -203,7 +229,7 @@ function keepFocus(box, redraw) {
 }
 function drawRail() {
   if (drag || heldPtr || heldKey) { dragLate = true; return; }
-  const teams = drawn = over?.teams || [], out = [];
+  const all = over?.teams || [], teams = drawn = all.filter(t => !isAssistant(t)), out = asstSlot(all);
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
   // A starred live team shows in Favorites only. Its folder keeps its heading even when that leaves it empty: it is a drop target.
   const rest = groups.map(([f, list]) => [f, f === ARCH ? list : list.filter(t => !t.favorite)]);

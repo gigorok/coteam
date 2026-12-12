@@ -8,7 +8,7 @@ async function loadMembers() {
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
-  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList)) render();  // ot: rows show the overview's state too
+  if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -20,7 +20,7 @@ function drawDraft(dr) {  // dr: the response's draft, {text, ts} or null
   if (!dr || !m || tab !== "chat") return gone();
   if (draftBox?._who !== who || draftBox._text !== dr.text) {
     gone();
-    draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", nameOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
+    draftBox = h("div", { class: "entry msg draft" }, h("div", { class: "meta" }, el("span", "who", whoOf(m.name)), el("span", "writing", "writing…")), md(dr.text));
     draftBox._text = dr.text; draftBox._who = who;
   }
   if (draftBox.parentNode !== log || draftBox.nextSibling) {
@@ -267,14 +267,23 @@ function drawState(now, o, m) {
 }
 const ctime = ts => h("span", { class: "ctime", "data-since": ts, "aria-hidden": "true" }, mmss(ts));  // the ticking time stays out of the live region: "compacting" is announced once
 setInterval(() => document.querySelectorAll(".ctime").forEach(e => { e.textContent = mmss(e.dataset.since); }), 1000);
+// The assistant chat's pet, all teams at once. Every redraw makes a new node, so the arm's tip goes on by the clock (6000: app.css).
+function pipHead(state) {
+  const art = pipArt(state), label = `All teams: ${pipSays(state, over.teams)}`, wave = art.querySelector(".wave");
+  if (wave) wave.style.animationDelay = `-${Date.now() % 6000}ms`;
+  return h("span", { class: "pipbox", role: "img", title: label, "aria-label": label }, art);
+}
+const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? "Assistant" : nameOf(from);  // the log's and header's name for it
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = readOnly(m, ot);
   lockChoices();
-  $("title").replaceChildren(...(m ? [avatar(m), m.display, ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
-  $("title").title = m?.display || "";  // truncated in a narrow header
+  const pet = m?.name === "lead" && isAssistant(ot) ? pipState(over.teams) : null;
+  $("conv-head").classList.toggle("asst", !!pet);  // its name stands alone, with no team before it (app.css)
+  $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
+  $("title").title = m ? whoOf(m.name) : "";  // truncated in a narrow header
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
@@ -328,7 +337,7 @@ function render() {
 function select(name) {
   if (name === current) return;
   stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
-  pins = []; drawPins(); $("log").replaceChildren(); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
+  pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
   const old = name && saved.get(`${team}/${name}`);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
     $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
@@ -688,16 +697,17 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(told)) thumbWait.push({ box: thumbs, text: told, ts: e.ts });
     const [words, paths] = e.from === "you" && e.kind === "msg" ? attached(e.text) : [e.text, []];
     thumbs.append(...paths.map(attachment));  // uploads: no files list to wait for
+    const who = whoOf(e.from);
     const author = e.from !== "coteam" && members.find(m => m.name === e.from);  // none for you, nor for coteam (a member may have that name)
     const parts = e.from === "you" ? quoteParts(words) : [words], asks = [];
     const asking = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && asks;  // an agent's own words
     if (report) report.asks = asks;
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
-      h("div", { class: "meta" }, el("span", "who", nameOf(e.from)), time(e.ts)),
-      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${nameOf(e.from)}`, onclick: () => setReply(nameOf(e.from), e.text) }, "Reply"),
+      h("div", { class: "meta" }, el("span", "who", who), time(e.ts)),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
-    if (asks.length) wireChoices(box, asks, nameOf(e.from), e.text, name, t);
+    if (asks.length) wireChoices(box, asks, who, e.text, name, t);
     if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
@@ -785,6 +795,8 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
+    // For the assistant's hint (app.css): set only once loaded, while there is no message.
+    log.toggleAttribute("data-nomsg", !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     showThumbs();
   } finally {
     loadingLog = false;
@@ -1144,7 +1156,7 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", whoOf("lead"), ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
   // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
   const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
   const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;
