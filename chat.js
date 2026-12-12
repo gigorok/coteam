@@ -640,13 +640,20 @@ function testResult(s) {
 // A screenshot the page may load (an upload, or one of the team's files): showThumbs() puts it in place of the path chip.
 // Another team's upload looks the same and is a 404: then the path is shown, not a dead link.
 const shot = path => { const a = thumb({ path, upload: true }, el("span", "rc-chip path", path)); a.title = path; a.append(el("span", "", fileName(path))); return a; };
+// A Tests line testResult can't read is the member's words: the page's font, `code` as code. A code span the cut opened is closed;
+// a stray backtick, with none past the cut, stays as written.
+function proseTests(s) {
+  let cut = s.slice(0, 60);
+  if (s.indexOf("`", 60) >= 0 && cut.split("`").length % 2 === 0) cut = cut.endsWith("`") ? cut.slice(0, -1) : cut + "`";
+  return h("span", { class: "rc-chip prose", title: s }, el("i", "", "Tests"), h("span", null, inline(cut, true), s.length > 60 && "…"));
+}
 function reportCard(r, ts) {
   const t = r.Tests && testResult(r.Tests), sha = r.Commit && el("span", "", r.Commit.slice(0, 7));
   const copy = async () => {
     try { await copyText(r.Commit); sha.textContent = "Copied"; } catch (e) { sha.textContent = "Failed"; }
     setTimeout(() => { sha.textContent = r.Commit.slice(0, 7); }, 1500);
   };
-  const tests = !r.Tests ? null : !t ? h("span", { class: "rc-chip", title: r.Tests }, el("i", "", "Tests"), r.Tests.length > 60 ? r.Tests.slice(0, 60) + "…" : r.Tests)
+  const tests = !r.Tests ? null : !t ? proseTests(r.Tests)
     : h("span", { class: `rc-chip t${t.bad ? " bad" : ""}`, title: r.Tests }, h("span", { class: `st ${t.bad ? "failed" : "done"}`, "aria-hidden": "true" }), t.bad || t.ok, t.skipped > 0 && el("i", "", `${t.skipped} skipped`));
   const shots = (r.Screenshots || "").split(", ").map(p => p.trim().replace(/^`(.*)`$/, "$1")).filter(Boolean).map(path => {
     if (IMG.test(path) && UPLOAD.test(`- ${path}`)) return shot(path);
