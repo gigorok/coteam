@@ -29,7 +29,7 @@ def system_prompt(name, m):
                   "Now: <what is going on now>\n"
                   "Needs you: <what only the human can unblock, or none>\n"
                   "Open: <what is still open, or none>\n"
-                  "Keep each line short; details go to log.md. The labels are always in English (the page reads them). Write something after "
+                  "Keep each line short; the rest goes to log.md as usual (one dated line per event). The labels are always in English (the page reads them). Write something after "
                   "`Needs you:` only when the team can't go on without the human (an approval or decision that blocks work, an action only they "
                   "can do); the page flags it. Otherwise write `Needs you: none`; offers, optional questions and \"when you're ready\" items go in `Open:`.")
     else:
