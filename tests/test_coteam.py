@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import errno
 import fcntl
@@ -411,9 +412,6 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual(self.calls_list(), [])
         self.coteam("say", "bob", "hi")  # bob's turn ends, then his drainer starts the lead
         self.wait_for(lambda: any(c["prompt"].endswith("from bob") for c in self.calls_list()), "the lead's turn")
-        self.wait_idle("lead")
-        self.coteam("say", "lead", "as the human", COTEAM_MEMBER="you")  # the assistant's send: no sandboxed sender to wait for
-        self.wait_for(lambda: any(c["prompt"].endswith("as the human") for c in self.calls_list()), "a turn for COTEAM_MEMBER=you")
 
     def test_assistant_lead_gets_the_assistant_rules(self):
         self.coteam("new-team", "Assistant")  # the id counts, not the label
@@ -430,6 +428,22 @@ class CoteamTest(unittest.TestCase):
             self.assertIn(hiring, other)
         self.assertNotIn("personal assistant", rita)
         self.assertNotIn("personal assistant", other)
+
+        # the send as the prompt words it, run in bash from the assistant lead's environment, to a sandboxed team
+        self.wait_idle("lead")
+        self.coteam("--team", "main", "settings", "--sandbox", "on")
+        assistant = self.root / "teams" / "assistant"
+        before = (assistant / "logs" / "lead.jsonl").read_text()
+        text = "[via assistant] it's a \"quote\") $(echo run) `echo run` \\$HOME\nends in a backslash \\"
+        script = (lead.split("```\n")[1].replace("coteam ", f"{shlex.quote(sys.executable)} {shlex.quote(str(COTEAM))} ", 1)
+                  .replace("<id>", "main").replace("[via assistant] ...", text))
+        subprocess.run(["/bin/bash", "-c", script], env={**self.env, "COTEAM_TEAM": "assistant", "COTEAM_MEMBER": "lead"}, check=True, capture_output=True)
+        self.wait_for(lambda: len(self.calls_list()) == 4, "main lead's turn: the human's send starts a sandboxed team")
+        self.wait_idle("lead")
+        self.assertEqual([e["from"] for e in self.log("lead") if e["text"] == text], ["you"])
+        self.assertEqual(len(self.calls_list()), 4)  # its answer is sent on to nobody: not to itself, not to the assistant
+        self.assertEqual((assistant / "logs" / "lead.jsonl").read_text(), before)
+        self.assertFalse((assistant / "queue" / "lead.jsonl").exists() and (assistant / "queue" / "lead.jsonl").read_text())
 
     def test_pid_files_out_of_members_reach(self):
         victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # what a member would like coteam to kill
