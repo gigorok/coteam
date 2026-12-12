@@ -411,6 +411,25 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual(self.calls_list(), [])
         self.coteam("say", "bob", "hi")  # bob's turn ends, then his drainer starts the lead
         self.wait_for(lambda: any(c["prompt"].endswith("from bob") for c in self.calls_list()), "the lead's turn")
+        self.wait_idle("lead")
+        self.coteam("say", "lead", "as the human", COTEAM_MEMBER="you")  # the assistant's send: no sandboxed sender to wait for
+        self.wait_for(lambda: any(c["prompt"].endswith("as the human") for c in self.calls_list()), "a turn for COTEAM_MEMBER=you")
+
+    def test_assistant_lead_gets_the_assistant_rules(self):
+        self.coteam("new-team", "Assistant")  # the id counts, not the label
+        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        for n, (team, name) in enumerate([("assistant", "lead"), ("assistant", "rita"), ("main", "lead")], 1):
+            self.coteam("--team", team, "say", name, "hi")
+            self.wait_for(lambda: len(self.calls_list()) == n, f"{team} {name}'s turn")
+        lead, rita, other = (c["argv"][c["argv"].index("--append-system-prompt") + 1] for c in self.calls_list())
+        for part in ("personal assistant", f"{self.root.resolve() / 'teams'}/<id>", "COTEAM_MEMBER=you coteam --team <id> say lead",
+                     "Needs you: <", "Don't wait inside your turn"):
+            self.assertIn(part, lead)
+        for hiring in ("coteam effort <name>", "Member groups:", "Give waiting or monitoring"):
+            self.assertNotIn(hiring, lead)
+            self.assertIn(hiring, other)
+        self.assertNotIn("personal assistant", rita)
+        self.assertNotIn("personal assistant", other)
 
     def test_pid_files_out_of_members_reach(self):
         victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # what a member would like coteam to kill
