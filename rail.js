@@ -190,7 +190,7 @@ async function setupAssistant() {
   settingUp = true;
   try {
     const { id } = await api("/api/teams", { name: "Assistant" }, null);
-    await loadOverview();
+    await poll(loadOverview)();  // its failure must not keep the chat from opening: the next poll catches up
     location.hash = `#/teams/${id}/chat/lead`;
   } finally { settingUp = false; }
 }
@@ -198,7 +198,7 @@ async function setupAssistant() {
 function asstSlot(all) {
   const t = all.find(isAssistant);
   const top = t ? asstRow(t) : over && !all.some(t => t.id === ASSISTANT)
-    && h("button", { class: "small asst-setup", type: "button", "data-k": "asst-setup", onclick: guard(setupAssistant) }, "Set up assistant");
+    && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
   return top ? [top, el("div", "asst-sep")] : [];
 }
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";

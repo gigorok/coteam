@@ -1410,7 +1410,8 @@ const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => 
 """ + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
-const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, loadOverview = async () => {}, location = {hash: ""};
+const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, location = {hash: ""}, poll = f => async () => { try { await f(); } catch (e) {} };
+let loadOverview = async () => {};
 const calls = [], api = async (...a) => { calls.push(a); return {id: "assistant"}; };
 const m = (name, o) => ({name, state: "idle", queued: 0, status_text: "", ...o});
 const T = (id, o) => ({id, name: id, folder: "", members: [m("lead")], ...o});
@@ -1433,10 +1434,13 @@ folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRai
 over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
 over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
 over = {teams: []}; drawRail(); const setup = tree[0];
-Promise.all([setup.a.onclick(), setup.a.onclick()]).then(() => { out.push([setup.kids, calls, location.hash]); console.log(JSON.stringify(out)); });"""
+Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
+  out.push([setup.kids, calls.slice(), location.hash, setup.a["data-k"] === row.a["data-k"]]);
+  location.hash = ""; loadOverview = async () => { throw new Error("down"); }; await setup.a.onclick(); out.push(location.hash);  // made, but the refresh failed
+  console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        held, says, shown, row, elsewhere, awake, without, archived, names, loading, setup = out[8:]
+        held, says, shown, row, elsewhere, awake, without, archived, names, loading, setup, offline = out[8:]
         unknown = "spend unknown, messages held"
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
@@ -1446,7 +1450,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(() => { out.push([setup
         self.assertEqual(awake, [False, "av", ["4 min"]])
         # no assistant: the slot offers to make one; an archived one is left alone; two presses make one team and open its chat
         self.assertEqual((loading, without, archived), ([], ["asst-setup", "asst-sep", "a"], ["archived"]))
-        self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead"])
+        self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead", True])  # same focus key as the row
+        self.assertEqual(offline, "#/teams/assistant/chat/lead")
         # a drawing for every state and both faces, in the page's template
         art = cut((ROOT / "index.html").read_text(), '<template id="pip-art">', "</template>")
         self.assertEqual(re.findall(r'class="pet pip ([^"]+)"', art), ["idle", "working", "needs", "cap", "compact", "av", "av idle"])
@@ -1464,7 +1469,7 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(() => { out.push([setup
             "It reads every team's status and history, but doesn't write code or change team settings unless you ask. Answers from a team show up in that team's chat."])
         css = (ROOT / "app.css").read_text()
         self.assertIn("#asst-hint { display: none;", css)
-        self.assertIn("#conv-head.asst ~ #logbox:has(> #log > .entry):not(:has(> #log > :is(.msg, .reply, .older))) > #asst-hint { display: block; }", css)
+        self.assertIn("#conv-head.asst ~ #logbox > #log[data-nomsg] ~ #asst-hint { display: block; }", css)  # when data-nomsg is set: the log test
 
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
@@ -2959,6 +2964,7 @@ class N {
   replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
   remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
   replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parent = null; this.kids = []; this.append(...ns); }
+  toggleAttribute(a, on) { this[a] = on; } removeAttribute(a) { delete this[a]; }
   querySelector(sel) {
     const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
     if (sel.startsWith(":scope")) return this.children.find(has) || null;
@@ -3084,6 +3090,13 @@ const out = {};
   out.jumped = [...atLine, pinned, log.scrollTop === log.scrollHeight - 500, lines().length];
   LOGS = {}; whoNames.lead = "Assistant"; reset(3); await loadLog();  // Reply names the sender as the log does
   out.replyTo = boxes().map(b => b.querySelector(".reply-btn")?.props["aria-label"]).filter(Boolean);
+  // the assistant's hint (app.css shows it on #log[data-nomsg]): [while loading, loaded]
+  const hinted = async open => { open(); const before = !!log["data-nomsg"]; await wait(); return [before, !!log["data-nomsg"]]; };
+  saved.clear(); current = logKey = null; next = 0; log.replaceChildren();
+  LOGS = { lead: [{ ts: "t1", from: "coteam", kind: "event", text: "hired by you" }], qa: [] };
+  out.hint = [await hinted(() => select("lead"))];  // only the hire event
+  LOGS.lead.push({ ts: "t2", from: "you", kind: "msg", text: "q" }); await loadLog(); out.hint.push(!!log["data-nomsg"]);  // the first message
+  out.hint.push(await hinted(() => select("qa")), await hinted(() => select("lead")));  // an empty log; back to the one with a message
   console.log(JSON.stringify(out));
 })();
 """
@@ -3101,6 +3114,7 @@ const out = {};
         self.assertEqual(out["kept"], [100, 0])  # the saved place, until there is something to show
         self.assertEqual(out["fetched"], [["r452"], "t452"])
         self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
+        self.assertEqual(out["hint"], [[False, True], False, [False, True], [False, False]])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
