@@ -235,6 +235,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
+- While a Claude member compacts its context, the chat's header shows "compacting m:ss" and Details shows "Compacting
+  context…" with a bar.
 - While a Claude member works, the chat's header and a hover on their row in the tree show "↓ N tokens" once the model
   starts producing output: the output of the running turn, estimated while a message is being written. Codex members show none.
 - A member's report that starts with `Branch:` or `Commit:` lines (then `Tests:`, `Screenshots:`, `Not checked:`)
@@ -244,6 +246,20 @@ On Linux and WSL2, see also [Platforms](#platforms).
   message, pick each, then Send), or just write your own answer.
 - Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest
   first; a click on a hit jumps to it.
+
+### Personal assistant
+
+A team with the id `assistant` is your personal assistant: one chat to talk over ideas, plans and priorities across all
+your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
+you, after showing you the text and getting your yes. It is told not to hire or write code.
+
+- Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
+  row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
+- Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or
+  `./coteam restore assistant`) brings it back with a new lead.
+- The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
+  team's status files and log.md, which may not have the exact answer.
+- Keep this team's sandbox off (the default): a sandboxed turn can't send to another team.
 
 ### Templates
 
