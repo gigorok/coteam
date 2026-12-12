@@ -255,7 +255,10 @@ you, after showing you the text and getting your yes. It is told not to hire or 
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
   row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
-- The other lead's answer stays in that team's chat; ask the assistant what happened and it reads it from there.
+- Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or
+  `./coteam restore assistant`) brings it back with a new lead.
+- The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
+  team's status files and log.md, which may not have the exact answer.
 - Keep this team's sandbox off (the default): a sandboxed turn can't send to another team.
 
 ### Templates
