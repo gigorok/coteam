@@ -519,7 +519,6 @@ document.addEventListener("keydown", e => {
   chooseTextSize("ui", d ? TEXT_SIZES.ui[Math.max(0, Math.min(TEXT_SIZES.ui.indexOf(textSize.ui) + d, TEXT_SIZES.ui.length - 1))] : TEXT_SIZES.ui[0]);
 });
 
-// The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.
 // The personal assistant: the one team that works across the others. Its row tops the tree and its lead's chat has Pip for a face.
 // shortcut: the team id is hardcoded; make it a setting if another team should be the assistant.
 const ASSISTANT = "assistant";
@@ -533,8 +532,12 @@ const pipState = teams => {
     : any(m => m.state === "working") ? "working" : "idle";
 };
 const PIP_SAYS = { needs: "a lead needs you", cap: "spend cap reached", compact: "compacting", working: "working", idle: "idle" };
+// The "cap" pose also holds messages when a team's spend can't be read: say so unless some cap really is reached.
+const pipSays = (pose, teams) => pose === "cap" && teams.every(t => t.archived || !t.over || spendUnknown(t) || !t.members.some(m => m.queued))
+  ? "spend unknown, messages held" : PIP_SAYS[pose];
 const pipArt = pose => $("pip-art").content.querySelector(`[class="pet pip ${pose}"]`).cloneNode(true);  // a pipState, or the face: "av", "av idle"
 
+// The lead's "Needs you:" line (bold markers and a leading "- " allowed), for the folded summary and the "Needs you" marks; "" when absent or none.
 const needsOf = s => {
   for (const l of (s || "").split("\n")) {
     const m = /^\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$/i.exec(l);

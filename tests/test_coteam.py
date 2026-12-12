@@ -1404,10 +1404,10 @@ console.log(JSON.stringify(out));"""
         rail, app = (ROOT / "rail.js").read_text(), (ROOT / "app.js").read_text()
         cut = lambda src, a, b: src[src.index(a):src.index(b, src.index(a)) + len(b)]  # noqa: E731
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
-let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant";
+let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
 const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + \
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
 const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, loadOverview = async () => {}, location = {hash: ""};
@@ -1418,11 +1418,15 @@ const asks = {status_text: "waiting\nNeeds you: a review"}, held = T("c", {over:
 const busy = T("b", {members: [m("lead", {state: "working"})]}), packing = T("p", {members: [m("bob", {state: "working", compacting: "2026-01-01T00:00:00Z"})]}), ask = T("n", {members: [m("lead", asks)]});
 const out = [[T("a")], [T("a"), busy], [busy, packing], [packing, held, busy], [held, ask, packing],
   [T("o", {over: "cap"})], [T("w", {members: [m("bob", asks)]})], [{...ask, archived: "1"}, {...held, archived: "1"}]].map(pipState);
+const lost = T("u", {over: "spend unknown (bad ledger)", members: [m("lead", {queued: 1})]}), says = ts => pipSays(pipState(ts), ts);
+out.push([pipState([lost]), says([lost]), says([lost, held]), says([held]), says([T("a"), lost, {...held, archived: "1"}]), says([T("a")])]);
 out.push(Object.keys(PIP_SAYS));
 const shown = () => tree.map(n => n.a.team || (n.a.class || "").split(" ").pop());
 const asst = T("assistant", {folder: "Work", favorite: true});
 over = {teams: [T("a"), asst, T("b", {favorite: true})]}; drawRail();
 const row = tree[0]; out.push(shown(), [row.a.href, row.a["aria-current"], row.kids[0].a.class]);
+const marked = (t, c) => { tab = t; current = c; drawRail(); return tree[0].a["aria-current"]; };
+out.push([marked("settings", "lead"), marked("hire", "lead"), marked("chat", "bob"), marked("chat", "lead")]);
 asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; drawRail(); out.push([tree[0].a["aria-current"], tree[0].kids[0].a.class, tree[0].kids.at(-1).kids]);
 over = {teams: [T("a")]}; drawRail(); out.push(shown());
 folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
@@ -1432,7 +1436,10 @@ over = {teams: []}; drawRail(); const setup = tree[0];
 Promise.all([setup.a.onclick(), setup.a.onclick()]).then(() => { out.push([setup.kids, calls, location.hash]); console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        says, shown, row, awake, without, archived, names, loading, setup = out[8:]
+        held, says, shown, row, elsewhere, awake, without, archived, names, loading, setup = out[8:]
+        unknown = "spend unknown, messages held"
+        self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
+        self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
         self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
         self.assertEqual(shown, ["asst", "asst-sep", "favs", "a"])  # pinned above everything, and nowhere else though starred
         self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
@@ -2972,7 +2979,7 @@ let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoOf = s => s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
@@ -3075,6 +3082,8 @@ const out = {};
   await fresh(); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i))); tab = "chat"; els["tab-chat"].hidden = true; await loadLog(); await go("#/teams/t/chat/qa");
   say("lead", "t5"); location.hash = "#/teams/t/chat/lead"; route(); const atLine = [lines()[0][1], pinned]; toBottom(); await wait();
   out.jumped = [...atLine, pinned, log.scrollTop === log.scrollHeight - 500, lines().length];
+  LOGS = {}; whoNames.lead = "Assistant"; reset(3); await loadLog();  // Reply names the sender as the log does
+  out.replyTo = boxes().map(b => b.querySelector(".reply-btn")?.props["aria-label"]).filter(Boolean);
   console.log(JSON.stringify(out));
 })();
 """
@@ -3091,6 +3100,7 @@ const out = {};
         self.assertEqual(out["shown"], ["t5", ["r5"]])
         self.assertEqual(out["kept"], [100, 0])  # the saved place, until there is something to show
         self.assertEqual(out["fetched"], [["r452"], "t452"])
+        self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
@@ -8629,7 +8639,7 @@ const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag +
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
-const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {};
+const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
 let replyTo; const $ = () => ({ replaceChildren() {}, focus() {} }), first = s => s.split("\\n")[0];
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
@@ -8638,7 +8648,7 @@ console.log(JSON.stringify([
   t("```\\n| a |\\n**no** <i>\\n```"), t("<img src=x onerror=1> **open\\n| not | table"),
   t("@qa, @lead; @nobody a@qa.com @qaz `@qa` **@web-dev** x@lead"),
   ["Working: x", "done", "blocked: y", "idle", "waiting: z", "", "doneness"].map(stateOf),
-  ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest", "> [!NOTE]\\n> careful", "> [lead]\\n> > [qa]\\n> > old\\n> \\n> new\\n\\nx"]
+  ["> [lead]\\n> one\\n> two\\n\\nok", "> npm test\\n> jest", "> [!NOTE]\\n> careful", "> [lead]\\n> > [qa]\\n> > old\\n> \\n> new\\n\\nx", "> [Assistant]\\n> hi\\n\\nok"]
     .map(s => quoteParts(s).map((q, i) => i ? q : [ser(q), q.title || ""])),
   ["> [qa]\\n> old\\n\\nnew", "> hand\\n\\ntyped", "> [qa]\\n> only a quote"].map(s => (setReply("lead", s), replyTo.text)),
   ["> [you]\\n> look\\n> \\n> Attached files:\\n> - /t/upl…\\n\\nok", "> [you]\\n> \\n> \\n> Attached files:\\n> - " + up + "a\\n\\nok",
@@ -8657,7 +8667,8 @@ console.log(JSON.stringify([
         # a Reply's quote is drawn as one line, the full text on hover; one typed or pasted by hand keeps its lines
         self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""],
                                   [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
-                                  [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"]])  # a reply to a reply: its own words
+                                  [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"],  # a reply to a reply: its own words
+                                  [["<div>Assistant: hi</div>", "hi"], "ok"]])  # the assistant's lead, as its chat names it
         self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
         # your quote: only the upload list's lines go (the last may be cut short), never what follows or a list typed by hand
         self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],

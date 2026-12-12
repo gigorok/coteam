@@ -179,7 +179,7 @@ function teamRows(t) {
 function asstRow(t) {
   const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
   return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: awake ? "Assistant: working" : "Assistant: not working",
-    "aria-current": view === "team" && team === t.id ? "page" : false },
+    "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
     pipArt(awake ? "av" : "av idle"), el("span", "nm", "Assistant"), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
     el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
 }
