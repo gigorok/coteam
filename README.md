@@ -235,6 +235,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - In the chat, long messages from other members are folded and each answer is tagged with the message it replies to.
   A Claude member's answer shows dimmed with "writing…" while it is being written; Codex members show it only when
   finished.
+- While a Claude member compacts its context, the chat's header shows "compacting m:ss" and Details shows "Compacting
+  context…" with a bar.
 - While a Claude member works, the chat's header and a hover on their row in the tree show "↓ N tokens" once the model
   starts producing output: the output of the running turn, estimated while a message is being written. Codex members show none.
 - A member's report that starts with `Branch:` or `Commit:` lines (then `Tests:`, `Screenshots:`, `Not checked:`)
