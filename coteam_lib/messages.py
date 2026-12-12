@@ -96,7 +96,8 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
                     raise
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
-    if not os.environ.get("CODEX_SANDBOX") and not (os.environ.get("COTEAM_MEMBER") and sandbox_on()):
+    # COTEAM_MEMBER=you is the human (how the assistant sends to another team, whose drainers never look for it).
+    if not os.environ.get("CODEX_SANDBOX") and not (who() != "you" and sandbox_on()):
         try:
             kick(name)
         except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it

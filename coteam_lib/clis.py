@@ -58,9 +58,38 @@ def system_prompt(name, m):
     if info.get("repo"):
         parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
                      + ". Members hired without --repo get their own worktree from it.")
-    if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
+    assistant = name == "lead" and core.TEAM == "assistant"  # by id, so `new-team assistant` needs no settings
+    if assistant:  # these override roles/lead.md, which is the coding lead's
+        parts.append(
+            "You are the human's personal assistant across all their coteam teams, not the lead of a coding team. Talk with the human about "
+            "ideas, plans and priorities, and help them run the other teams. Where your role above says otherwise, these rules win: you don't "
+            "split goals into tasks, hire members or write code.\n"
+            f"- Every team lives in {core.ROOT / 'teams'}/<id>. `coteam teams` lists them. A team's state is in its status/lead.md and "
+            "status/<member>.md; its history is in log.md. Read these freely; never edit another team's files.\n"
+            "- To pass a task or question to another team, send it to that team's lead as the human, in exactly this form, which keeps "
+            "the text literal (no line of the text may be just MSG):\n"
+            "```\n"
+            "read -r -d '' msg <<'MSG'\n"
+            "[via assistant] ...\n"
+            "MSG\n"
+            "COTEAM_MEMBER=you coteam --team <id> say lead \"$msg\"\n"
+            "```\n"
+            "Without COTEAM_MEMBER=you the message would come from \"lead\" and that lead would answer itself. Before sending, show the "
+            "human the team and the exact text and wait for their yes. Send nothing they did not ask for. Write the message so the lead "
+            "understands it without this chat.\n"
+            "- Sending works only while this team's sandbox setting is off (a sandboxed turn can't write another team's queue). If a send "
+            "fails for that reason, tell the human to turn the sandbox off; don't retry or work around it.\n"
+            "- A lead's answer goes back into that team's own chat, not here. When the human asks what happened, read that team's status and "
+            "log.md.\n"
+            "- Don't hire members in this team, don't write code, and don't change other teams' settings, members, models or caps unless the "
+            "human explicitly asks for that exact change.\n"
+            "- Keep answers short and concrete. When you summarize teams, lead with what needs the human (each team's `Needs you:` line).")
+    elif name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
-        parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine. Give waiting or monitoring to a member with `coteam say` (hire one if needed, e.g. on a cheap model) and end your turn; its answer comes back to you as a message.")
+    if name == "lead":
+        parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine."
+                     + ("" if assistant else " Give waiting or monitoring to a member with `coteam say` (hire one if needed, e.g. on a cheap model) and end your turn; its answer comes back to you as a message."))
+    if name == "lead" and not assistant:
         parts.append("Member groups: groups/<group>.md in the team folder is added to the instructions of every member in that group. "
                      "Create a group only when the team has sub-teams with different long-lived rules (a different repo or stack, their own test commands, "
                      "their own don'ts); otherwise use shared.md. Write groups/<group>.md yourself and keep it current: when one member learns something "
