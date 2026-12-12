@@ -21,14 +21,25 @@ def brief(inp):
 
 
 def system_prompt(name, m):
+    rewrite_status = f"At the end of every turn, rewrite {path('status', name + '.md')}"
+    state = "your state in a few words (working: ..., done: ..., blocked: ..., idle)"
+    if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file. The page shows it as "Team status"
+        status = (f"{rewrite_status} in exactly this format, four lines of plain text, no bullets, bold or other lines:\n"
+                  f"<{state}>\n"
+                  "Now: <what is going on now>\n"
+                  "Needs you: <what only the human can unblock, or none>\n"
+                  "Open: <what is still open, or none>\n"
+                  "Keep each line short; details go to log.md. The labels are always in English (the page reads them). Write something after "
+                  "`Needs you:` only when the team can't go on without the human (an approval or decision that blocks work, an action only they "
+                  "can do); the page flags it. Otherwise write `Needs you: none`; offers, optional questions and \"when you're ready\" items go in `Open:`.")
+    else:
+        status = f"{rewrite_status}: the first line is {state}, then short notes: what you did, where (branch, files), what is still open."
     parts = [
         f"You are {m.get('display', name)} (`coteam` name: {name}), a member of team {core.TEAM}, a team of coding agents run with the `coteam` CLI. The human is "
         f"the team leader; the member named lead coordinates the team. Team folder: {core.HOME}.",
         "Messages starting with [from X] or [reply from X] come from team members; all others come from the human.",
         f"Your role:\n{read('roles', name + '.md')}",
-        f"At the end of every turn, rewrite {path('status', name + '.md')}: the first line is your state in a few "
-        "words (working: ..., done: ..., blocked: ..., idle), then short notes: what you did, where (branch, files), "
-        "what is still open.",
+        status,
         "To message another member run `coteam say <name> \"text\"`. It returns at once; their final answer comes "
         "back to you later as a new message. Your own final answer to a member's message is delivered to them "
         "automatically, so don't `coteam say` your answer back. A [reply from X] needs no acknowledgement; "
@@ -48,9 +59,6 @@ def system_prompt(name, m):
         parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
                      + ". Members hired without --repo get their own worktree from it.")
     if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
-        parts.append("In your status file, write a line starting `Needs you:` followed by what you need only when the team can't go on without the human "
-                     "(an approval or decision that blocks work, an action only they can do); the page flags it. Otherwise write `Needs you: none`; "
-                     "offers, optional questions and \"when you're ready\" items go elsewhere in the status.")
         parts.append("Pick effort by task difficulty: low for small mechanical fixes (one-liners, labels, CSS tweaks, test fakes, review follow-ups); medium for normal features and bug fixes; high for tricky logic (accounting, concurrency, parsing) and design-heavy work (with the stronger model); xhigh/max only when the human asks. If a member keeps missing edge cases, raise their effort with `coteam effort <name> <level>` before switching model; lower it when the task proves simpler.")
         parts.append("Don't wait inside your turn for external work or future events (CI, deploys, long processes, a member's work): no sleep or polling loops, background waits, Monitor or waiting subagents. While you wait, the human's messages just queue. Quick checks and normal commands are fine. Give waiting or monitoring to a member with `coteam say` (hire one if needed, e.g. on a cheap model) and end your turn; its answer comes back to you as a message.")
         parts.append("Member groups: groups/<group>.md in the team folder is added to the instructions of every member in that group. "
