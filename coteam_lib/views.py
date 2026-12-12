@@ -657,7 +657,7 @@ def member_view(name, m, now):
     answer = next(({"ts": e["ts"], "text": e["text"][:400]} for e in older if e["kind"] == "msg" and e["from"] == name), None)
     if answer:
         # who it answered: going on back, the first incoming entry. A turn's own earlier texts are "msg" from name; a self-reply is a "reply".
-        # shortcut: null when that entry is older than the log tail, so a very long turn's answer to the human is missed; save the asker with the turn if that happens
+        # shortcut: null when that entry is older than the log tail, so the page takes it as for the human (a very long turn's peer reply gets a dot); save the asker with the turn if that happens
         # shortcut: a `coteam say` to itself is logged like its own text and skipped (only until its self-reply is answered); mark incoming entries in the log if that matters
         answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
     bg = background(name)

@@ -335,7 +335,7 @@ sizer.onkeydown = e => {
 const SEEN = "coteam.seen";
 let seen = JSON.parse(localStorage.getItem(SEEN) || "null");
 const unread = (t, m) => m.answer && seen && (!seen[`${t.id}/${m.name}`] || seen[`${t.id}/${m.name}`] < m.answer.ts);
-const unreadForYou = (t, m) => unread(t, m) && (m.name === "lead" || m.answer.to === "you");  // members' answers to each other aren't for you
+const unreadForYou = (t, m) => unread(t, m) && (m.name === "lead" || (m.answer.to ?? "you") === "you");  // unknown (long turn) counts as you: a stray dot beats a lost answer
 // Nothing is read while the page is hidden; the poll on becoming visible marks it.
 function markSeen(teamId, name, ts) {
   if (document.hidden || !ts || !seen || (seen[`${teamId}/${name}`] || "") >= ts) return;

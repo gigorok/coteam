@@ -4276,14 +4276,14 @@ console.log(JSON.stringify(seen));
 const view = "dash", tab = "", team = "", current = "", h = (tag, a, ...kids) => ({ ...a, kids });
 """ + app[j:app.index("\n", j) + 1] + src[k:src.index("\n}\n", src.index("function memberRow", k)) + 3] + """
 const m = (name, to) => ({name, display: name, queued: 0, state: "done", answer: {ts: "1", text: "t", to}});
-const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null)]}]};
+const over = {teams: [{members: [m("lead", "rita"), m("rita", "you"), m("lou", "lead"), m("bob", "rita"), m("pam", null), m("sue")]}]};
 """ + src[i:src.index("\n}\n", i) + 3] + """
 const dot = o => { const r = memberRow({ id: "t", members: [] }, o); return [o.name, r.class, r.kids.some(k => k?.class === "dot")]; };
 console.log(JSON.stringify([needsYou().map(n => n.m.name), over.teams[0].members.map(dot)]));"""
         need, rows = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(need, ["lead", "rita"])
-        # the tree's blue dot too: only the lead's answers and answers to you, not one member's to another
-        self.assertEqual(rows, [["lead", "m un", True], ["rita", "m un", True], ["lou", "m", False], ["bob", "m", False], ["pam", "m", False]])
+        self.assertEqual(need, ["lead", "rita", "pam", "sue"])
+        # the tree's blue dot too: not one member's answer to another; an unknown asker (older than the log tail) counts as you
+        self.assertEqual(rows, [["lead", "m un", True], ["rita", "m un", True], ["lou", "m", False], ["bob", "m", False], ["pam", "m un", True], ["sue", "m un", True]])
 
     def test_page_polls_pause_while_hidden(self):
         import shutil
