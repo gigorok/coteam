@@ -245,6 +245,17 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Search in a chat's header (⌘F, Ctrl+F off Mac) searches that member's whole chat (messages, not tool steps), newest
   first; a click on a hit jumps to it.
 
+### Personal assistant
+
+A team with the id `assistant` is your personal assistant: one chat to talk over ideas, plans and priorities across all
+your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
+you, after showing you the text and getting your yes. It is told not to hire or write code.
+
+- Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
+  row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
+- The other lead's answer stays in that team's chat; ask the assistant what happened and it reads it from there.
+- Keep this team's sandbox off (the default): a sandboxed turn can't send to another team.
+
 ### Templates
 
 - A template is the team's settings plus its members (role, cli, model, effort, groups,
