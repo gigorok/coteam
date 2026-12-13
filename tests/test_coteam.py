@@ -3657,10 +3657,13 @@ const els = { topics: strip }, $ = id => els[id] ||= node();
 const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
 drawTopics(); strip.querySelector('[data-f="a"]').focus();
 for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
+// one topic, never opened: 1 px of WebKit's rounding under zoom keeps its tab, a real overflow doesn't
+members[0].topics.length = 1; for (width of [159, 158]) { drawTopics(); out.push(tabs()); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a"])
+        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a",
+                               ["all", "a", "more", "new"], ["all", "more", "new"]])
 
     def test_page_chat_topics_closed_reply(self):
         # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
