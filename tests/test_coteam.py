@@ -567,7 +567,7 @@ const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontin
 let calls = 0;
 const poll = fn => () => fn();
 const api = async (url, body, t) => { calls++; if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
-""" + src[src.index("// ---------- activity page"):] + r"""
+""" + src[src.index("// ---------- activity page"):src.index("// ---------- live page")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const shown = () => $("journal").kids.flat().map(li => li.props.class === "day" ? "--" : text(li));
 const options = id => $(id).kids.map(text);
@@ -1131,8 +1131,8 @@ const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const order = { folders: [], teams: [] }, ARCH = " Archived";
 const allTeams = () => [], teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
 const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
-const document = { createElementNS: () => ({ setAttribute() {}, append() {} }) };
-const boxes = {}, $ = id => boxes[id] ||= { dataset: {}, clientWidth: 800, sets: 0, replaceChildren(...k) { this.kids = k; this.sets++; } };
+const document = { createElementNS: () => ({ setAttribute() {}, append() {} }), addEventListener() {} };
+const boxes = {}, $ = id => boxes[id] ||= { dataset: {}, clientWidth: 800, sets: 0, replaceChildren(...k) { this.kids = k; this.sets++; }, addEventListener() {}, contains: () => false, querySelectorAll: () => [] };
 const mem = (name, state, more) => ({ name, display: name, state, queued: 0, status: "", ...more });
 const over = { teams: [
   { id: "web", name: "Web", folder: "Shop", members: [mem("lead", "done", { status_text: "Needs you: pick" }), mem("Integration tests 2", "blocked"), mem("docs", "done"), mem("ux", "idle")] },
@@ -1194,6 +1194,49 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["options"], ["Folders", "f:Shop"])
         self.assertEqual((out["folder"]["axis"], out["folder"]["rows"][0]), ("4 members", "web/lead"))
         self.assertEqual(out["moved"]["axis"], "7 of 8 members")
+
+    def test_page_live_arrows_show_in_full_for_the_member_pointed_at_or_focused(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        for part in ('"data-lane": `${t.id}/${m.name}`', 'class: "lv-arrow", "data-from": `${x.team}/${x.from}`, "data-to": `${x.team}/${x.to}`',
+                     ".lv-arrow { opacity: .3; } .lv-arrow.on { opacity: 1; }", "\n  lvShown = null; lvMark();\n"):
+            self.assertIn(part, page)
+        self.assertNotIn("transition", cut("  .lv-arrow {", "  .lv-layer .lv-tick"))
+        js = """
+const classes = () => { const s = new Set(); return { s, toggle(c, on) { if (on === undefined) throw new Error("toggle needs a boolean"); on ? s.add(c) : s.delete(c); } }; };
+const arrow = (from, to) => ({ dataset: { from, to }, classList: classes() }), row = lane => ({ dataset: { lane }, classList: classes() });
+let arrows = [arrow("w/lead", "w/bob"), arrow("w/amy", "w/lead"), arrow("w/bob", "w/amy")], rows = ["w/lead", "w/bob", "w/amy", "w/sue"].map(row);
+let paints = 0;
+const on = {}, box = { contains: f => !!f.inBox, querySelectorAll: s => s === ".lv-arrow" ? (paints++, arrows) : rows, addEventListener: (k, f) => on[k] = f };
+const keys = [], document = { activeElement: {}, addEventListener: (k, f) => keys.push(f) }, $ = () => box;
+""" + cut("// The arrows are faint", "function drawLive") + """
+const at = lane => ({ target: { closest: () => lane ? { dataset: { lane } } : null } });
+const lit = () => [arrows.map(a => +a.classList.s.has("on")).join(""), rows.filter(r => r.classList.s.has("peer")).map(r => r.dataset.lane.slice(2)).join(" ")];
+const focus = lane => { document.activeElement = { inBox: true, closest: () => lane ? { dataset: { lane } } : null }; on.focusin(); };
+const out = [];
+box.onpointermove(at("w/lead")); out.push(lit());
+box.onpointerover(at(null)); out.push(lit());  // the axis, a team heading
+box.onpointerover(at("w/sue")); out.push(lit());  // no messages
+box.onpointerleave(); out.push(lit());
+keys[0](); focus("w/bob"); out.push(lit());
+box.onpointerover(at("w/amy")); out.push(lit());  // a redraw or scroll under a resting pointer: the keyboard keeps it
+box.onpointermove(at("w/amy")); out.push(lit());  // the pointer moved: it takes over
+box.onpointerdown(); box.onpointerleave(); out.push(lit());  // a clicked bar's focus doesn't stick
+keys[0](); document.activeElement = {}; on.focusout(); out.push(lit());  // focus left the lanes
+focus("w/bob"); arrows = [arrow("w/lead", "w/bob")]; rows = ["w/lead", "w/bob"].map(row); lvShown = null; lvMark(); out.push(lit());  // a redraw, the same member
+box.onpointermove(at("w/lead")); keys[0](); out.push(lit());  // a key that leaves focus in place: back to the focused member
+box.onpointermove(at("w/sue")); out.push(lit()); box.onpointerdown(); keys[0](); box.onpointerdown(); out.push(lit());
+const before = paints; box.onpointermove(at("w/sue")); box.onpointerover(at("w/sue")); box.onpointerdown(); out.push(paints - before);  // same member: no repaint
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [["110", "bob amy"], ["000", ""], ["000", ""], ["000", ""], ["101", "lead amy"],
+                                                ["101", "lead amy"], ["011", "lead bob"], ["000", ""], ["000", ""], ["1", "lead"],
+                                                ["1", "lead"], ["0", ""], ["0", ""], 0])
 
     def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
         import shutil
@@ -2175,7 +2218,7 @@ const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, red
 const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = ago, stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
-""" + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):] + r"""
+""" + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
