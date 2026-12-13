@@ -195,7 +195,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
-- An icon rail (Dashboard, Teams, Activity, Artifacts, Automations; Settings at the bottom) and next to it the
+- An icon rail (Dashboard, Teams, Activity, Live, Artifacts, Automations; Settings at the bottom) and next to it the
   Teams tree: every live team, in its folders, with its members under it (state, their plan's count, how long they have
   worked, unread dot for the lead's answers and answers to you, ⛔ for a blocked domain). Click a member to open their
   chat; drag a team onto a folder; drag the tree's right edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
@@ -203,7 +203,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Pages: the Dashboard, the teams list, each team's chat and settings (the gear in its header; with Details open on a chat, the Settings link there); Artifacts: a table of every team's files and links,
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
-  filtered by team and member.
+  filtered by team and member; Live: the last hour as a lane per member, with their turns, the messages between
+  them and who is stuck now (click a turn for who asked and Open chat or Stop).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.

@@ -386,7 +386,7 @@ function toastLeads() {
 
 // Quick switcher (command palette): Cmd+K (Ctrl+K off Mac) goes to a page, a live team or an active member, and sends
 // "@member text" to one. With nothing typed, members who need you (needsYou() in rail.js) come first.
-const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Settings", "#/settings"], ["New team", "#/new"]];
+const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Live", "#/live"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Settings", "#/settings"], ["New team", "#/new"]];
 // to: {team, name} of the member Tab picked, as members of many teams share a name (every lead)
 // shortcut: substring match, no fuzzy ranking
 function switchItems(q, to) {

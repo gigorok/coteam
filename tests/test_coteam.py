@@ -1010,6 +1010,44 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
         self.assertEqual(then, ["b", "rita"])
         self.assertEqual(fired, ["a", ""])
 
+    def test_page_live_lanes_bars_states_and_chips(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        for part in ('href="#/live"', '["Live", "#/live"]', "[loadLive, 3000]", "/api/live?since=60", "drawLive();  // who is stuck"):
+            self.assertIn(part, page)
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
+const span = () => "5 min", ago = () => "20 min ago", st = s => s, h = (tag, p, ...k) => ({ p: p || {}, kids: k });
+let items = [];
+const needsYou = () => items;
+""" + cut("function lvScale", "function lvBar") + """
+const out = {};
+const X = lvScale({ since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00" });
+out.x = ["2026-12-13T12:00:00+00:00", "2026-12-13T13:00:00+00:00", "2026-12-13T14:00:00+00:00", "2026-12-13T15:00:00+00:00"].map(t => Math.round(X(t)));
+out.turns = [{ from: "you", text: "go", end: "x", outcome: "done" }, { from: "you", text: "[schedule] daily", end: "x", outcome: "failed" }, { from: "lead", text: null, end: null }].map(lvTurn);
+const m = (o) => ({ name: "rita", state: "idle", queued: 0, status: "", ...o });
+out.states = [m({}), m({ state: "working", since: { ts: 1 }, queued: 1 }), m({ state: "blocked", status: "blocked: no key" }), m({ state: "queued", queued: 2 }),
+  m({ name: "lead", state: "done", status_text: "Needs you: pick one" }), m({ name: "lead", state: "working", status_text: "Needs you: pick one" })].map(lvState);
+const t = { id: "web", name: "Web", members: [m({ queued: 2 })] }, who = { name: "lead", display: "Lead" };
+items = [{ st: "unread", t, m: who, what: "Lead answered" }, { st: "needs", t, m: who, what: "Lead needs you" }, { st: "queued", t, what: "Spend cap reached" }];
+out.chips = lvChips().map(c => [c.p.href, c.kids[1].kids[0], c.kids[2]]);
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["x"], [0, 0, 96, 100])
+        self.assertEqual([(u["from"], u["text"], u["cls"]) for u in out["turns"]],
+                         [("you", "go", "tb you"), ("automation", "daily", "tb failed auto"), ("lead", "", "tb working")])
+        self.assertEqual([(s["st"], s["kind"], s["note"]) for s in out["states"]],
+                         [("idle", "", ""), ("working", "", "5 min"), ("blocked", "blocked", "blocked"), ("queued", "queued", "2 queued"),
+                          ("needs", "needs", "needs you"), ("needs", "", "needs you")])
+        self.assertEqual(out["states"][3]["text"], "2 messages wait")
+        self.assertEqual(out["chips"], [["#/teams/web/chat/lead", "Web / Lead", " needs you"], ["#/teams/web/settings", "Web", " spend cap reached, 2 wait"]])
+
     def test_page_automations_list_every_team_from_one_request(self):
         import shutil
         if not shutil.which("node"):
@@ -1239,12 +1277,12 @@ over = {teams: [
   {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
   {id: "ops", name: "Ops", members: [m("lead"), m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
 const got = (q, to) => switchItems(q, to).map(i => i.sub === "page" ? i.name : [i.href.slice(8), i.mark || "", ...i.text ? [i.name, i.text] : []].join(" ").trim());
-const out = {pages, every: got("  ").slice(0, 11), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
+const out = {pages, every: got("  ").slice(0, 12), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
   space: got("@lead "), msg: got("@Lead  hi there "), picked: got("@lead hi", {team: "web", name: "lead"}), other: got("@qa hi", {team: "ops", name: "lead"}), partial: got("@le hi")};
 view = "team"; team = "web"; out.here = got("@lead hi");
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        pages = ["Dashboard", "Teams", "Activity", "Artifacts", "Automations", "Settings", "New team"]
+        pages = ["Dashboard", "Teams", "Activity", "Live", "Artifacts", "Automations", "Settings", "New team"]
         self.assertEqual(out["pages"], pages)  # also before the first overview
         # newest need first; an unread answer is no need; then pages, then live teams with their members
         self.assertEqual(out["every"], ["ops/chat/rita blocked", "ops/chat/bob failed", "web/chat/lead needs", *pages, "web"])

@@ -26,6 +26,7 @@ async function loadOverview() {
   drawRail();
   if (view === "dash") drawDash();
   if (view === "teams") drawTeams();
+  if (view === "live") drawLive();  // who is stuck now comes from the overview
   if (view === "team") drawTeamHead();
 }
 
@@ -514,8 +515,8 @@ function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   const was = view;
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : page === "artifacts" ? "artifacts" : "dash";
-  for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -529,6 +530,7 @@ function route() {
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
+  if (view === "live") poll(loadLive)(); else $("lv-card").close?.();  // Back under an open card must not leave it modal and unseen
   if (view === "artifacts") artTeam = id || "";
   if (view === "new") drawNewTeam();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
