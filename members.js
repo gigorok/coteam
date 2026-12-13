@@ -397,6 +397,42 @@ function lvState(m) {
 }
 // by the turns, which can be newer than the overview's state
 const lvRuns = m => m.turns.length > 0 && !m.turns.at(-1).end;
+// What a lane is doing, for its Now cell and whether it shows: the glyph's state, but a turn the overview hasn't caught up
+// with runs, and a finished one whose answer went to you is told apart from done and idle.
+// shortcut: "answer for you" lasts until the member's next turn or the hour is up, read or not
+const lvKind = (m, s) => s.st !== "needs" && lvRuns(m) ? "working" : (s.st === "done" || s.st === "idle") && m.turns.length && lvTurn(m.turns.at(-1)).answered ? "answer" : s.st;
+const bare = s => (s || "").replace(/^(blocked|done)\b:?\s*/i, "") || s;  // the second line or the glyph says which
+// The Now cell's two lines: `top` with how long (`fig`), then `sub` with the plan and queue figures
+function lvNow({ m, om, s, kind }, o) {
+  if (kind === "working") {
+    const u = lvRuns(m) ? m.turns.at(-1) : null, start = u?.start || om?.since?.ts, c = compacting(om), stall = !c && stalled(om), plan = om?.plan;
+    return { tone: "work", top: u && lvTurn(u).text || first(om?.since?.text) || "working", fig: start && span(start),
+      sub: c ? `compacting context, ${span(c)}` : stall ? stall.textContent : om?.step, subTone: (c || stall) && "work",
+      plan: !c && !stall && plan?.length ? `plan ${doneIn(plan)}/${plan.length}` : "", queued: om?.queued ? `${om.queued} queued` : "" };
+  }
+  const stuck = (top, ts, tone, sub) => ({ top, fig: ts && span(ts), tone, sub, subTone: tone });
+  if (kind === "needs") return stuck(needsOf(om.status_text), om.status_ts, "work", "needs you");
+  if (kind === "blocked") return { ...stuck(bare(om.status), om.status_ts, "block", "blocked"), full: om.status };
+  if (kind === "failed") return { top: first(om.error?.text), full: om.error?.text, fig: om.error && ago(om.error.ts), tone: "block", sub: "failed", subTone: "block" };
+  if (kind === "queued") return { top: s.text, sub: o.over && !o.archived && (spendUnknown(o) ? "spend unknown" : "spend cap reached"), subTone: "queue" };
+  if (kind === "answer") {
+    // the overview's answer only if it is from the marked turn: it can be a later one, to a peer, or an earlier one
+    const u = m.turns.at(-1), at = Date.parse(om?.answer?.ts), a = !(at < Date.parse(u.start)) && at <= Date.parse(u.end) ? om.answer : null;
+    return { top: first(a?.text) || lvTurn(u).text, full: a?.text, fig: ago(u.end), tone: "foryou", sub: "answer for you", subTone: "foryou" };
+  }
+  if (kind === "done") return { quiet: true, top: bare(om.status) || "done", full: om.status, fig: om.status_ts && ago(om.status_ts) };
+  return { quiet: true, top: m.fired ? "fired" : "idle" };
+}
+// agent text often has markdown marks: paired ones go, a glob's stars (src/**/test) and what is in backticks stay
+const unmark = s => s.replace(/(`[^`]*`)|(?<![\w/*])\*\*(?![\s/*])(.+?)(?<![\s/*])\*\*(?![\w/*])/g, "$1$2").replace(/`([^`]*)`/g, "$1");
+// a click opens the chat, as the name does: not a second tab stop
+function lvCell(t, r, o) {
+  const v = lvNow(r, o), line = (cls, text, ...figs) => h("span", {}, el("span", cls, text), figs);
+  const fig = (text, tone) => text && el("span", `nw-f ${tone || ""}`, text);
+  return h("a", { class: v.quiet ? "nw quiet" : "nw", href: `#/teams/${t.id}/chat/${r.m.name}`, tabindex: "-1", title: [v.full || v.top, v.sub].filter(Boolean).join("\n") },
+    line("nw-t", unmark(v.top || ""), fig(v.fig, v.tone)),
+    (v.sub || v.plan || v.queued) && line(`nw-s ${v.subTone || ""}`, v.sub || "", fig(v.plan), fig(v.queued, "queue")));
+}
 // a long name keeps its end ("Integration tests 2"), which tells two apart
 const lvName = s => h("span", { class: "lv-nm" }, s.length > 14 ? [el("span", "", s.slice(0, -6)), el("span", "end", s.slice(-6))] : el("span", "", s));
 // Where a lane's turns are drawn, [left, width] in %. Right to left: a bar ends no later than the next one begins (the last
@@ -414,7 +450,7 @@ function lvBar(t, m, u, [left, width]) {
   const v = lvTurn(u);
   const label = `${m.display}: ${u.start ? time(u.start, true) : "earlier"} to ${u.end ? time(u.end, true) : "now"}, ${u.end ? u.outcome || "turn" : "working"}${v.answered ? ", answer for you" : ""}${v.text ? `: ${v.text}` : ""}`;
   return h("button", { type: "button", class: v.cls, style: `left:${left}%;width:${width}%`, title: label, "aria-label": label, "data-k": `tb:${t.id}/${m.name}/${u.start}`,
-    onclick: () => openTurn(t, m, u) }, width >= 5 && v.text);
+    onclick: () => openTurn(t, m, u) });
 }
 const lvSvg = (tag, attrs, ...kids) => {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -432,7 +468,8 @@ function drawLive() {
   if (view !== "live" || !liveData || !over) return;
   const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
   if (unchanged("live", working, lvTeam, lvAll, lvOnly, [...lvOpen], d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
-  const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, $("lv-tl").clientWidth - 182), ids = allTeams().map(t => t.id), lanes = {}, sections = [];
+  const w = $("lv-tl").clientWidth - 2, track = w - 150 - Math.min(320, Math.max(200, .26 * w));  // app.css's columns
+  const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, track), ids = allTeams().map(t => t.id), lanes = {}, sections = [];
   const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team");
   const folders = byFolder(over.teams.filter(t => !t.archived && listed.some(x => x.id === t.id))).map(g => g[0]).filter(Boolean);
   const sig = JSON.stringify([folders, listed.map(t => [t.id, teamName(t)])]);
@@ -445,31 +482,38 @@ function drawLive() {
   const folderOf = id => { const o = over.teams.find(x => x.id === id); return o && !o.archived && o.folder || ""; };
   const teams = listed.filter(t => !lvTeam || t.id === lvTeam || lvTeam === `f:${folderOf(t.id)}`).map(t => {
     const o = over.teams.find(x => x.id === t.id);
-    return { t, o, list: t.members.map(m => { const om = o?.members.find(x => x.name === m.name); return { m, s: om ? lvState(om) : { st: "idle", note: m.fired ? "fired" : "" } }; }) };
+    return { t, o, list: t.members.map(m => {
+      const om = o?.members.find(x => x.name === m.name), s = om ? lvState(om) : { st: "idle", note: m.fired ? "fired" : "" };
+      return { m, om, s, kind: lvKind(m, s) };
+    }) };
   });
-  const stuck = { needs: "need you", blocked: "blocked", failed: "failed", queued: "queued" }, busy = ["working", ...Object.keys(stuck)];
+  const stuck = { needs: "need you", blocked: "blocked", failed: "failed", queued: "queued" };
   const counts = Object.entries(stuck).flatMap(([k, what]) => {
-    const n = teams.reduce((sum, x) => sum + x.list.filter(r => r.s.st === k).length, 0);
+    const n = teams.reduce((sum, x) => sum + x.list.filter(r => r.kind === k).length, 0);
     return n || lvOnly === k ? [h("button", { type: "button", class: "lv-count", "aria-pressed": String(lvOnly === k), "data-k": `n:${k}`, onclick: () => { lvOnly = lvOnly === k ? "" : k; drawLive(); } },
       h("span", { class: `st ${k}`, "aria-hidden": "true" }), `${n} ${n === 1 && k === "needs" ? "needs you" : what}`)] : [];
   });
   let y = 28, shown = 0;  // the axis row; the heights are app.css's, for the arrows
   for (const { t, o, list } of teams) {
-    const on = r => lvOnly ? r.s.st === lvOnly : lvAll || busy.includes(r.s.st) || lvRuns(r.m);
+    const on = r => lvOnly ? r.kind === lvOnly : lvAll || !["done", "idle"].includes(r.kind);
     const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
     if (lvOnly && !active.length) continue;
     const name = t.archived ? `${t.name} (archived)` : t.name;
     const note = t.unreadable ? "unreadable files" : o?.over && !o.archived ? `${spendUnknown(o) ? "" : "spend cap reached: "}${o.over}, new turns wait` : "";
-    const rows = [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: name }, lvName(name)),
+    const sums = ["working", ...Object.keys(stuck)].flatMap(k => {
+      const n = list.filter(r => r.kind === k).length;
+      return n ? [h("span", { class: "nw-n", title: `${n} ${k === "needs" ? (n === 1 ? "needs you" : "need you") : k}` }, st(k), String(n))] : [];
+    });
+    const rows = [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: name }, lvName(name)), h("div", { class: "nw" }, h("span", {}, sums)),
       h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: `#/teams/${t.id}/settings`, "data-k": `cap:${t.id}` }, note))))];
     y += 28;
-    const lane = ({ m, s }) => {
-      const spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
+    const lane = r => {
+      const { m, s, kind } = r, state = kind === "answer" ? s.st : kind, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
-      if (s.kind && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }, now - from >= 5 && h("b", {}, s.text)));
+      if (kind === s.kind && !lvRuns(m) && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }));
       if (lvRuns(m)) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
-      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, s.st, s.note !== s.st && s.note].filter(Boolean).join(", ") },
-        st(s.st), lvName(m.display), el("span", "n", s.note)), h("div", { class: "lv-track" }, bars)));
+      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, state, state === s.st && s.note !== s.st && s.note].filter(Boolean).join(", ") },
+        st(state), lvName(m.display)), lvCell(t, r, o), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
       y += 40;
       shown++;
@@ -477,7 +521,7 @@ function drawLive() {
     active.forEach(lane);
     if (idle.length) {
       rows.push(h("div", { class: "lv-row lv-fold" }, h("button", { type: "button", class: "lv-name", "aria-expanded": String(open), "data-k": `li:${t.id}`, onclick: () => { open ? lvOpen.delete(t.id) : lvOpen.add(t.id); drawLive(); } },
-        el("span", "chev", open ? "▾" : "▸"), `${idle.length} idle`), h("div", { class: "lv-track" })));
+        el("span", "chev", open ? "▾" : "▸"), `${idle.length} idle`), h("div", { class: "nw" }), h("div", { class: "lv-track" })));
       y += 28;
       if (open) idle.forEach(lane);
     }
@@ -487,7 +531,7 @@ function drawLive() {
   for (let ts = Math.ceil(Date.parse(d.since) / 6e5) * 6e5; ts < Date.parse(d.now); ts += 6e5) {
     const iso = new Date(ts).toISOString(), left = `left:${X(iso)}%`;
     ticks.push(h("span", { class: "lv-tick", style: left }));
-    if (Date.parse(d.now) - ts > 27e4) times.push(h("span", { class: "lv-time", style: left }, time(iso, true)));  // else it runs into "now"
+    if (Date.parse(d.now) - ts > 12e4) times.push(h("span", { class: "lv-time", style: left }, time(iso, true)));  // else the edge cuts it
   }
   // shortcut: a message to or from a folded or filtered member has no arrow; point it at the "idle" row if that's missed
   const arrows = d.messages.flatMap(x => {
@@ -497,8 +541,8 @@ function drawLive() {
   const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, ticks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
     h("span", { class: "lv-now", style: `left:${now}%` }));
   const count = teams.reduce((n, x) => n + x.list.length, 0);
-  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name" }, `${teams.length} team${teams.length === 1 ? "" : "s"}, ${shown === count ? "" : `${shown} of `}${count} member${count === 1 ? "" : "s"}`),
-    h("div", { class: "lv-track", "aria-hidden": "true" }, times, h("span", { class: "lv-nowl", style: `left:${now}%` }, time(d.now, true))));
+  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name", title: `${teams.length} team${teams.length === 1 ? "" : "s"}` }, `${shown === count ? "" : `${shown} of `}${count} member${count === 1 ? "" : "s"}`),
+    h("div", { class: "nw" }, el("b", "", `Now ${time(d.now, true)}`)), h("div", { class: "lv-track", "aria-hidden": "true" }, times));
   keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...counts.flatMap((b, i) => i ? [el("span", "muted", "·"), b] : [b])));
   keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(sections.length ? h("div", { class: "lv-box" }, layer, axis, sections) : el("p", "empty", lvOnly ? "No members match." : "No teams yet.")));
 }
