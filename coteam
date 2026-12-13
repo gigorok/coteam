@@ -72,7 +72,7 @@ def main():
     s = sub.add_parser("say", help="queue a message for a member; returns at once")
     s.add_argument("name")
     s.add_argument("text", nargs="+")
-    sub.add_parser("stop", help="stop a member's current turn and drop queued messages").add_argument("name")
+    sub.add_parser("stop", help="stop a member's current turn and drop the queued messages of its topic").add_argument("name")
     mo = sub.add_parser("model", help="change a member's model from their next turn")
     mo.add_argument("name")
     mo.add_argument("model", help="e.g. sonnet, or 'default' for the CLI's default")
@@ -188,7 +188,8 @@ def main():
             note = fire(a.name, force=a.force)
             print(f"fired {a.name}" + (f" ({note})" if note else ""))
         elif a.cmd == "say":
-            send(a.name, " ".join(a.text))
+            # a member's say during a turn stays in that turn's topic; COTEAM_MEMBER=you (another team) leaves it behind
+            send(a.name, " ".join(a.text), topic=None if who() == "you" else os.environ.get("COTEAM_TOPIC"))
             print(f"queued for {a.name}")
         elif a.cmd == "schedule":
             if a.sub == "add":

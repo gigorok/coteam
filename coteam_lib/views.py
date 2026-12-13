@@ -5,7 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections import deque
+from collections import Counter, deque
 import signal
 import stat
 import subprocess
@@ -19,7 +19,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
-from .turns import read_pid, run_file
+from .turns import read_pid, run_file, turn_topic
 
 
 # Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
@@ -420,9 +420,10 @@ def last_worked(name, entries):
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
+    topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -433,25 +434,59 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
     return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "from", "kind", "text"))
 
 
-def read_log(name, after, limit=0, before=None):
+def topic_marks(name, on, topics):
+    """The member's topics, each with what its tab is marked by: the time of its last log line, of its last answer to the
+    human, how many messages wait in it, and whether the running turn is in it."""
+    mine = [t for t in topics if t["member"] == name]
+    if not mine:
+        return []
+    last, answered = {}, {}
+    # shortcut: reads the whole log on each members poll, for members with topics; keep the times in the topic list if logs get big
+    for line in read("logs", f"{name}.jsonl").splitlines():
+        if '"topic"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if is_entry(e) and topic_id(e.get("topic")):
+            last[e["topic"]] = e["ts"]
+            if e["kind"] == "result" and e.get("to") == "you":
+                answered[e["topic"]] = e["ts"]
+    waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
+    running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
+    return [{**t, "last": last.get(t["id"], t["created"]), "answered": answered.get(t["id"]), "queued": waiting.get(t["id"], 0),
+             "running": running == t["id"]} for t in mine]
+
+
+def read_log(name, after, limit=0, before=None, topic=None):
     """Log lines after `after`; or, with a limit, the last `limit` lines before line `before` (default: the end).
-    `start` is the first line returned: the page knows there are older ones while it is above 0."""
+    `start` is the first line returned: the page knows there are older ones while it is above 0. topic: that topic's
+    entries only; the limit then counts entries, and `start` is 0 once there are no older ones of that topic."""
     check_name(name)
+    if topic is not None and not topic_id(topic):
+        raise Err("bad topic id")
     lines = read("logs", f"{name}.jsonl", strip=False).split("\n")[:-1]  # drop a partly written last line; it is picked up next poll
     # shortcut: rereads the whole log on every poll; tail by byte offset if logs get big
     end = len(lines) if before is None else max(0, min(before, len(lines)))
-    start = max(0, end - limit) if limit > 0 else after
-    entries = []
-    for line in lines[start:end]:
+    start = after if limit <= 0 else 0 if topic else max(0, end - limit)
+    entries, at = [], []
+    for i, line in enumerate(lines[start:end], start):
+        if topic and topic not in line:  # not worth parsing
+            continue
         try:
             e = json.loads(line)
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
-        if is_entry(e) and e["kind"] != "result":  # the dashboard feed's mark: the text is in the chat already
+        if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
             entries.append(e)
+            at.append(i)
+    if topic and limit > 0:
+        start = at[-limit] if len(at) > limit else 0
+        entries = entries[-limit:]
     out = {"entries": entries, "next": len(lines), "start": start}
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
-        out["draft"] = draft(name)
+        out["draft"] = draft(name) if not topic or turn_topic(name) == topic else None
     return out
 
 

@@ -7462,6 +7462,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):
+        self.env["COTEAM_TOPIC"] = topic = "0a0a0a0a"  # the turn, and so its notice, is in a topic
         pids = self.stop_bg_task()
         self.wait_for(lambda: not self.alive(pids["task"]), "the task's shell to die")
         self.wait_for(lambda: self.rita_replies()[1:2] == ["second report"], "the turn going on after the stop")
@@ -7476,6 +7477,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(prompts[2], "[from lead]\nlater")
         self.assertEqual(self.rita_replies()[2], "echo: [from lead]\nlater")  # the notice's answer goes to nobody
         self.assertIn("background task stopped by you: rspec spec/models", [e["text"] for e in self.log("rita") if e["kind"] == "event"])
+        self.assertEqual([c["topic"] for c in self.calls_list() if c["member"] == "rita"], [topic] * 3)
+        self.assertEqual({e.get("topic") for e in self.log("rita") if e["text"].startswith("background task stopped")}, {topic})
         self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
         self.assertFalse(self.gate.exists())
         self.wait_idle("rita")
@@ -7601,10 +7604,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         tasks = self.tmp / "tasks.json"
         tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
-        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
+        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt", "turn_topic")}
         fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
                      kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
-                     path=lambda *a: tasks, read=lambda *a: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
+                     path=lambda *a: tasks, read=lambda *a, **k: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
         for value in (None, "abc"):
             with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(core, "ROOT", self.tmp), \
@@ -7840,6 +7843,143 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
                 mod.stop("lead")
         self.assertIn("next", q.read_text())
         self.assertTrue(pidfile.exists())
+
+    def new_topic(self, name="Deploy", member="lead"):
+        status, out = self.post("/api/topic", {"member": member, "name": name})
+        self.assertEqual(status, 200, out)
+        return out["id"]
+
+    def get_api(self, url):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{as_main(url)[0]}") as r:
+            return json.loads(r.read())
+
+    def lead_topics(self):
+        return {t["id"]: t for t in next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"]}
+
+    def test_topics_create_rename_close(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
+        a = self.new_topic("  Deploy\n plan ")
+        self.assertRegex(a, "^[0-9a-f]{8}$")
+        t = self.lead_topics()[a]
+        self.assertEqual((t["name"], t["member"], t["closed"], t["queued"], t["running"], t["answered"]), ("Deploy plan", "lead", None, 0, False, None))
+        self.assertEqual(t["last"], t["created"])
+        for body in ({"member": "lead"}, {"member": "lead", "name": " "}, {"member": "lead", "name": "x" * 81}, {"member": "nobody", "name": "x"},
+                     {"member": "../lead", "name": "x"}, {"name": "x"}, {"id": "00000000", "name": "x"}, {"id": a, "name": ""}, {"id": a, "closed": "false"}):
+            self.assertEqual(self.post("/api/topic", body)[0], 400, body)
+        self.assertEqual(self.post("/api/topic", {"id": a, "name": "Release", "closed": True}), (200, {"ok": True, "id": a}))
+        self.assertEqual(self.lead_topics()[a]["name"], "Release")
+        self.assertTrue(self.lead_topics()[a]["closed"])
+        self.assertEqual(self.post("/api/topic", {"id": a, "closed": False})[0], 200)
+        self.assertEqual((self.lead_topics()[a]["name"], self.lead_topics()[a]["closed"]), ("Release", None))
+        # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
+        files = [{"name": "a.txt", "data": ""}]
+        for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
+                     {"name": "lead", "text": "hi", "topic": 1}):
+            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}))
+        self.assertFalse((self.home / "uploads").exists())
+        # the list is where members can't write, and a damaged one is never saved over
+        store = self.root / "teams" / ".run-main" / "topics.json"
+        self.assertTrue(store.is_file())
+        store.write_text("{not json")
+        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
+        self.assertEqual(self.post("/api/topic", {"member": "lead", "name": "x"})[0], 400)
+        self.assertEqual(store.read_text(), "{not json")
+
+    def test_topic_follows_a_delegated_answer(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        a = self.new_topic()
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "DELEGATE", "topic": a})[0], 200)
+        replies = lambda: [c for c in self.calls_list() if c["prompt"].startswith("[reply from bob]")]  # noqa: E731
+        self.wait_for(replies, "bob's answer to reach lead")
+        self.wait_idle("lead")
+        self.wait_idle("bob")
+        self.assertEqual([(c["member"], c["topic"]) for c in self.calls_list()], [("lead", a), ("bob", a), ("lead", a)])
+        for name in ("lead", "bob"):  # every line of those turns
+            self.assertEqual({e.get("topic") for e in self.log(name) if e["kind"] != "event"}, {a}, name)
+        t = self.lead_topics()[a]
+        self.assertTrue(t["answered"])
+        self.assertGreaterEqual(t["last"], t["answered"])
+        # the drainers above inherited the topic in their environment: a plain message has none, and neither has the human's say
+        self.coteam("say", "bob", "plain", COTEAM_TOPIC=a)
+        self.wait_for(lambda: any(c["prompt"] == "plain" for c in self.calls_list()), "the plain turn")
+        self.wait_idle("bob")
+        self.assertEqual(self.calls_list()[-1]["topic"], "")
+        self.assertNotIn("topic", self.log("bob")[-1])
+        self.coteam("say", "bob", "to another team", COTEAM_MEMBER="you", COTEAM_TOPIC=a, CODEX_SANDBOX="1")
+        self.assertNotIn("topic", json.loads((self.home / "queue" / "bob.jsonl").read_text()))
+
+    def test_stop_drops_only_its_topic(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        for running, waiting, left in ((a, [a, b, None], ["b", "plain"]), (None, [a, None], ["a"])):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": running})[0], 200)
+            run = self.root / "teams" / ".run-main"
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text(), "the turn")
+            cli = int((run / "lead.pid").read_text().split()[0])
+            for t in waiting:  # SLOW again, so what survives is still there to look at
+                self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW " + ("a" if t == a else "b" if t == b else "plain"), "topic": t})[0], 200)
+            queue = self.get_api("/api/queue/lead")
+            self.assertEqual([q.get("topic") for q in queue], waiting)
+            topics = self.lead_topics()
+            self.assertEqual((topics[a]["running"], topics[a]["queued"]), (running == a, waiting.count(a)))
+            # the draft shows in All and in the running turn's own topic only
+            (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t"}))
+            self.assertEqual(self.get_api("/api/log/lead")["draft"]["text"], "Hel")
+            self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={a}")["draft"]), running == a)
+            self.assertIsNone(self.get_api(f"/api/log/lead?topic={b}")["draft"])
+            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+            self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1], ("stopped by you", running))
+            # the next of the other topics runs; stop until nothing is left
+            ran = []
+            while left:
+                self.wait_for(lambda: self.calls_list()[-1]["prompt"] == "SLOW " + left[0], left[0])
+                self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+                ran.append(left.pop(0))
+                self.coteam("stop", "lead")
+            self.wait_idle("lead")
+            self.assertEqual(self.get_api("/api/queue/lead"), [])
+        # shutdown's note is the running turn's too
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": b})[0], 200)
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+        self.coteam("shutdown")
+        self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic")), ("stopped: app closed", b))
+
+    def test_topic_log_pages_and_queue_drop(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        lines = [{"ts": f"t{i}", "from": "you", "kind": "msg", "text": str(i), **({"topic": t} if t else {})}
+                 for i, t in enumerate([a, None, b, a, None, a, b])]
+        lines.insert(3, {"ts": "t", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"})
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(json.dumps(e) + "\n" for e in lines) + f"quotes {a}, not JSON\n")
+        page = lambda q: (lambda d: ([e["text"] for e in d["entries"]], d["start"], d["next"]))(self.get_api(f"/api/log/lead?topic={a}{q}"))  # noqa: E731
+        self.assertEqual(page(""), (["0", "3", "5"], 0, 9))
+        self.assertEqual(page("&limit=2"), (["3", "5"], 4, 9))  # start: where Show older goes on from
+        self.assertEqual(page("&limit=2&before=4"), (["0"], 0, 9))  # nothing older of this topic
+        self.assertEqual(page("&limit=3"), (["0", "3", "5"], 0, 9))
+        self.assertEqual(page("&after=5"), (["5"], 5, 9))
+        self.assertEqual(len(self.get_api("/api/log/lead")["entries"]), 7)  # All: everything, as before
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_api("/api/log/lead?topic=nope")
+        self.assertEqual(e.exception.code, 400)
+        self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        # a queued message of a topic removed by the human: the note stays in the topic
+        self.coteam("say", "lead", "waiting", COTEAM_MEMBER="bob", COTEAM_TOPIC=b, CODEX_SANDBOX="1")
+        queue = self.get_api("/api/queue/lead")
+        self.assertEqual([q["topic"] for q in queue], [b])
+        self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": queue[0]["id"]})[0], 200)
+        note = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual((note.get("topic"), note["kind"]), (b, "event"))
+        # a turn that fails, and an answer with nobody to take it, are noted in the topic too
+        self.coteam("say", "lead", "x", COTEAM_MEMBER="bob", COTEAM_TOPIC=a, COTEAM_CLAUDE="/nonexistent")
+        self.wait_for(lambda: "reply not delivered" in log.read_text() and "turn failed" in log.read_text(), "the errors")
+        errors = [json.loads(line) for line in log.read_text().splitlines()[-2:]]
+        self.assertEqual([(e["kind"], e.get("topic")) for e in errors], [("error", a)] * 2)
 
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")

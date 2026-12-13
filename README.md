@@ -50,7 +50,7 @@ the lead in its chat what you want done.
   `--dangerously-bypass-approvals-and-sandbox`. On, it still doesn't cover everything: see [Sandbox](#sandbox).
 - **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a spend cap in the team's settings
   (recommended): once reached, new turns wait.
-- **Stopping:** Stop (in a chat) ends one member's turn and drops its queue. `./coteam shutdown` (or closing the Mac
+- **Stopping:** Stop (in a chat) ends one member's turn and drops its queued messages of the same topic (a plain message counts as its own topic). `./coteam shutdown` (or closing the Mac
   app) stops every turn in every team. Messages still queued start again on `./coteam resume`, and also when
   `coteam ui` starts or the Mac app reopens.
 
@@ -62,7 +62,7 @@ the lead in its chat what you want done.
 ./coteam hire rita --role "Security reviewer for the public API" --repo ~/code/x
 ./coteam say lead "what's the status?"
 ./coteam ls                      # with one team, commands work on it; with more, add --team web-team
-./coteam stop rita               # stop the current turn, drop queued messages
+./coteam stop rita               # stop the current turn, drop its topic's queued messages
 ./coteam fire rita               # removes the worktree if clean, keeps branch coteam-web-team/rita
 ./coteam usage                   # spend per member and in total
 ./coteam archive "Web team"      # fire everyone, lead included; read-only, files and branches stay
