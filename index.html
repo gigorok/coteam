@@ -133,14 +133,16 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
         <div id="conv-head">
           <div class="grow"><a class="muted" id="c-team"></a><span class="muted" aria-hidden="true">/</span><h2 id="title"></h2><span id="cstate"></span><div id="where"></div></div>
           <div class="hbtns">
+            <button class="small" id="tp-new" type="button" title="A topic is a thread of its own in this chat" hidden>+ New topic</button>
             <button class="small" id="searchbtn" type="button" aria-expanded="false" aria-controls="search" hidden>Search</button>
             <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
             <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
-            <button class="small" id="stop" type="button" title="Stop the current turn and drop queued messages (only while working)">Stop</button>
+            <button class="small" id="stop" type="button" title="Stop the current turn and drop the queued messages of its topic (only while working)">Stop</button>
             <button class="small danger" id="fire" type="button">Fire</button>
             <button class="small" id="inspbtn" type="button" aria-controls="insp" title="Show or hide the details panel">Details</button>
           </div>
         </div>
+        <div id="topics" role="group" aria-label="Topics" hidden></div>
         <div id="lead-status" class="status" hidden></div>
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
@@ -153,7 +155,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
             <li><b>Think out loud.</b> Ideas, plans, priorities, or questions that aren't about any team.</li>
           </ul>
           <p>It reads every team's status and history, but doesn't write code or change team settings unless you ask. Answers from a team show up in that team's chat.</p>
-        </div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
+        </div><div id="tp-empty" class="tp-empty"><b>A new topic with <span></span></b><span></span> has one memory for all topics: what you said in the others counts here too.</div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
         <div id="plan" hidden></div>
         <div id="queue" hidden></div>
         <form id="say">
@@ -169,16 +171,19 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
             <div id="tools">
               <input type="file" id="files" multiple hidden>
               <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
+              <span id="tpin" class="tp-in" title="What you send here goes into this topic" hidden>in <b></b></span>
               <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
               <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
               <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 13V1M2.5 5.5 7 1l4.5 4.5"/></svg></button>
             </div>
           </div>
           <div id="under"></div>
+          <div id="tp-shut" class="tp-closed" hidden><span></span><button class="small" type="button" id="tp-reopen">Reopen</button></div>
           <div class="cpop" id="runpop" role="dialog" aria-label="Model and effort" hidden></div>
           <div class="cpop" id="ctxpop" role="dialog" aria-label="Context used" tabindex="-1" hidden></div>
         </form>
       </div>
+      <div id="tp-menu" class="tp-menu" popover></div>
       <aside id="insp" aria-label="Details" hidden>
         <section id="insp-member"><h3>This member</h3><div id="compact" role="status" hidden><span></span><i></i></div><dl></dl></section>
         <section id="insp-plan" hidden></section>

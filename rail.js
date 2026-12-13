@@ -585,7 +585,7 @@ function drawPanel() {
 function switchTeam(t) {
   stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
-  members = []; current = null; next = 0; wantMember = null; setReply();
+  members = []; current = null; topic = ""; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
   pins = []; drawPins();  // nor its pins
   closeSearch();

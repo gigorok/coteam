@@ -37,7 +37,7 @@ function viewImage(e) {
 }
 
 let view = "dash", team = null, tab = "chat", over = null;  // over: the last /api/overview
-let lastIn = null, current = null, next = 0, members = [], loadingLog = false, wantMember = null;
+let lastIn = null, current = null, topic = "", next = 0, members = [], loadingLog = false, wantMember = null;  // topic: the open topic tab of that chat, "" is All
 let suggestion = "";  // the current member's suggested next prompt
 const MSG_HINT = $("msg").placeholder, MSG_SHORT = "Message (/ skills, @ members)";
 let flash = "";  // a message for the next page, shown after the route change clears the error line

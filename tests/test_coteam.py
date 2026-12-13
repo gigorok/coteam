@@ -1946,7 +1946,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
 const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
-const api = (url, body, t) => { sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
+const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
 const show = () => [box.value, pending.map(f => f.name)];
@@ -1961,13 +1961,18 @@ const show = () => [box.value, pending.map(f => f.name)];
   out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
   const q = sendMessage(); await new Promise(setImmediate); release(); await q;
   go("t", "a"); go("t", "b"); out.push(show());
-  console.log(JSON.stringify([out, sent]));
+  // a topic of a chat has its own draft, and what it sends goes into the topic
+  box.value = "plain"; swapDraft("t/b/0badcafe"); out.push(show()); box.value = "in the topic";
+  const r = sendMessage(); await new Promise(setImmediate); release(); await r;
+  swapDraft("t/b"); out.push(show());
+  console.log(JSON.stringify([out, sent, into]));
 })();"""
-        out, sent = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []]])
-        self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []]])
+        out, sent, into = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
+        self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
+        self.assertEqual(into, [None, None, "0badcafe"])
         self.assertIn("stash(); swapDraft(null); team = t;", src)
-        self.assertIn("swapDraft(name && `${team}/${name}`); current = name;", src)
+        self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         import shutil
@@ -3278,13 +3283,13 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         page = page_text()
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
-        self.assertIn("saved.get(`${team}/${name}`)", sel)
+        self.assertIn("saved.get(key)", sel)
         self.assertIn("closePanels();", sel)  # an open menu or panel is the last member's
         self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
         self.assertIn("after !== next", page)  # a stale answer after leaving and returning is dropped
-        self.assertIn("saved.delete(key);", page)  # firing forgets the chat
+        self.assertIn("saved.delete(k); dropDraft(k);", page)  # firing forgets the chat, its topics too
         self.assertIn("shortcut: memory only", page)
 
     def test_page_tool_steps_fold_into_one_details_per_run(self):
@@ -3316,6 +3321,7 @@ class N {
   get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
   get offsetTop() { return boxes().indexOf(this) * 50; }
   get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
+  get previousElementSibling() { const c = this.parent.children; return c[c.indexOf(this) - 1] || null; }
   querySelectorAll() { return []; }  // no ```choice blocks here
   get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
   take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
@@ -3351,13 +3357,15 @@ let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember 
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, closeSearch = noop, drawRail = noop;
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {} }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
-  const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
+  urls.push(url);
+  const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("// Search in this chat")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("// Search in this chat")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -3458,6 +3466,19 @@ const out = {};
   out.hint = [await hinted(() => select("lead"))];  // only the hire event
   LOGS.lead.push({ ts: "t2", from: "you", kind: "msg", text: "q" }); await loadLog(); out.hint.push(!!log["data-nomsg"]);  // the first message
   out.hint.push(await hinted(() => select("qa")), await hinted(() => select("lead")));  // an empty log; back to the one with a message
+  // topics: a tab has its own log (?topic=) and kept nodes, All draws a line where the topic changes, the tab comes back with
+  // the chat, and a search hit or pin outside the open topic opens All
+  saved.clear(); current = logKey = null; next = 0; log.replaceChildren(); tpStore = {};
+  const e = (ts, text, topic) => ({ ts, from: "you", kind: "msg", text, ...topic && { topic } });
+  LOGS = { lead: [e("t1", "plain"), e("t2", "one", "d"), e("t3", "two", "d"), { ts: "t4", from: "coteam", kind: "event", text: "note" }, e("t5", "after")], qa: [] };
+  members = [{ name: "lead", topics: [{ id: "d", name: "Design" }] }, { name: "qa" }];
+  const drawn = () => boxes().map(b => b.cls === "tsep" ? "| " + b.textContent : b._e?.text).filter(Boolean);
+  select("lead"); await wait(); const all = drawn();
+  openTopic("d"); await wait(); const inTopic = [drawn(), urls.at(-1)];
+  calls = 0; openTopic(""); const kept = [drawn().length, calls];  // drawn from what was kept, before the poll answers
+  await wait(); openTopic("d"); select("qa"); await wait(); const other = topic; select("lead"); await wait(); const back = topic;
+  const hit = await entryOf(b => b._e?.text === "plain");
+  out.topics = [all, inTopic, kept, other, back, hit?._e.text, topic];
   console.log(JSON.stringify(out));
 })();
 """
@@ -3476,6 +3497,11 @@ const out = {};
         self.assertEqual(out["fetched"], [["r452"], "t452"])
         self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
         self.assertEqual(out["hint"], [[False, True], False, [False, True], [False, False]])
+        all_, in_topic, kept, other, back, hit, topic = out["topics"]
+        self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No topic", "after"])
+        self.assertEqual(in_topic[0], ["one", "two"])
+        self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
+        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
@@ -3501,6 +3527,58 @@ const out = {};
         self.assertEqual(out["pinPending"], ["", 50])  # a pending page is waited for, not taken for the start of the log
         self.assertEqual(out["pinLeft"], ["x", 250])  # another chat's history isn't loaded, its pins aren't touched
         self.assertEqual(out["hidden"], [250, 251])  # a page that arrives while Chat is hidden is dropped
+
+    def test_page_chat_topics_marks_queue_and_names(self):
+        # the topic tabs' data under node; the strip, menus and bars are checked in headless Chrome
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", next = 1, loadingLog = true, seen = {}, sent = [], opened = [];  // a log poll in flight hides nothing
+const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answered: "2", queued: 0, running: false }, { id: "b", name: "Bugs", answered: null, queued: 1, running: true }] }];
+const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, localStorage = { setItem() {}, getItem: () => null };
+const st = s => s, h = (tag, props, ...kids) => ({ tag, props, kids: kids.filter(Boolean), setAttribute() {} }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+const log = { offsetParent: true, children: [] }, els = { log, msg: { focus() {} } };
+const $ = id => els[id] ||= { dataset: {}, contains: () => false, querySelector: () => null, replaceChildren(...k) { this.kids = k; } };
+const document = {}, guard = f => f, attached = s => [s, []], attachment = s => s, nameOf = s => "Lead", time = () => "T";
+const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
+const openChat = (name, id) => { topic = id; opened.push(id); };
+""" + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
+(async () => {
+  const [a, b] = members[0].topics, marks = () => [tpUnread(a), tpUnread(b), tpMark(a), tpMark(b)], out = [marks()];
+  // a question in Design (and an answered one in Bugs): needs-you on Design only; All reads every topic
+  log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
+  readTopics(); out.push(marks());
+  openTopic("b"); log.children = []; readTopics(); out.push([marks()[2], savedTab("lead"), savedTab("qa")]);  // a tab not loaded keeps its mark
+  openTopic("a"); readTopics(); out.push(marks()[2]);  // loaded, and no open question any more
+  // the queue strip: All lists everything and says where each goes, a topic only its own and what it waits for
+  queueOpen = true;
+  const items = [{ from: "you", ts: "1", text: "x", topic: "a" }, { from: "you", ts: "2", text: "y", topic: "b" }, { from: "qa", ts: "3", text: "z" }];
+  const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
+  for (const id of ["", "a"]) { topic = id; drawQueue(items); out.push(els.queue.kids.map(text)); }
+  topic = ""; opened = [];
+  // a new name: one request for two Enters, the topic is shown at once and opened; a rename; an empty name cancels
+  naming = { id: "" }; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
+  out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
+  naming = { id: "a" }; tpInput = { value: "Looks" }; await saveName();
+  naming = { id: "a" }; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
+  out.push([sent, a.name, naming]);
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        start, asked, elsewhere, loaded, in_all, in_topic, created, renamed = out
+        self.assertEqual(start, [True, False, None, "working"])
+        self.assertEqual(asked, [False, False, "needs", "working"])
+        self.assertEqual(elsewhere, ["needs", "b", ""])
+        self.assertIsNone(loaded)
+        self.assertEqual(in_all[0], "▾3 queued")
+        self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [True, True])
+        self.assertEqual(in_topic[0], "▾1 queued here · waits until Lead finishes its turn in Bugs")
+        self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
+        self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -4345,7 +4423,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", readTopics = () => {}, drawTopics = () => {}, drawSeps = () => {};
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
@@ -9390,6 +9468,7 @@ const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
 let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
 const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
+const topicOf = id => members[0].topics?.find(x => x.id === id);
 """ + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
@@ -9426,10 +9505,21 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   queuedMine = ["hello", w._quote + "120 a minute"]; log = [w, other]; settleChoices();
   const read = [fields[0].disabled]; ot = { archived: true }; settleChoices(); read.push(fields[0].disabled);
   console.log(JSON.stringify([state(w), state(other), read]));
+  // an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
+  ot = {}; queuedMine = []; sent = [];
+  members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
+  const asked = entry(one), elsewhere = entry(one), shut = entry(one);
+  asked._e = { topic: "aaaaaaaa" }; elsewhere._e = {}; shut._e = { topic: "bbbbbbbb" };
+  log = [asked, elsewhere, { _mine: "no", _e: { topic: "bbbbbbbb" } }]; fields.splice(0, 1, ...[asked, shut].map(box => ({ closest: () => box })));
+  settleChoices();
+  const open = [state(asked), state(elsewhere), fields.map(f => f.disabled)];
+  await asked._choices[0].buttons[1].onclick();
+  console.log(JSON.stringify([open, sent[0].slice(3)]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        parsed, answered, settled, picked, queued = out
+        parsed, answered, settled, picked, queued, topics = out
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa"]])
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

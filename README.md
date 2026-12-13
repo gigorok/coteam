@@ -211,6 +211,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
+- A chat can have topics (+ New topic in its header): tabs under it, each with its own history, draft and queue. What you
+  write inside a tab goes into that topic; All is the whole chat, where you write without one. The member stays one session,
+  topics only sort. A tab's menu renames or closes it; closed ones can be reopened.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
