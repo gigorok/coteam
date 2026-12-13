@@ -720,7 +720,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (report) report.asks = asks;
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", who), time(e.ts)),
-      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text) }, "Reply"),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, who, e.text, name, t);
@@ -855,10 +855,12 @@ async function sendMessage() {
   const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
   if ((!text && !sent.length) || !name) return;
+  // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
+  const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
   if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
-  await sendTo(t, name, text, files, key?.split("/")[2]);  // the draft's key names its topic
+  await sendTo(t, name, text, files, into);
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -1043,9 +1045,10 @@ document.addEventListener("keydown", e => {
 
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
-function setReply(who, text) {
-  replyTo = who ? replyRef(who, text) : null;
-  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(brief(replyTo.text)).slice(0, 120)}`),
+function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
+  replyTo = who ? { ...replyRef(who, text), topic: id } : null;
+  const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();
 }
