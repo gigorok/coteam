@@ -3482,7 +3482,7 @@ const out = {};
   out.topics = [all, inTopic, kept, other, back, boxes().find(b => b.cls.includes(" hl"))?._e.text, topic];
   // an answer is read once a log asked for after it was known is drawn: not on a failed request, a chat left meanwhile, or a request already out
   const [design] = members[0].topics, mark = () => seen["t/lead/all"] || null;
-  seen = {}; design.answered = "t3"; const r_ = loadLog(); design.answered = "t6"; await r_; out.read_ = [mark()];
+  seen = {}; design.answers = ["t3"]; const r_ = loadLog(); design.answers = ["t6", "t3"]; await r_; out.read_ = [mark()];
   down = true; await loadLog().catch(() => {}); down = false; out.read_.push(mark());
   const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(mark()); await loadLog(); out.read_.push(seen["t/lead/d"]);
   openTopic(""); await wait(); await loadLog(); out.read_.push(mark());
@@ -3545,7 +3545,7 @@ const out = {};
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = r"""
 let team = "t", current = "lead", topic = "", view = "team", tab = "chat", next = 1, loadingLog = true, seen = {}, sent = [], opened = [];  // a log poll in flight hides nothing
-const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answered: "2", queued: 0, running: false }, { id: "b", name: "Bugs", answered: null, queued: 1, running: true }] }];
+const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answers: ["2"], queued: 0, running: false }, { id: "b", name: "Bugs", queued: 1, running: true }] }];
 const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, localStorage = { setItem() {}, getItem: () => null };
 const st = s => s, h = (tag, props, ...kids) => ({ tag, props, kids: kids.filter(Boolean), setAttribute() {} }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const log = { offsetParent: true, children: [] }, els = { log, msg: { focus() {} } };
@@ -3555,7 +3555,7 @@ const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadM
 const openChat = (name, id) => { topic = id; opened.push(id); };
 """ + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
-  const [a, b] = members[0].topics, marks = () => [tpUnread(a), tpUnread(b), tpMark(a), tpMark(b)], out = [marks()];
+  const [a, b] = members[0].topics, marks = () => [tpCount(a), tpCount(b), tpMark(a), tpMark(b)], out = [marks()];
   // a question in Design (and an answered one in Bugs): needs-you on Design only; the members poll reads nothing
   log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
   noteAsks(); out.push(marks());
@@ -3578,8 +3578,8 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         start, asked, elsewhere, loaded, in_all, in_topic, created, renamed = out
-        self.assertEqual(start, [True, False, None, "working"])
-        self.assertEqual(asked, [True, False, "needs", "working"])
+        self.assertEqual(start, [1, 0, None, "working"])
+        self.assertEqual(asked, [1, 0, "needs", "working"])
         self.assertEqual(elsewhere, ["needs", "b", ""])
         self.assertIsNone(loaded)
         self.assertEqual(in_all[0], "▾3 queued")
@@ -3587,6 +3587,26 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
         self.assertEqual(in_topic[0], "▾1 queued here · waits until Lead finishes its turn in Bugs")
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
         self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
+
+    def test_page_chat_topics_unread_count(self):
+        # answers newer than what the tab or All has shown; a topic the page just made has none
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+const team = "t", current = "lead", h = (tag, props, text) => [props["aria-label"], text];
+let seen = { "t/lead/a": "03", "t/lead/all": "05" };
+""" + cut("const tpCount", "const tpMark") + cut("const tpBadge", "function openTopic") + r"""
+const times = n => Array.from({ length: n }, (_, i) => String(40 - i));
+const out = [tpCount({ id: "a", answers: ["07", "06", "05", "04"] }), tpCount({ id: "b", answers: ["07", "05"] }), tpCount({ id: "c" })];
+out.push(tpBadge(tpCount({ id: "a", answers: times(19) })), tpBadge(tpCount({ id: "a", answers: times(20) })), tpBadge(0));
+seen = null; out.push(tpCount({ id: "a", answers: ["9"] }));
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [2, 1, 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
 
     def test_page_chat_topics_focus_moves_to_more(self):
         # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus

@@ -1607,9 +1607,10 @@ const savedTab = name => topicsOf(name).find(x => x.id === tpStore[`${team}/${na
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
 const topicQuery = () => topic ? `&topic=${topic}` : "";
 const tpAsked = x => !x.closed && !!tpStore[`${team}/${current}`]?.ask?.includes(x.id);
-const tpUnread = x => !!seen && !!x.answered && [x.id, "all"].every(k => x.answered > (seen[`${team}/${current}/${k}`] || ""));
+// Answers newer than what its tab or All has shown. The server sends the last 20 times, so 20 unread means "20+".
+const tpCount = x => !seen ? 0 : (x.answers || []).filter(ts => [x.id, "all"].every(k => ts > (seen[`${team}/${current}/${k}`] || ""))).length;
 const tpMark = x => tpAsked(x) ? st("needs") : x.running ? st("working") : x.queued ? st("queued") : null;
-const tpDot = () => h("span", { class: "dot", role: "img", "aria-label": "unread" });
+const tpBadge = (n, plus = n >= 20) => { const s = `${n}${plus ? "+" : ""}`; return n ? h("span", { class: "tp-n", role: "img", "aria-label": `${s} unread` }, s) : null; };
 
 function openTopic(id) {
   if (!current) return;
@@ -1618,8 +1619,8 @@ function openTopic(id) {
   else if (naming) { naming = null; drawTopics(); }
 }
 
-// The open tab's last answer (All reads every topic, …/all). By `answered`, not a message's time: the turn's result, which the server counts, comes after it.
-const tpAnswered = () => topic ? topicOf(topic)?.answered : topicsOf(current).map(x => x.answered).filter(Boolean).sort().at(-1);
+// The open tab's last answer (All reads every topic, …/all). By `answers`, not a message's time: the turn's result, which the server counts, comes after it.
+const tpAnswered = () => (topic ? [topicOf(topic)] : topicsOf(current)).map(x => x?.answers?.[0]).filter(Boolean).sort().at(-1);
 
 // Every members poll: which topics have an open question is noted from the drawn log.
 function noteAsks() {
@@ -1677,7 +1678,7 @@ async function saveName() {
     naming = null;
     if (n.id) { const x = topicOf(n.id); if (x) x.name = text; drawTopics(); focusTab(); }
     else {  // shown at once; the next poll brings the server's
-      m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null, last: null, answered: null, queued: 0, running: false }];
+      m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null, last: null, queued: 0, running: false }];
       openTopic(r.id); $("msg").focus();
     }
   }
@@ -1693,7 +1694,7 @@ function fillMenu(btn, items) {
   menu.style.top = `${r.bottom / z + 4}px`;
 }
 const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", onclick: () => { $("tp-menu").hidePopover(); run(); } }, ...kids);
-const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", { class: "g" }, tpMark(x) || (tpUnread(x) ? tpDot() : null)), el("span", `tn${x.closed ? " muted" : ""}`, x.name),
+const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", { class: "g" }, tpMark(x)), el("span", `tn${x.closed ? " muted" : ""}`, x.name), tpBadge(tpCount(x)),
   el("span", "when", x.closed || x.last ? pinWhen(x.closed || x.last) : ""));
 
 // The tabs under the chat's head, and what the open one changes around the log: the chip by Send, the closed topic's bar, the empty log's note.
@@ -1710,7 +1711,7 @@ function drawTopics() {
   $("tp-reopen").hidden = ro;
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
-  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpUnread(x)])]);
+  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)])]);
   if (strip.dataset.k === k) return;  // polls redraw only on a change
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
@@ -1722,7 +1723,7 @@ function drawTopics() {
     if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
     const on = x.id === topic;
     const t = button(`tp${on ? " on" : ""}`, x.id, { title: x.name, "aria-current": on ? "true" : null, onclick: () => openTopic(x.id) },
-      tpMark(x), el("span", "tn", x.name), x.closed ? el("span", "tp-tag", "closed") : null, !on && tpUnread(x) ? tpDot() : null);
+      tpMark(x), el("span", "tn", x.name), x.closed ? el("span", "tp-tag", "closed") : null, !on ? tpBadge(tpCount(x)) : null);
     tabs.set(x.id, on && !ro ? h("span", { class: "tp-open" }, t, button("tp-dots", "dots", { popovertarget: "tp-menu", "aria-label": `Rename or close ${x.name}`, onclick: ev => fillMenu(ev.currentTarget,
       [menuRow(() => startNaming(x), "Rename"), menuRow(guard(() => setClosed(x.id, !x.closed)), x.closed ? "Reopen" : "Close topic")]) }, "⋯")) : t);
   }
@@ -1731,7 +1732,8 @@ function drawTopics() {
     ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
   const label = () => {
     more.hidden = !hidden.length && !closed.length;
-    more.replaceChildren(...[hidden.some(tpAsked) ? st("needs") : hidden.some(tpUnread) ? tpDot() : null, hidden.length ? `${hidden.length} more ▾` : "Closed ▾"].filter(Boolean));
+    const counts = hidden.map(tpCount);
+    more.replaceChildren(...[hidden.some(tpAsked) ? st("needs") : null, hidden.length ? `${hidden.length} more ▾` : "Closed ▾", tpBadge(counts.reduce((a, n) => a + n, 0), counts.some(n => n >= 20))].filter(Boolean));
   };
   label();
   strip.replaceChildren(...[button(`tp${topic ? "" : " on"}`, "all", { "aria-current": topic ? null : "true", title: "The whole chat", onclick: () => openTopic("") }, "All"),

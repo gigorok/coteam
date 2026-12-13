@@ -412,7 +412,8 @@
   .tp-open { flex: none; display: flex; align-items: stretch; border-bottom: 2px solid var(--focus); }
   .tp-open > .tp { border: 0; }
   .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .tp :is(.st, .dot) { flex: none; }
+  .tp .st { flex: none; }
+  .tp-n { flex: none; min-width: 16px; box-sizing: border-box; padding: 0 5px; font: 600 10.5px/16px var(--sans); text-align: center; color: var(--on-focus); background: var(--focus); border-radius: 8px; }
   .tp-dots { align-self: center; padding: 0 4px; border: 0; border-radius: 4px; }
   .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   .tp:focus-visible, .tp-menu .row:focus-visible, .tsep button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
