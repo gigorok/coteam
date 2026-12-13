@@ -1056,6 +1056,62 @@ console.log(JSON.stringify(out));
         # the end mark: a finished turn whose answer went to you; not a failed or a running one
         self.assertEqual(out["answered"], ["tb foryou", "tb failed you", "tb working you"])
 
+    def test_page_live_now_cells(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+const span = ts => "span:" + (typeof ts === "number" ? "num" : ts), ago = ts => "ago:" + ts, spendUnknown = () => false;
+const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
+const first = s => (s || "").split("\\n")[0], compacting = m => m?.compacting, stalled = o => o?.stuck ? { textContent: "no step for 12 min" } : null;
+const skew = 0, doneIn = p => p.filter(i => i.status === "completed").length;
+const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false && k !== "") }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+""" + cut("function lvTurn", "// a long name keeps its end") + """
+const running = { start: "s1", end: null, from: "lead", text: "[schedule] Fix the form" }, mine = { start: "s0", end: "e0", from: "you", text: "go", outcome: "done", to_you: true };
+const cell = (om, turns = [], fired, o = {}) => {
+  const m = { name: "rita", turns, fired }, om2 = om && { name: "rita", state: "idle", queued: 0, status: "", ...om };
+  const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) }, o);
+  const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
+  return [c.p.class, c.kids.map(line => line.kids.map(text)), c.p.title];
+};
+const plan = [{ status: "completed" }, { status: "pending" }];
+console.log(JSON.stringify([
+  cell({ state: "working", since: { ts: "t0", text: "old" }, step: "Bash: npm test", plan, queued: 2 }, [running]),
+  cell({ state: "done" }, [running]),  // the turn is ahead of the overview
+  cell({ state: "working", since: { ts: "t0", text: "Do it\\nlater" }, compacting: "2026-12-13T14:00:00+00:00", plan }, [mine]),
+  cell({ state: "working", stuck: true, step: "Bash: sleep" }, [running]),
+  cell({ name: "lead", state: "done", status_text: "Needs you: pick one", status_ts: "t1" }),
+  cell({ state: "blocked", status: "blocked: no key", status_ts: "t2" }),
+  cell({ state: "failed", error: { ts: "t3", text: "turn failed\\nboom" } }),
+  cell({ state: "queued", queued: 2 }, [], false, { over: "$5 of $5" }),
+  cell({ state: "queued", queued: 1 }),
+  cell({ state: "done", status: "done: shipped", status_ts: "t4", answer: { ts: "t5", text: "**All** `green`\\nmore" } }, [mine]),
+  cell({ state: "done", status: "done: shipped", status_ts: "t4" }, [{ ...mine, to_you: false }]),
+  cell({ state: "idle", status: "working: old" }),
+  cell(null, [], true),
+]));
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        work, quiet = "nw", "nw quiet"
+        self.assertEqual(json.loads(r.stdout), [
+            [work, [["Fix the form", "span:s1"], ["Bash: npm test", "plan 1/2", "2 queued"]], "Fix the form\nBash: npm test"],
+            [work, [["Fix the form", "span:s1"]], "Fix the form"],
+            [work, [["Do it", "span:t0"], ["compacting context, span:num"]], "Do it\ncompacting context, span:num"],
+            [work, [["Fix the form", "span:s1"], ["no step for 12 min"]], "Fix the form\nno step for 12 min"],
+            [work, [["pick one", "span:t1"], ["needs you"]], "pick one\nneeds you"],
+            [work, [["no key", "span:t2"], ["blocked"]], "blocked: no key\nblocked"],
+            [work, [["turn failed", "ago:t3"], ["failed"]], "turn failed\nboom\nfailed"],
+            [work, [["2 messages wait"], ["spend cap reached"]], "2 messages wait\nspend cap reached"],
+            [work, [["1 message waits"]], "1 message waits"],
+            [work, [["All green", "ago:t5"], ["answer for you"]], "**All** `green`\nmore\nanswer for you"],
+            [quiet, [["shipped", "ago:t4"]], "done: shipped"],
+            [quiet, [["idle"]], "idle"],
+            [quiet, [["fired"]], "fired"],
+        ])
+
     def test_page_live_shows_active_members_and_filters(self):
         import shutil
         if not shutil.which("node"):
@@ -1063,7 +1119,8 @@ console.log(JSON.stringify(out));
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-const view = "live", span = () => "", time = () => "", st = s => ({ p: {}, kids: [] }), spin = () => "", spendUnknown = () => false;
+const view = "live", span = () => "", ago = () => "", time = () => "19:59", st = s => ({ p: { st: s }, kids: [] }), spin = () => "", spendUnknown = () => false;
+const first = s => (s || "").split("\\n")[0], compacting = () => null, stalled = () => null, doneIn = () => 0;
 const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const order = { folders: [], teams: [] }, ARCH = " Archived";
 const allTeams = () => [], teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
@@ -1085,8 +1142,11 @@ const rows = () => all(tl(), n => n.p.class === "lv-name" || n.p.class === "lv-r
 const counts = () => $("lv-stuck").kids.filter(n => n.p.class === "lv-count");
 const press = k => counts().find(n => n.p["data-k"] === `n:${k}`).p.onclick();
 const out = {};
+const sums = () => all(tl(), n => n.p.class === "lv-row lv-grp").map(g => g.kids[1]).map(c => all(c, n => n.p.class === "nw-n").map(n => n.p.title));
 const snap = key => out[key] = { axis: tl().p.class === "empty" ? text(tl()) : text(tl().kids[1].kids[0]), rows: rows(), counts: counts().map(n => text(n) + (n.p["aria-pressed"] === "true" ? "*" : "")) };
 drawLive(); snap("first");
+out.sums = sums();
+out.head = text(tl().kids[1].kids[1]);
 out.long = all(tl(), n => n.p.class === "lv-nm").map(n => n.kids.map(text)).find(k => k.length > 1);
 const ux = liveData.teams[0].members[3];  // running by the turns, still idle in the older overview
 ux.turns = [{ start: "2026-12-13T13:59:00+00:00", end: null }]; drawLive(); snap("running"); ux.turns = []; drawLive();
@@ -1105,18 +1165,20 @@ console.log(JSON.stringify(out));
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         # only those working, queued, blocked, failed or needing you; the rest behind one row per team. No folder comes first.
-        self.assertEqual(out["first"], {"axis": "2 teams, 5 of 8 members", "counts": ["1 needs you", "1 blocked", "1 failed", "1 queued"],
+        self.assertEqual(out["sums"], [["1 needs you", "1 blocked"], ["1 working", "1 failed", "1 queued"]])
+        self.assertEqual(out["head"], "Now 19:59")
+        self.assertEqual(out["first"], {"axis": "5 of 8 members", "counts": ["1 needs you", "1 blocked", "1 failed", "1 queued"],
                                         "rows": ["web/lead", "web/Integration tests 2", "li:web ▸2 idle false", "api/server", "api/qa", "api/db", "li:api ▸1 idle false"]})
         self.assertEqual(out["long"], ["Integration t", "ests 2"])  # the end stays readable
         self.assertEqual(out["running"]["rows"][:4], ["web/lead", "web/Integration tests 2", "web/ux", "li:web ▸1 idle false"])
         self.assertEqual(out["open"]["rows"][:5], ["web/lead", "web/Integration tests 2", "li:web ▾2 idle true", "web/docs", "web/ux"])
-        self.assertEqual((out["all"]["axis"], len(out["all"]["rows"])), ("2 teams, 8 members", 8))
+        self.assertEqual((out["all"]["axis"], len(out["all"]["rows"])), ("8 members", 8))
         self.assertEqual((out["blocked"]["rows"], out["blocked"]["counts"][1]), (["web/Integration tests 2"], "1 blocked*"))
         self.assertEqual((out["gone"]["counts"], out["gone"]["axis"]), (["1 needs you", "0 blocked*", "1 failed", "1 queued"], "No members match."))
-        self.assertEqual((out["cleared"]["counts"], out["cleared"]["axis"]), (["1 needs you", "1 failed", "1 queued"], "2 teams, 7 of 8 members"))  # web's fold is still open
+        self.assertEqual((out["cleared"]["counts"], out["cleared"]["axis"]), (["1 needs you", "1 failed", "1 queued"], "7 of 8 members"))  # web's fold is still open
         self.assertEqual(out["options"], ["Folders", "f:Shop"])
-        self.assertEqual((out["folder"]["axis"], out["folder"]["rows"][0]), ("1 team, 4 members", "web/lead"))
-        self.assertEqual(out["moved"]["axis"].split(",")[0], "2 teams")
+        self.assertEqual((out["folder"]["axis"], out["folder"]["rows"][0]), ("4 members", "web/lead"))
+        self.assertEqual(out["moved"]["axis"], "7 of 8 members")
 
     def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
         import shutil
