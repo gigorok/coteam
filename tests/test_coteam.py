@@ -1202,14 +1202,15 @@ console.log(JSON.stringify(out));
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         for part in ('"data-lane": `${t.id}/${m.name}`', 'class: "lv-arrow", "data-from": `${x.team}/${x.from}`, "data-to": `${x.team}/${x.to}`',
-                     ".lv-arrow { opacity: .3; } .lv-arrow.on { opacity: 1; }", "\n  lvMark();\n"):
+                     ".lv-arrow { opacity: .3; } .lv-arrow.on { opacity: 1; }", "\n  lvShown = null; lvMark();\n"):
             self.assertIn(part, page)
         self.assertNotIn("transition", cut("  .lv-arrow {", "  .lv-layer .lv-tick"))
         js = """
 const classes = () => { const s = new Set(); return { s, toggle(c, on) { if (on === undefined) throw new Error("toggle needs a boolean"); on ? s.add(c) : s.delete(c); } }; };
 const arrow = (from, to) => ({ dataset: { from, to }, classList: classes() }), row = lane => ({ dataset: { lane }, classList: classes() });
 let arrows = [arrow("w/lead", "w/bob"), arrow("w/amy", "w/lead"), arrow("w/bob", "w/amy")], rows = ["w/lead", "w/bob", "w/amy", "w/sue"].map(row);
-const on = {}, box = { contains: f => !!f.inBox, querySelectorAll: s => s === ".lv-arrow" ? arrows : rows, addEventListener: (k, f) => on[k] = f };
+let paints = 0;
+const on = {}, box = { contains: f => !!f.inBox, querySelectorAll: s => s === ".lv-arrow" ? (paints++, arrows) : rows, addEventListener: (k, f) => on[k] = f };
 const keys = [], document = { activeElement: {}, addEventListener: (k, f) => keys.push(f) }, $ = () => box;
 """ + cut("// The arrows are faint", "function drawLive") + """
 const at = lane => ({ target: { closest: () => lane ? { dataset: { lane } } : null } });
@@ -1225,13 +1226,17 @@ box.onpointerover(at("w/amy")); out.push(lit());  // a redraw or scroll under a 
 box.onpointermove(at("w/amy")); out.push(lit());  // the pointer moved: it takes over
 box.onpointerdown(); box.onpointerleave(); out.push(lit());  // a clicked bar's focus doesn't stick
 keys[0](); document.activeElement = {}; on.focusout(); out.push(lit());  // focus left the lanes
-focus("w/bob"); arrows = [arrow("w/lead", "w/bob")]; rows = ["w/lead", "w/bob"].map(row); lvMark(); out.push(lit());  // a redraw
+focus("w/bob"); arrows = [arrow("w/lead", "w/bob")]; rows = ["w/lead", "w/bob"].map(row); lvShown = null; lvMark(); out.push(lit());  // a redraw, the same member
+box.onpointermove(at("w/lead")); keys[0](); out.push(lit());  // a key that leaves focus in place: back to the focused member
+box.onpointermove(at("w/sue")); out.push(lit()); box.onpointerdown(); keys[0](); box.onpointerdown(); out.push(lit());
+const before = paints; box.onpointermove(at("w/sue")); box.onpointerover(at("w/sue")); box.onpointerdown(); out.push(paints - before);  // same member: no repaint
 console.log(JSON.stringify(out));
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), [["110", "bob amy"], ["000", ""], ["000", ""], ["000", ""], ["101", "lead amy"],
-                                                ["101", "lead amy"], ["011", "lead bob"], ["000", ""], ["000", ""], ["1", "lead"]])
+                                                ["101", "lead amy"], ["011", "lead bob"], ["000", ""], ["000", ""], ["1", "lead"],
+                                                ["1", "lead"], ["0", ""], ["0", ""], 0])
 
     def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
         import shutil

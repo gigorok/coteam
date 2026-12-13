@@ -466,10 +466,12 @@ function lvArrow(x, from, to) {
 }
 // The arrows are faint. The member under the pointer, or with the keyboard's focus if a key was used last, shows theirs in
 // full, and the members at the other ends get a mark. A redraw applies it again; by member, so it doesn't flicker.
-let lvHover = "", lvKeys = true;
+let lvHover = "", lvKeys = true, lvShown = null;  // lvShown: whose arrows are lit, null after a redraw
 function lvMark() {
   const box = $("lv-tl"), f = document.activeElement, peers = new Set();
   const key = lvKeys && box.contains(f) && f.closest("[data-lane]")?.dataset.lane || lvHover;
+  if (key === lvShown) return;  // every pointer move and keypress comes here
+  lvShown = key;
   for (const a of box.querySelectorAll(".lv-arrow")) {
     const { from, to } = a.dataset, on = from === key || to === key;
     a.classList.toggle("on", on);
@@ -480,11 +482,11 @@ function lvMark() {
 const lvPoint = e => { lvHover = e.target.closest?.("[data-lane]")?.dataset.lane || ""; lvMark(); };
 $("lv-tl").onpointerover = lvPoint;  // also when a scroll brings another lane under a resting pointer
 $("lv-tl").onpointermove = e => { lvKeys = false; lvPoint(e); };
-$("lv-tl").onpointerdown = () => { lvKeys = false; };
+$("lv-tl").onpointerdown = () => { lvKeys = false; lvMark(); };
 $("lv-tl").onpointerleave = () => { lvHover = ""; lvMark(); };
 $("lv-tl").addEventListener("focusin", lvMark);
 $("lv-tl").addEventListener("focusout", lvMark);
-document.addEventListener("keydown", () => { lvKeys = true; });
+document.addEventListener("keydown", () => { lvKeys = true; lvMark(); });
 function drawLive() {
   if (view !== "live" || !liveData || !over) return;
   const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
@@ -566,7 +568,7 @@ function drawLive() {
     h("div", { class: "nw" }, el("b", "", `Now ${time(d.now, true)}`)), h("div", { class: "lv-track", "aria-hidden": "true" }, times));
   keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...counts.flatMap((b, i) => i ? [el("span", "muted", "·"), b] : [b])));
   keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(sections.length ? h("div", { class: "lv-box" }, layer, axis, sections) : el("p", "empty", lvOnly ? "No members match." : "No teams yet.")));
-  lvMark();
+  lvShown = null; lvMark();
 }
 // The card of a bar: who asked, what, when; Open chat, and Stop while it runs. It follows the polls while open.
 const lvWhen = u => u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working";
