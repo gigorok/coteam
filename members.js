@@ -349,6 +349,7 @@ async function previewText(url, body, markdown) {
 let liveData = null, liveBusy = false, liveWait = 0, lvCard = null;  // liveWait: when the oldest unanswered poll was asked, 0 once answered
 let lvTeam = "", lvAll = false, lvOnly = "";  // until a reload: a team id or "f:<folder>"; idle members too; only those in this state
 const lvOpen = new Set();  // teams whose idle members show
+let lvSeq = 0;  // numbers the card's asks: an answer older than the one it shows is dropped
 $("lv-team").onchange = e => { lvTeam = e.target.value; drawLive(); };
 $("lv-all").onchange = e => { lvAll = e.target.checked; drawLive(); };
 function lvStale() {
@@ -364,14 +365,14 @@ async function loadLive() {
   if (liveBusy) return;  // one request at a time: a slow one isn't overtaken by the next poll
   liveBusy = true;
   try {
-    const c = $("lv-card").open ? lvCard : null, now = c && !c.done ? await lvMember(c).catch(() => null) : null;  // before the turns: see openTurn
+    const c = $("lv-card").open ? lvCard : null, seq = ++lvSeq, now = c && !c.done ? await lvMember(c).catch(() => null) : null;  // before the turns: see openTurn
     const d = await api("/api/live?since=60", undefined, null);
     liveWait = 0;
     lvStale();
     if (view !== "live") return;
     liveData = d;
     drawLive();
-    if (c && c === lvCard) lvFill(c, d, now);
+    if (c && c === lvCard) lvFill(c, seq, d, now);
   } finally { liveBusy = false; }
 }
 // where a time is across the lanes, in %: `since` at the left edge, "now" a little short of the right one
@@ -394,6 +395,8 @@ function lvState(m) {
     note: need ? "needs you" : working ? (m.since ? span(m.since.ts) : "working") : m.queued ? `${m.queued} queued` : m.state === "idle" ? "" : m.state,
     text: kind === "needs" ? `Needs you: ${need}` : kind === "blocked" ? m.status : kind ? `${m.queued} message${m.queued > 1 ? "s wait" : " waits"}` : "" };
 }
+// by the turns, which can be newer than the overview's state
+const lvRuns = m => m.turns.length > 0 && !m.turns.at(-1).end;
 // a long name keeps its end ("Integration tests 2"), which tells two apart
 const lvName = s => h("span", { class: "lv-nm" }, s.length > 14 ? [el("span", "", s.slice(0, -6)), el("span", "end", s.slice(-6))] : el("span", "", s));
 // Where a lane's turns are drawn, [left, width] in %. Right to left: a bar ends no later than the next one begins (the last
@@ -452,7 +455,7 @@ function drawLive() {
   });
   let y = 28, shown = 0;  // the axis row; the heights are app.css's, for the arrows
   for (const { t, o, list } of teams) {
-    const on = r => lvOnly ? r.s.st === lvOnly : lvAll || busy.includes(r.s.st);
+    const on = r => lvOnly ? r.s.st === lvOnly : lvAll || busy.includes(r.s.st) || lvRuns(r.m);
     const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
     if (lvOnly && !active.length) continue;
     const name = t.archived ? `${t.name} (archived)` : t.name;
@@ -464,7 +467,7 @@ function drawLive() {
       const spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
       if (s.kind && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }, now - from >= 5 && h("b", {}, s.text)));
-      if (m.turns.length && !m.turns.at(-1).end) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
+      if (lvRuns(m)) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
       rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, s.st, s.note !== s.st && s.note].filter(Boolean).join(", ") },
         st(s.st), lvName(m.display), el("span", "n", s.note)), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
@@ -501,12 +504,16 @@ function drawLive() {
 }
 // The card of a bar: who asked, what, when; Open chat, and Stop while it runs. It follows the polls while open.
 const lvWhen = u => u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working";
-// What a later /api/live answer says about the card's turn. `now`: the member as asked before it.
-function lvFill(c, d, now) {
+// What a later /api/live answer says about the card's turn. `seq`: when it was asked (lvSeq); `now`: the member as asked before it.
+function lvFill(c, seq, d, now) {
+  if (seq < c.seq) return;
+  c.seq = seq;
   const turns = d.teams.find(x => x.id === c.t.id)?.members.find(x => x.name === c.m.name)?.turns, last = turns?.at(-1);
   // shortcut: two turns with the same sender and text starting in the same second look alike; add a turn id to /api/live if that happens
   const u = turns?.find(x => x.start === c.u.start && x.from === c.u.from && x.text === c.u.text);
-  if (!u && last && !last.end && !last.start) return;  // a long turn whose start left the log tail: nothing new to tell
+  const noStop = () => { if (c.stop) { if (document.activeElement === c.stop) c.close.focus(); c.stop.remove(); c.stop = null; } };
+  // a long turn whose start left the log tail can't be told from a later one any more: no tokens or Stop for it
+  if (!u && last && !last.end && !last.start) { c.tok.textContent = ""; return noStop(); }
   if (u) c.when.textContent = lvWhen(u);
   else if (!c.done) c.when.textContent = "ended";
   if (u && u === last && !u.end) {
@@ -516,8 +523,14 @@ function lvFill(c, d, now) {
   } else {
     c.done = true;
     c.tok.textContent = "";
-    if (c.stop) { if (document.activeElement === c.stop) c.close.focus(); c.stop.remove(); c.stop = null; }
+    noStop();
   }
+}
+// where focus goes when a bar, a lane or an Idle row is gone (its member folded or was filtered): the lane, the team's Idle row, the Team filter
+function lvNear(key) {
+  const [, t, m] = /^(?:tb|ln|li):([^/]+)\/?([^/]*)/.exec(key);
+  const all = [...$("lv-tl").querySelectorAll("a, button")];
+  return [key, `ln:${t}/${m}`, `li:${t}`].map(k => all.find(e => e.dataset.k === k)).find(Boolean) || $("lv-team");
 }
 function openTurn(t, m, u) {
   const box = $("lv-card"), v = lvTurn(u), err = el("p", "lv-err"), close = () => box.close();
@@ -533,8 +546,8 @@ function openTurn(t, m, u) {
   // still runs at the second answer it did at the first, and the pid is its own.
   // The output tokens are read the same way, so they are never a later turn's.
   if (!c.done) (async () => {
-    const now = await lvMember(c), d = await api("/api/live?since=60", undefined, null);
-    lvFill(c, d, now);
+    const seq = ++lvSeq, now = await lvMember(c), d = await api("/api/live?since=60", undefined, null);
+    lvFill(c, seq, d, now);
   })().catch(e => { err.textContent = e.message; });
   const from = v.from && (t.members.find(x => x.name === v.from)?.display || v.from);
   box.replaceChildren(
@@ -543,8 +556,7 @@ function openTurn(t, m, u) {
     ...from ? [h("p", {}, "Asked by ", h("b", {}, from))] : [],
     ...v.text ? [h("p", { class: "lv-text" }, v.text)] : [], c.tok, err,
     h("div", { class: "actions" }, c.close, h("a", { class: "btn", href: `#/teams/${t.id}/chat/${m.name}`, onclick: close }, "Open chat"), c.stop || ""));
-  // the poll may have replaced the bar that opened the card: focus its successor, or the member's lane
-  box.onclose = () => [`tb:${t.id}/${m.name}/${u.start}`, `ln:${t.id}/${m.name}`].map(k => [...$("lv-tl").querySelectorAll("a, button")].find(e => e.dataset.k === k))
-    .find(Boolean)?.focus({ preventScroll: true });
+  // the poll may have replaced the bar that opened the card: focus its successor, or what is nearest
+  box.onclose = () => lvNear(`tb:${t.id}/${m.name}/${u.start}`).focus({ preventScroll: true });
   box.showModal();
 }

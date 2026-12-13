@@ -1088,6 +1088,8 @@ const out = {};
 const snap = key => out[key] = { axis: tl().p.class === "empty" ? text(tl()) : text(tl().kids[1].kids[0]), rows: rows(), counts: counts().map(n => text(n) + (n.p["aria-pressed"] === "true" ? "*" : "")) };
 drawLive(); snap("first");
 out.long = all(tl(), n => n.p.class === "lv-nm").map(n => n.kids.map(text)).find(k => k.length > 1);
+const ux = liveData.teams[0].members[3];  // running by the turns, still idle in the older overview
+ux.turns = [{ start: "2026-12-13T13:59:00+00:00", end: null }]; drawLive(); snap("running"); ux.turns = []; drawLive();
 all(tl(), n => n.p["data-k"] === "li:web")[0].p.onclick(); snap("open");
 $("lv-all").onchange({ target: { checked: true } }); snap("all");
 $("lv-all").onchange({ target: { checked: false } });
@@ -1106,6 +1108,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["first"], {"axis": "2 teams, 5 of 8 members", "counts": ["1 needs you", "1 blocked", "1 failed", "1 queued"],
                                         "rows": ["web/lead", "web/Integration tests 2", "li:web ▸2 idle false", "api/server", "api/qa", "api/db", "li:api ▸1 idle false"]})
         self.assertEqual(out["long"], ["Integration t", "ests 2"])  # the end stays readable
+        self.assertEqual(out["running"]["rows"][:4], ["web/lead", "web/Integration tests 2", "web/ux", "li:web ▸1 idle false"])
         self.assertEqual(out["open"]["rows"][:5], ["web/lead", "web/Integration tests 2", "li:web ▾2 idle true", "web/docs", "web/ux"])
         self.assertEqual((out["all"]["axis"], len(out["all"]["rows"])), ("2 teams, 8 members", 8))
         self.assertEqual((out["blocked"]["rows"], out["blocked"]["counts"][1]), (["web/Integration tests 2"], "1 blocked*"))
@@ -1122,7 +1125,7 @@ console.log(JSON.stringify(out));
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-let view = "live", asked = 0, drawn = 0, members = 0, turns = [], release, fail = false, out_tokens = 3100, clock = 1;
+let view = "live", asked = 0, drawn = 0, members = 0, turns = [], release, fail = false, out_tokens = 3100, clock = 1, held = false, free;
 Date.now = () => clock;
 const drawLive = () => drawn++, lvTurn = u => u, span = () => "a while", time = t => t, poll = f => f, document = { activeElement: null };
 const el = (tag, cls, text) => ({ textContent: text, setAttribute() {} });
@@ -1131,9 +1134,16 @@ let box; const card = { open: false, textContent: "", replaceChildren: (...k) =>
 const stale = { textContent: "" }, $ = id => id === "lv-stale" ? stale : card;
 const api = async url => { if (url === "/api/members") { members++; return [{ name: "bob", turn: 7, out_tokens }]; }
   if (fail) throw new Error("down");
-  return asked++ || release === null ? { teams: [{ id: "web", members: [{ name: "bob", turns }] }] } : new Promise(r => release = r); };
+  const d = { teams: [{ id: "web", members: [{ name: "bob", turns }] }] };
+  if (held) { held = false; return new Promise(r => free = () => r(d)); }  // an answer that comes late, with what was so then
+  return asked++ || release === null ? d : new Promise(r => release = r); };
 """ + line_of(page, "const tok =") + line_of(page, "const outTok") + cut("let liveData", "// where a time is") + cut("const lvWhen", "  box.showModal();") + """  box.showModal();
 }
+""" + cut("function keepFocus", "\n}\n") + """
+}
+const leave = () => {
+""" + line_of(page, '  if (view === "live") poll(loadLive)()') + """
+};
 (async () => {
   const out = [], tick = () => new Promise(r => setTimeout(r)), stop = () => box.at(-1).kids.at(-1), tokens = () => box.at(-3).textContent || "";
   const state = () => stop().gone ? "gone" : stop().disabled ? "off" : "on", bob = [{ id: "web", name: "Web", members: [] }, { name: "bob" }];
@@ -1159,6 +1169,23 @@ const api = async url => { if (url === "/api/members") { members++; return [{ na
   clock = 1000; await failed(); out.push(note());
   clock = 12000; await failed(); out.push(note());
   fail = false; await loadLive(); out.push(note());
+  // leaving Live drops an unanswered poll's clock: no "stale" on the way back
+  clock = 20000; fail = true; await failed(); view = "dash"; leave();
+  clock = 40000; view = "live"; await failed(); out.push(note()); fail = false; await loadLive();
+  // the opening ask answers after a later poll: what the card shows stays
+  turns = [u]; held = true; openTurn(...bob, u); await tick();
+  turns = [{ ...u, end: "s9", outcome: "done" }]; await loadLive(); free(); await tick(); out.push([box[1].textContent, tokens(), state()]);
+  // the turn's start left the log tail under an armed Stop
+  turns = [u]; openTurn(...bob, u); await tick(); const armed = state();
+  turns = [{ ...u, start: null }]; await loadLive(); out.push([armed, tokens(), state()]);
+  // focus, when what had it is gone: the lane, the team's Idle row, the Team filter (all `card` here)
+  let keys = []; const got = [];
+  card.querySelectorAll = () => keys.map(k => ({ dataset: { k }, focus: () => got.push(k) }));
+  card.focus = () => got.push("filter");
+  for (keys of [["ln:web/bob", "li:web"], ["li:web"], []]) card.onclose();
+  const lane = { dataset: { k: "ln:web/bob" } }; document.activeElement = lane; keys = ["li:web"];
+  keepFocus({ contains: () => true, querySelectorAll: card.querySelectorAll }, () => {});
+  out.push(got);
   console.log(JSON.stringify(out));
 })();
 """
@@ -1166,7 +1193,8 @@ const api = async url => { if (url === "/api/members") { members++; return [{ na
         self.assertEqual(r.returncode, 0, r.stderr)
         line = "This turn: 3.1k tokens out"  # only on a card whose turn is still the running one
         self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", "", line, "", "This turn: 100 tokens out",
-                                                ["This turn: 200 tokens out", "on"], ["s1 to s9, done", "", "gone"], 0, "", "stale", ""])
+                                                ["This turn: 200 tokens out", "on"], ["s1 to s9, done", "", "gone"], 0, "", "stale", "",
+                                                "", ["s1 to s9, done", "", "gone"], ["on", "", "gone"], ["ln:web/bob", "li:web", "filter", "li:web"]])
 
     def test_page_automations_list_every_team_from_one_request(self):
         import shutil
