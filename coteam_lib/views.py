@@ -680,8 +680,9 @@ def member_view(name, m, now):
 
 
 def log_turns(name, entries, running):
-    """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}. An incoming
-    message starts one; nothing marks a good end, so `end` is its last line and only a result mark says "done"."""
+    """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}, plus
+    `to_you` where a result was for the human. An incoming message starts one; nothing marks a good end, so `end` is its
+    last line and only a result mark says "done"."""
     turns, cur = [], None
     for e in entries:
         ts, frm, kind, text = e["ts"], e["from"], e["kind"], e["text"]
@@ -702,6 +703,8 @@ def log_turns(name, entries, running):
             cur["end"] = ts
             if kind == "result":
                 cur["outcome"] = "done"
+                if e.get("to") == "you":
+                    cur["to_you"] = True
         elif frm != "coteam":
             continue
         elif kind == "event" and (text.startswith("stopped by ") or text == "stopped: app closed"):
@@ -722,7 +725,7 @@ def log_turns(name, entries, running):
                 cur["outcome"] = "done"
     if running and turns and not turns[-1]["closed"]:
         turns[-1].update(end=None, outcome=None)
-    return [{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")} for t in turns]
+    return [{**{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")}, **({"to_you": True} if t.get("to_you") else {})} for t in turns]
 
 
 def live(since=None):

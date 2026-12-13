@@ -962,6 +962,9 @@
   .lv .tb.failed { border-color: var(--block); border-right-width: 4px; background: color-mix(in srgb, var(--block) 14%, var(--panel)); }
   .lv .tb.you { border-left: 4px solid var(--focus); }
   .lv .tb.auto { border-left: 4px double var(--muted); }
+  .lv .tb.foryou { border-right: 4px solid var(--focus); }
+  .lv .tb.you.foryou { border-inline-width: 3px; }  /* both marks: a shortest bar (8px) still shows what's between them */
+  #lv-team { width: auto; max-width: 220px; margin-left: 6px; }
   .lv-end { position: absolute; top: 50%; width: 3px; height: 24px; margin-top: -12px; background: var(--work); }
   @media (prefers-reduced-motion: no-preference) { .lv-end { animation: lvpulse 2.4s ease-in-out infinite; } @keyframes lvpulse { 50% { opacity: .35; } } }
   .lv .sp.blocked { color: var(--block); border-block: 1px solid color-mix(in srgb, var(--block) 45%, transparent); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--block) 15%, transparent) 0 4px, transparent 4px 9px); }
