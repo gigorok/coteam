@@ -441,7 +441,7 @@
   .tp-closed { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   .tp-closed span { flex: 1; }
   #say.shut :is(#compose, #under, #cmds) { display: none; }  /* a closed topic takes no messages */
-  .conv:has(#say.shut) .reply-btn { display: none; }
+  .conv:has(#say.shut:not(.byreply)) .reply-btn { display: none; }
   /* a member's plan: a section in Details; with them shut, one line above the composer that opens to the list */
   #plan { flex: none; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
   #plan:not([hidden]) ~ :is(#queue, #say) { border-top: 0; }

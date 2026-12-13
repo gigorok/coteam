@@ -3360,7 +3360,7 @@ log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => 
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
-let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
+let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
@@ -3487,12 +3487,21 @@ const out = {};
   await wait(); openTopic("d"); select("qa"); await wait(); const other = topic; select("lead"); await wait(); const back = topic;
   await pickHit({ ts: "t1", from: "you", text: "plain" });  // as a click on the search hit: opening All closes the search, and still jumps
   out.topics = [all, inTopic, kept, other, back, boxes().find(b => b.cls.includes(" hl"))?._e.text, topic];
-  // an answer is read once a log asked for after it was known is drawn: not on a failed request, a chat left meanwhile, or a request already out
-  const [design] = members[0].topics, mark = () => seen["t/lead/all"] || null;
-  seen = {}; design.answers = ["t3"]; const r_ = loadLog(); design.answers = ["t6", "t3"]; await r_; out.read_ = [mark()];
-  down = true; await loadLog().catch(() => {}); down = false; out.read_.push(mark());
-  const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(mark()); await loadLog(); out.read_.push(seen["t/lead/d"]);
-  openTopic(""); await wait(); await loadLog(); out.read_.push(mark());
+  // read = drawn: a topic's count clears on its tab, or in All only once its unread answers are inside the window, and
+  // the member's own mark waits for that
+  const a = (ts, topic) => ({ ts, from: "lead", kind: "msg", text: "a" + ts, ...topic && { topic } });
+  const [design] = members[0].topics, marks = () => [seen["t/lead/d"] || null, seen["t/lead"] || null];
+  saved.clear(); current = logKey = null; next = 0; since = null; log.replaceChildren(); tpStore = {}; topic = ""; seen = {};
+  LOGS = { lead: [a("t100", "d"), ...Array.from({ length: 200 }, (_, i) => a("t" + (200 + i)))], qa: [] };
+  design.answers = ["t100"];
+  select("lead"); await wait(); await loadLog(); out.read_ = [marks()];
+  openTopic("d"); await wait(); await loadLog(); out.read_.push(marks());
+  openTopic(""); await wait(); await loadLog(); out.read_.push(marks());
+  // and only one known before the request: not on a failed one, a chat left meanwhile, or a request already out
+  const r_ = loadLog(); design.answers = ["t500", "t100"]; await r_; out.read_.push(seen["t/lead/d"]);
+  down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
+  const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
+  await loadLog(); out.read_.push(seen["t/lead/d"]);
   console.log(JSON.stringify(out));
 })();
 """
@@ -3516,7 +3525,7 @@ const out = {};
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
         self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
-        self.assertEqual(out["read_"], ["t3", "t3", "t3", "t6", "t6"])
+        self.assertEqual(out["read_"], [[None, None], ["t100#01", "t100"], ["t100#01", "t399"], "t100#01", "t100#01", "t100#01", "t500#01"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
@@ -3560,6 +3569,7 @@ const $ = id => els[id] ||= { dataset: {}, contains: () => false, querySelector:
 const document = {}, guard = f => f, attached = s => [s, []], attachment = s => s, nameOf = s => "Lead", time = () => "T";
 const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
 const openChat = (name, id) => { topic = id; opened.push(id); };
+let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settleChoices = () => {}, loadQueue = async () => {};
 """ + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
   const [a, b] = members[0].topics, marks = () => [tpCount(a), tpCount(b), tpMark(a), tpMark(b)], out = [marks()];
@@ -3579,12 +3589,21 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
   out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
   naming = { id: "a" }; tpInput = { value: "Looks" }; await saveName();
   naming = { id: "a" }; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
-  out.push([sent, a.name, naming]);
+  out.push([sent.slice(), a.name, naming]);
+  // removing a queued answer: only its topic's question opens again, and nothing if the chat changed meanwhile
+  topic = ""; queueOpen = true;
+  const ask = id => ({ _quote: "> q", _e: { topic: id } }), remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
+  for (const leave of [false, true]) {
+    log.children = [ask("a"), ask("b"), ask()]; reopened = []; current = "lead";
+    drawQueue([{ from: "you", ts: "1", text: "> q yes", topic: "b" }]);
+    const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened);
+  }
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        start, asked, elsewhere, loaded, in_all, in_topic, created, renamed = out
+        start, asked, elsewhere, loaded, in_all, in_topic, created, renamed, removed, left = out
+        self.assertEqual([removed, left], [["b"], []])
         self.assertEqual(start, [1, 0, None, "working"])
         self.assertEqual(asked, [1, 0, "needs", "working"])
         self.assertEqual(elsewhere, ["needs", "b", ""])
@@ -3604,16 +3623,18 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = r"""
 const team = "t", current = "lead", h = (tag, props, text) => [props["aria-label"], text];
-let seen = { "t/lead/a": "03", "t/lead/all": "05" };
-""" + cut("const tpCount", "const tpMark") + cut("const tpBadge", "function openTopic") + r"""
+let seen = { "t/lead/a": "05#01" };
+""" + cut("// A topic's read mark", "const tpMark = x") + cut("const tpBadge", "function openTopic") + r"""
 const times = n => Array.from({ length: n }, (_, i) => String(40 - i));
 const out = [tpCount({ id: "a", answers: ["07", "06", "05", "04"] }), tpCount({ id: "b", answers: ["07", "05"] }), tpCount({ id: "c" })];
+// two answers in one second are two: the mark says how many of that second were read
+out.push(tpCount({ id: "a", answers: ["05", "05", "04"] }), tpCount({ id: "a", answers: ["06", "05", "05"] }), tpMarkAt(["07", "07", "05"]), unreadTimes(["07", "07", "05"], "07#02").length);
 out.push(tpBadge(tpCount({ id: "a", answers: times(19) })), tpBadge(tpCount({ id: "a", answers: times(20) })), tpBadge(0));
 seen = null; out.push(tpCount({ id: "a", answers: ["9"] }));
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [2, 1, 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
+        self.assertEqual(out, [2, 2, 0, 1, 2, "07#02", 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
 
     def test_page_chat_topics_focus_moves_to_more(self):
         # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
@@ -3623,7 +3644,7 @@ console.log(JSON.stringify(out));
         src = page_text()
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = r"""
-let team = "t", current = "lead", topic = "", width = 1000, seen = {};
+let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
 const members = [{ name: "lead", topics: [{ id: "a", name: "A", last: "1" }, { id: "b", name: "B", last: "2" }] }];
 const document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
 const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
@@ -3632,14 +3653,35 @@ const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly =
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
-""" + cut("const TOPICS", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
+""" + cut("const TOPICS", "function openTopic") + cut("// A closed topic takes nothing", '$("tp-new").onclick') + r"""
 const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
 drawTopics(); strip.querySelector('[data-f="a"]').focus();
-for (width of [999, 170]) { drawTopics(); out.push([tabs(), document.activeElement.props["data-f"]]); }
+for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"]])
+        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a"])
+
+    def test_page_chat_topics_closed_reply(self):
+        # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = r"""
+let team = "t", current = "lead", topic = "", replyTo = null;
+const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1" }, { id: "b", name: "Bugs", closed: null }] }];
+const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
+const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
+const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
+""" + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
+const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent]); };
+see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[False, False, True, ""], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply."],
+                               [False, False, True, ""], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here."]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -4507,11 +4549,11 @@ const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("
         quiet = app[app.index("const lastDraw"):app.index("\n}\n", app.index("function unchanged")) + 3]
         src = (ROOT / "rail.js").read_text()
         i = src.index("let overSeq")
-        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
+        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", logKey = "t/lead", marked = [], document = {hidden: false};
 const api = async () => ({teams: []}), $ = () => ({replaceChildren() {}}), h = () => 0, teamOf = () => ({members: [{name: "lead", answer: {ts: "1"}}]});
-const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {}, limitWins = () => [];
+const readLog = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {}, limitWins = () => [];
 """ + src[i:src.index("\n}\n", i) + 3] + """
-(async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
+(async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); tab = "chat"; logKey = null; await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
     def test_overview_says_when_a_member_last_worked(self):
@@ -8038,6 +8080,9 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(self.post("/api/topic", {"id": a, "name": "Release", "closed": True}), (200, {"ok": True, "id": a}))
         self.assertEqual(self.lead_topics()[a]["name"], "Release")
         self.assertTrue(self.lead_topics()[a]["closed"])
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "hi", "topic": a, "files": [{"name": "a.txt", "data": ""}]}),
+                         (400, {"error": "reopen the topic first"}))
+        self.assertFalse((self.home / "uploads").exists())
         self.assertEqual(self.post("/api/topic", {"id": a, "closed": False})[0], 200)
         self.assertEqual((self.lead_topics()[a]["name"], self.lead_topics()[a]["closed"]), ("Release", None))
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
@@ -9665,7 +9710,7 @@ function h(tag, props, ...kids) { const e = document.createElement(tag); e.appen
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
-let replyTo, chip; const $ = () => ({ replaceChildren(k) { chip = k; }, focus() {} }), first = s => s.split("\\n")[0];
+let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
 const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined;
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");

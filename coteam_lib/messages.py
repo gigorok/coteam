@@ -84,8 +84,12 @@ def save_topic(id=None, name=None, of=None, closed=None):
 
 def page_say(name, text, files, topic=None):
     """The human's message from the page, optionally inside one of this chat's topics."""
-    if topic is not None and not any(t["id"] == topic and t["member"] == name for t in read_topics()):
-        raise Err("no such topic in this chat")  # before attach() saves anything
+    if topic is not None:  # both checks before attach() saves anything
+        found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
+        if not found:
+            raise Err("no such topic in this chat")
+        if found.get("closed"):
+            raise Err("reopen the topic first")
     return send(name, attach(name, text, files), topic=topic)
 
 

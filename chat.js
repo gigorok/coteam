@@ -400,11 +400,29 @@ function catchUp(l) {
   const answers = [...l.children].filter(n => n._answer);
   if (seen && since === null && !l.querySelector(":scope > .unread-line")) {
     // read before markSeen; the next load places the divider if no drawn answer is newer
-    since = [seen[logKey], topic && seen[`${team}/${current}/all`]].filter(Boolean).sort().at(-1) || "";
+    since = (seen[logKey] || "").split("#")[0];  // a topic's mark carries a count too
     const box = answers.find(b => b._answer > since);
     if (box) box.before(lineWait = unreadLine());
   }
-  if (answers.length) markSeen(team, current, answers.at(-1)._answer);
+  readLog();
+}
+// Read = drawn. The member's own mark (the tree's and the dashboard's dot) goes up to the last answer in the log, but waits
+// while a topic still has unread ones: it would pass them.
+function readLog() {
+  const list = members.find(x => x.name === current);  // not loaded yet: its topics aren't known
+  if (!list || !$("log").offsetParent || topicsOf(current).some(x => tpCount(x))) return;
+  const last = [...$("log").children].filter(n => n._answer).at(-1);
+  if (last) markSeen(team, current, last._answer);
+}
+// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window.
+// known: [id, answer times] from before the log request, so what it drew holds them.
+function readTopics(known) {
+  const from = !topic && oldest ? [...$("log").children].map(nodeEntry).find(Boolean)?.ts : "";  // All: what is above this isn't drawn
+  // shortcut: a result is stamped after its message, so one just across the window's edge counts as drawn
+  for (const [id, times] of known) {
+    const fresh = unreadTimes(times, seen?.[`${team}/${current}/${id}`]);
+    if (fresh.length && !(fresh.at(-1) < from)) markSeen(team, `${current}/${id}`, tpMarkAt(times));
+  }
 }
 const unreadLine = () => h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New");
 let lineWait = null;  // a divider drawn while the log was hidden: scrolled to once it shows
@@ -508,8 +526,10 @@ function drawQueue(items) {
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
         await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text, topic: e.topic || "" }, t);
+        if (name !== current || t !== team) return;  // switched meanwhile: this log and queue are another chat's
         queuedMine = queuedMine.filter(x => x.text !== e.text || x.topic !== (e.topic || ""));  // an answer taken back opens its question
-        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote)) openAsks(b);
+        const known = new Set(topicsOf(name).map(x => x.id));  // a question in another topic isn't the one it answered
+        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote) && (known.has(b._e?.topic) ? b._e.topic : "") === (e.topic || "")) openAsks(b);
         settleChoices();
         await loadMembers(); await loadQueue();
       }) }, "Remove"));
@@ -748,7 +768,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
     if (e.kind === "msg" && e.from === name) {
       box._answer = e.ts; box._said = e.text;  // _said: for the turn ticks
-      if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
     }
   }
   paintCap();
@@ -787,7 +806,7 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
-  const answered = tpAnswered();  // known before the request, so its response holds that answer
+  const known = (topic ? [topicOf(topic)] : topicsOf(current)).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
@@ -812,7 +831,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (log.offsetParent) markSeen(t, `${name}/${topic || "all"}`, answered);
+    if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
@@ -1050,7 +1069,8 @@ function setReply(who, text, id) {  // id: the entry's topic, where the answer t
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
-  if (replyTo) $("msg").focus();
+  drawShut();
+  if (replyTo) $($("say").classList.contains("shut") ? "tp-reopen" : "msg").focus();
 }
 function replyRef(who, text) {  // a reply to a reply quotes its own words, not the older quote
   const [old, own] = quoteParts(text);
@@ -1610,8 +1630,15 @@ const savedTab = name => topicsOf(name).find(x => x.id === tpStore[`${team}/${na
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
 const topicQuery = () => topic ? `&topic=${topic}` : "";
 const tpAsked = x => !x.closed && !!tpStore[`${team}/${current}`]?.ask?.includes(x.id);
-// Answers newer than what its tab or All has shown. The server sends the last 20 times, so 20 unread means "20+".
-const tpCount = x => !seen ? 0 : (x.answers || []).filter(ts => [x.id, "all"].every(k => ts > (seen[`${team}/${current}/${k}`] || ""))).length;
+// A topic's read mark: the last read answer's time and how many carried that second ("<time>#02"), as two can share one.
+const tpMarkAt = times => `${times[0]}#${String(times.filter(t => t === times[0]).length).padStart(2, "0")}`;
+function unreadTimes(times = [], mark = "") {  // times newest first, as the server sends them
+  const [at, n = 0] = mark.split("#");
+  let more = times.filter(t => t === at).length - n;
+  return times.filter(t => t > at || (t === at && more-- > 0));
+}
+// The server sends the last 20 times, so 20 unread means "20+".
+const tpCount = x => seen ? unreadTimes(x.answers, seen[`${team}/${current}/${x.id}`]).length : 0;
 const tpMark = x => tpAsked(x) ? st("needs") : x.running ? st("working") : x.queued ? st("queued") : null;
 const tpBadge = (n, plus = n >= 20) => { const s = `${n}${plus ? "+" : ""}`; return n ? h("span", { class: "tp-n", role: "img", "aria-label": `${s} unread` }, s) : null; };
 
@@ -1621,9 +1648,6 @@ function openTopic(id) {
   if (id !== topic) openChat(current, id);
   else if (naming) { naming = null; drawTopics(); }
 }
-
-// The open tab's last answer (All reads every topic, …/all). By `answers`, not a message's time: the turn's result, which the server counts, comes after it.
-const tpAnswered = () => (topic ? [topicOf(topic)] : topicsOf(current)).map(x => x?.answers?.[0]).filter(Boolean).sort().at(-1);
 
 // Every members poll: which topics have an open question is noted from the drawn log.
 function noteAsks() {
@@ -1637,12 +1661,14 @@ function noteAsks() {
   if (`${ask}` !== `${was}`) saveTopic(team, current, { ask });
 }
 
+const nodeEntry = n => (n.classList.contains("tools") ? n.children[1] : n)?._e;  // of a node in #log; a tool group gives its first
+
 // In All, a line wherever the topic changes. A pass of its own, not drawn with the entries: Show older and a rename move or change the lines.
 function drawSeps() {
   if (topic) return;
   let at = "";
   for (const n of [...$("log").children]) {
-    const e = (n.classList.contains("tools") ? n.children[1] : n)?._e;
+    const e = nodeEntry(n);
     if (!e || (!e.topic && e.from === "coteam")) continue;  // coteam's own notes belong to no turn
     const x = topicOf(e.topic), id = x?.id || "";
     let p = n.previousElementSibling;
@@ -1700,18 +1726,28 @@ const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", on
 const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", { class: "g" }, tpMark(x)), el("span", `tn${x.closed ? " muted" : ""}`, x.name), tpBadge(tpCount(x)),
   el("span", "when", x.closed || x.last ? pinWhen(x.closed || x.last) : ""));
 
+// A closed topic takes nothing: on its tab, or for a reply from All to one of its messages, a Reopen bar replaces the composer.
+function drawShut() {
+  const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
+  const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
+  $("say").classList.toggle("shut", shut);
+  $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
+  $("tp-shut").hidden = !shut;
+  $("tp-shut").firstElementChild.textContent = !shut ? "" : reply ? `“${x.name}” is closed${ro ? "." : "; reopen it to send this reply."}`
+    : `Closed ${pinWhen(x.closed)}. Its messages stay in All${ro ? "." : "; reopen it to write here."}`;
+  $("tp-reopen").hidden = ro;
+  $("tp-cancel").hidden = !reply;
+}
+
 // The tabs under the chat's head, and what the open one changes around the log: the chip by Send, the closed topic's bar, the empty log's note.
 function drawTopics() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
-  const cur = topic ? topicOf(topic) : null, shut = !!cur?.closed, strip = $("topics");
+  const cur = topic ? topicOf(topic) : null, strip = $("topics");
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
   $("tpin").hidden = !cur;
   $("tpin").lastElementChild.textContent = cur?.name || "";
-  $("say").classList.toggle("shut", shut);
-  $("tp-shut").hidden = !shut;
-  $("tp-shut").firstElementChild.textContent = shut ? `Closed ${pinWhen(cur.closed)}. Its messages stay in All${ro ? "." : "; reopen it to write here."}` : "";
-  $("tp-reopen").hidden = ro;
+  drawShut();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
   const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)])]);
@@ -1719,6 +1755,7 @@ function drawTopics() {
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
   const at = document.activeElement, had = strip.contains(at) && (at === tpInput ? "input" : at.dataset.f);
+  const wasLast = strip.dataset.last;  // the last tab More held
   const button = (cls, f, props, ...kids) => h("button", { class: cls, type: "button", "data-f": f, ...props }, ...kids);
   const input = () => h("span", { class: "tp on" }, tpInput);
   const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
@@ -1735,7 +1772,7 @@ function drawTopics() {
     ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
   const label = () => {
     more.hidden = !hidden.length && !closed.length;
-    const counts = hidden.map(tpCount);
+    const counts = [...hidden, ...closed].map(tpCount);
     more.replaceChildren(...[hidden.some(tpAsked) ? st("needs") : null, hidden.length ? `${hidden.length} more ▾` : "Closed ▾", tpBadge(counts.reduce((a, n) => a + n, 0), counts.some(n => n >= 20))].filter(Boolean));
   };
   label();
@@ -1748,8 +1785,12 @@ function drawTopics() {
     tabs.get(x.id).remove(); hidden.push(x); label();
   }
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
-  if (had) (had === "input" ? tpInput : strip.querySelector(`[data-f="${CSS.escape(had)}"]`) || more)?.focus({ preventScroll: true });
+  strip.dataset.last = hidden.at(-1)?.id || "";
+  const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
+  // a hidden More takes no focus: the tab that was in it, or All
+  if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
 }
 $("tp-new").onclick = () => startNaming();
-$("tp-reopen").onclick = guard(async () => { await setClosed(topic, false); $("msg").focus(); });
+$("tp-reopen").onclick = guard(async () => { await setClosed(topic || replyTo?.topic, false); $("msg").focus(); });
+$("tp-cancel").onclick = () => { setReply(); $("msg").focus(); };
 new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again

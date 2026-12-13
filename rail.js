@@ -12,7 +12,7 @@ async function loadOverview() {
     for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
-  if (view === "team" && tab === "chat" && current) markSeen(team, current, teamOf(team)?.members.find(m => m.name === current)?.answer?.ts);
+  if (view === "team" && tab === "chat" && logKey) readLog();  // back on a page that was hidden; logKey is null while the chat switches
   toastLeads();
   drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show
   if (view === "automations" && autoStale()) poll(drawAutomations)();  // not on every poll: only when the live teams changed or a shown next run passed
