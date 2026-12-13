@@ -8023,6 +8023,19 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertTrue(queue.is_dir())
         queue.rmdir()
 
+    def test_topic_lists_its_latest_answers(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        lines = [{"ts": f"t{i:02}", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"} for i in range(22)]
+        lines.append({"ts": "t99", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "bob"})  # not for the human
+        log.write_text("".join(json.dumps(e) + "\n" for e in lines))
+        t = self.lead_topics()
+        self.assertEqual(t[a]["answers"], [f"t{i:02}" for i in range(21, 1, -1)])
+        self.assertEqual(t[a]["answered"], "t21")
+        self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
+
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")

@@ -429,11 +429,12 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
     return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "from", "kind", "text"))
 
 
-MARKS = {}  # log path -> (what stat said, last, answered): an unchanged log isn't reread on each members poll
+MARKS = {}  # log path -> (what stat said, last, answers): an unchanged log isn't reread on each members poll
+ANSWERS = 20  # answer times kept per topic; the page shows a longer unread count as "20+"
 
 
 def log_marks(name):
-    """({topic: time of its last log line}, {topic: time of its last answer to the human})."""
+    """({topic: time of its last log line}, {topic: times of its latest answers to the human, newest first})."""
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
@@ -443,7 +444,7 @@ def log_marks(name):
         text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
     except (OSError, Err):
         return {}, {}
-    last, answered = {}, {}
+    last, answers = {}, {}
     # shortcut: a changed log is reread whole; keep the times in the topic list if logs get big
     for line in text.splitlines():
         if '"topic"' not in line:
@@ -455,21 +456,24 @@ def log_marks(name):
         if is_entry(e) and topic_id(e.get("topic")):
             last[e["topic"]] = e["ts"]
             if e["kind"] == "result" and e.get("to") == "you":
-                answered[e["topic"]] = e["ts"]
-    MARKS[p] = key, last, answered
-    return last, answered
+                times = answers.setdefault(e["topic"], [])
+                times.insert(0, e["ts"])
+                del times[ANSWERS:]
+    MARKS[p] = key, last, answers
+    return last, answers
 
 
 def topic_marks(name, on, topics):
     """The member's topics, each with what its tab is marked by: the time of its last log line, of its last answer to the
-    human, how many messages wait in it, and whether the running turn is in it."""
+    human and of those before it (the page counts the ones it hasn't seen), how many messages wait in it, and whether the
+    running turn is in it."""
     mine = [t for t in topics if t["member"] == name]
     if not mine:
         return []
-    last, answered = log_marks(name)
+    last, answers = log_marks(name)
     waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
     running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
-    return [{**t, "last": last.get(t["id"], t["created"]), "answered": answered.get(t["id"]), "queued": waiting.get(t["id"], 0),
+    return [{**t, "last": last.get(t["id"], t["created"]), "answered": answers.get(t["id"], [None])[0], "answers": answers.get(t["id"], []), "queued": waiting.get(t["id"], 0),
              "running": running == t["id"]} for t in mine]
 
 
