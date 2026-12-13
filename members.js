@@ -481,6 +481,7 @@ function openTurn(t, m, u) {
   if (!u.end) (async () => {
     const list = await api("/api/members", undefined, t.id), d = await api("/api/live?since=60", undefined, null);
     const last = d.teams.find(x => x.id === t.id)?.members.find(x => x.name === m.name)?.turns.at(-1);
+    // shortcut: two turns with the same sender and text starting in the same second look alike; add a turn id to /api/live if that happens
     if (!last || last.end || last.start !== u.start || last.from !== u.from || last.text !== u.text) return stop && stop.remove();
     const now = list.find(x => x.name === m.name), out = outTok(now);  // "↓ 1.2k tokens"; "" for Codex and before the model's first
     if (out) err.before(el("p", "", `This turn: ${out.slice(2)} out`));
