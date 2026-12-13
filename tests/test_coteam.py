@@ -1025,6 +1025,9 @@ let items = [];
 const needsYou = () => items;
 """ + cut("function lvScale", "function lvBar") + """
 const out = {};
+const at = u => ({ start: u[0], end: u[1] }), id = t => t;
+out.spans = [[[10, 40], [50, 50.1], [50.2, 50.3], [99.9, null]], [[null, 20], [60, null]]].map(l => lvSpans(l.map(at), id, 100, 2));
+out.spans = out.spans.map(l => l.map(s => s.map(n => Math.round(n * 10) / 10)));
 const X = lvScale({ since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00" });
 out.x = ["2026-12-13T12:00:00+00:00", "2026-12-13T13:00:00+00:00", "2026-12-13T14:00:00+00:00", "2026-12-13T15:00:00+00:00"].map(t => Math.round(X(t)));
 out.turns = [{ from: "you", text: "go", end: "x", outcome: "done" }, { from: "you", text: "[schedule] daily", end: "x", outcome: "failed" }, { from: "lead", text: null, end: null }].map(lvTurn);
@@ -1040,6 +1043,8 @@ console.log(JSON.stringify(out));
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         self.assertEqual(out["x"], [0, 0, 96, 100])
+        # short turns grow leftward to the minimum, never over the next one or past now (100)
+        self.assertEqual(out["spans"], [[[10, 30], [46.3, 2], [48.3, 2], [98, 2]], [[0, 20], [60, 40]]])
         self.assertEqual([(u["from"], u["text"], u["cls"]) for u in out["turns"]],
                          [("you", "go", "tb you"), ("automation", "daily", "tb failed auto"), ("lead", "", "tb working")])
         self.assertEqual([(s["st"], s["kind"], s["note"]) for s in out["states"]],
@@ -1047,6 +1052,38 @@ console.log(JSON.stringify(out));
                           ("needs", "needs", "needs you"), ("needs", "", "needs you")])
         self.assertEqual(out["states"][3]["text"], "2 messages wait")
         self.assertEqual(out["chips"], [["#/teams/web/chat/lead", "Web / Lead", " needs you"], ["#/teams/web/settings", "Web", " spend cap reached, 2 wait"]])
+
+    def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+let view = "live", asked = 0, drawn = 0, turns = [], release;
+const drawLive = () => drawn++, lvTurn = u => u, span = () => "", time = () => "", poll = f => f, el = () => ({ setAttribute() {} });
+const h = (tag, p, ...k) => ({ tag, p: p || {}, kids: k, remove() { this.gone = true; }, get disabled() { return this.off ?? this.p.disabled; }, set disabled(v) { this.off = v; } });
+let box; const $ = () => ({ replaceChildren: (...k) => box = k, showModal() {}, querySelectorAll: () => [] });
+const api = async url => url === "/api/members" ? [{ name: "bob", turn: 7 }] : asked++ || release === null ? { teams: [{ id: "web", members: [{ name: "bob", turns }] }] } : new Promise(r => release = r);
+""" + cut("let liveData", "// where a time is") + cut("function openTurn", "  box.showModal();") + """  box.showModal();
+}
+(async () => {
+  const out = [], tick = () => new Promise(r => setTimeout(r));
+  const one = loadLive(); await loadLive(); out.push(asked);  // the second tick is skipped
+  view = "dash"; release({}); await one; out.push(drawn);  // left Live: the answer is ignored
+  view = "live"; await loadLive(); out.push(asked, drawn);
+  const u = { start: "s1", from: "you", text: "go", end: null };
+  for (const last of [u, { ...u, start: "s2" }, { ...u, end: "e" }]) {
+    turns = [last]; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, u); await tick();
+    const stop = box.at(-1).kids.at(-1); out.push(stop.gone ? "gone" : stop.disabled ? "off" : "on");
+  }
+  openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, { ...u, start: null }); out.push(box.at(-1).kids.at(-1));
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", ""])
 
     def test_page_automations_list_every_team_from_one_request(self):
         import shutil
