@@ -3669,8 +3669,10 @@ console.log(JSON.stringify(out));
         # New topic and Rename type into a field that looks like a tab: no box or ring of its own, one underline as wide as it
         css = (ROOT / "app.css").read_text()
         rule = re.search(r"^  \.tp input \{(.*)\}$", css, re.M)[1]
-        for d in ("border: 0;", "background: none;", "outline: 2px solid transparent;"):
+        for d in ("border: 0;", "background: none;"):
             self.assertIn(d, rule)
+        self.assertNotIn("outline", rule)  # forced colors would paint it as a box on a field without focus
+        self.assertIn(".tp input:focus { outline: 2px solid transparent; outline-offset: -2px; }", css)
         self.assertIn(".tp:has(input) { padding: 0; }", css)
         self.assertIn(".tp:has(input:not(:focus)) { border-bottom-color: var(--muted); }", css)
 

@@ -418,10 +418,11 @@
   .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   .tp:focus-visible, .tp-menu .row:focus-visible, .tsep button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   /* the naming field sits like a tab: no box, the tab's underline alone, as wide as the field, grey once focus leaves it
-     (the clear outline still shows in forced colors) */
+     (forced colors paint the clear outline: a ring while editing only) */
   .tp:has(input) { padding: 0; }
   .tp:has(input:not(:focus)) { border-bottom-color: var(--muted); }
-  .tp input { align-self: stretch; box-sizing: border-box; width: 166px; padding: 0 8px; font: inherit; font-weight: 400; background: none; border: 0; border-radius: 0; outline: 2px solid transparent; outline-offset: -2px; }
+  .tp input { align-self: stretch; box-sizing: border-box; width: 166px; padding: 0 8px; font: inherit; font-weight: 400; background: none; border: 0; border-radius: 0; }
+  .tp input:focus { outline: 2px solid transparent; outline-offset: -2px; }
   .tp-menu { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 270px; max-height: calc(60 * var(--vh)); padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
   .tp-menu .row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 12px; cursor: pointer; }
   .tp-menu .row:hover { background: var(--raise); }
