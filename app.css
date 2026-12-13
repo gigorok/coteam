@@ -928,3 +928,48 @@
   @media (max-width: 700px) { .autobody { grid-template-columns: 1fr; } }
   .autos li.paused > span:first-child { opacity: .55; } .autos .ptag { flex: none; font-size: 11px; padding: 0 6px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
   .autodlg input.autoname { margin-bottom: 12px; padding: 4px 0; font-size: 15px; font-weight: 600; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+
+  /* Live: a lane per member, the last hour across. Rows are 28px (axis, team) and 40px (member): drawLive's arrows count on it */
+  .lv-stuck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+  .lv-stuck:empty { display: none; }
+  .lv-chip { display: inline-flex; align-items: center; padding: 2px 10px; white-space: pre; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }
+  .lv-chip:hover { border-color: var(--muted); } .lv-chip .st { margin-right: 7px; }
+  .lv-box { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .lv-row { display: grid; grid-template-columns: 180px minmax(0, 1fr); height: 40px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+  .lv-row.lv-axis { height: 28px; border-top: 0; }
+  .lv-row.lv-grp { height: 28px; border-top-color: var(--line); background: color-mix(in srgb, var(--sunk) 55%, transparent); font-weight: 600; }
+  .lv-name { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 10px 0 22px; font-size: 13px; white-space: nowrap; overflow: hidden; border-right: 1px solid var(--line); }
+  :is(.lv-grp, .lv-axis) .lv-name { padding-left: 10px; }
+  .lv-axis .lv-name { font-weight: 400; color: var(--muted); }
+  a.lv-name:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  .lv-name:focus-visible { outline-offset: -2px; }
+  .lv-name > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+  .lv-name .n { margin-left: auto; font: 11px var(--mono); color: var(--muted); }
+  .lv-track { position: relative; min-width: 0; }
+  .lv-layer { position: absolute; left: 180px; top: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; }
+  .lv-layer > * { position: absolute; top: 0; }
+  .lv-layer svg line { stroke: var(--muted); stroke-width: 1.3; } .lv-layer svg circle { fill: var(--panel); stroke: var(--muted); stroke-width: 1.3; } .lv-layer svg path { fill: var(--muted); }
+  .lv-layer .lv-tick { top: 28px; bottom: 0; width: 1px; background: color-mix(in srgb, var(--line) 55%, transparent); }
+  .lv-time { padding-left: 5px; font: 11px/28px var(--mono); color: var(--muted); white-space: nowrap; }
+  .lv-layer .lv-now { bottom: 0; width: 1.5px; background: var(--focus); }
+  .lv-layer .lv-nowl { top: 5px; translate: -50%; padding: 0 7px; border-radius: 4px; font: 600 11px/18px var(--mono); color: var(--on-focus); background: var(--focus); }
+  .lv-cap { position: absolute; right: 6%; max-width: 90%; padding: 0 8px; font-size: 12px; font-weight: 400; line-height: 27px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--block); background: color-mix(in srgb, var(--block) 7%, var(--panel)); }
+  .lv .tb, .lv .sp { position: absolute; top: 50%; height: 24px; margin-top: -12px; padding: 0 7px; font-size: 12px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv .tb:empty, .lv .sp:empty { padding: 0; }  /* padding would hold a short one wider than its time, past "now" */
+  .lv .tb { display: block; font-weight: 400; text-align: left; color: var(--text); border: 1px solid color-mix(in srgb, var(--text) 20%, transparent); border-radius: 5px; background: color-mix(in srgb, var(--text) 8%, var(--panel)); }
+  .lv .tb:hover { border-color: var(--muted); }
+  .lv .tb.working { border-color: var(--work); border-right: 0; border-radius: 5px 0 0 5px; background: color-mix(in srgb, var(--work) 17%, var(--panel)); }
+  .lv .tb.failed { border-color: var(--block); border-right-width: 4px; background: color-mix(in srgb, var(--block) 14%, var(--panel)); }
+  .lv .tb.you { border-left: 4px solid var(--focus); }
+  .lv .tb.auto { border-left: 4px double var(--muted); }
+  .lv-end { position: absolute; top: 50%; width: 3px; height: 24px; margin-top: -12px; background: var(--work); }
+  @media (prefers-reduced-motion: no-preference) { .lv-end { animation: lvpulse 2.4s ease-in-out infinite; } @keyframes lvpulse { 50% { opacity: .35; } } }
+  .lv .sp.blocked { color: var(--block); border-block: 1px solid color-mix(in srgb, var(--block) 45%, transparent); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--block) 15%, transparent) 0 4px, transparent 4px 9px); }
+  .lv .sp.queued { color: var(--queue); border-block: 1px solid color-mix(in srgb, var(--queue) 45%, transparent); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--queue) 16%, transparent) 0 4px, transparent 4px 9px); }
+  .lv .sp.needs { color: var(--work); font-weight: 600; border: 1px dashed var(--work); border-right: 0; border-radius: 5px 0 0 5px; }
+  .lv .sp b { font-weight: inherit; padding: 1px 3px; border-radius: 3px; background: color-mix(in srgb, var(--panel) 80%, transparent); }
+  .lv-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+  .lv-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .lv.lv-legend i { position: static; width: 26px; height: 12px; margin: 0; padding: 0; }
+  .lv-text { overflow-wrap: anywhere; } .lv-err { color: var(--block); } .lv-err:empty { display: none; }
+  @media (forced-colors: active) { .lv-layer .lv-now, .lv-end { background: CanvasText; } }

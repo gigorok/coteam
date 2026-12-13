@@ -15,11 +15,13 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.
 - `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope,
   in load order: `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list,
-  the Teams tree, team header, routing), `chat.js`, `members.js` (the hire form and the CLI switch, the Activity and Artifacts pages),
+  the Teams tree, team header, routing), `chat.js`, `members.js` (the hire form and the CLI switch, the Activity, Artifacts and Live pages),
   `settings.js` (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its `STATIC` route.
   No build step, no dependencies, no requests outside this machine (no web fonts). Hash routes: `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General),
   `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every team's automations from one `GET /api/schedules`, grouped by team, archived and missing teams' too with why they won't run; a New/Edit dialog, whose Team moves one; the team settings panel has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
+  `#/live` (members.js: a lane per member for the last hour from `/api/live`, polled every 3 s while open, with arrows for messages; who needs you, is
+  blocked or queued now comes from the overview; a bar opens a card with Open chat and, while it runs, Stop),
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,

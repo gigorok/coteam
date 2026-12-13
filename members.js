@@ -342,3 +342,149 @@ async function previewText(url, body, markdown) {
     body.querySelectorAll(".mention").forEach(b => b.replaceWith(b.textContent));  // md() chips name the open team's members, not this file's
   } catch (e) { body.replaceChildren(el("p", "muted", `Could not load: ${e.message}`)); }
 }
+
+// ---------- live page (#/live): the last hour, a lane per member, and the messages between them ----------
+// Turns and messages come from /api/live; who is stuck right now comes from the overview.
+// shortcut: 1 h only, and queued or blocked show from the last turn's end (when they began isn't recorded)
+let liveData = null, liveBusy = false;
+async function loadLive() {
+  if (view !== "live" || liveBusy) return;  // one request at a time: a slow one isn't overtaken by the next poll
+  liveBusy = true;
+  try {
+    const d = await api("/api/live?since=60", undefined, null);
+    if (view !== "live") return;
+    liveData = d;
+    drawLive();
+  } finally { liveBusy = false; }
+}
+// where a time is across the lanes, in %: `since` at the left edge, "now" a little short of the right one
+function lvScale(d) {
+  const a = Date.parse(d.since), b = Date.parse(d.now) + 132e3;
+  return ts => Math.min(100, Math.max(0, (Date.parse(ts) - a) / (b - a) * 100));
+}
+// how a turn's bar looks and what it says; a schedule's message starts with the prefix post() puts (schedules.py)
+function lvTurn(u) {
+  const auto = !!u.text?.startsWith("[schedule] ");
+  return { from: auto ? "automation" : u.from, text: auto ? u.text.slice(11) : u.text || "",
+    cls: ["tb", !u.end && "working", u.outcome === "failed" && "failed", auto ? "auto" : u.from === "you" && "you"].filter(Boolean).join(" ") };
+}
+// a member (from the overview) at the right edge: the glyph, the label's note and, when stuck, the hatched span up to now
+function lvState(m) {
+  const need = m.name === "lead" && needsOf(m.status_text), working = m.state === "working";
+  const kind = working ? "" : need ? "needs" : m.state === "blocked" || m.state === "queued" ? m.state : "";
+  return { st: need ? "needs" : m.state, kind,
+    note: need ? "needs you" : working ? (m.since ? span(m.since.ts) : "working") : m.queued ? `${m.queued} queued` : m.state === "idle" ? "" : m.state,
+    text: kind === "needs" ? `Needs you: ${need}` : kind === "blocked" ? m.status : kind ? `${m.queued} message${m.queued > 1 ? "s wait" : " waits"}` : "" };
+}
+function lvChips() {
+  return needsYou().filter(i => i.st !== "unread").map(i => {
+    const waiting = i.t.members.reduce((n, m) => n + m.queued, 0), who = i.m ? `${i.t.name} / ${i.m.display}` : i.t.name;
+    const what = { needs: "needs you", blocked: `blocked${i.when ? ` ${span(i.when)}` : ""}`, failed: `failed${i.when ? ` ${ago(i.when)}` : ""}`, queued: `${i.what.toLowerCase()}, ${waiting} wait${waiting > 1 ? "" : "s"}` }[i.st];
+    return h("a", { class: "lv-chip", href: i.m ? `#/teams/${i.t.id}/chat/${i.m.name}` : `#/teams/${i.t.id}/settings`, title: i.quote, "data-k": `chip:${i.t.id}/${i.m?.name || ""}/${i.st}` },
+      st(i.st), h("b", {}, who), ` ${what}`);
+  });
+}
+// Where a lane's turns are drawn, [left, width] in %. Right to left: a bar ends no later than the next one begins (the last
+// no later than now) and is at least `min` wide for the pointer, so a short one grows leftward.
+// shortcut: a burst of short turns spreads back from when it happened; group them if that misleads. `min` follows a window resize only at the next redraw.
+function lvSpans(turns, X, now, min) {
+  let limit = now;
+  return [...turns].reverse().map(u => {
+    const right = Math.min(u.end ? X(u.end) : now, limit), left = Math.max(0, Math.min(u.start ? X(u.start) : 0, right - min));
+    limit = left;
+    return [left, Math.max(min, right - left)];
+  }).reverse();
+}
+function lvBar(t, m, u, [left, width]) {
+  const v = lvTurn(u);
+  const label = `${m.display}: ${u.start ? time(u.start, true) : "earlier"} to ${u.end ? time(u.end, true) : "now"}, ${u.end ? u.outcome || "turn" : "working"}${v.text ? `: ${v.text}` : ""}`;
+  return h("button", { type: "button", class: v.cls, style: `left:${left}%;width:${width}%`, title: label, "aria-label": label, "data-k": `tb:${t.id}/${m.name}/${u.start}`,
+    onclick: () => openTurn(t, m, u) }, width >= 5 && v.text);
+}
+const lvSvg = (tag, attrs, ...kids) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  e.append(...kids);
+  return e;
+};
+// from the sender's lane (y px) down or up to the start of the receiver's turn; x in % (only lines, circles and nested svgs take that)
+function lvArrow(x, from, to) {
+  const down = to > from, y1 = from + (down ? 12 : -12), y2 = to + (down ? -12 : 12);
+  return [lvSvg("line", { x1: x, x2: x, y1, y2: y2 + (down ? -4 : 4) }), lvSvg("circle", { cx: x, cy: y1, r: 2.6 }),
+    lvSvg("svg", { x, y: y2, overflow: "visible" }, lvSvg("path", { d: `M0 0l-4 ${down ? -7 : 7}h8z` }))];
+}
+function drawLive() {
+  if (view !== "live" || !liveData || !over) return;
+  const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
+  if (unchanged("live", working, d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
+  const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, $("lv-tl").clientWidth - 182), ids = allTeams().map(t => t.id), lanes = {}, rows = [];
+  const teams = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id));
+  let y = 28;  // the axis row; the heights are app.css's, for the arrows
+  for (const t of teams) {
+    const o = over.teams.find(x => x.id === t.id);
+    const note = t.unreadable ? "unreadable files" : o?.over && !o.archived ? `${spendUnknown(o) ? "" : "spend cap reached: "}${o.over}, new turns wait` : "";
+    rows.push(h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name" }, t.archived ? `${t.name} (archived)` : t.name),
+      h("div", { class: "lv-track" }, note && h("span", { class: "lv-cap", title: note }, note))));
+    y += 28;
+    for (const m of t.members) {
+      const om = o?.members.find(x => x.name === m.name);
+      const s = om ? lvState(om) : { st: "idle", note: m.fired ? "fired" : "" };
+      const spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
+      const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
+      if (s.kind && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }, now - from >= 5 && h("b", {}, s.text)));
+      if (m.turns.length && !m.turns.at(-1).end) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
+      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}` }, st(s.st), h("span", {}, m.display), el("span", "n", s.note)),
+        h("div", { class: "lv-track" }, bars)));
+      lanes[`${t.id}/${m.name}`] = y + 20;
+      y += 40;
+    }
+  }
+  const marks = [];
+  for (let ts = Math.ceil(Date.parse(d.since) / 6e5) * 6e5; ts < Date.parse(d.now); ts += 6e5) {
+    const iso = new Date(ts).toISOString(), left = `left:${X(iso)}%`;
+    marks.push(h("span", { class: "lv-tick", style: left }));
+    if (Date.parse(d.now) - ts > 27e4) marks.push(h("span", { class: "lv-time", style: left }, time(iso, true)));  // else it runs into "now"
+  }
+  const arrows = d.messages.flatMap(x => {
+    const from = lanes[`${x.team}/${x.from}`], to = lanes[`${x.team}/${x.to}`];
+    return from && to ? lvArrow(`${X(x.t)}%`, from, to) : [];
+  });
+  const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, marks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
+    h("span", { class: "lv-now", style: `left:${now}%` }), h("span", { class: "lv-nowl", style: `left:${now}%` }, time(d.now, true)));
+  const count = teams.reduce((n, t) => n + t.members.length, 0);
+  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name" }, `${teams.length} team${teams.length === 1 ? "" : "s"}, ${count} member${count === 1 ? "" : "s"}`), h("div", { class: "lv-track" }));
+  const chips = lvChips();
+  keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...chips.length ? [el("span", "muted", "Stuck now"), ...chips] : []));
+  keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(teams.length ? h("div", { class: "lv-box" }, layer, axis, rows) : el("p", "empty", "No teams yet.")));
+}
+// The card of a bar: who asked, what, when; Open chat, and Stop while it runs.
+function openTurn(t, m, u) {
+  const box = $("lv-card"), v = lvTurn(u), err = el("p", "lv-err"), close = () => box.close();
+  err.setAttribute("role", "alert");
+  let pid = null;  // the turn the card was opened on: a late Stop then leaves the next one alone
+  const stop = !u.end && u.start && h("button", { type: "button", disabled: true, onclick: async () => {
+    try { await api("/api/stop", { name: m.name, turn: pid }, t.id); } catch (e) { err.textContent = e.message; return; }
+    close();
+    await poll(loadOverview)(); await poll(loadLive)();
+  } }, "Stop");
+  // Armed only for the card's own turn. The pid first, then the running turn: a turn is one stretch of time, so if the card's
+  // still runs at the second answer it did at the first, and the pid is its own.
+  if (stop) (async () => {
+    const list = await api("/api/members", undefined, t.id), d = await api("/api/live?since=60", undefined, null);
+    const last = d.teams.find(x => x.id === t.id)?.members.find(x => x.name === m.name)?.turns.at(-1);
+    if (!last || last.end || last.start !== u.start || last.from !== u.from || last.text !== u.text) return stop.remove();
+    pid = list.find(x => x.name === m.name)?.turn;
+    stop.disabled = !pid;
+  })().catch(e => { err.textContent = e.message; });
+  const from = v.from && (t.members.find(x => x.name === v.from)?.display || v.from);
+  box.replaceChildren(
+    h("h2", { id: "lv-h" }, `${t.name} / ${m.display}`),
+    h("p", { class: "muted" }, u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working"),
+    ...from ? [h("p", {}, "Asked by ", h("b", {}, from))] : [],
+    ...v.text ? [h("p", { class: "lv-text" }, v.text)] : [], err,
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: close }, "Close"), h("a", { class: "btn", href: `#/teams/${t.id}/chat/${m.name}`, onclick: close }, "Open chat"), stop || ""));
+  // the poll may have replaced the bar that opened the card: focus its successor, or the member's lane
+  box.onclose = () => [`tb:${t.id}/${m.name}/${u.start}`, `ln:${t.id}/${m.name}`].map(k => [...$("lv-tl").querySelectorAll("a, button")].find(e => e.dataset.k === k))
+    .find(Boolean)?.focus({ preventScroll: true });
+  box.showModal();
+}
