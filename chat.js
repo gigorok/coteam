@@ -1780,7 +1780,8 @@ function drawTopics() {
     ...tabs.values(), naming && !naming.id ? input() : null, more, ro ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New topic")].filter(Boolean));
   // What doesn't fit goes into the menu, the least recently used first; the open tab stays.
   const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => (p.last || p.created).localeCompare(q.last || q.created));
-  while (strip.scrollWidth > strip.clientWidth && spare.length) {
+  // + 1: at a zoomed interface size WebKit can round scrollWidth 1px above clientWidth with all the room free
+  while (strip.scrollWidth > strip.clientWidth + 1 && spare.length) {
     const x = spare.shift();
     tabs.get(x.id).remove(); hidden.push(x); label();
   }
