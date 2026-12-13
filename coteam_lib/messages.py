@@ -200,6 +200,12 @@ def queued(name):
     return len(read("queue", f"{name}.jsonl").splitlines())
 
 
+def line_str(e, key):
+    """A queue line's id or ts, for the page and drop(). A member can write the line, so anything but a string counts as none."""
+    v = e.get(key)
+    return v if isinstance(v, str) else None
+
+
 def queue_list(name):
     """What is waiting, next first. Read under the queue lock so pop()'s rewrite is never seen half done; writes nothing."""
     member(name)
@@ -209,7 +215,7 @@ def queue_list(name):
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
@@ -250,7 +256,8 @@ def drop(name, id, ts, frm, text):
             try:
                 e = json.loads(line)
                 # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
-                hit = e.get("id") == id if e.get("id") or id else str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+                eid = line_str(e, "id")
+                hit = eid == id if eid or id else (line_str(e, "ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             if hit:

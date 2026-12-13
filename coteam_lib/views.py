@@ -266,9 +266,10 @@ def commands(name):
     if member(name).get("cli", "claude") != "claude":
         return []
     try:
-        return json.loads(read("logs", f"{name}.commands.json"))
-    except (OSError, ValueError):
+        got = json.loads(read("logs", f"{name}.commands.json"))
+    except (OSError, ValueError, RecursionError):
         return []
+    return [c for c in got if isinstance(c, str)] if isinstance(got, list) else []  # the member can write the file
 
 
 def background(name):
@@ -276,9 +277,12 @@ def background(name):
     if not busy(name):
         return []
     try:
-        return json.loads(read("logs", f"{name}.background.json"))
-    except (OSError, ValueError):
+        got = json.loads(read("logs", f"{name}.background.json"))
+    except (OSError, ValueError, RecursionError):
         return []
+    # the member can write the file: coteam writes only strings and bools, so nothing else (NaN, nesting) reaches the page
+    tasks = [{k: v for k, v in t.items() if isinstance(v, (str, bool))} for t in got if isinstance(t, dict)] if isinstance(got, list) else []
+    return [t for t in tasks if isinstance(t.get("description"), str) and isinstance(t.get("since"), str)]  # every task has both
 
 
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
@@ -352,8 +356,7 @@ def bg_tail(name, task_id):
     realpath(CLAUDE_CODE_TMPDIR or /tmp)/claude-<uid>/<slug of the workdir>/<session id>/tasks/<id>.output, walked below
     that prefix without following symlinks, a plain file; the recorded path must be that one. At most TAIL_BYTES of it."""
     m = member(name)
-    bg = background(name)
-    out = next((t.get("out") for t in bg if isinstance(t, dict) and t.get("id") == task_id and task_id), None) if isinstance(bg, list) else None
+    out = next((t.get("out") for t in background(name) if t.get("id") == task_id and task_id), None)
     if not isinstance(out, str):
         raise Err("that background task isn't running any more")
     # shortcut: the server's own CLAUDE_CODE_TMPDIR, while the CLI gets its drainer's (a `coteam say` passes its caller's on), and no
@@ -399,7 +402,7 @@ def bg_tail(name, task_id):
 
 
 def subagents(tasks):
-    return sum(bool(t.get("agent")) for t in tasks if isinstance(t, dict))
+    return sum(bool(t.get("agent")) for t in tasks)
 
 
 def status_mtime(name):

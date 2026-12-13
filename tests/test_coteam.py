@@ -8085,6 +8085,44 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_idle("lead")
         self.assertIn("forged", [e["text"] for e in self.get_api("/api/log/lead")["entries"]])
 
+    def test_bad_values_in_background_tasks_are_dropped(self):
+        mod = load_coteam("coteam_bgsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        good = {"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": False}
+        with unittest.mock.patch.object(mod.views, "busy", lambda name: True):
+            f.write_text('[{"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": false, "id": NaN, "out": [1], "step": 1e999},'
+                         ' {"description": Infinity, "since": "x"}, {"since": "x"}, 7, "x", null]')
+            self.assertEqual(mod.background("lead"), [good])
+            for text in ("Infinity", "{}", "[" * 100000):
+                f.write_text(text)
+                self.assertEqual(mod.background("lead"), [], text[:20])
+
+    def test_bad_values_in_slash_commands_are_dropped(self):
+        self.background_api()
+        f = self.home / "logs" / "lead.commands.json"
+        f.parent.mkdir(exist_ok=True)
+        for text, want in (('["compact", NaN, 1e999, ["x"], {"a": 1}, null, "cost"]', ["compact", "cost"]),
+                           ('{"a": Infinity}', []), ("[" * 100000, [])):
+            f.write_text(text)
+            self.assertEqual(self.get_api("/api/commands?name=lead"), want, text[:20])
+
+    def test_bad_id_or_time_in_a_queue_line_is_ignored(self):
+        mod = load_coteam("coteam_qsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        q = self.home / "queue" / "lead.jsonl"
+        q.parent.mkdir(exist_ok=True)
+        q.write_text("".join('{"from": "you", "kind": "msg", "text": "%s", "id": %s, "ts": %s}\n' % x for x in (
+            ("a", "NaN", "Infinity"), ("b", "[1]", '{"x": 1}'), ("c", "7", "1e999"))))
+        items = mod.queue_list("lead")
+        self.assertEqual([(i["id"], i["ts"], i["text"]) for i in items], [(None, None, t) for t in "abc"])
+        for i in items:  # what the page sends back still finds the line, so it can be removed
+            mod.drop("lead", "", "", i["from"], i["text"])
+        self.assertEqual(q.read_text(), "")
+
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")
         self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")  # queued, no drainer: bob is idle
