@@ -6956,7 +6956,6 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{url}") as r:
             return json.loads(r.read())
 
-    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def live_server(self):
         """Starts `coteam ui`; returns a get of /api/live?<query> -> (status, body)."""
         with socket.socket() as s:
@@ -7108,6 +7107,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.wait_idle("lead")
         self.assertEqual(seen, [("stopped", True), ("stopped:", True)])
 
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):
         pids = self.stop_bg_task()
         self.wait_for(lambda: not self.alive(pids["task"]), "the task's shell to die")
