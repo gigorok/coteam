@@ -219,7 +219,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   iTerm if coteam was started from iTerm, else Terminal), and Terminal or iTerm ask once for permission to control
   them. On Linux it tries `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`.
 - In the tree, a team's done and idle members fold into Idle (N) (never the lead, nor one with an unread answer for you,
-  a sandbox block or its chat open). Below it, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose
+  a sandbox block or their chat open). Below the members, + Hire opens the hire form, and Fired (N) unfolds the fired members, whose
   chats are read-only. Archived teams sit folded at the bottom of the tree and list everyone.
 - A member's chat has a Stop button while they work. Its model menu also switches the member between Claude and Codex:
   it starts a new session, so you confirm with Switch.
