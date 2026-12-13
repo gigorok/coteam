@@ -3353,19 +3353,20 @@ log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => 
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
-let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
+let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, closeSearch = noop, drawRail = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {} }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
+  if (down) throw new Error("down");
   urls.push(url);
   const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("// Search in this chat")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -3477,8 +3478,14 @@ const out = {};
   openTopic("d"); await wait(); const inTopic = [drawn(), urls.at(-1)];
   calls = 0; openTopic(""); const kept = [drawn().length, calls];  // drawn from what was kept, before the poll answers
   await wait(); openTopic("d"); select("qa"); await wait(); const other = topic; select("lead"); await wait(); const back = topic;
-  const hit = await entryOf(b => b._e?.text === "plain");
-  out.topics = [all, inTopic, kept, other, back, hit?._e.text, topic];
+  await pickHit({ ts: "t1", from: "you", text: "plain" });  // as a click on the search hit: opening All closes the search, and still jumps
+  out.topics = [all, inTopic, kept, other, back, boxes().find(b => b.cls.includes(" hl"))?._e.text, topic];
+  // an answer is read once a log asked for after it was known is drawn: not on a failed request, a chat left meanwhile, or a request already out
+  const [design] = members[0].topics, mark = () => seen["t/lead/all"] || null;
+  seen = {}; design.answered = "t3"; const r_ = loadLog(); design.answered = "t6"; await r_; out.read_ = [mark()];
+  down = true; await loadLog().catch(() => {}); down = false; out.read_.push(mark());
+  const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(mark()); await loadLog(); out.read_.push(seen["t/lead/d"]);
+  openTopic(""); await wait(); await loadLog(); out.read_.push(mark());
   console.log(JSON.stringify(out));
 })();
 """
@@ -3502,6 +3509,7 @@ const out = {};
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
         self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
+        self.assertEqual(out["read_"], ["t3", "t3", "t3", "t6", "t6"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
@@ -3548,11 +3556,11 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
 """ + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
   const [a, b] = members[0].topics, marks = () => [tpUnread(a), tpUnread(b), tpMark(a), tpMark(b)], out = [marks()];
-  // a question in Design (and an answered one in Bugs): needs-you on Design only; All reads every topic
+  // a question in Design (and an answered one in Bugs): needs-you on Design only; the members poll reads nothing
   log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
-  readTopics(); out.push(marks());
-  openTopic("b"); log.children = []; readTopics(); out.push([marks()[2], savedTab("lead"), savedTab("qa")]);  // a tab not loaded keeps its mark
-  openTopic("a"); readTopics(); out.push(marks()[2]);  // loaded, and no open question any more
+  noteAsks(); out.push(marks());
+  openTopic("b"); log.children = []; noteAsks(); out.push([marks()[2], savedTab("lead"), savedTab("qa")]);  // a tab not loaded keeps its mark
+  openTopic("a"); noteAsks(); out.push(marks()[2]);  // loaded, and no open question any more
   // the queue strip: All lists everything and says where each goes, a topic only its own and what it waits for
   queueOpen = true;
   const items = [{ from: "you", ts: "1", text: "x", topic: "a" }, { from: "you", ts: "2", text: "y", topic: "b" }, { from: "qa", ts: "3", text: "z" }];
@@ -3571,7 +3579,7 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         start, asked, elsewhere, loaded, in_all, in_topic, created, renamed = out
         self.assertEqual(start, [True, False, None, "working"])
-        self.assertEqual(asked, [False, False, "needs", "working"])
+        self.assertEqual(asked, [True, False, "needs", "working"])
         self.assertEqual(elsewhere, ["needs", "b", ""])
         self.assertIsNone(loaded)
         self.assertEqual(in_all[0], "▾3 queued")
@@ -3579,6 +3587,32 @@ const openChat = (name, id) => { topic = id; opened.push(id); };
         self.assertEqual(in_topic[0], "▾1 queued here · waits until Lead finishes its turn in Bugs")
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
         self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
+
+    def test_page_chat_topics_focus_moves_to_more(self):
+        # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "", width = 1000, seen = {};
+const members = [{ name: "lead", topics: [{ id: "a", name: "A", last: "1" }, { id: "b", name: "B", last: "2" }] }];
+const document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
+const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+  focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
+const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
+Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
+const els = { topics: strip }, $ = id => els[id] ||= node();
+""" + cut("const TOPICS", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
+const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
+drawTopics(); strip.querySelector('[data-f="a"]').focus();
+for (width of [999, 170]) { drawTopics(); out.push([tabs(), document.activeElement.props["data-f"]]); }
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -4423,7 +4457,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", readTopics = () => {}, drawTopics = () => {}, drawSeps = () => {};
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", noteAsks = () => {}, drawTopics = () => {}, drawSeps = () => {};
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
@@ -9502,7 +9536,8 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
     pick("Q: No\\nR: Yes", false), pick("No", false)]));
   // a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
   const w = entry(one), other = entry(two);
-  queuedMine = ["hello", w._quote + "120 a minute"]; log = [w, other]; settleChoices();
+  const mine = (text, topic = "") => ({ text, topic });
+  queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; log = [w, other]; settleChoices();
   const read = [fields[0].disabled]; ot = { archived: true }; settleChoices(); read.push(fields[0].disabled);
   console.log(JSON.stringify([state(w), state(other), read]));
   // an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
@@ -9514,12 +9549,15 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   settleChoices();
   const open = [state(asked), state(elsewhere), fields.map(f => f.disabled)];
   await asked._choices[0].buttons[1].onclick();
-  console.log(JSON.stringify([open, sent[0].slice(3)]));
+  // the same question in two topics: an answer still queued closes only its own topic's
+  const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
+  members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
+  console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
         parsed, answered, settled, picked, queued, topics = out
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa"]])
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa"], [[["on", "on"]], [["off", "off chosen"]]]])
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

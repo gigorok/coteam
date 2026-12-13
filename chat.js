@@ -10,7 +10,7 @@ async function loadMembers() {
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
-  readTopics(); drawTopics(); drawSeps();
+  noteAsks(); drawTopics(); drawSeps();
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -480,7 +480,7 @@ async function showThumbs() {
 
 // Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
 let queueOpen = false, qAll = new Set(), qBusy = false;
-let queuedMine = [];  // your messages waiting for the member shown: one that quotes a question answers it
+let queuedMine = [];  // your messages waiting for the member shown, {text, topic}: one that quotes a question of its topic answers it
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 function drawQueue(items) {
   const m = members.find(x => x.name === current), here = topic ? items.filter(e => e.topic === topic) : items;
@@ -508,7 +508,7 @@ function drawQueue(items) {
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
         await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text }, t);
-        queuedMine = queuedMine.filter(x => x !== e.text);  // an answer taken back opens its question
+        queuedMine = queuedMine.filter(x => x.text !== e.text || x.topic !== (e.topic || ""));  // an answer taken back opens its question
         for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote)) openAsks(b);
         settleChoices();
         await loadMembers(); await loadQueue();
@@ -523,7 +523,7 @@ async function loadQueue() {
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
     if (name !== current || t !== team) return;  // a late answer for the member we left is dropped
-    queuedMine = items.filter(e => e.from === "you").map(e => e.text);
+    queuedMine = items.filter(e => e.from === "you").map(e => ({ text: e.text, topic: e.topic || "" }));
     drawQueue(items); settleChoices();
   } finally { qBusy = false; }
 }
@@ -577,7 +577,7 @@ function settleChoices() {
     const id = topics.has(b._e?.topic) ? b._e.topic : "";  // an answer in another topic is none to this question
     if (b._mine !== undefined) mine.set(id, b._mine);
     else if (b._choices) {
-      const waiting = queuedMine.find(x => x.startsWith(b._quote));
+      const waiting = queuedMine.find(x => x.topic === id && x.text.startsWith(b._quote))?.text;
       if (mine.has(id)) closeAsks(b, mine.get(id));
       else if (waiting) closeAsks(b, waiting.slice(b._quote.length));
     }
@@ -787,6 +787,7 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
+  const answered = tpAnswered();  // known before the request, so its response holds that answer
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
@@ -811,6 +812,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
+    if (log.offsetParent) markSeen(t, `${name}/${topic || "all"}`, answered);
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
@@ -923,9 +925,9 @@ async function setPin(p, on) {
 }
 const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: brief(e.text) }, btn.textContent === "Pin"));
 // The log's entry that `match` picks, loading older pages back to it. null: not in the chat; undefined: the chat was left,
-// or live() turned false, meanwhile.
-async function entryOf(match, live = () => true) {
-  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match);
+// or cancelled, meanwhile. watch() starts a check that turns false once the jump isn't wanted any more.
+async function entryOf(match, watch = () => () => true) {
+  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match), live = watch();
   while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // older than the window: load back to it
     const was = oldest;
     await older();
@@ -933,10 +935,11 @@ async function entryOf(match, live = () => true) {
     if (oldest === was) break;
   }
   if (!find() && topic) {  // it may be another topic's: All has everything
-    openTopic("");
+    openTopic("");  // closes the search, which is no cancel: watched again from here
+    const still = watch();
     for (let i = 0; i < 100 && (loadingLog || !next); i++) await new Promise(ok => setTimeout(ok, 50));
-    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !live()) return;
-    return entryOf(match, live);
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !still()) return;
+    return entryOf(match, watch);
   }
   return find() || null;
 }
@@ -987,7 +990,7 @@ async function runSearch(q) {
   if (seq === searchSeq && name === current && t === team) drawHits(r.hits, r.more, q);  // not one for older words or a chat we left
 }
 const pickHit = guard(async p => {
-  const seq = searchSeq, b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => seq === searchSeq);
+  const b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => { const seq = searchSeq; return () => seq === searchSeq; });
   if (b === undefined) return;  // left, closed or typed on while older pages loaded
   if (!b) { $("searchnote").textContent = "That message is no longer in the chat."; return; }
   hideSearch(); $("searchbtn").focus({ preventScroll: true }); showEntry(b);
@@ -1615,14 +1618,14 @@ function openTopic(id) {
   else if (naming) { naming = null; drawTopics(); }
 }
 
-// Every members poll: what is on screen is read, and which topics have an open question is noted from the drawn log.
-function readTopics() {
+// The open tab's last answer (All reads every topic, …/all). By `answered`, not a message's time: the turn's result, which the server counts, comes after it.
+const tpAnswered = () => topic ? topicOf(topic)?.answered : topicsOf(current).map(x => x.answered).filter(Boolean).sort().at(-1);
+
+// Every members poll: which topics have an open question is noted from the drawn log.
+function noteAsks() {
   const list = topicsOf(current);
-  if (!list.length || view !== "team" || tab !== "chat") return;
-  // All reads every topic (…/all). By `answered`, not a message's time: the turn's result, which the server counts, comes after it.
-  const answered = topic ? topicOf(topic)?.answered : list.map(x => x.answered).filter(Boolean).sort().at(-1);
-  if ($("log").offsetParent) markSeen(team, `${current}/${topic || "all"}`, answered);
-  if (!next) return;  // the log isn't drawn yet (a poll in flight is no reason: both polls fire together)
+  // !next: the log isn't drawn yet (a poll in flight is no reason: both polls fire together)
+  if (!list.length || view !== "team" || tab !== "chat" || !next) return;
   // shortcut: a question in a topic not loaded since (or older than the window) shows only as unread; needs a server field to do better
   const open = [...$("log").children].filter(b => b._choices && !b._closed).map(b => b._e?.topic);
   const was = tpStore[`${team}/${current}`]?.ask || [];
@@ -1740,7 +1743,7 @@ function drawTopics() {
     tabs.get(x.id).remove(); hidden.push(x); label();
   }
   hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
-  if (had) (had === "input" ? tpInput : strip.querySelector(`[data-f="${CSS.escape(had)}"]`))?.focus({ preventScroll: true });
+  if (had) (had === "input" ? tpInput : strip.querySelector(`[data-f="${CSS.escape(had)}"]`) || more)?.focus({ preventScroll: true });
 }
 $("tp-new").onclick = () => startNaming();
 $("tp-reopen").onclick = guard(async () => { await setClosed(topic, false); $("msg").focus(); });
