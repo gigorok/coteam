@@ -407,7 +407,7 @@ function lvNow({ m, om, s, kind }, o) {
   if (kind === "working") {
     const u = lvRuns(m) ? m.turns.at(-1) : null, start = u?.start || om?.since?.ts, c = compacting(om), stall = !c && stalled(om), plan = om?.plan;
     return { tone: "work", top: u && lvTurn(u).text || first(om?.since?.text) || "working", fig: start && span(start),
-      sub: c ? `compacting context, ${span(Date.parse(c) - skew)}` : stall ? stall.textContent : om?.step, subTone: (c || stall) && "work",
+      sub: c ? `compacting context, ${span(c)}` : stall ? stall.textContent : om?.step, subTone: (c || stall) && "work",
       plan: !c && !stall && plan?.length ? `plan ${doneIn(plan)}/${plan.length}` : "", queued: om?.queued ? `${om.queued} queued` : "" };
   }
   const stuck = (top, ts, tone, sub) => ({ top, fig: ts && span(ts), tone, sub, subTone: tone });
@@ -416,18 +416,21 @@ function lvNow({ m, om, s, kind }, o) {
   if (kind === "failed") return { top: first(om.error?.text), full: om.error?.text, fig: om.error && ago(om.error.ts), tone: "block", sub: "failed", subTone: "block" };
   if (kind === "queued") return { top: s.text, sub: o.over && !o.archived && (spendUnknown(o) ? "spend unknown" : "spend cap reached"), subTone: "queue" };
   if (kind === "answer") {
-    const u = m.turns.at(-1);
-    return { top: first(om?.answer?.text) || lvTurn(u).text, full: om?.answer?.text, fig: ago(om?.answer?.ts || u.end), tone: "foryou", sub: "answer for you", subTone: "foryou" };
+    // the overview's answer only if it is from the marked turn: it can be a later one, to a peer, or an earlier one
+    const u = m.turns.at(-1), at = Date.parse(om?.answer?.ts), a = !(at < Date.parse(u.start)) && at <= Date.parse(u.end) ? om.answer : null;
+    return { top: first(a?.text) || lvTurn(u).text, full: a?.text, fig: ago(u.end), tone: "foryou", sub: "answer for you", subTone: "foryou" };
   }
   if (kind === "done") return { quiet: true, top: bare(om.status) || "done", full: om.status, fig: om.status_ts && ago(om.status_ts) };
   return { quiet: true, top: m.fired ? "fired" : "idle" };
 }
+// agent text often has markdown marks: paired ones go, a glob's stars (src/**/test) and what is in backticks stay
+const unmark = s => s.replace(/(`[^`]*`)|(?<![\w/*])\*\*(?![\s/*])(.+?)(?<![\s/*])\*\*(?![\w/*])/g, "$1$2").replace(/`([^`]*)`/g, "$1");
 // a click opens the chat, as the name does: not a second tab stop
 function lvCell(t, r, o) {
   const v = lvNow(r, o), line = (cls, text, ...figs) => h("span", {}, el("span", cls, text), figs);
   const fig = (text, tone) => text && el("span", `nw-f ${tone || ""}`, text);
   return h("a", { class: v.quiet ? "nw quiet" : "nw", href: `#/teams/${t.id}/chat/${r.m.name}`, tabindex: "-1", title: [v.full || v.top, v.sub].filter(Boolean).join("\n") },
-    line("nw-t", (v.top || "").replace(/\*\*|`/g, ""), fig(v.fig, v.tone)),  // agent text often has markdown marks
+    line("nw-t", unmark(v.top || ""), fig(v.fig, v.tone)),
     (v.sub || v.plan || v.queued) && line(`nw-s ${v.subTone || ""}`, v.sub || "", fig(v.plan), fig(v.queued, "queue")));
 }
 // a long name keeps its end ("Integration tests 2"), which tells two apart
@@ -486,13 +489,13 @@ function drawLive() {
   });
   const stuck = { needs: "need you", blocked: "blocked", failed: "failed", queued: "queued" };
   const counts = Object.entries(stuck).flatMap(([k, what]) => {
-    const n = teams.reduce((sum, x) => sum + x.list.filter(r => r.s.st === k).length, 0);
+    const n = teams.reduce((sum, x) => sum + x.list.filter(r => r.kind === k).length, 0);
     return n || lvOnly === k ? [h("button", { type: "button", class: "lv-count", "aria-pressed": String(lvOnly === k), "data-k": `n:${k}`, onclick: () => { lvOnly = lvOnly === k ? "" : k; drawLive(); } },
       h("span", { class: `st ${k}`, "aria-hidden": "true" }), `${n} ${n === 1 && k === "needs" ? "needs you" : what}`)] : [];
   });
   let y = 28, shown = 0;  // the axis row; the heights are app.css's, for the arrows
   for (const { t, o, list } of teams) {
-    const on = r => lvOnly ? r.s.st === lvOnly : lvAll || !["done", "idle"].includes(r.kind) || lvRuns(r.m);
+    const on = r => lvOnly ? r.kind === lvOnly : lvAll || !["done", "idle"].includes(r.kind);
     const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
     if (lvOnly && !active.length) continue;
     const name = t.archived ? `${t.name} (archived)` : t.name;
@@ -505,12 +508,12 @@ function drawLive() {
       h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: `#/teams/${t.id}/settings`, "data-k": `cap:${t.id}` }, note))))];
     y += 28;
     const lane = r => {
-      const { m, s } = r, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
+      const { m, s, kind } = r, state = kind === "answer" ? s.st : kind, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
-      if (s.kind && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }));
+      if (kind === s.kind && !lvRuns(m) && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }));
       if (lvRuns(m)) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
-      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, s.st, s.note !== s.st && s.note].filter(Boolean).join(", ") },
-        st(s.st), lvName(m.display)), lvCell(t, r, o), h("div", { class: "lv-track" }, bars)));
+      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, state, state === s.st && s.note !== s.st && s.note].filter(Boolean).join(", ") },
+        st(state), lvName(m.display)), lvCell(t, r, o), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
       y += 40;
       shown++;

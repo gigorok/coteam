@@ -1063,13 +1063,15 @@ console.log(JSON.stringify(out));
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-const span = ts => "span:" + (typeof ts === "number" ? "num" : ts), ago = ts => "ago:" + ts, spendUnknown = () => false;
+const span = ts => "span:" + ts, ago = ts => "ago:" + ts, spendUnknown = () => false;
 const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const first = s => (s || "").split("\\n")[0], compacting = m => m?.compacting, stalled = o => o?.stuck ? { textContent: "no step for 12 min" } : null;
-const skew = 0, doneIn = p => p.filter(i => i.status === "completed").length;
+const doneIn = p => p.filter(i => i.status === "completed").length;
 const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity).filter(k => k != null && k !== false && k !== "") }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 """ + cut("function lvTurn", "// a long name keeps its end") + """
-const running = { start: "s1", end: null, from: "lead", text: "[schedule] Fix the form" }, mine = { start: "s0", end: "e0", from: "you", text: "go", outcome: "done", to_you: true };
+const running = { start: "s1", end: null, from: "lead", text: "[schedule] Fix the form" };
+const mine = { start: "2026-12-13T13:00:00+00:00", end: "2026-12-13T13:05:00+00:00", from: "you", text: "go", outcome: "done", to_you: true };
+const answer = (min, text) => ({ state: "done", answer: { ts: `2026-12-13T13:${min}:00+00:00`, text } });
 const cell = (om, turns = [], fired, o = {}) => {
   const m = { name: "rita", turns, fired }, om2 = om && { name: "rita", state: "idle", queued: 0, status: "", ...om };
   const s = om2 ? lvState(om2) : { st: "idle" }, c = lvCell({ id: "web" }, { m, om: om2, s, kind: lvKind(m, s) }, o);
@@ -1087,7 +1089,9 @@ console.log(JSON.stringify([
   cell({ state: "failed", error: { ts: "t3", text: "turn failed\\nboom" } }),
   cell({ state: "queued", queued: 2 }, [], false, { over: "$5 of $5" }),
   cell({ state: "queued", queued: 1 }),
-  cell({ state: "done", status: "done: shipped", status_ts: "t4", answer: { ts: "t5", text: "**All** `green`\\nmore" } }, [mine]),
+  cell(answer("04", "**All** `green`\\nmore"), [mine]),
+  cell(answer("09", "to a peer"), [mine]),  // a later answer than the marked turn's
+  cell(answer("04", "src/**/test and **/*.js, `a ** b`: **ok**"), [mine]),
   cell({ state: "done", status: "done: shipped", status_ts: "t4" }, [{ ...mine, to_you: false }]),
   cell({ state: "idle", status: "working: old" }),
   cell(null, [], true),
@@ -1095,18 +1099,20 @@ console.log(JSON.stringify([
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        work, quiet = "nw", "nw quiet"
+        work, quiet, end = "nw", "nw quiet", "ago:2026-12-13T13:05:00+00:00"
         self.assertEqual(json.loads(r.stdout), [
             [work, [["Fix the form", "span:s1"], ["Bash: npm test", "plan 1/2", "2 queued"]], "Fix the form\nBash: npm test"],
             [work, [["Fix the form", "span:s1"]], "Fix the form"],
-            [work, [["Do it", "span:t0"], ["compacting context, span:num"]], "Do it\ncompacting context, span:num"],
+            [work, [["Do it", "span:t0"], ["compacting context, span:2026-12-13T14:00:00+00:00"]], "Do it\ncompacting context, span:2026-12-13T14:00:00+00:00"],
             [work, [["Fix the form", "span:s1"], ["no step for 12 min"]], "Fix the form\nno step for 12 min"],
             [work, [["pick one", "span:t1"], ["needs you"]], "pick one\nneeds you"],
             [work, [["no key", "span:t2"], ["blocked"]], "blocked: no key\nblocked"],
             [work, [["turn failed", "ago:t3"], ["failed"]], "turn failed\nboom\nfailed"],
             [work, [["2 messages wait"], ["spend cap reached"]], "2 messages wait\nspend cap reached"],
             [work, [["1 message waits"]], "1 message waits"],
-            [work, [["All green", "ago:t5"], ["answer for you"]], "**All** `green`\nmore\nanswer for you"],
+            [work, [["All green", end], ["answer for you"]], "**All** `green`\nmore\nanswer for you"],
+            [work, [["go", end], ["answer for you"]], "go\nanswer for you"],
+            [work, [["src/**/test and **/*.js, a ** b: ok", end], ["answer for you"]], "src/**/test and **/*.js, `a ** b`: **ok**\nanswer for you"],
             [quiet, [["shipped", "ago:t4"]], "done: shipped"],
             [quiet, [["idle"]], "idle"],
             [quiet, [["fired"]], "fired"],
@@ -1148,6 +1154,11 @@ drawLive(); snap("first");
 out.sums = sums();
 out.head = text(tl().kids[1].kids[1]);
 out.long = all(tl(), n => n.p.class === "lv-nm").map(n => n.kids.map(text)).find(k => k.length > 1);
+const db = liveData.teams[1].members[3], lane = () => all(tl(), n => n.p.class === "lv-row" && n.kids[0].p["data-k"] === "ln:api/db")[0];
+db.turns = [{ start: "2026-12-13T13:59:00+00:00", end: null }]; drawLive(); snap("caughtUp");  // runs by the turns, still queued in the older overview
+out.db = [lane().kids[0].p["aria-label"], lane().kids[0].kids[0].p.st, all(lane(), n => n.p.class?.startsWith("sp ")).length];
+db.turns = []; drawLive();
+out.dbQueued = [lane().kids[0].p["aria-label"], lane().kids[0].kids[0].p.st, all(lane(), n => n.p.class?.startsWith("sp ")).map(n => n.p.class)];
 const ux = liveData.teams[0].members[3];  // running by the turns, still idle in the older overview
 ux.turns = [{ start: "2026-12-13T13:59:00+00:00", end: null }]; drawLive(); snap("running"); ux.turns = []; drawLive();
 all(tl(), n => n.p["data-k"] === "li:web")[0].p.onclick(); snap("open");
@@ -1170,6 +1181,10 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["first"], {"axis": "5 of 8 members", "counts": ["1 needs you", "1 blocked", "1 failed", "1 queued"],
                                         "rows": ["web/lead", "web/Integration tests 2", "li:web ▸2 idle false", "api/server", "api/qa", "api/db", "li:api ▸1 idle false"]})
         self.assertEqual(out["long"], ["Integration t", "ests 2"])  # the end stays readable
+        # one state per member: the counts, the glyph and the hatched span follow the turn that is already running
+        self.assertEqual(out["caughtUp"]["counts"], ["1 needs you", "1 blocked", "1 failed"])
+        self.assertEqual(out["db"], ["db, working", "working", 0])
+        self.assertEqual(out["dbQueued"], ["db, queued, 1 queued", "queued", ["sp queued"]])
         self.assertEqual(out["running"]["rows"][:4], ["web/lead", "web/Integration tests 2", "web/ux", "li:web ▸1 idle false"])
         self.assertEqual(out["open"]["rows"][:5], ["web/lead", "web/Integration tests 2", "li:web ▾2 idle true", "web/docs", "web/ux"])
         self.assertEqual((out["all"]["axis"], len(out["all"]["rows"])), ("8 members", 8))
@@ -1637,7 +1652,7 @@ let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, se
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
 const nBlocked = (t, o) => o.name === "blk" ? 1 : blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
-""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + \
+""" + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("let skew") + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ").replace(/ +/g, " ").trim();
 const all = (n, f, out = []) => { if (typeof n !== "string") { if (f(n)) out.push(n); n.kids.forEach(k => all(k, f, out)); } return out; };
@@ -4393,10 +4408,12 @@ const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = ()
         js = """const el = (tag, cls, text) => cls + ":" + text, span = ts => Math.round((Date.now() - ts) / 60000) + " min";
 """ + fns + """
 const at = min => Date.now() - min * 60000, w = { state: "working", since: { ts: at(20) }, last: at(14), step: "Bash: npm test" };
-console.log(JSON.stringify([!!stalled({ ...w, last: at(9) }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })]));"""
+const out = [!!stalled({ ...w, last: at(9) }), progress(w), progress({ ...w, last: at(2) }), progress({ ...w, state: "idle" }), stalled({ ...w, state: "queued" })];
+skew = -900000;  // this clock is 15 min ahead of the server's: a step 14 min old here is fresh there
+console.log(JSON.stringify([...out, !!stalled(w), !!stalled({ ...w, last: at(30) })]));"""
         got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(got, [False, ["working for 20 min", ", ", "stall:no step for 14 min"],
-                               ["working for 20 min", ", ", "last step 2 min ago"], None, None])
+                               ["working for 20 min", ", ", "last step 2 min ago"], None, None, False, True])
 
     def test_page_a_working_members_header_counts_its_output_tokens(self):
         if not shutil.which("node"):
@@ -4431,6 +4448,12 @@ console.log(JSON.stringify([compacting({compacting: null}, {compacting: t}), com
         self.assertEqual(out[:7], [None, out[1], out[1], out[3], None, None, None])
         self.assertTrue(out[1] and out[3])  # the overview's time only where the member's answer lacks the field; null wins, a time that doesn't parse is none
         self.assertEqual(out[7:], ["0:00", "0:42"])  # without the offset a slow client clock shows 0:00; with it, the real time
+        js = line("let skew") + app[app.index("function ago"):app.index("const stalled")] + """
+skew = -900000;  // this clock is 15 min ahead of the server's
+const t = new Date(Date.now() + skew - 120000).toISOString();
+console.log(JSON.stringify([span(t), ago(t)]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["2 min", "2 min ago"])
         self.assertIn("skew = sv - Date.now()", rail)  # the overview's now sets it
         self.assertIn('"aria-hidden": "true" }, mmss(ts)', chat)  # the ticking time stays out of the live region
 
