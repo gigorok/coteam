@@ -62,7 +62,7 @@ def joined(name):
     """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
     try:
         with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
-            return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
+            return int(datetime.fromisoformat(log_entry(f.readline())["ts"]).timestamp())
     except (Err, OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -152,7 +152,7 @@ def team_links():
                 if "http" not in line:
                     continue
                 try:
-                    e = json.loads(line)
+                    e = log_entry(line)
                     if e["kind"] not in ("msg", "reply"):
                         continue
                     # a Reply's "> " quote lines repeat (and cut) an older message: not a mention
@@ -174,7 +174,7 @@ def run_turn(name, msg):
     cli = m.get("cli", "claude")
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic))  # every line of this turn carries its topic
-    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg.get("ts"))  # the mark tells a message to itself from its own words
+    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
@@ -285,7 +285,7 @@ def run_turn(name, msg):
                     if value and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now()}))
+                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now(), **topic_tag(topic)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -456,20 +456,26 @@ def stop(name, turn=None):
             raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
+        # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
+        topic, unread = turn_topic(name), None
+        try:
+            lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
+            keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
+        except Err as e:  # never blocks Stop (a member could make itself unstoppable): the queue is left alone, the error raised after
+            keep, unread = "", e
         res = stop_turn(pid, start)
         if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
         threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
-        topic = turn_topic(name)
-        lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
-        keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
         if keep:
             rewrite(name, keep)
-        else:
+        elif not unread:
             unlink_safe(path("queue", f"{name}.jsonl"))
         log_quietly(name, f"stopped by {who()}", **topic_tag(topic))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        if unread:
+            raise unread
 
 
 def ps_env():
@@ -605,6 +611,20 @@ def signal_all(targets, sig):
     return sent
 
 
+# what write_bg writes, field by field; `description` and `since` are on every task
+TASK_FIELDS = {"description": str, "since": str, "agent": bool, "id": str, "out": str, "command": str, "step": str}
+
+
+def bg_tasks(name):
+    """The member's background tasks file. The member can write it, so only well-typed fields of well-formed tasks come back."""
+    try:
+        got = json.loads(read("logs", f"{name}.background.json"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    tasks = [{k: v for k, v in t.items() if isinstance(v, TASK_FIELDS.get(k, ()))} for t in got if isinstance(t, dict)] if isinstance(got, list) else []
+    return [t for t in tasks if "description" in t and "since" in t]
+
+
 def stop_task(name, task_id):
     """Stop one background Bash command of a busy Claude member, never the CLI: it sees the command fail and goes on."""
     member(name)
@@ -612,10 +632,10 @@ def stop_task(name, task_id):
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
-        desc, out = next((t["description"], t["out"]) for t in json.loads(read("logs", f"{name}.background.json")) if t.get("id") == task_id)
-    except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
+        desc, out = next((t["description"], t["out"]) for t in bg_tasks(name) if t.get("id") == task_id)
+    except (StopIteration, KeyError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
-    out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
+    out = os.path.realpath(out)  # lsof names files by their real path (/tmp is /private/tmp on macOS)
     targets = task_procs(pid, out)
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),

@@ -37,7 +37,7 @@ def topic_tag(v):
 def line_topic(line):
     try:
         return topic_id(json.loads(line).get("topic"))
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
         return None
 
 
@@ -64,7 +64,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
             raise Err(f"a topic name is 1 to {TOPIC_NAME_MAX} characters")
     if closed is not None and type(closed) is not bool:
         raise Err("closed must be true or false")
-    with locked("topics"):
+    with locked("topics", at=run_file("topics.lock")):
         saved = read_topics(strict=True)
         if id is None:
             member(of)
@@ -84,7 +84,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
 
 def page_say(name, text, files, topic=None):
     """The human's message from the page, optionally inside one of this chat's topics."""
-    if topic and not any(t["id"] == topic and t["member"] == name for t in read_topics()):
+    if topic is not None and not any(t["id"] == topic and t["member"] == name for t in read_topics()):
         raise Err("no such topic in this chat")  # before attach() saves anything
     return send(name, attach(name, text, files), topic=topic)
 
@@ -200,6 +200,12 @@ def queued(name):
     return len(read("queue", f"{name}.jsonl").splitlines())
 
 
+def line_str(e, key):
+    """A queue line's id or ts, for the page and drop(). A member can write the line, so anything but a string counts as none."""
+    v = e.get(key)
+    return v if isinstance(v, str) else None
+
+
 def queue_list(name):
     """What is waiting, next first. Read under the queue lock so pop()'s rewrite is never seen half done; writes nothing."""
     member(name)
@@ -209,8 +215,8 @@ def queue_list(name):
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
-        except (ValueError, KeyError, TypeError, AttributeError):
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
@@ -231,7 +237,7 @@ def pop(name):
                         e.pop("topic", None)
                     msg = e
                     continue
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 pass
             if line.strip():
                 bad.append(line)
@@ -241,23 +247,29 @@ def pop(name):
     return msg
 
 
-def drop(name, id, ts, frm, text):
+def drop(name, id, ts, frm, text, topic=None):
     """Remove the queued message with this id; leaves a notice in the log."""
     with locked(f"{name}.queue"):
         member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
         lines = read("queue", f"{name}.jsonl").splitlines()
+        hits = []
         for i, line in enumerate(lines):
             try:
                 e = json.loads(line)
-                # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
-                hit = e.get("id") == id if e.get("id") or id else str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
-            except (ValueError, KeyError, TypeError, AttributeError):
+                # a line with no id (queued before ids, or written by a member) is matched by what the page shows of it
+                eid = line_str(e, "id")
+                hit = eid == id if eid or id else ((line_str(e, "ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+                                                   and topic_id(e.get("topic")) == topic_id(topic))
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             if hit:
-                rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
-                break
-        else:
+                hits.append((i, e))
+        if not hits:
             raise Err("already started or gone")
+        if len(hits) > 1 and not id:  # nothing tells them apart: removing either could be the wrong one
+            raise Err("two queued messages look the same, so neither was removed")
+        i, e = hits[0]
+        rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
     log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event", **topic_tag(e.get("topic")))
 
 
@@ -299,7 +311,7 @@ def drain(name, kicked=None):
                 if cap:
                     last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
                     try:  # noted already? only coteam's own event counts: any other line may quote the phrase
-                        e = json.loads(last)
+                        e = log_entry(last)
                         noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
                     except (ValueError, KeyError, TypeError, AttributeError):
                         noted = False

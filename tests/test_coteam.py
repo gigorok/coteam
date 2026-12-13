@@ -4087,6 +4087,12 @@ console.log(JSON.stringify(out));
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 200)
         self.assertEqual((q / "lead.jsonl").read_text(), "")
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 400)  # already gone
+        lines = [json.dumps({"from": "you", "kind": "msg", "text": "a", **t}) + "\n" for t in ({"topic": "aaaaaaaa"}, {"topic": "bbbbbbbb"}, {}, {})]
+        (q / "lead.jsonl").write_text("".join(lines))  # no id, no ts: only the topic tells the first two apart
+        self.assertEqual(post({"from": "you", "text": "a", "topic": "bbbbbbbb"}), 200)
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
+        self.assertEqual(post({"from": "you", "text": "a"}), 400)  # two alike, with no topic: neither goes
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
 
     def test_member_files(self):
         shot = self.tmp / "shot.png"
@@ -5308,6 +5314,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the first delta")
         leftovers = [p.name for p in (self.home / "logs").iterdir() if p.name.startswith("rita.draft")]
         self.assertEqual(leftovers, ["rita.draft.json"])  # written whole through a tmp file, which is renamed away
+        self.assertNotIn("topic", json.loads((self.home / "logs" / "rita.draft.json").read_text()))
+        gate.write_text("")
+        self.wait_idle("rita")
+        gate.unlink()
+        a = self.new_topic(member="rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "STREAM1", "topic": a})[0], 200)
+        self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the delta in a topic")
+        self.assertEqual(json.loads((self.home / "logs" / "rita.draft.json").read_text())["topic"], a)
+        self.assertEqual(self.get_api(f"/api/log/rita?topic={a}")["draft"]["text"], "Hel")
         gate.write_text("")
         self.wait_idle("rita")
 
@@ -6578,7 +6593,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
     def test_pins_that_cant_be_read_arent_written_over(self):
         mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
         p.parent.mkdir(exist_ok=True)
-        for text in ("  \n", "[nope"):
+        for text in ("", "  \n", "[nope"):
             p.write_text(text)
             with self.assertRaises(ValueError):
                 mod.set_pin("lead", "k", "you", "t", "hi", True)
@@ -6592,6 +6607,19 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(mod.read_pins("lead"), [])  # the page still shows the chat
         p.unlink()
         self.assertEqual([x["key"] for x in mod.set_pin("lead", "k", "you", "t", "hi", True)], ["k"])
+
+    def test_bad_pins_are_dropped_and_not_written_over(self):
+        mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
+        p.parent.mkdir(exist_ok=True)
+        good = {"key": "k", "who": "you", "ts": "t", "text": "hi"}
+        bad = ['{"key": "n", "who": "you", "ts": NaN, "text": "x"}', '{"key": "i", "who": "you", "ts": "t", "text": 1e999}',
+               '{"key": "l", "who": ["you"], "ts": "t", "text": "x"}', '{"key": "short"}', '"x"', "null"]
+        for text, want in (("[%s]" % ", ".join([json.dumps(good), *bad]), [good]), ('{"key": "k"}', []), ("{}", []), ("Infinity", []), ("[" * 100000, [])):
+            p.write_text(text)
+            self.assertEqual(mod.read_pins("lead"), want, text[:40])
+            with self.assertRaises(ValueError):  # an edit would lose what was dropped
+                mod.set_pin("lead", "new", "you", "t", "hi", True)
+            self.assertEqual(p.read_text(), text)
 
     def test_argv_keeps_the_fs_encoding(self):
         # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
@@ -7714,7 +7742,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             def __init__(self, target, **kw):
                 self.start = target
         tasks = self.tmp / "tasks.json"
-        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "out": "/x"}]))
+        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "since": "t", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
         fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt", "turn_topic")}
         fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
@@ -7988,9 +8016,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
         files = [{"name": "a.txt", "data": ""}]
         for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
-                     {"name": "lead", "text": "hi", "topic": 1}):
-            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}))
+                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
+            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}), body)
         self.assertFalse((self.home / "uploads").exists())
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
+        self.wait_idle("lead")
+        # the list's lock is beside it: one in the team folder could be swapped, and two servers would each save over the other
+        self.assertTrue((self.root / "teams" / ".run-main" / "topics.lock").is_file())
+        self.assertFalse((self.home / "locks" / "topics").exists())
         # the list is where members can't write, and a damaged one is never saved over
         store = self.root / "teams" / ".run-main" / "topics.json"
         self.assertTrue(store.is_file())
@@ -8037,11 +8070,13 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual([q.get("topic") for q in queue], waiting)
             topics = self.lead_topics()
             self.assertEqual((topics[a]["running"], topics[a]["queued"]), (running == a, waiting.count(a)))
-            # the draft shows in All and in the running turn's own topic only
-            (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t"}))
-            self.assertEqual(self.get_api("/api/log/lead")["draft"]["text"], "Hel")
-            self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={a}")["draft"]), running == a)
-            self.assertIsNone(self.get_api(f"/api/log/lead?topic={b}")["draft"])
+            # the draft shows in All and in its own topic only, by the topic in the file: not the running turn's marker, which a
+            # poll may have read before the next turn (b here) began writing
+            for of in (running, b):
+                (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", **({"topic": of} if of else {})}))
+                self.assertEqual(self.get_api("/api/log/lead")["draft"], {"text": "Hel", "ts": "t"})
+                for t in (a, b):
+                    self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]), of == t, (of, t))
             self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
             self.wait_for(lambda: not self.alive(cli), "the CLI to die")
             self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1], ("stopped by you", running))
@@ -8059,6 +8094,59 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
         self.coteam("shutdown")
         self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic")), ("stopped: app closed", b))
+
+    def test_stop_with_a_damaged_queue(self):
+        self.background_api()
+        a = self.new_topic()
+        queue = self.home / "queue" / "lead.jsonl"
+        run = self.root / "teams" / ".run-main"
+
+        def turn(text, topic=None):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": text, "topic": topic})[0], 200)
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+            return int((run / "lead.pid").read_text().split()[0])
+
+        # a line too deeply nested to parse is a damaged line: it doesn't break Stop halfway, nor the queue's readers
+        cli = turn("SLOW", a)
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "dropped", "topic": a})[0], 200)
+        with queue.open("a") as f:
+            f.write("[" * 100000 + "\n")
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW next"})[0], 200)
+        self.assertEqual([q["text"] for q in self.get_api("/api/queue/lead")], ["dropped", "SLOW next"])
+        self.assertEqual(self.lead_topics()[a]["queued"], 1)
+        self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": "nope"}), (400, {"error": "already started or gone"}))
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: self.calls_list()[-1]["prompt"] == "SLOW next", "the plain message to run")
+        texts = [e["text"] for e in self.log("lead")]
+        self.assertIn("stopped by you", texts)
+        self.assertTrue(any(t.startswith("dropped a damaged queue line") for t in texts))
+        self.assertNotIn("dropped", [c["prompt"] for c in self.calls_list()])
+        self.coteam("stop", "lead")
+        self.wait_idle("lead")
+        # a queue that can't be read at all never blocks Stop (a member could make itself unstoppable), and is left alone
+        cli = turn("SLOW")
+        queue.unlink(missing_ok=True)
+        queue.mkdir()
+        status, out = self.post("/api/stop", {"name": "lead", "turn": cli})
+        self.assertEqual(status, 400)
+        self.assertIn("not a plain file", out["error"])
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.assertEqual(self.log("lead")[-1]["text"], "stopped by you")
+        self.assertTrue(queue.is_dir())
+        queue.rmdir()
+
+    def test_topic_lists_its_latest_answers(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        lines = [{"ts": f"t{i:02}", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"} for i in range(22)]
+        lines.append({"ts": "t99", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "bob"})  # not for the human
+        log.write_text("".join(json.dumps(e) + "\n" for e in lines))
+        t = self.lead_topics()
+        self.assertEqual(t[a]["answers"], [f"t{i:02}" for i in range(21, 1, -1)])
+        self.assertEqual(t[a]["answered"], "t21")
+        self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
 
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
@@ -8080,6 +8168,15 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.get_api("/api/log/lead?topic=nope")
         self.assertEqual(e.exception.code, 400)
         self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        # an unchanged log (size and time) isn't reread for the topic marks; a changed one is, past a line too deep to parse
+        was, st = log.read_text(), log.stat()
+        log.write_text(was.replace('"ts": "t", "from": "lead", "kind": "result"', '"ts": "u", "from": "lead", "kind": "result"'))
+        os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        with log.open("a") as f:
+            f.write('{"topic": ' + "[" * 100000 + "\n")
+        self.assertEqual(self.lead_topics()[a]["answered"], "u")
+        log.write_text(was)
         # a queued message of a topic removed by the human: the note stays in the topic
         self.coteam("say", "lead", "waiting", COTEAM_MEMBER="bob", COTEAM_TOPIC=b, CODEX_SANDBOX="1")
         queue = self.get_api("/api/queue/lead")
@@ -8092,6 +8189,97 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: "reply not delivered" in log.read_text() and "turn failed" in log.read_text(), "the errors")
         errors = [json.loads(line) for line in log.read_text().splitlines()[-2:]]
         self.assertEqual([(e["kind"], e.get("topic")) for e in errors], [("error", a)] * 2)
+
+    def test_a_nested_log_line_is_damaged(self):
+        self.background_api()
+        a = self.new_topic()
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+        line = lambda text: json.dumps({"ts": ts, "from": "you", "kind": "msg", "text": text, "topic": a, "incoming": True})  # noqa: E731
+        nested = lambda text, x: line(text)[:-1] + ', "x": ' + x + "}"  # noqa: E731
+        bad = [nested("needle http://github.com/o/r/pull/1", "[" * 100000),  # too deep to parse
+               nested("needle http://github.com/o/r/pull/2", "[" * 990 + "]" * 990),  # parses, but could overflow the reply's encoder
+               nested("needle", "{}")]
+        # numbers a browser's JSON.parse refuses, so one would blank the whole chat
+        numbers = [nested("needle", "Infinity"), nested("needle", "1e999")]
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(l + "\n" for l in [bad[2], line("needle one"), bad[1], bad[2], line("needle two http://github.com/o/r/pull/3"), *numbers, bad[0]]))  # all within the tails' 128 KB
+        for url in ("/api/log/lead", f"/api/log/lead?topic={a}"):
+            d = self.get_api(url)
+            self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 8), url)
+        self.assertEqual([h["text"][:10] for h in self.get_api("/api/search/lead?q=needle")["hits"]], ["needle two", "needle one"])
+        # the log tails (dashboard, Live), the topic marks and the Artifacts links skip them too
+        team = self.get_api("/api/overview")["teams"][0]
+        self.assertNotIn("unreadable", team)
+        lead = next(m for m in team["members"] if m["name"] == "lead")
+        self.assertEqual(lead["last"], ts)
+        self.assertEqual([t["text"][:10] for t in self.get_api("/api/live")["teams"][0]["members"][0]["turns"]], ["needle one", "needle two"])
+        self.assertEqual(self.lead_topics()[a]["last"], ts)
+        self.assertEqual([x["url"] for x in self.get_api("/api/links")], ["http://github.com/o/r/pull/3"])
+        # a member's first line (when they joined) as well
+        mod = load_coteam("coteam_nest")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        self.assertIsNone(mod.joined("lead"))
+        # a queue line forged with a nested time still shows in the chat: coteam's own line for it stays flat
+        queue = self.home / "queue" / "lead.jsonl"
+        queue.parent.mkdir(exist_ok=True)
+        queue.write_text(json.dumps({"from": "you", "kind": "msg", "text": "forged", "ts": [1]}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(c["prompt"] == "forged" for c in self.calls_list()), "the forged message's turn")
+        self.wait_idle("lead")
+        self.assertIn("forged", [e["text"] for e in self.get_api("/api/log/lead")["entries"]])
+
+    def test_bad_values_in_background_tasks_are_dropped(self):
+        mod = load_coteam("coteam_bgsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        good = {"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": False}
+        with unittest.mock.patch.object(mod.views, "busy", lambda name: True):
+            f.write_text('[{"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": false, "id": NaN, "out": [1], "step": 1e999},'
+                         ' {"description": Infinity, "since": "x"}, {"since": "x"}, 7, "x", null]')
+            self.assertEqual(mod.background("lead"), [good])
+            f.write_text(json.dumps([{**good, "agent": "false", "id": True, "out": False, "command": True, "step": True}]))
+            self.assertEqual(mod.background("lead"), [{"description": "build", "since": good["since"]}])
+            for text in ("Infinity", "{}", "[" * 100000):
+                f.write_text(text)
+                self.assertEqual(mod.background("lead"), [], text[:20])
+
+    def test_background_stop_survives_a_damaged_tasks_file(self):
+        mod = load_coteam("coteam_bgstopsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        with unittest.mock.patch.object(mod.turns, "busy", lambda name: True), unittest.mock.patch.object(mod.turns, "read_pid", lambda p: 1):
+            for text in ("[" * 100000, '[{"id": "bg1", "out": "x"}]', "{}"):
+                f.write_text(text)
+                with self.assertRaisesRegex(mod.Err, "can't be stopped"):
+                    mod.stop_task("lead", "bg1")
+
+    def test_bad_values_in_slash_commands_are_dropped(self):
+        self.background_api()
+        f = self.home / "logs" / "lead.commands.json"
+        f.parent.mkdir(exist_ok=True)
+        for text, want in (('["compact", NaN, 1e999, ["x"], {"a": 1}, null, "cost"]', ["compact", "cost"]),
+                           ('{"a": Infinity}', []), ("[" * 100000, [])):
+            f.write_text(text)
+            self.assertEqual(self.get_api("/api/commands?name=lead"), want, text[:20])
+
+    def test_bad_id_or_time_in_a_queue_line_is_ignored(self):
+        mod = load_coteam("coteam_qsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        q = self.home / "queue" / "lead.jsonl"
+        q.parent.mkdir(exist_ok=True)
+        q.write_text("".join('{"from": "you", "kind": "msg", "text": "%s", "id": %s, "ts": %s}\n' % x for x in (
+            ("a", "NaN", "Infinity"), ("b", "[1]", '{"x": 1}'), ("c", "7", "1e999"))))
+        items = mod.queue_list("lead")
+        self.assertEqual([(i["id"], i["ts"], i["text"]) for i in items], [(None, None, t) for t in "abc"])
+        for i in items:  # what the page sends back still finds the line, so it can be removed
+            mod.drop("lead", "", "", i["from"], i["text"])
+        self.assertEqual(q.read_text(), "")
 
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")
