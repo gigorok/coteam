@@ -9,6 +9,7 @@ import errno
 import fcntl
 import io
 import importlib.util
+import select
 import signal
 import socket
 import subprocess
@@ -6963,6 +6964,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             port = s.getsockname()[1]
         server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(server.kill)
+        self.assertTrue(select.select([server.stdout], [], [], 20)[0], "coteam ui didn't start")
         server.stdout.readline()
 
         def get(query=""):
