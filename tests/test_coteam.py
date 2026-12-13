@@ -6967,7 +6967,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 
         def get(query=""):
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/live?{query}") as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/live?{query}", timeout=10) as r:
                     return r.status, json.loads(r.read())
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())
@@ -7008,7 +7008,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             + line(44, "coteam", "error", "can't open a terminal: no")  # unrelated: changes nothing
             + line(43, "coteam", "event", "model set to default by you")
             + line(40, "bob", "msg", "from bob", True) + line(39, "lead", "msg", "no result mark")
-            + line(30, "bob", "reply", "old log, no mark") + line(29, "coteam", "error", "FileNotFoundError: claude")
+            + line(30, "bob", "reply", "old log, no mark") + line(29, "coteam", "error", "turn failed: FileNotFoundError: claude")
             + line(20, "you", "msg", "[schedule] daily", True) + line(20, "coteam", "error", "MCP choice may not hold")
             + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
             + line(15, "you", "msg", "requeued", True) + line(15, "coteam", "error", "no ps: the message is back in the queue; retries")
@@ -7055,6 +7055,56 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual((teams["old"]["archived"], teams["old"]["members"][0]["turns"][0]["text"]), (True, "before it was archived"))
         for query in ("since=0", "since=-5", "since=soon"):
             self.assertEqual(get(query)[0], 400, query)
+
+    def live_in_process(self):
+        mod = load_coteam("coteam_mod_live")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        return mod, lambda: mod.live()["teams"][0]["members"][0]["turns"]
+
+    def test_live_shows_a_crash_after_output_as_failed(self):
+        mod, lead = self.live_in_process()
+
+        def crash(name, msg):
+            mod.log(name, msg["from"], msg["text"], msg["kind"], incoming=True)
+            mod.log(name, name, "Bash: test", "tool")
+            raise OSError("disk gone")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "go"}) + "\n")
+        with unittest.mock.patch.object(sys.modules["coteam_lib.turns"], "run_turn", crash):
+            mod.drain("lead")
+        turn, = lead()
+        self.assertEqual((turn["text"], turn["outcome"]), ("go", "failed"))
+
+    def test_live_keeps_a_finished_turn_closed_while_the_drainer_is_busy(self):
+        mod, lead = self.live_in_process()
+        for text, answered in (("empty answer", False), ("answered", True)):
+            mod.log("lead", "you", text, incoming=True)
+            mod.log("lead", "lead", "Bash: x", "tool")
+            if answered:
+                mod.log("lead", "lead", "ok", "result", to="you")
+            with mod.locked("lead.run"):  # the drainer, looking at other members' queues
+                last = lead()[-1]
+            self.assertEqual((last["outcome"], last["end"] is None), ("done" if answered else None, False), text)
+        with mod.locked("lead.run"):  # its CLI is still there (waiting on a background command): running
+            mod.run_file("lead.pid").write_text(f"{os.getpid()}\n")
+            last = lead()[-1]
+        self.assertEqual((last["outcome"], last["end"]), (None, None))
+
+    def test_stop_and_shutdown_log_before_the_next_turn_can_start(self):
+        mod, _ = self.live_in_process()
+        turns = sys.modules["coteam_lib.turns"]
+        real, seen = turns.log_quietly, []
+
+        def spy(name, text, kind="event"):
+            with mod.locked(f"{name}.queue", block=False) as got:  # the next turn's pop needs it
+                seen.append((text.split()[0], not got))
+            real(name, text, kind)
+        for end in (turns.stop, turns.halt):
+            self.slow_turn(self.home)
+            with unittest.mock.patch.object(turns, "log_quietly", spy):
+                end("lead")
+            self.wait_idle("lead")
+        self.assertEqual(seen, [("stopped", True), ("stopped:", True)])
 
     def test_stop_one_background_task(self):
         pids = self.stop_bg_task()

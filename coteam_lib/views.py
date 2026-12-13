@@ -686,7 +686,7 @@ def log_turns(name, entries, running):
     for e in entries:
         ts, frm, kind, text = e["ts"], e["from"], e["kind"], e["text"]
         if e.get("incoming") or kind == "reply" or kind == "msg" and frm != name:  # the last two: logs from before the mark
-            cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "worked": False, "closed": False}
+            cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "closed": False}
             turns.append(cur)
             continue
         own = frm == name and kind in ("msg", "tool", "result")
@@ -694,14 +694,12 @@ def log_turns(name, entries, running):
             if turns or not own:
                 continue
             # the start is further back than the tail, or in a log since rotated: unknown
-            cur = {"start": None, "end": ts, "outcome": None, "from": None, "text": None, "worked": False, "closed": False}
+            cur = {"start": None, "end": ts, "outcome": None, "from": None, "text": None, "closed": False}
             turns.append(cur)
         if cur["closed"]:
             continue
         if own:
-            if not cur["worked"]:  # an error before any output didn't end it (a warning as it started)
-                cur["outcome"] = None
-            cur.update(end=ts, worked=True)
+            cur["end"] = ts
             if kind == "result":
                 cur["outcome"] = "done"
         elif frm != "coteam":
@@ -714,8 +712,8 @@ def log_turns(name, entries, running):
                 cur = None
             elif text.startswith("turn failed"):
                 cur.update(end=ts, outcome="failed", closed=True)
-            elif text.startswith(("a later result failed", "process ended with exit")) or not cur["worked"] and not cur["outcome"]:
-                cur.update(end=ts, outcome="failed")  # the last case: drain()'s error when the turn can't even start
+            elif text.startswith(("a later result failed", "process ended with exit")):
+                cur.update(end=ts, outcome="failed")
         elif kind == "block":
             cur["end"] = ts
         elif kind == "event" and text.startswith("context compacted"):
@@ -745,7 +743,8 @@ def live(since=None):
             r = roster()
             for name, m in r.items():
                 active = m["state"] == "active" and not gone
-                running = active and busy(name)
+                # a CLI on record, not just busy(): the drainer holds its lock a while after a turn ended
+                running = bool(active and busy(name) and read_pid(run_file(f"{name}.pid")))
                 log_file = path("logs", f"{check_name(name)}.jsonl")
                 try:  # a log untouched since before the window has nothing in it
                     fresh = running or log_file.stat().st_mtime >= cut

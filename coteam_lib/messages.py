@@ -249,7 +249,7 @@ def drain(name, kicked=None):
                     if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
                         signal_group(pid, signal.SIGTERM)
                         unlink_safe(run_file(f"{name}.pid"))
-                    log(name, "coteam", detail, "error")
+                    log(name, "coteam", f"turn failed: {detail}", "error")
                     tell_sender(name, msg, f"(turn failed: {detail})")
                 for other in roster():  # messages this turn queued from a sandbox
                     if other != name and queued(other) and not busy(other):
