@@ -103,6 +103,8 @@ def serve(port):
                     return self.reply(200, load_template(q.get("name", "")))
                 if u.path == "/api/overview":
                     return self.reply(200, overview())
+                if u.path == "/api/live":  # every team's turns and messages in a time window
+                    return self.reply(200, live(q.get("since")))
                 if u.path == "/api/models":
                     return self.reply(200, models())
                 if u.path == "/api/efforts":

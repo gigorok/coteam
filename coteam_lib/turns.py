@@ -458,7 +458,7 @@ def stop(name, turn=None):
         threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
         unlink_safe(path("queue", f"{name}.jsonl"))
-    log_quietly(name, f"stopped by {who()}")
+        log_quietly(name, f"stopped by {who()}")  # under the lock: the next turn's lines must come after it (Live reads by order)
 
 
 def ps_env():
@@ -683,19 +683,19 @@ def halt(name):
             pass
         if pid is not None:  # still under the lock: a drainer waiting for the run lock may record a new turn right after
             unlink_safe(pidfile)
-    if pid is None:
-        return None
-    try:
-        if start is None:  # a turn run where ps gives no start times
-            raise Err("ps gives no start time")
-        res = stop_turn(pid, start)
-    except Err as e:  # ps failed: the drain just killed owned this pid file, so it names that turn's CLI
-        # shortcut: TERM by group without the start-time check and no KILL later; retry ps if a stubborn CLI survives it
-        print(f"can't check {name}'s turn ({e}); sending TERM anyway", file=sys.stderr)
-        signal_group(pid, signal.SIGTERM)
-        return None
-    if res:
-        log_quietly(name, "stopped: app closed")
+        if pid is None:
+            return None
+        try:
+            if start is None:  # a turn run where ps gives no start times
+                raise Err("ps gives no start time")
+            res = stop_turn(pid, start)
+        except Err as e:  # ps failed: the drain just killed owned this pid file, so it names that turn's CLI
+            # shortcut: TERM by group without the start-time check and no KILL later; retry ps if a stubborn CLI survives it
+            print(f"can't check {name}'s turn ({e}); sending TERM anyway", file=sys.stderr)
+            signal_group(pid, signal.SIGTERM)
+            return None
+        if res:
+            log_quietly(name, "stopped: app closed")  # still locked, as in stop()
     return res
 
 

@@ -9,6 +9,7 @@ import errno
 import fcntl
 import io
 import importlib.util
+import select
 import signal
 import socket
 import subprocess
@@ -6954,6 +6955,157 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
     def get_json(self, url):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{url}") as r:
             return json.loads(r.read())
+
+    def live_server(self):
+        """Starts `coteam ui`; returns a get of /api/live?<query> -> (status, body)."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.kill)
+        self.assertTrue(select.select([server.stdout], [], [], 20)[0], "coteam ui didn't start")
+        server.stdout.readline()
+
+        def get(query=""):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/live?{query}", timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+        return get
+
+    def test_live_reads_real_turns(self):
+        get = self.live_server()
+
+        def lead():
+            team, = get()[1]["teams"]
+            member, = team["members"]
+            return member["turns"]
+        for text in ("hello", "FAIL"):
+            self.coteam("say", "lead", text)
+            self.wait_idle("lead")
+        self.slow_turn(self.home)
+        self.assertEqual([(t["from"], t["text"], t["outcome"], t["end"] is None) for t in lead()],
+                         [("you", "hello", "done", False), ("you", "FAIL", "failed", False), ("you", "SLOW", None, True)])
+        self.coteam("stop", "lead")
+        self.wait_idle("lead")
+        last = lead()[-1]
+        self.assertEqual((last["outcome"], last["end"] is None), ("stopped", False))
+
+    def test_live_reads_fake_logs(self):
+        self.coteam("new-team", "old")
+        self.coteam("new-team", "bad")
+        for name in ("bob", "idle"):
+            self.coteam("--team", "main", "hire", name, "--role", "x")
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        ago = lambda m: (now - timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
+
+        def line(m, frm, kind, text, incoming=False):
+            return json.dumps({"ts": ago(m), "from": frm, "kind": kind, "text": text, **({"incoming": True} if incoming else {})}) + "\n"
+        (self.home / "logs" / "lead.jsonl").write_text(
+            line(200, "you", "msg", "over before the window", True) + line(199, "lead", "result", "ok")
+            + line(120, "you", "msg", "long one\nsecond line", True) + line(50, "lead", "tool", "Bash: x") + line(45, "lead", "result", "ok")
+            + line(44, "coteam", "error", "can't open a terminal: no")  # unrelated: changes nothing
+            + line(43, "coteam", "event", "model set to default by you")
+            + line(40, "bob", "msg", "from bob", True) + line(39, "lead", "msg", "no result mark")
+            + line(30, "bob", "reply", "old log, no mark") + line(29, "coteam", "error", "turn failed: FileNotFoundError: claude")
+            + line(20, "you", "msg", "[schedule] daily", True) + line(20, "coteam", "error", "MCP choice may not hold")
+            + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
+            + line(15, "you", "msg", "requeued", True) + line(15, "coteam", "error", "no ps: the message is back in the queue; retries")
+            + line(10, "you", "msg", "app closed", True) + line(9, "coteam", "event", "stopped: app closed")
+            + line(8, "coteam", "event", "spend cap reached (x)")
+            + line(7, "you", "msg", "/compact", True) + line(6, "coteam", "event", "context compacted (manual): 9 -> 1 tokens")
+            + line(5, "you", "msg", "two results", True) + line(5, "lead", "result", "first") + line(4, "coteam", "error", "a later result failed: x")
+            + "not json\n" + '{"ts": "nonsense", "from": "you", "kind": "msg", "text": "x", "incoming": true}\n' + line(1, "you", "msg", "half", True).strip())
+        # its turn's start is gone (rotated, or further back than the tail), then it was fired
+        (self.home / "logs" / "bob.jsonl").write_text(line(25, "bob", "tool", "Read: a") + line(24, "bob", "result", "ok")
+                                                      + line(23, "lead", "msg", "a task", True) + line(22, "bob", "result", "done"))
+        self.coteam("--team", "main", "fire", "bob")
+        (self.home / "logs" / "idle.jsonl").write_text("")
+        old = self.root / "teams" / "old" / "logs" / "lead.jsonl"
+        old.write_text(line(90, "you", "msg", "before it was archived", True))
+        self.coteam("archive", "old")
+        (self.root / "teams" / "bad" / "roster.json").write_text("{")
+        get = self.live_server()
+
+        status, body = get()
+        self.assertEqual(status, 200)
+        teams = {t["id"]: t for t in body["teams"]}
+        self.assertEqual(set(teams), {"main", "bad"})  # old: archived, nothing in the window
+        self.assertEqual((teams["bad"]["unreadable"], teams["bad"]["members"]), (True, []))
+        lanes = {m["name"]: m for m in teams["main"]["members"]}
+        self.assertEqual(lanes["idle"]["turns"], [])
+        self.assertTrue(lanes["bob"]["fired"])
+        self.assertNotIn("fired", lanes["lead"])
+        self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["lead"]["turns"]], [
+            (ago(120), ago(45), "you", "long one", "done"),
+            (ago(40), ago(39), "bob", "from bob", None),
+            (ago(30), ago(29), "bob", "old log, no mark", "failed"),
+            (ago(20), ago(18), "you", "[schedule] daily", "done"),
+            (ago(10), ago(9), "you", "app closed", "stopped"),
+            (ago(7), ago(6), "you", "/compact", "done"),
+            (ago(5), ago(4), "you", "two results", "failed")])
+        self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["bob"]["turns"]],
+                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done")])
+        self.assertEqual([(m["from"], m["to"], m["team"], m["t"]) for m in body["messages"]],
+                         [("bob", "lead", "main", ago(40)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
+
+        for query in ("since=180", f"since={int(now.timestamp()) - 180 * 60}"):
+            teams = {t["id"]: t for t in get(query)[1]["teams"]}
+            self.assertEqual((teams["old"]["archived"], teams["old"]["members"][0]["turns"][0]["text"]), (True, "before it was archived"))
+        for query in ("since=0", "since=-5", "since=soon"):
+            self.assertEqual(get(query)[0], 400, query)
+
+    def live_in_process(self):
+        mod = load_coteam("coteam_mod_live")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        return mod, lambda: mod.live()["teams"][0]["members"][0]["turns"]
+
+    def test_live_shows_a_crash_after_output_as_failed(self):
+        mod, lead = self.live_in_process()
+
+        def crash(name, msg):
+            mod.log(name, msg["from"], msg["text"], msg["kind"], incoming=True)
+            mod.log(name, name, "Bash: test", "tool")
+            raise OSError("disk gone")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"from": "you", "kind": "msg", "text": "go"}) + "\n")
+        with unittest.mock.patch.object(sys.modules["coteam_lib.turns"], "run_turn", crash):
+            mod.drain("lead")
+        turn, = lead()
+        self.assertEqual((turn["text"], turn["outcome"]), ("go", "failed"))
+
+    def test_live_keeps_a_finished_turn_closed_while_the_drainer_is_busy(self):
+        mod, lead = self.live_in_process()
+        for text, answered in (("empty answer", False), ("answered", True)):
+            mod.log("lead", "you", text, incoming=True)
+            mod.log("lead", "lead", "Bash: x", "tool")
+            if answered:
+                mod.log("lead", "lead", "ok", "result", to="you")
+            with mod.locked("lead.run"):  # the drainer, looking at other members' queues
+                last = lead()[-1]
+            self.assertEqual((last["outcome"], last["end"] is None), ("done" if answered else None, False), text)
+        with mod.locked("lead.run"):  # its CLI is still there (waiting on a background command): running
+            mod.run_file("lead.pid").write_text(f"{os.getpid()}\n")
+            last = lead()[-1]
+        self.assertEqual((last["outcome"], last["end"]), (None, None))
+
+    def test_stop_and_shutdown_log_before_the_next_turn_can_start(self):
+        mod, _ = self.live_in_process()
+        turns = sys.modules["coteam_lib.turns"]
+        real, seen = turns.log_quietly, []
+
+        def spy(name, text, kind="event"):
+            with mod.locked(f"{name}.queue", block=False) as got:  # the next turn's pop needs it
+                seen.append((text.split()[0], not got))
+            real(name, text, kind)
+        for end in (turns.stop, turns.halt):
+            self.slow_turn(self.home)
+            with unittest.mock.patch.object(turns, "log_quietly", spy):
+                end("lead")
+            self.wait_idle("lead")
+        self.assertEqual(seen, [("stopped", True), ("stopped:", True)])
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):
