@@ -25,7 +25,7 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,
-  each team's members; folded teams in localStorage `coteam.treefold`, only the open team expanded by default; a Favorites
+  each team's members, the quiet done and idle ones under Idle (N) (`teamRows`); folded teams in localStorage `coteam.treefold`, only the open team expanded by default; a Favorites
   group on top holds the starred live teams, which show only there, as ordinary rows (a folder they leave empty keeps its
   heading, as a drop target; a starred team is reordered there only among those of its folder; the current team's row is marked
   `aria-current` on settings, the hire form, or a chat with its members folded away, and shows even in a folded folder; its right
