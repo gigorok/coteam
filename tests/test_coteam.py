@@ -1024,6 +1024,7 @@ const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const span = () => "5 min", ago = () => "20 min ago", st = s => s, h = (tag, p, ...k) => ({ p: p || {}, kids: k });
 let items = [];
 const needsYou = () => items;
+let lvTeam = "";
 """ + cut("function lvScale", "function lvBar") + """
 const out = {};
 const at = u => ({ start: u[0], end: u[1] }), id = t => t;
@@ -1038,6 +1039,8 @@ out.states = [m({}), m({ state: "working", since: { ts: 1 }, queued: 1 }), m({ s
 const t = { id: "web", name: "Web", members: [m({ queued: 2 })] }, who = { name: "lead", display: "Lead" };
 items = [{ st: "unread", t, m: who, what: "Lead answered" }, { st: "needs", t, m: who, what: "Lead needs you" }, { st: "queued", t, what: "Spend cap reached" }];
 out.chips = lvChips().map(c => [c.p.href, c.kids[1].kids[0], c.kids[2]]);
+lvTeam = "docs"; out.other = lvChips().length;
+out.answered = [{ from: "lead", end: "x", outcome: "done", to_you: true }, { from: "you", end: "x", outcome: "failed", to_you: true }, { from: "you", end: null, to_you: true }].map(u => lvTurn(u).cls);
 console.log(JSON.stringify(out));
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -1053,6 +1056,37 @@ console.log(JSON.stringify(out));
                           ("needs", "needs", "needs you"), ("needs", "", "needs you")])
         self.assertEqual(out["states"][3]["text"], "2 messages wait")
         self.assertEqual(out["chips"], [["#/teams/web/chat/lead", "Web / Lead", " needs you"], ["#/teams/web/settings", "Web", " spend cap reached, 2 wait"]])
+        self.assertEqual(out["other"], 0)  # another team picked: none of web's chips
+        # the end mark: a finished turn whose answer went to you; not a failed or a running one
+        self.assertEqual(out["answered"], ["tb foryou", "tb failed you", "tb working you"])
+
+    def test_page_live_team_filter(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        js = """
+const view = "live", needsOf = () => "", needsYou = () => [], span = () => "", time = () => "", st = s => s, spin = () => "", spendUnknown = () => false;
+const allTeams = () => [], ordAt = () => 0, teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
+const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+const document = { createElementNS: () => ({ setAttribute() {}, append() {} }) };
+const boxes = {}, $ = id => boxes[id] ||= { dataset: {}, clientWidth: 800, sets: 0, replaceChildren(...k) { this.kids = k; this.sets++; } };
+const over = { teams: [] };
+const team = (id, n) => ({ id, name: id.toUpperCase(), members: Array.from({ length: n }, (_, i) => ({ name: `m${i}`, display: `m${i}`, turns: [] })) });
+""" + cut("let liveData", "async function loadLive") + cut("function lvScale", "// The card of a bar") + """
+liveData = { since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00", teams: [team("web", 2), team("api", 1)], messages: [] };
+const out = [], shown = () => out.push([lvTeam, $("lv-tl").kids[0].kids[1].kids[0].kids[0], $("lv-team").sets]);
+drawLive(); shown();
+$("lv-team").onchange({ target: { value: "api" } }); shown();
+liveData.teams = [team("web", 2)]; drawLive(); shown();  // the picked team left the page
+out.push($("lv-team").kids.map(o => o.kids[0]));
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # the options are filled only when the teams change, so an open list isn't disturbed by a redraw
+        self.assertEqual(json.loads(r.stdout), [["", "2 teams, 3 members", 1], ["api", "1 team, 1 member", 1], ["", "1 team, 2 members", 2], ["All teams", "WEB"]])
 
     def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
         import shutil
@@ -1060,13 +1094,15 @@ console.log(JSON.stringify(out));
             self.skipTest("node not installed")
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
+        line = lambda a: cut(a, "\n") + "\n"
         js = """
-let view = "live", asked = 0, drawn = 0, turns = [], release;
-const drawLive = () => drawn++, lvTurn = u => u, span = () => "", time = () => "", poll = f => f, el = () => ({ setAttribute() {} });
+let view = "live", asked = 0, drawn = 0, turns = [], release, used = [], out_tokens = 3100;
+const drawLive = () => drawn++, lvTurn = u => u, span = () => "", time = () => "", poll = f => f;
+const el = (tag, cls, text) => ({ text, setAttribute() {}, before: p => used.push(p.text) });
 const h = (tag, p, ...k) => ({ tag, p: p || {}, kids: k, remove() { this.gone = true; }, get disabled() { return this.off ?? this.p.disabled; }, set disabled(v) { this.off = v; } });
 let box; const $ = () => ({ replaceChildren: (...k) => box = k, showModal() {}, querySelectorAll: () => [] });
-const api = async url => url === "/api/members" ? [{ name: "bob", turn: 7 }] : asked++ || release === null ? { teams: [{ id: "web", members: [{ name: "bob", turns }] }] } : new Promise(r => release = r);
-""" + cut("let liveData", "// where a time is") + cut("function openTurn", "  box.showModal();") + """  box.showModal();
+const api = async url => url === "/api/members" ? [{ name: "bob", turn: 7, out_tokens }] : asked++ || release === null ? { teams: [{ id: "web", members: [{ name: "bob", turns }] }] } : new Promise(r => release = r);
+""" + line("const tok =") + line("const outTok") + cut("let liveData", "// where a time is") + cut("function openTurn", "  box.showModal();") + """  box.showModal();
 }
 (async () => {
   const out = [], tick = () => new Promise(r => setTimeout(r));
@@ -1079,12 +1115,17 @@ const api = async url => url === "/api/members" ? [{ name: "bob", turn: 7 }] : a
     const stop = box.at(-1).kids.at(-1); out.push(stop.gone ? "gone" : stop.disabled ? "off" : "on");
   }
   openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, { ...u, start: null }); out.push(box.at(-1).kids.at(-1));
+  await tick(); out.push(used.splice(0));
+  // a start further back than the log tail: no Stop, but the tokens; none yet (or Codex): no line
+  turns = [{ ...u, start: null }]; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, turns[0]); await tick(); out.push(used.splice(0));
+  out_tokens = null; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, turns[0]); await tick(); out.push(used.splice(0));
   console.log(JSON.stringify(out));
 })();
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", ""])
+        line_ = "This turn: 3.1k tokens out"  # once, on the card whose turn was still the running one
+        self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", "", [line_], [line_], []])
 
     def test_page_automations_list_every_team_from_one_request(self):
         import shutil
@@ -7084,6 +7125,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.slow_turn(self.home)
         self.assertEqual([(t["from"], t["text"], t["outcome"], t["end"] is None) for t in lead()],
                          [("you", "hello", "done", False), ("you", "FAIL", "failed", False), ("you", "SLOW", None, True)])
+        self.assertEqual([t.get("to_you") for t in lead()], [True, None, None])
         self.coteam("stop", "lead")
         self.wait_idle("lead")
         last = lead()[-1]
@@ -7098,14 +7140,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         now = datetime.now(timezone.utc)
         ago = lambda m: (now - timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
 
-        def line(m, frm, kind, text, incoming=False):
-            return json.dumps({"ts": ago(m), "from": frm, "kind": kind, "text": text, **({"incoming": True} if incoming else {})}) + "\n"
+        def line(m, frm, kind, text, incoming=False, **extra):
+            return json.dumps({"ts": ago(m), "from": frm, "kind": kind, "text": text, **({"incoming": True} if incoming else {}), **extra}) + "\n"
         (self.home / "logs" / "lead.jsonl").write_text(
             line(200, "you", "msg", "over before the window", True) + line(199, "lead", "result", "ok")
-            + line(120, "you", "msg", "long one\nsecond line", True) + line(50, "lead", "tool", "Bash: x") + line(45, "lead", "result", "ok")
+            + line(120, "you", "msg", "long one\nsecond line", True) + line(50, "lead", "tool", "Bash: x") + line(45, "lead", "result", "ok", to="you")
             + line(44, "coteam", "error", "can't open a terminal: no")  # unrelated: changes nothing
             + line(43, "coteam", "event", "model set to default by you")
-            + line(40, "bob", "msg", "from bob", True) + line(39, "lead", "msg", "no result mark")
+            + line(40, "bob", "msg", "from bob", True, sent=ago(44)) + line(39, "lead", "msg", "no result mark")
             + line(30, "bob", "reply", "old log, no mark") + line(29, "coteam", "error", "turn failed: FileNotFoundError: claude")
             + line(20, "you", "msg", "[schedule] daily", True) + line(20, "coteam", "error", "MCP choice may not hold")
             + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
@@ -7117,7 +7159,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             + "not json\n" + '{"ts": "nonsense", "from": "you", "kind": "msg", "text": "x", "incoming": true}\n' + line(1, "you", "msg", "half", True).strip())
         # its turn's start is gone (rotated, or further back than the tail), then it was fired
         (self.home / "logs" / "bob.jsonl").write_text(line(25, "bob", "tool", "Read: a") + line(24, "bob", "result", "ok")
-                                                      + line(23, "lead", "msg", "a task", True) + line(22, "bob", "result", "done"))
+                                                      + line(23, "lead", "msg", "a task", True, sent="soon") + line(22, "bob", "result", "done", to="lead")
+                                                      + line(3, "lead", "msg", "waited long", True, sent=ago(61)))
         self.coteam("--team", "main", "fire", "bob")
         (self.home / "logs" / "idle.jsonl").write_text("")
         old = self.root / "teams" / "old" / "logs" / "lead.jsonl"
@@ -7143,16 +7186,32 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             (ago(10), ago(9), "you", "app closed", "stopped"),
             (ago(7), ago(6), "you", "/compact", "done"),
             (ago(5), ago(4), "you", "two results", "failed")])
+        self.assertEqual([t.get("to_you") for t in lanes["lead"]["turns"]], [True] + [None] * 6)
+        self.assertNotIn("to_you", lanes["bob"]["turns"][1])  # it answered the lead
         self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["bob"]["turns"]],
-                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done")])
+                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done"),
+                          (ago(3), ago(3), "lead", "waited long", None)])
         self.assertEqual([(m["from"], m["to"], m["team"], m["t"]) for m in body["messages"]],
-                         [("bob", "lead", "main", ago(40)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
+                         [("bob", "lead", "main", ago(44)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
+        self.assertEqual(set(lanes["lead"]["turns"][0]), {"start", "end", "outcome", "from", "text", "to_you"})  # no `sent`
 
         for query in ("since=180", f"since={int(now.timestamp()) - 180 * 60}"):
             teams = {t["id"]: t for t in get(query)[1]["teams"]}
             self.assertEqual((teams["old"]["archived"], teams["old"]["members"][0]["turns"][0]["text"]), (True, "before it was archived"))
         for query in ("since=0", "since=-5", "since=soon"):
             self.assertEqual(get(query)[0], 400, query)
+
+    def test_live_message_time_is_when_it_was_sent(self):
+        from datetime import datetime, timedelta, timezone
+        sent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(timespec="seconds")
+        self.coteam("hire", "bob", "--role", "x")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1", "ts": sent, "from": "bob", "kind": "msg", "text": "hi"}) + "\n")
+        get = self.live_server()  # its start resumes the queue
+        self.wait_idle("lead")
+        body = get()[1]
+        self.assertEqual([(m["from"], m["to"], m["t"]) for m in body["messages"] if m["to"] == "lead"], [("bob", "lead", sent)])
+        turn, = next(m["turns"] for m in body["teams"][0]["members"] if m["name"] == "lead")
+        self.assertGreater(turn["start"], sent)
 
     def live_in_process(self):
         mod = load_coteam("coteam_mod_live")

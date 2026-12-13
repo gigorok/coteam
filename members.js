@@ -346,7 +346,8 @@ async function previewText(url, body, markdown) {
 // ---------- live page (#/live): the last hour, a lane per member, and the messages between them ----------
 // Turns and messages come from /api/live; who is stuck right now comes from the overview.
 // shortcut: 1 h only, and queued or blocked show from the last turn's end (when they began isn't recorded)
-let liveData = null, liveBusy = false;
+let liveData = null, liveBusy = false, lvTeam = "";  // the team filter, until a reload
+$("lv-team").onchange = e => { lvTeam = e.target.value; drawLive(); };
 async function loadLive() {
   if (view !== "live" || liveBusy) return;  // one request at a time: a slow one isn't overtaken by the next poll
   liveBusy = true;
@@ -365,8 +366,9 @@ function lvScale(d) {
 // how a turn's bar looks and what it says; a schedule's message starts with the prefix post() puts (schedules.py)
 function lvTurn(u) {
   const auto = !!u.text?.startsWith("[schedule] ");
-  return { from: auto ? "automation" : u.from, text: auto ? u.text.slice(11) : u.text || "",
-    cls: ["tb", !u.end && "working", u.outcome === "failed" && "failed", auto ? "auto" : u.from === "you" && "you"].filter(Boolean).join(" ") };
+  const answered = !!(u.to_you && u.end && u.outcome !== "failed");  // a failed turn has its own right edge
+  return { from: auto ? "automation" : u.from, text: auto ? u.text.slice(11) : u.text || "", answered,
+    cls: ["tb", !u.end && "working", u.outcome === "failed" && "failed", auto ? "auto" : u.from === "you" && "you", answered && "foryou"].filter(Boolean).join(" ") };
 }
 // a member (from the overview) at the right edge: the glyph, the label's note and, when stuck, the hatched span up to now
 function lvState(m) {
@@ -377,7 +379,7 @@ function lvState(m) {
     text: kind === "needs" ? `Needs you: ${need}` : kind === "blocked" ? m.status : kind ? `${m.queued} message${m.queued > 1 ? "s wait" : " waits"}` : "" };
 }
 function lvChips() {
-  return needsYou().filter(i => i.st !== "unread").map(i => {
+  return needsYou().filter(i => i.st !== "unread" && (!lvTeam || i.t.id === lvTeam)).map(i => {
     const waiting = i.t.members.reduce((n, m) => n + m.queued, 0), who = i.m ? `${i.t.name} / ${i.m.display}` : i.t.name;
     const what = { needs: "needs you", blocked: `blocked${i.when ? ` ${span(i.when)}` : ""}`, failed: `failed${i.when ? ` ${ago(i.when)}` : ""}`, queued: `${i.what.toLowerCase()}, ${waiting} wait${waiting > 1 ? "" : "s"}` }[i.st];
     return h("a", { class: "lv-chip", href: i.m ? `#/teams/${i.t.id}/chat/${i.m.name}` : `#/teams/${i.t.id}/settings`, title: i.quote, "data-k": `chip:${i.t.id}/${i.m?.name || ""}/${i.st}` },
@@ -397,7 +399,7 @@ function lvSpans(turns, X, now, min) {
 }
 function lvBar(t, m, u, [left, width]) {
   const v = lvTurn(u);
-  const label = `${m.display}: ${u.start ? time(u.start, true) : "earlier"} to ${u.end ? time(u.end, true) : "now"}, ${u.end ? u.outcome || "turn" : "working"}${v.text ? `: ${v.text}` : ""}`;
+  const label = `${m.display}: ${u.start ? time(u.start, true) : "earlier"} to ${u.end ? time(u.end, true) : "now"}, ${u.end ? u.outcome || "turn" : "working"}${v.answered ? ", answer for you" : ""}${v.text ? `: ${v.text}` : ""}`;
   return h("button", { type: "button", class: v.cls, style: `left:${left}%;width:${width}%`, title: label, "aria-label": label, "data-k": `tb:${t.id}/${m.name}/${u.start}`,
     onclick: () => openTurn(t, m, u) }, width >= 5 && v.text);
 }
@@ -416,9 +418,15 @@ function lvArrow(x, from, to) {
 function drawLive() {
   if (view !== "live" || !liveData || !over) return;
   const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
-  if (unchanged("live", working, d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
+  if (unchanged("live", working, lvTeam, d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
   const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, $("lv-tl").clientWidth - 182), ids = allTeams().map(t => t.id), lanes = {}, rows = [];
-  const teams = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id));
+  const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team"), sig = JSON.stringify(listed.map(t => [t.id, teamName(t)]));
+  if (!listed.some(t => t.id === lvTeam)) lvTeam = "";  // gone from the page: all teams again
+  if (pick.dataset.sig !== sig) {  // only when the teams change: a redraw would disturb an open list
+    pick.dataset.sig = sig;
+    pick.replaceChildren(h("option", { value: "" }, "All teams"), ...listed.map(t => h("option", { value: t.id, selected: t.id === lvTeam }, teamName(t))));
+  }
+  const teams = listed.filter(t => !lvTeam || t.id === lvTeam);
   let y = 28;  // the axis row; the heights are app.css's, for the arrows
   for (const t of teams) {
     const o = over.teams.find(x => x.id === t.id);
@@ -469,12 +477,15 @@ function openTurn(t, m, u) {
   } }, "Stop");
   // Armed only for the card's own turn. The pid first, then the running turn: a turn is one stretch of time, so if the card's
   // still runs at the second answer it did at the first, and the pid is its own.
-  if (stop) (async () => {
+  // The output tokens are read the same way, so they are never a later turn's.
+  if (!u.end) (async () => {
     const list = await api("/api/members", undefined, t.id), d = await api("/api/live?since=60", undefined, null);
     const last = d.teams.find(x => x.id === t.id)?.members.find(x => x.name === m.name)?.turns.at(-1);
-    if (!last || last.end || last.start !== u.start || last.from !== u.from || last.text !== u.text) return stop.remove();
-    pid = list.find(x => x.name === m.name)?.turn;
-    stop.disabled = !pid;
+    // shortcut: two turns with the same sender and text starting in the same second look alike; add a turn id to /api/live if that happens
+    if (!last || last.end || last.start !== u.start || last.from !== u.from || last.text !== u.text) return stop && stop.remove();
+    const now = list.find(x => x.name === m.name), out = outTok(now);  // "↓ 1.2k tokens"; "" for Codex and before the model's first
+    if (out) err.before(el("p", "", `This turn: ${out.slice(2)} out`));
+    if (stop) { pid = now?.turn; stop.disabled = !pid; }
   })().catch(e => { err.textContent = e.message; });
   const from = v.from && (t.members.find(x => x.name === v.from)?.display || v.from);
   box.replaceChildren(
