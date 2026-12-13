@@ -50,9 +50,9 @@ the lead in its chat what you want done.
   `--dangerously-bypass-approvals-and-sandbox`. On, it still doesn't cover everything: see [Sandbox](#sandbox).
 - **Cost:** agents spend your own Claude or Codex plan (or API usage). Set a spend cap in the team's settings
   (recommended): once reached, new turns wait.
-- **Stopping:** Stop (in a chat) ends one member's turn and drops its queued messages of the same topic (a plain message counts as its own topic). `./coteam shutdown` (or closing the Mac
-  app) stops every turn in every team. Messages still queued start again on `./coteam resume`, and also when
-  `coteam ui` starts or the Mac app reopens.
+- **Stopping:** Stop (in a chat) ends one member's turn and drops its queued messages of the same topic (messages with
+  no topic count as one). `./coteam shutdown` (or closing the Mac app) stops every turn in every team. Messages still
+  queued start again on `./coteam resume`, and also when `coteam ui` starts or the Mac app reopens.
 
 ## Commands
 
@@ -211,9 +211,11 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
-- A chat can have topics (+ New topic in its header): tabs under it, each with its own history, draft and queue. What you
-  write inside a tab goes into that topic; All is the whole chat, where you write without one. The member stays one session,
-  topics only sort. A reply in All to a topic's message goes into that topic. A closed topic takes no messages until you reopen it. A tab's menu renames or closes it; closed ones can be reopened.
+- A chat can have topics (+ New topic at the top of the chat): tabs, each with its own history, draft and unread count.
+  What you write in a tab goes into its topic. All is the whole chat: what you write there has no topic, except a reply to
+  a topic's message, which goes into that topic. The member stays one session with one memory and one queue; topics only
+  sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
+  reopen it from the Closed menu after the tabs.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
