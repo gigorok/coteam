@@ -5196,6 +5196,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the first delta")
         leftovers = [p.name for p in (self.home / "logs").iterdir() if p.name.startswith("rita.draft")]
         self.assertEqual(leftovers, ["rita.draft.json"])  # written whole through a tmp file, which is renamed away
+        self.assertNotIn("topic", json.loads((self.home / "logs" / "rita.draft.json").read_text()))
+        gate.write_text("")
+        self.wait_idle("rita")
+        gate.unlink()
+        a = self.new_topic(member="rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "STREAM1", "topic": a})[0], 200)
+        self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the delta in a topic")
+        self.assertEqual(json.loads((self.home / "logs" / "rita.draft.json").read_text())["topic"], a)
+        self.assertEqual(self.get_api(f"/api/log/rita?topic={a}")["draft"]["text"], "Hel")
         gate.write_text("")
         self.wait_idle("rita")
 
@@ -7876,9 +7885,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
         files = [{"name": "a.txt", "data": ""}]
         for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
-                     {"name": "lead", "text": "hi", "topic": 1}):
-            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}))
+                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
+            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}), body)
         self.assertFalse((self.home / "uploads").exists())
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
+        self.wait_idle("lead")
+        # the list's lock is beside it: one in the team folder could be swapped, and two servers would each save over the other
+        self.assertTrue((self.root / "teams" / ".run-main" / "topics.lock").is_file())
+        self.assertFalse((self.home / "locks" / "topics").exists())
         # the list is where members can't write, and a damaged one is never saved over
         store = self.root / "teams" / ".run-main" / "topics.json"
         self.assertTrue(store.is_file())
@@ -7925,11 +7939,13 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual([q.get("topic") for q in queue], waiting)
             topics = self.lead_topics()
             self.assertEqual((topics[a]["running"], topics[a]["queued"]), (running == a, waiting.count(a)))
-            # the draft shows in All and in the running turn's own topic only
-            (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t"}))
-            self.assertEqual(self.get_api("/api/log/lead")["draft"]["text"], "Hel")
-            self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={a}")["draft"]), running == a)
-            self.assertIsNone(self.get_api(f"/api/log/lead?topic={b}")["draft"])
+            # the draft shows in All and in its own topic only, by the topic in the file: not the running turn's marker, which a
+            # poll may have read before the next turn (b here) began writing
+            for of in (running, b):
+                (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", **({"topic": of} if of else {})}))
+                self.assertEqual(self.get_api("/api/log/lead")["draft"], {"text": "Hel", "ts": "t"})
+                for t in (a, b):
+                    self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]), of == t, (of, t))
             self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
             self.wait_for(lambda: not self.alive(cli), "the CLI to die")
             self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1], ("stopped by you", running))
@@ -7947,6 +7963,46 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
         self.coteam("shutdown")
         self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic")), ("stopped: app closed", b))
+
+    def test_stop_with_a_damaged_queue(self):
+        self.background_api()
+        a = self.new_topic()
+        queue = self.home / "queue" / "lead.jsonl"
+        run = self.root / "teams" / ".run-main"
+
+        def turn(text, topic=None):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": text, "topic": topic})[0], 200)
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+            return int((run / "lead.pid").read_text().split()[0])
+
+        # a line too deeply nested to parse is a damaged line: it doesn't break Stop halfway, nor the queue's readers
+        cli = turn("SLOW", a)
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "dropped", "topic": a})[0], 200)
+        with queue.open("a") as f:
+            f.write("[" * 100000 + "\n")
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW next"})[0], 200)
+        self.assertEqual([q["text"] for q in self.get_api("/api/queue/lead")], ["dropped", "SLOW next"])
+        self.assertEqual(self.lead_topics()[a]["queued"], 1)
+        self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": "nope"}), (400, {"error": "already started or gone"}))
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: self.calls_list()[-1]["prompt"] == "SLOW next", "the plain message to run")
+        texts = [e["text"] for e in self.log("lead")]
+        self.assertIn("stopped by you", texts)
+        self.assertTrue(any(t.startswith("dropped a damaged queue line") for t in texts))
+        self.assertNotIn("dropped", [c["prompt"] for c in self.calls_list()])
+        self.coteam("stop", "lead")
+        self.wait_idle("lead")
+        # a queue that can't be read at all never blocks Stop (a member could make itself unstoppable), and is left alone
+        cli = turn("SLOW")
+        queue.unlink(missing_ok=True)
+        queue.mkdir()
+        status, out = self.post("/api/stop", {"name": "lead", "turn": cli})
+        self.assertEqual(status, 400)
+        self.assertIn("not a plain file", out["error"])
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.assertEqual(self.log("lead")[-1]["text"], "stopped by you")
+        self.assertTrue(queue.is_dir())
+        queue.rmdir()
 
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
@@ -7968,6 +8024,15 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.get_api("/api/log/lead?topic=nope")
         self.assertEqual(e.exception.code, 400)
         self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        # an unchanged log (size and time) isn't reread for the topic marks; a changed one is, past a line too deep to parse
+        was, st = log.read_text(), log.stat()
+        log.write_text(was.replace('"ts": "t", "from": "lead", "kind": "result"', '"ts": "u", "from": "lead", "kind": "result"'))
+        os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        with log.open("a") as f:
+            f.write('{"topic": ' + "[" * 100000 + "\n")
+        self.assertEqual(self.lead_topics()[a]["answered"], "u")
+        log.write_text(was)
         # a queued message of a topic removed by the human: the note stays in the topic
         self.coteam("say", "lead", "waiting", COTEAM_MEMBER="bob", COTEAM_TOPIC=b, CODEX_SANDBOX="1")
         queue = self.get_api("/api/queue/lead")

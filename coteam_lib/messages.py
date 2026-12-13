@@ -37,7 +37,7 @@ def topic_tag(v):
 def line_topic(line):
     try:
         return topic_id(json.loads(line).get("topic"))
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
         return None
 
 
@@ -64,7 +64,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
             raise Err(f"a topic name is 1 to {TOPIC_NAME_MAX} characters")
     if closed is not None and type(closed) is not bool:
         raise Err("closed must be true or false")
-    with locked("topics"):
+    with locked("topics", at=run_file("topics.lock")):
         saved = read_topics(strict=True)
         if id is None:
             member(of)
@@ -84,7 +84,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
 
 def page_say(name, text, files, topic=None):
     """The human's message from the page, optionally inside one of this chat's topics."""
-    if topic and not any(t["id"] == topic and t["member"] == name for t in read_topics()):
+    if topic is not None and not any(t["id"] == topic and t["member"] == name for t in read_topics()):
         raise Err("no such topic in this chat")  # before attach() saves anything
     return send(name, attach(name, text, files), topic=topic)
 
@@ -210,7 +210,7 @@ def queue_list(name):
         try:
             e = json.loads(line)
             out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
@@ -231,7 +231,7 @@ def pop(name):
                         e.pop("topic", None)
                     msg = e
                     continue
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 pass
             if line.strip():
                 bad.append(line)
@@ -251,7 +251,7 @@ def drop(name, id, ts, frm, text):
                 e = json.loads(line)
                 # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
                 hit = e.get("id") == id if e.get("id") or id else str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
-            except (ValueError, KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             if hit:
                 rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))

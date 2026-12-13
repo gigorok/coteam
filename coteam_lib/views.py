@@ -284,8 +284,8 @@ def background(name):
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
 
 
-def draft(name):
-    """The answer a running turn is writing so far ({text, ts}), or None. Only while the CLI's pid file exists: a draft left by a
+def draft(name, topic=None):
+    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it. Only while the CLI's pid file exists: a draft left by a
     crash can't show in the moment between a new drainer taking the run lock and its turn clearing it."""
     if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
         return None
@@ -294,7 +294,7 @@ def draft(name):
             raw = f.read(DRAFT_MAX + 1)
         d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
         ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok else None
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or d.get("topic") == topic) else None  # the file's own topic: the next turn may have started
     except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
         return None
 
@@ -434,25 +434,44 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
     return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "from", "kind", "text"))
 
 
+MARKS = {}  # log path -> (what stat said, last, answered): an unchanged log isn't reread on each members poll
+
+
+def log_marks(name):
+    """({topic: time of its last log line}, {topic: time of its last answer to the human})."""
+    p = path("logs", f"{name}.jsonl")
+    try:
+        st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if p in MARKS and MARKS[p][0] == key:
+            return MARKS[p][1:]
+        text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
+    except (OSError, Err):
+        return {}, {}
+    last, answered = {}, {}
+    # shortcut: a changed log is reread whole; keep the times in the topic list if logs get big
+    for line in text.splitlines():
+        if '"topic"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if is_entry(e) and topic_id(e.get("topic")):
+            last[e["topic"]] = e["ts"]
+            if e["kind"] == "result" and e.get("to") == "you":
+                answered[e["topic"]] = e["ts"]
+    MARKS[p] = key, last, answered
+    return last, answered
+
+
 def topic_marks(name, on, topics):
     """The member's topics, each with what its tab is marked by: the time of its last log line, of its last answer to the
     human, how many messages wait in it, and whether the running turn is in it."""
     mine = [t for t in topics if t["member"] == name]
     if not mine:
         return []
-    last, answered = {}, {}
-    # shortcut: reads the whole log on each members poll, for members with topics; keep the times in the topic list if logs get big
-    for line in read("logs", f"{name}.jsonl").splitlines():
-        if '"topic"' not in line:
-            continue
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if is_entry(e) and topic_id(e.get("topic")):
-            last[e["topic"]] = e["ts"]
-            if e["kind"] == "result" and e.get("to") == "you":
-                answered[e["topic"]] = e["ts"]
+    last, answered = log_marks(name)
     waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
     running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
     return [{**t, "last": last.get(t["id"], t["created"]), "answered": answered.get(t["id"]), "queued": waiting.get(t["id"], 0),
@@ -486,7 +505,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
         entries = entries[-limit:]
     out = {"entries": entries, "next": len(lines), "start": start}
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
-        out["draft"] = draft(name) if not topic or turn_topic(name) == topic else None
+        out["draft"] = draft(name, topic)
     return out
 
 

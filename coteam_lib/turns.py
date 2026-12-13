@@ -285,7 +285,7 @@ def run_turn(name, msg):
                     if value and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now()}))
+                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now(), **topic_tag(topic)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -456,20 +456,26 @@ def stop(name, turn=None):
             raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
+        # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
+        topic, unread = turn_topic(name), None
+        try:
+            lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
+            keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
+        except Err as e:  # never blocks Stop (a member could make itself unstoppable): the queue is left alone, the error raised after
+            keep, unread = "", e
         res = stop_turn(pid, start)
         if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
         threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
-        topic = turn_topic(name)
-        lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
-        keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
         if keep:
             rewrite(name, keep)
-        else:
+        elif not unread:
             unlink_safe(path("queue", f"{name}.jsonl"))
         log_quietly(name, f"stopped by {who()}", **topic_tag(topic))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        if unread:
+            raise unread
 
 
 def ps_env():
