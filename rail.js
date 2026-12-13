@@ -141,11 +141,12 @@ function attn(teams) {
   return h("i", { class: `attn ${color}`, role: "img", title: why, "aria-label": why }, String(items.length));
 }
 // The tree beside the icon rail: every team by folder, each with its members. A team is open if you opened it, or it is the one
-// on screen and you haven't folded it; the choice is remembered in this browser. firedOpen: teams whose fired members show.
+// on screen and you haven't folded it; the choice is remembered in this browser. idleOpen, firedOpen: teams whose idle or
+// fired members show.
 const TREE = "coteam.treefold";
 let treeShut = Object.create(null); try { Object.assign(treeShut, JSON.parse(localStorage.getItem(TREE) || "{}")); } catch (e) {}
 const saveTree = () => { try { localStorage.setItem(TREE, JSON.stringify(treeShut)); } catch (e) {} };
-const firedOpen = new Set();
+const idleOpen = new Set(), firedOpen = new Set();
 const onChat = t => view === "team" && tab === "chat" && team === t.id;
 // One member, one line: state, name, and the short of what's going on. Model, effort and the status line are in the tooltip.
 // o: from the overview; a fired one has only its name and icon there.
@@ -163,17 +164,23 @@ function memberRow(t, o) {
     nb ? h("span", { class: "mbadge", role: "img", title: "blocked by the sandbox", "aria-label": `${nb} blocked by the sandbox` }, `⛔ ${nb}`) : null,
     fresh && !nb ? h("span", { class: "dot", role: "img", "aria-label": "unread" }) : null);
 }
-// A team's rows under its name. In a live team: the members, + Hire, then the fired folded (their chats are read-only; the one
-// on screen shows anyway). In an archived one everybody is fired, so they just show.
+// A team's rows under its name. In a live team: the members with something going on (the lead always), the other done and
+// idle ones folded, + Hire, then the fired folded (their chats are read-only). The one on screen shows anyway. In an
+// archived one everybody is fired, so they just show.
 function teamRows(t) {
   const row = o => memberRow(t, o), fired = t.fired || [];
   if (t.archived) return fired.map(row);
-  const open = firedOpen.has(t.id);
-  return [...t.members.map(row),
+  const here = o => onChat(t) && current === o.name;
+  const quiet = o => o.name !== "lead" && ["done", "idle"].includes(o.state) && !here(o) && !nBlocked(t, o) && !unreadForYou(t, o);
+  const fold = (k, set, label, list) => {
+    const open = set.has(t.id);
+    return list.length ? [h("button", { class: "act", type: "button", "data-k": `${k}:${t.id}`, "aria-expanded": String(open), onclick: () => { open ? set.delete(t.id) : set.add(t.id); drawRail(); } },
+      el("span", "chev", open ? "▾" : "▸"), `${label} (${list.length})`),
+      ...list.filter(o => open || here(o)).map(row)] : [];
+  };
+  return [...t.members.filter(o => !quiet(o)).map(row), ...fold("i", idleOpen, "Idle", t.members.filter(quiet)),
     t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire"),
-    ...fired.length ? [h("button", { class: "act", type: "button", "data-k": `x:${t.id}`, "aria-expanded": String(open), onclick: () => { open ? firedOpen.delete(t.id) : firedOpen.add(t.id); drawRail(); } },
-      el("span", "chev", open ? "▾" : "▸"), `Fired (${fired.length})`),
-      ...fired.filter(o => open || (onChat(t) && current === o.name)).map(row)] : []];
+    ...fold("x", firedOpen, "Fired", fired)];
 }
 // The assistant's own row, above folders and teams: Pip is awake while its lead works.
 function asstRow(t) {
@@ -223,6 +230,7 @@ function keepFocus(box, redraw) {
   const find = k => [...box.querySelectorAll("a, button")].find(e => e.dataset.k === k);
   let to = find(had);
   if (!to && had.startsWith("s:")) to = box.querySelector("button");  // starred or unstarred into a folded group: the tree's top
+  if (!to && had.startsWith("m:")) to = find(`i:${had.slice(2).split("/")[0]}`);  // its turn ended and it folded under Idle
   to?.focus({ preventScroll: true });
   // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
   if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });

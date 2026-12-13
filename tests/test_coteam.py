@@ -1387,7 +1387,7 @@ console.log(JSON.stringify([time(today), time(today, true), time("2020-01-05T15:
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => ({...h(tag, {class: cls}, text), textContent: text});
 let view = "team", tab = "chat", team = "web", current = "lead", blocked = 0, seen = new Set(["bob"]), saved = "";
 const localStorage = {getItem: () => null, setItem: (k, v) => saved = v}, st = s => h("i", {class: "st " + s}), avatar = () => "av", permTag = m => m.permanent ? "perm" : null;
-const nBlocked = () => blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
+const nBlocked = (t, o) => o.name === "blk" ? 1 : blocked, unread = (t, m) => seen.has(m.name), openBlocks = () => [], bdot = () => null, attn = () => null, sbx = () => null, drawRail = () => {};
 const span = () => "4 min", ago = ts => ts + " ago", shownModel = () => "opus", modelLabel = () => "Opus";
 """ + line("const stateOf") + line("const asOf") + line("const teamState") + app[app.index("const needsOf"):app.index("\n};\n", app.index("const needsOf")) + 4] + line("const stalled") + line("const subs") + line("const tok =") + line("const outTok") + line("const compacting") + app[app.index("const unreadForYou"):app.index("\n", app.index("const unreadForYou")) + 1] + \
             rail[rail.index("const TREE"):rail.index("function drawRail()")] + r"""
@@ -1410,9 +1410,21 @@ out.push(tips(T("web", {members: [m("lead", stopped), m("bob", stopped)]})), tip
 out.push([teamNode(web).a.class, teamNode(T("new")).a.class]);  // the CSS rules off an open team only (no :has in the Mac app's WebKit)
 out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", last: "2000-01-01", queued: 2})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
 out.push(all(teamNode(T("web", {members: [m("bob", {state: "working", out_tokens: 1234})]})), n => n.a.href === "#/teams/web/chat/bob")[0].a.title);
+const crew = T("web", {members: [m("lead"), m("qa", {state: "done"}), m("run", {state: "working"}), m("wait", {state: "queued"}), m("err", {state: "failed"}),
+  m("stop", {state: "blocked"}), m("blk"), m("news", {answer: {to: "you"}}), m("docs"), m("here", {state: "done"})]});
+seen = new Set(["news"]); current = "here"; const names = t => rows(t).map(r => r[0].split("/").pop());
+const press = () => all(teamNode(crew), n => n.a["data-k"] === "i:web")[0].a.onclick();
+out.push(rows(crew).map(r => r[0] === "button" ? r[1] : r[0].split("/").pop()));
+press(); out.push(names(crew)); press(); out.push(names(crew));
+current = "docs"; out.push(names(crew));  // on screen: above the fold
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting, idle, idle_open, idle_shut, moved = out
+        above = ["lead", "run", "wait", "err", "stop", "blk", "news", "here"]
+        self.assertEqual(idle, above + ["▸ Idle (2)", "hire", "▾ Fired (1)", "ann"])  # no Idle row when nobody is idle: see web above
+        self.assertEqual(idle_open, above + ["button", "qa", "docs", "hire", "button", "ann"])
+        self.assertEqual(idle_shut, above + ["button", "hire", "button", "ann"])
+        self.assertEqual(moved[:9], ["lead", "run", "wait", "err", "stop", "blk", "news", "docs", "button"])
         self.assertEqual(counting, "bob\nOpus\n↓ 1.2k tokens")  # the tooltip only: the row is full
         self.assertEqual(classes, ["team open", "team"])
         self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
