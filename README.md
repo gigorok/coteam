@@ -204,7 +204,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member; Live: the last hour as a lane per member, with their turns (those that answered you
-  marked) and the messages between them, for all teams, one, or a folder. It shows who is working, stuck or has an
+  marked) and the messages between them (faint arrows; point at a member, or Tab to them, to see theirs), for all teams,
+  one, or a folder. It shows who is working, stuck or has an
   answer for you (All members shows the rest too) and what each is on right now, counts who needs you, is blocked, failed or queued (click a count to see only them),
   and a click on a turn says who asked, with Open chat or Stop.
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;

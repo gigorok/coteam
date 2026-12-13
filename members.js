@@ -464,6 +464,27 @@ function lvArrow(x, from, to) {
   return [lvSvg("line", { x1: x, x2: x, y1, y2: y2 + (down ? -4 : 4) }), lvSvg("circle", { cx: x, cy: y1, r: 2.6 }),
     lvSvg("svg", { x, y: y2, overflow: "visible" }, lvSvg("path", { d: `M0 0l-4 ${down ? -7 : 7}h8z` }))];
 }
+// The arrows are faint. The member under the pointer, or with the keyboard's focus if a key was used last, shows theirs in
+// full, and the members at the other ends get a mark. A redraw applies it again; by member, so it doesn't flicker.
+let lvHover = "", lvKeys = true;
+function lvMark() {
+  const box = $("lv-tl"), f = document.activeElement, peers = new Set();
+  const key = lvKeys && box.contains(f) && f.closest("[data-lane]")?.dataset.lane || lvHover;
+  for (const a of box.querySelectorAll(".lv-arrow")) {
+    const { from, to } = a.dataset, on = from === key || to === key;
+    a.classList.toggle("on", on);
+    if (on) peers.add(from === key ? to : from);
+  }
+  for (const row of box.querySelectorAll("[data-lane]")) row.classList.toggle("peer", peers.has(row.dataset.lane));
+}
+const lvPoint = e => { lvHover = e.target.closest?.("[data-lane]")?.dataset.lane || ""; lvMark(); };
+$("lv-tl").onpointerover = lvPoint;  // also when a scroll brings another lane under a resting pointer
+$("lv-tl").onpointermove = e => { lvKeys = false; lvPoint(e); };
+$("lv-tl").onpointerdown = () => { lvKeys = false; };
+$("lv-tl").onpointerleave = () => { lvHover = ""; lvMark(); };
+$("lv-tl").addEventListener("focusin", lvMark);
+$("lv-tl").addEventListener("focusout", lvMark);
+document.addEventListener("keydown", () => { lvKeys = true; });
 function drawLive() {
   if (view !== "live" || !liveData || !over) return;
   const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
@@ -512,7 +533,7 @@ function drawLive() {
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
       if (kind === s.kind && !lvRuns(m) && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }));
       if (lvRuns(m)) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
-      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, state, state === s.st && s.note !== s.st && s.note].filter(Boolean).join(", ") },
+      rows.push(h("div", { class: "lv-row", "data-lane": `${t.id}/${m.name}` }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, state, state === s.st && s.note !== s.st && s.note].filter(Boolean).join(", ") },
         st(state), lvName(m.display)), lvCell(t, r, o), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
       y += 40;
@@ -536,7 +557,7 @@ function drawLive() {
   // shortcut: a message to or from a folded or filtered member has no arrow; point it at the "idle" row if that's missed
   const arrows = d.messages.flatMap(x => {
     const from = lanes[`${x.team}/${x.from}`], to = lanes[`${x.team}/${x.to}`];
-    return from && to ? lvArrow(`${X(x.t)}%`, from, to) : [];
+    return from && to ? [lvSvg("g", { class: "lv-arrow", "data-from": `${x.team}/${x.from}`, "data-to": `${x.team}/${x.to}` }, ...lvArrow(`${X(x.t)}%`, from, to))] : [];
   });
   const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, ticks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
     h("span", { class: "lv-now", style: `left:${now}%` }));
@@ -545,6 +566,7 @@ function drawLive() {
     h("div", { class: "nw" }, el("b", "", `Now ${time(d.now, true)}`)), h("div", { class: "lv-track", "aria-hidden": "true" }, times));
   keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...counts.flatMap((b, i) => i ? [el("span", "muted", "·"), b] : [b])));
   keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(sections.length ? h("div", { class: "lv-box" }, layer, axis, sections) : el("p", "empty", lvOnly ? "No members match." : "No teams yet.")));
+  lvMark();
 }
 // The card of a bar: who asked, what, when; Open chat, and Stop while it runs. It follows the polls while open.
 const lvWhen = u => u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working";
