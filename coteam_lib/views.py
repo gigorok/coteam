@@ -680,13 +680,13 @@ def member_view(name, m, now):
 
 
 def log_turns(name, entries, running):
-    """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text}. An incoming
+    """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}. An incoming
     message starts one; nothing marks a good end, so `end` is its last line and only a result mark says "done"."""
     turns, cur = [], None
     for e in entries:
         ts, frm, kind, text = e["ts"], e["from"], e["kind"], e["text"]
         if e.get("incoming") or kind == "reply" or kind == "msg" and frm != name:  # the last two: logs from before the mark
-            cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "closed": False}
+            cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "sent": e.get("sent"), "closed": False}
             turns.append(cur)
             continue
         own = frm == name and kind in ("msg", "tool", "result")
@@ -722,7 +722,7 @@ def log_turns(name, entries, running):
                 cur["outcome"] = "done"
     if running and turns and not turns[-1]["closed"]:
         turns[-1].update(end=None, outcome=None)
-    return [{k: t[k] for k in ("start", "end", "outcome", "from", "text")} for t in turns]
+    return [{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")} for t in turns]
 
 
 def live(since=None):
@@ -754,10 +754,12 @@ def live(since=None):
                 # lack its start). Read further back when 6 h and 24 h come.
                 entries = [e for e in tail(log_file) if when(e["ts"])] if fresh else []
                 turns = [u for u in log_turns(name, entries, running) if inside(u["end"])]
-                # shortcut: a message shows when its turn starts, not when it was sent (a queued one not yet); log the
-                # send time with the incoming line if the arrows need it
-                arrows += [{"from": u["from"], "to": name, "team": t["id"], "t": u["start"]} for u in turns
-                           if u["from"] in r and u["from"] != name and u["start"] and inside(u["start"])]
+                # shortcut: a message has an arrow once its turn starts, so a queued one has none yet; read the queues if it should
+                for u in turns:
+                    at = u.pop("sent")
+                    at = at if when(at) else u["start"]  # older lines have no send time
+                    if u["from"] in r and u["from"] != name and u["start"] and inside(at):
+                        arrows.append({"from": u["from"], "to": name, "team": t["id"], "t": at})
                 if active or turns:
                     lanes.append({"name": name, "display": m.get("display", name), **({} if m["state"] == "active" else {"fired": True}), "turns": turns})
         except (ValueError, OSError, KeyError, TypeError, AttributeError, Err):  # as overview(): one bad team must not blank the rest

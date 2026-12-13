@@ -7098,14 +7098,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         now = datetime.now(timezone.utc)
         ago = lambda m: (now - timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
 
-        def line(m, frm, kind, text, incoming=False):
-            return json.dumps({"ts": ago(m), "from": frm, "kind": kind, "text": text, **({"incoming": True} if incoming else {})}) + "\n"
+        def line(m, frm, kind, text, incoming=False, **extra):
+            return json.dumps({"ts": ago(m), "from": frm, "kind": kind, "text": text, **({"incoming": True} if incoming else {}), **extra}) + "\n"
         (self.home / "logs" / "lead.jsonl").write_text(
             line(200, "you", "msg", "over before the window", True) + line(199, "lead", "result", "ok")
             + line(120, "you", "msg", "long one\nsecond line", True) + line(50, "lead", "tool", "Bash: x") + line(45, "lead", "result", "ok")
             + line(44, "coteam", "error", "can't open a terminal: no")  # unrelated: changes nothing
             + line(43, "coteam", "event", "model set to default by you")
-            + line(40, "bob", "msg", "from bob", True) + line(39, "lead", "msg", "no result mark")
+            + line(40, "bob", "msg", "from bob", True, sent=ago(44)) + line(39, "lead", "msg", "no result mark")
             + line(30, "bob", "reply", "old log, no mark") + line(29, "coteam", "error", "turn failed: FileNotFoundError: claude")
             + line(20, "you", "msg", "[schedule] daily", True) + line(20, "coteam", "error", "MCP choice may not hold")
             + line(19, "lead", "msg", "fine") + line(18, "lead", "result", "fine")
@@ -7117,7 +7117,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             + "not json\n" + '{"ts": "nonsense", "from": "you", "kind": "msg", "text": "x", "incoming": true}\n' + line(1, "you", "msg", "half", True).strip())
         # its turn's start is gone (rotated, or further back than the tail), then it was fired
         (self.home / "logs" / "bob.jsonl").write_text(line(25, "bob", "tool", "Read: a") + line(24, "bob", "result", "ok")
-                                                      + line(23, "lead", "msg", "a task", True) + line(22, "bob", "result", "done"))
+                                                      + line(23, "lead", "msg", "a task", True, sent="soon") + line(22, "bob", "result", "done")
+                                                      + line(3, "lead", "msg", "waited long", True, sent=ago(61)))
         self.coteam("--team", "main", "fire", "bob")
         (self.home / "logs" / "idle.jsonl").write_text("")
         old = self.root / "teams" / "old" / "logs" / "lead.jsonl"
@@ -7144,15 +7145,29 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             (ago(7), ago(6), "you", "/compact", "done"),
             (ago(5), ago(4), "you", "two results", "failed")])
         self.assertEqual([(t["start"], t["end"], t["from"], t["text"], t["outcome"]) for t in lanes["bob"]["turns"]],
-                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done")])
+                         [(None, ago(24), None, None, "done"), (ago(23), ago(22), "lead", "a task", "done"),
+                          (ago(3), ago(3), "lead", "waited long", None)])
         self.assertEqual([(m["from"], m["to"], m["team"], m["t"]) for m in body["messages"]],
-                         [("bob", "lead", "main", ago(40)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
+                         [("bob", "lead", "main", ago(44)), ("bob", "lead", "main", ago(30)), ("lead", "bob", "main", ago(23))])
+        self.assertEqual(set(lanes["lead"]["turns"][0]), {"start", "end", "outcome", "from", "text"})
 
         for query in ("since=180", f"since={int(now.timestamp()) - 180 * 60}"):
             teams = {t["id"]: t for t in get(query)[1]["teams"]}
             self.assertEqual((teams["old"]["archived"], teams["old"]["members"][0]["turns"][0]["text"]), (True, "before it was archived"))
         for query in ("since=0", "since=-5", "since=soon"):
             self.assertEqual(get(query)[0], 400, query)
+
+    def test_live_message_time_is_when_it_was_sent(self):
+        from datetime import datetime, timedelta, timezone
+        sent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(timespec="seconds")
+        self.coteam("hire", "bob", "--role", "x")
+        (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1", "ts": sent, "from": "bob", "kind": "msg", "text": "hi"}) + "\n")
+        get = self.live_server()  # its start resumes the queue
+        self.wait_idle("lead")
+        body = get()[1]
+        self.assertEqual([(m["from"], m["to"], m["t"]) for m in body["messages"] if m["to"] == "lead"], [("bob", "lead", sent)])
+        turn, = next(m["turns"] for m in body["teams"][0]["members"] if m["name"] == "lead")
+        self.assertGreater(turn["start"], sent)
 
     def live_in_process(self):
         mod = load_coteam("coteam_mod_live")
