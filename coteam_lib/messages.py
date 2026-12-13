@@ -299,7 +299,7 @@ def drain(name, kicked=None):
                 if cap:
                     last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
                     try:  # noted already? only coteam's own event counts: any other line may quote the phrase
-                        e = json.loads(last)
+                        e = log_entry(last)
                         noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
                     except (ValueError, KeyError, TypeError, AttributeError):
                         noted = False

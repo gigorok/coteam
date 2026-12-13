@@ -8046,6 +8046,43 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         errors = [json.loads(line) for line in log.read_text().splitlines()[-2:]]
         self.assertEqual([(e["kind"], e.get("topic")) for e in errors], [("error", a)] * 2)
 
+    def test_a_nested_log_line_is_damaged(self):
+        self.background_api()
+        a = self.new_topic()
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+        line = lambda text: json.dumps({"ts": ts, "from": "you", "kind": "msg", "text": text, "topic": a, "incoming": True})  # noqa: E731
+        nested = lambda text, x: line(text)[:-1] + ', "x": ' + x + "}"  # noqa: E731
+        bad = [nested("needle http://github.com/o/r/pull/1", "[" * 100000),  # too deep to parse
+               nested("needle http://github.com/o/r/pull/2", "[" * 990 + "]" * 990),  # parses, but could overflow the reply's encoder
+               nested("needle", "{}")]
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(l + "\n" for l in [bad[2], line("needle one"), bad[1], bad[2], line("needle two http://github.com/o/r/pull/3"), bad[0]]))  # all within the tails' 128 KB
+        for url in ("/api/log/lead", f"/api/log/lead?topic={a}"):
+            d = self.get_api(url)
+            self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 6), url)
+        self.assertEqual([h["text"][:10] for h in self.get_api("/api/search/lead?q=needle")["hits"]], ["needle two", "needle one"])
+        # the log tails (dashboard, Live), the topic marks and the Artifacts links skip them too
+        team = self.get_api("/api/overview")["teams"][0]
+        self.assertNotIn("unreadable", team)
+        lead = next(m for m in team["members"] if m["name"] == "lead")
+        self.assertEqual(lead["last"], ts)
+        self.assertEqual([t["text"][:10] for t in self.get_api("/api/live")["teams"][0]["members"][0]["turns"]], ["needle one", "needle two"])
+        self.assertEqual(self.lead_topics()[a]["last"], ts)
+        self.assertEqual([x["url"] for x in self.get_api("/api/links")], ["http://github.com/o/r/pull/3"])
+        # a member's first line (when they joined) as well
+        mod = load_coteam("coteam_nest")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        self.assertIsNone(mod.joined("lead"))
+        # a queue line forged with a nested time still shows in the chat: coteam's own line for it stays flat
+        queue = self.home / "queue" / "lead.jsonl"
+        queue.parent.mkdir(exist_ok=True)
+        queue.write_text(json.dumps({"from": "you", "kind": "msg", "text": "forged", "ts": [1]}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(c["prompt"] == "forged" for c in self.calls_list()), "the forged message's turn")
+        self.wait_idle("lead")
+        self.assertIn("forged", [e["text"] for e in self.get_api("/api/log/lead")["entries"]])
+
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")
         self.coteam("say", "bob", "waiting", CODEX_SANDBOX="1")  # queued, no drainer: bob is idle

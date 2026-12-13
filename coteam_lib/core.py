@@ -150,6 +150,18 @@ def who():
     return os.environ.get("COTEAM_MEMBER", "you")
 
 
+def log_entry(line):
+    """json.loads for a line of a member's log, which the member can write. coteam's lines are flat, so one with a nested
+    value is damaged (ValueError): deep nesting overflows the parser, or later the encoder that sends it to the page."""
+    try:
+        e = json.loads(line)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+    if isinstance(e, dict) and any(isinstance(v, (dict, list)) for v in e.values()):
+        raise ValueError("a nested value")
+    return e
+
+
 # shortcut: no size cap, a huge file goes whole into the prompt and the page (log.md is read here too); cap it like read_group if one gets that big
 def read(*parts, strip=True, strict=False):
     """A team file's text, or "" when it's missing or not a plain file. A member can plant a symlink or fifo there (the folder

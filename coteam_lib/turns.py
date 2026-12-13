@@ -62,7 +62,7 @@ def joined(name):
     """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
     try:
         with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
-            return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
+            return int(datetime.fromisoformat(log_entry(f.readline())["ts"]).timestamp())
     except (Err, OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -152,7 +152,7 @@ def team_links():
                 if "http" not in line:
                     continue
                 try:
-                    e = json.loads(line)
+                    e = log_entry(line)
                     if e["kind"] not in ("msg", "reply"):
                         continue
                     # a Reply's "> " quote lines repeat (and cut) an older message: not a mention
@@ -174,7 +174,7 @@ def run_turn(name, msg):
     cli = m.get("cli", "claude")
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic))  # every line of this turn carries its topic
-    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg.get("ts"))  # the mark tells a message to itself from its own words
+    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]

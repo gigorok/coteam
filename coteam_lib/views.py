@@ -454,8 +454,8 @@ def log_marks(name):
         if '"topic"' not in line:
             continue
         try:
-            e = json.loads(line)
-        except (ValueError, RecursionError):
+            e = log_entry(line)
+        except ValueError:
             continue
         if is_entry(e) and topic_id(e.get("topic")):
             last[e["topic"]] = e["ts"]
@@ -494,7 +494,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
         if topic and topic not in line:  # not worth parsing
             continue
         try:
-            e = json.loads(line)
+            e = log_entry(line)
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
         if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
@@ -525,7 +525,7 @@ def search_log(name, q):
                 if not line.endswith("\n"):  # partly written: read_log drops it too, so the page couldn't jump to it
                     break
                 try:
-                    e = json.loads(line)
+                    e = log_entry(line)
                 except ValueError:
                     continue
                 if is_entry(e) and e["kind"] in ("msg", "reply", "error", "event") and q in e["text"].casefold():
@@ -654,7 +654,7 @@ def tail(p, max_bytes=128 * 1024):
     out = []
     for line in lines[:-1]:  # the last one may be half written
         try:
-            e = json.loads(line)
+            e = log_entry(line)
         except ValueError:
             continue
         if is_entry(e):
