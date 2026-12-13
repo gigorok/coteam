@@ -411,6 +411,7 @@
   .tp.on { font-weight: 600; color: var(--text); border-bottom-color: var(--focus); }
   .tp-open { flex: none; display: flex; align-items: stretch; border-bottom: 2px solid var(--focus); }
   .tp-open > .tp { border: 0; }
+  @media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }  /* or the clear underline is painted on every tab */
   .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tp .st { flex: none; }
   .tp-n { flex: none; min-width: 16px; box-sizing: border-box; padding: 0 5px; font: 600 10.5px/16px var(--sans); text-align: center; color: var(--on-focus); background: var(--focus); border-radius: 8px; }

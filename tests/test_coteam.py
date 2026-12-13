@@ -3676,6 +3676,11 @@ console.log(JSON.stringify(out));
         self.assertIn(".tp:has(input) { padding: 0; }", css)
         self.assertIn(".tp:has(input:not(:focus)) { border-bottom-color: var(--muted); }", css)
 
+    def test_page_chat_topics_forced_colors_underline(self):
+        # forced colors paint a transparent border: the tabs that aren't open take the page's colour, so only the open one is marked
+        css = (ROOT / "app.css").read_text()
+        self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
+
     def test_page_chat_topics_closed_reply(self):
         # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
         import shutil
