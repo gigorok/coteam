@@ -8055,12 +8055,14 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         bad = [nested("needle http://github.com/o/r/pull/1", "[" * 100000),  # too deep to parse
                nested("needle http://github.com/o/r/pull/2", "[" * 990 + "]" * 990),  # parses, but could overflow the reply's encoder
                nested("needle", "{}")]
+        # numbers a browser's JSON.parse refuses, so one would blank the whole chat
+        numbers = [nested("needle", "Infinity"), nested("needle", "1e999")]
         log = self.home / "logs" / "lead.jsonl"
         log.parent.mkdir(exist_ok=True)
-        log.write_text("".join(l + "\n" for l in [bad[2], line("needle one"), bad[1], bad[2], line("needle two http://github.com/o/r/pull/3"), bad[0]]))  # all within the tails' 128 KB
+        log.write_text("".join(l + "\n" for l in [bad[2], line("needle one"), bad[1], bad[2], line("needle two http://github.com/o/r/pull/3"), *numbers, bad[0]]))  # all within the tails' 128 KB
         for url in ("/api/log/lead", f"/api/log/lead?topic={a}"):
             d = self.get_api(url)
-            self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 6), url)
+            self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 8), url)
         self.assertEqual([h["text"][:10] for h in self.get_api("/api/search/lead?q=needle")["hits"]], ["needle two", "needle one"])
         # the log tails (dashboard, Live), the topic marks and the Artifacts links skip them too
         team = self.get_api("/api/overview")["teams"][0]
