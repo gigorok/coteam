@@ -230,7 +230,9 @@ function keepFocus(box, redraw) {
   const find = k => [...box.querySelectorAll("a, button")].find(e => e.dataset.k === k);
   let to = find(had);
   if (!to && had.startsWith("s:")) to = box.querySelector("button");  // starred or unstarred into a folded group: the tree's top
-  if (!to && had.startsWith("m:")) to = find(`i:${had.slice(2).split("/")[0]}`);  // its turn ended and it folded under Idle
+  // a member folded under Idle, or the Idle row left with its last member: the Idle row, else the team's arrow
+  const id = /^[mi]:([^/]+)/.exec(had)?.[1];
+  if (!to && id) to = find(`i:${id}`) || find(`c:${id}`);
   to?.focus({ preventScroll: true });
   // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
   if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });

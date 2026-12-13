@@ -1417,14 +1417,24 @@ const press = () => all(teamNode(crew), n => n.a["data-k"] === "i:web")[0].a.onc
 out.push(rows(crew).map(r => r[0] === "button" ? r[1] : r[0].split("/").pop()));
 press(); out.push(names(crew)); press(); out.push(names(crew));
 current = "docs"; out.push(names(crew));  // on screen: above the fold
+let focused; const document = {get activeElement() { return focused; }};
+const refocus = (had, t) => {  // where keyboard focus goes when a redraw no longer has the focused row
+  let got = null; focused = {dataset: {k: had}};
+  const nodes = all(teamNode(t), n => n.a["data-k"]).map(n => ({dataset: {k: n.a["data-k"]}, focus() { got = this.dataset.k; }}));
+  keepFocus({contains: () => true, querySelectorAll: () => nodes}, () => {});
+  return got;
+};
+out.push([refocus("m:web/qa", crew), refocus("i:web", web), refocus("m:web/gone", web)]);
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting, idle, idle_open, idle_shut, moved = out
+        web, ops, current, tip, saved, opened, unfolded, shut, archived, alone, busy, classes, stuck, counting, idle, idle_open, idle_shut, moved, focus = out
         above = ["lead", "run", "wait", "err", "stop", "blk", "news", "here"]
         self.assertEqual(idle, above + ["▸ Idle (2)", "hire", "▾ Fired (1)", "ann"])  # no Idle row when nobody is idle: see web above
         self.assertEqual(idle_open, above + ["button", "qa", "docs", "hire", "button", "ann"])
         self.assertEqual(idle_shut, above + ["button", "hire", "button", "ann"])
         self.assertEqual(moved[:9], ["lead", "run", "wait", "err", "stop", "blk", "news", "docs", "button"])
+        # folded under Idle: its row; no Idle row any more (the last idle one is working), or no member: the team's arrow
+        self.assertEqual(focus, ["i:web", "c:web", "c:web"])
         self.assertEqual(counting, "bob\nOpus\n↓ 1.2k tokens")  # the tooltip only: the row is full
         self.assertEqual(classes, ["team open", "team"])
         self.assertEqual(stuck, "bob\nno step for 4 min · 2 queued\nOpus")  # the row can cut its note
