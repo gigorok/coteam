@@ -3665,6 +3665,17 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a",
                                ["all", "a", "more", "new"], ["all", "more", "new"]])
 
+    def test_page_chat_topics_naming_field(self):
+        # New topic and Rename type into a field that looks like a tab: no box or ring of its own, one underline as wide as it
+        css = (ROOT / "app.css").read_text()
+        rule = re.search(r"^  \.tp input \{(.*)\}$", css, re.M)[1]
+        for d in ("border: 0;", "background: none;"):
+            self.assertIn(d, rule)
+        self.assertNotIn("outline", rule)  # forced colors would paint it as a box on a field without focus
+        self.assertIn(".tp input:focus { outline: 2px solid transparent; outline-offset: -2px; }", css)
+        self.assertIn(".tp:has(input) { padding: 0; }", css)
+        self.assertIn(".tp:has(input:not(:focus)) { border-bottom-color: var(--muted); }", css)
+
     def test_page_chat_topics_closed_reply(self):
         # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
         import shutil
