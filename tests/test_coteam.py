@@ -1946,7 +1946,8 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
 const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
-const api = (url, body, t) => { sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
+const topicOf = id => id && { id };
+const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
 const show = () => [box.value, pending.map(f => f.name)];
@@ -1961,13 +1962,24 @@ const show = () => [box.value, pending.map(f => f.name)];
   out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
   const q = sendMessage(); await new Promise(setImmediate); release(); await q;
   go("t", "a"); go("t", "b"); out.push(show());
-  console.log(JSON.stringify([out, sent]));
+  // a topic of a chat has its own draft, and what it sends goes into the topic
+  box.value = "plain"; swapDraft("t/b/0badcafe"); out.push(show()); box.value = "in the topic";
+  const r = sendMessage(); await new Promise(setImmediate); release(); await r;
+  swapDraft("t/b"); out.push(show());
+  // from All a reply goes into its entry's topic; a command quotes nothing, so doesn't; a topic's tab wins
+  replyTo = { topic: "0c0ffee0" };
+  for (const [key, text] of [["t/b", "yes"], ["t/b", "/compact"], ["t/b/0badcafe", "here"]]) {
+    swapDraft(key); box.value = text; const s = sendMessage(); await new Promise(setImmediate); release(); await s;
+  }
+  console.log(JSON.stringify([out, sent.slice(0, 3), into]));
 })();"""
-        out, sent = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []]])
-        self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []]])
+        out, sent, into = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
+        self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
+        self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
+        self.assertIn("setReply(who, e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
-        self.assertIn("swapDraft(name && `${team}/${name}`); current = name;", src)
+        self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         import shutil
@@ -1979,7 +1991,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "";
+const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -3278,13 +3290,13 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         page = page_text()
         sel = page[page.index("function select(name)"):page.index("// Thumbnails under replies")]
         self.assertLess(sel.index("stash();"), sel.index('$("log").replaceChildren();'))  # saved before the log is cleared
-        self.assertIn("saved.get(`${team}/${name}`)", sel)
+        self.assertIn("saved.get(key)", sel)
         self.assertIn("closePanels();", sel)  # an open menu or panel is the last member's
         self.assertLess(page.index("stash(); swapDraft(null); team = t;"), page.index("members = []; current = null;"))
         stash = page[page.index("function stash()"):page.index("function restoreScroll()")]
         self.assertNotIn("scrollTop", stash.split("\n")[1])  # a hidden log reads 0: lastTop is the position
         self.assertIn("after !== next", page)  # a stale answer after leaving and returning is dropped
-        self.assertIn("saved.delete(key);", page)  # firing forgets the chat
+        self.assertIn("saved.delete(k); dropDraft(k);", page)  # firing forgets the chat, its topics too
         self.assertIn("shortcut: memory only", page)
 
     def test_page_tool_steps_fold_into_one_details_per_run(self):
@@ -3316,6 +3328,7 @@ class N {
   get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
   get offsetTop() { return boxes().indexOf(this) * 50; }
   get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
+  get previousElementSibling() { const c = this.parent.children; return c[c.indexOf(this) - 1] || null; }
   querySelectorAll() { return []; }  // no ```choice blocks here
   get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
   take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
@@ -3347,17 +3360,20 @@ log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => 
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
 const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
-let LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [], wantMember = null, flash = "", over = null;
+let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, closeSearch = noop, drawRail = noop;
+const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {} }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
   calls++; await 0;
-  const LOG_ = LOGS[url.split(/[/?]/)[3]] || LOG, q = new URLSearchParams(url.split("?")[1]), after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
+  if (down) throw new Error("down");
+  urls.push(url);
+  const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("// Search in this chat")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -3458,6 +3474,34 @@ const out = {};
   out.hint = [await hinted(() => select("lead"))];  // only the hire event
   LOGS.lead.push({ ts: "t2", from: "you", kind: "msg", text: "q" }); await loadLog(); out.hint.push(!!log["data-nomsg"]);  // the first message
   out.hint.push(await hinted(() => select("qa")), await hinted(() => select("lead")));  // an empty log; back to the one with a message
+  // topics: a tab has its own log (?topic=) and kept nodes, All draws a line where the topic changes, the tab comes back with
+  // the chat, and a search hit or pin outside the open topic opens All
+  saved.clear(); current = logKey = null; next = 0; log.replaceChildren(); tpStore = {};
+  const e = (ts, text, topic) => ({ ts, from: "you", kind: "msg", text, ...topic && { topic } });
+  LOGS = { lead: [e("t1", "plain"), e("t2", "one", "d"), e("t3", "two", "d"), { ts: "t4", from: "coteam", kind: "event", text: "note" }, e("t5", "after")], qa: [] };
+  members = [{ name: "lead", topics: [{ id: "d", name: "Design" }] }, { name: "qa" }];
+  const drawn = () => boxes().map(b => b.cls === "tsep" ? "| " + b.textContent : b._e?.text).filter(Boolean);
+  select("lead"); await wait(); const all = drawn();
+  openTopic("d"); await wait(); const inTopic = [drawn(), urls.at(-1)];
+  calls = 0; openTopic(""); const kept = [drawn().length, calls];  // drawn from what was kept, before the poll answers
+  await wait(); openTopic("d"); select("qa"); await wait(); const other = topic; select("lead"); await wait(); const back = topic;
+  await pickHit({ ts: "t1", from: "you", text: "plain" });  // as a click on the search hit: opening All closes the search, and still jumps
+  out.topics = [all, inTopic, kept, other, back, boxes().find(b => b.cls.includes(" hl"))?._e.text, topic];
+  // read = drawn: a topic's count clears on its tab, or in All only once its unread answers are inside the window, and
+  // the member's own mark waits for that
+  const a = (ts, topic) => ({ ts, from: "lead", kind: "msg", text: "a" + ts, ...topic && { topic } });
+  const [design] = members[0].topics, marks = () => [seen["t/lead/d"] || null, seen["t/lead"] || null];
+  saved.clear(); current = logKey = null; next = 0; since = null; log.replaceChildren(); tpStore = {}; topic = ""; seen = {};
+  LOGS = { lead: [a("t100", "d"), ...Array.from({ length: 200 }, (_, i) => a("t" + (200 + i)))], qa: [] };
+  design.answers = ["t100"];
+  select("lead"); await wait(); await loadLog(); out.read_ = [marks()];
+  openTopic("d"); await wait(); await loadLog(); out.read_.push(marks());
+  openTopic(""); await wait(); await loadLog(); out.read_.push(marks());
+  // and only one known before the request: not on a failed one, a chat left meanwhile, or a request already out
+  const r_ = loadLog(); design.answers = ["t500", "t100"]; await r_; out.read_.push(seen["t/lead/d"]);
+  down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
+  const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
+  await loadLog(); out.read_.push(seen["t/lead/d"]);
   console.log(JSON.stringify(out));
 })();
 """
@@ -3476,6 +3520,12 @@ const out = {};
         self.assertEqual(out["fetched"], [["r452"], "t452"])
         self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
         self.assertEqual(out["hint"], [[False, True], False, [False, True], [False, False]])
+        all_, in_topic, kept, other, back, hit, topic = out["topics"]
+        self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No topic", "after"])
+        self.assertEqual(in_topic[0], ["one", "two"])
+        self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
+        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
+        self.assertEqual(out["read_"], [[None, None], ["t100#01", "t100"], ["t100#01", "t399"], "t100#01", "t100#01", "t100#01", "t500#01"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])
@@ -3501,6 +3551,137 @@ const out = {};
         self.assertEqual(out["pinPending"], ["", 50])  # a pending page is waited for, not taken for the start of the log
         self.assertEqual(out["pinLeft"], ["x", 250])  # another chat's history isn't loaded, its pins aren't touched
         self.assertEqual(out["hidden"], [250, 251])  # a page that arrives while Chat is hidden is dropped
+
+    def test_page_chat_topics_marks_queue_and_names(self):
+        # the topic tabs' data under node; the strip, menus and bars are checked in headless Chrome
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", next = 1, loadingLog = true, seen = {}, sent = [], opened = [];  // a log poll in flight hides nothing
+const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answers: ["2"], queued: 0, running: false }, { id: "b", name: "Bugs", queued: 1, running: true }] }];
+const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, localStorage = { setItem() {}, getItem: () => null };
+const st = s => s, h = (tag, props, ...kids) => ({ tag, props, kids: kids.filter(Boolean), setAttribute() {} }), el = (tag, cls, text) => h(tag, { class: cls }, text);
+const log = { offsetParent: true, children: [] }, els = { log, msg: { focus() {} } };
+const $ = id => els[id] ||= { dataset: {}, contains: () => false, querySelector: () => null, replaceChildren(...k) { this.kids = k; } };
+const document = {}, guard = f => f, attached = s => [s, []], attachment = s => s, nameOf = s => "Lead", time = () => "T";
+const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
+const openChat = (name, id) => { topic = id; opened.push(id); };
+let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settleChoices = () => {}, loadQueue = async () => {};
+""" + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
+(async () => {
+  const [a, b] = members[0].topics, marks = () => [tpCount(a), tpCount(b), tpMark(a), tpMark(b)], out = [marks()];
+  // a question in Design (and an answered one in Bugs): needs-you on Design only; the members poll reads nothing
+  log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
+  noteAsks(); out.push(marks());
+  openTopic("b"); log.children = []; noteAsks(); out.push([marks()[2], savedTab("lead"), savedTab("qa")]);  // a tab not loaded keeps its mark
+  openTopic("a"); noteAsks(); out.push(marks()[2]);  // loaded, and no open question any more
+  // the queue strip: All lists everything and says where each goes, a topic only its own and what it waits for
+  queueOpen = true;
+  const items = [{ from: "you", ts: "1", text: "x", topic: "a" }, { from: "you", ts: "2", text: "y", topic: "b" }, { from: "qa", ts: "3", text: "z" }];
+  const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
+  for (const id of ["", "a"]) { topic = id; drawQueue(items); out.push(els.queue.kids.map(text)); }
+  topic = ""; opened = [];
+  // a new name: one request for two Enters, the topic is shown at once and opened; a rename; an empty name cancels
+  naming = { id: "" }; tpInput = { value: " New one " }; await Promise.all([saveName(), saveName()]);
+  out.push([sent.splice(0), opened.splice(0), members[0].topics.at(-1).name, naming]);
+  naming = { id: "a" }; tpInput = { value: "Looks" }; await saveName();
+  naming = { id: "a" }; tpInput = { value: "  " }; await saveName(); await setClosed("a", true);
+  out.push([sent.slice(), a.name, naming]);
+  // removing a queued answer: only its topic's question opens again, and nothing if the chat changed meanwhile
+  topic = ""; queueOpen = true;
+  const ask = id => ({ _quote: "> q", _e: { topic: id } }), remove = () => els.queue.kids[1].kids[0].kids.find(k => k.tag === "button").props.onclick();
+  for (const leave of [false, true]) {
+    log.children = [ask("a"), ask("b"), ask()]; reopened = []; current = "lead";
+    drawQueue([{ from: "you", ts: "1", text: "> q yes", topic: "b" }]);
+    const gone = remove(); if (leave) current = "qa"; await gone; out.push(reopened);
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        start, asked, elsewhere, loaded, in_all, in_topic, created, renamed, removed, left = out
+        self.assertEqual([removed, left], [["b"], []])
+        self.assertEqual(start, [1, 0, None, "working"])
+        self.assertEqual(asked, [1, 0, "needs", "working"])
+        self.assertEqual(elsewhere, ["needs", "b", ""])
+        self.assertIsNone(loaded)
+        self.assertEqual(in_all[0], "▾3 queued")
+        self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [True, True])
+        self.assertEqual(in_topic[0], "▾1 queued here · waits until Lead finishes its turn in Bugs")
+        self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
+        self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
+
+    def test_page_chat_topics_unread_count(self):
+        # answers newer than what the tab or All has shown; a topic the page just made has none
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+const team = "t", current = "lead", h = (tag, props, text) => [props["aria-label"], text];
+let seen = { "t/lead/a": "05#01" };
+""" + cut("// A topic's read mark", "const tpMark = x") + cut("const tpBadge", "function openTopic") + r"""
+const times = n => Array.from({ length: n }, (_, i) => String(40 - i));
+const out = [tpCount({ id: "a", answers: ["07", "06", "05", "04"] }), tpCount({ id: "b", answers: ["07", "05"] }), tpCount({ id: "c" })];
+// two answers in one second are two: the mark says how many of that second were read
+out.push(tpCount({ id: "a", answers: ["05", "05", "04"] }), tpCount({ id: "a", answers: ["06", "05", "05"] }), tpMarkAt(["07", "07", "05"]), unreadTimes(["07", "07", "05"], "07#02").length);
+out.push(tpBadge(tpCount({ id: "a", answers: times(19) })), tpBadge(tpCount({ id: "a", answers: times(20) })), tpBadge(0));
+seen = null; out.push(tpCount({ id: "a", answers: ["9"] }));
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [2, 2, 0, 1, 2, "07#02", 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
+
+    def test_page_chat_topics_focus_moves_to_more(self):
+        # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
+const members = [{ name: "lead", topics: [{ id: "a", name: "A", last: "1" }, { id: "b", name: "B", last: "2" }] }];
+const document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
+const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
+  focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
+const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly = () => false, teamOf = () => null, nameOf = s => s, pinWhen = s => s;
+const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
+Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
+const els = { topics: strip }, $ = id => els[id] ||= node();
+""" + cut("const TOPICS", "function openTopic") + cut("// A closed topic takes nothing", '$("tp-new").onclick') + r"""
+const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
+drawTopics(); strip.querySelector('[data-f="a"]').focus();
+for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[["all", "a", "b", "more", "new"], "a"], [["all", "b", "more", "new"], "more"], "a"])
+
+    def test_page_chat_topics_closed_reply(self):
+        # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        js = r"""
+let team = "t", current = "lead", topic = "", replyTo = null;
+const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1" }, { id: "b", name: "Bugs", closed: null }] }];
+const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
+const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
+const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
+""" + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
+const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent]); };
+see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[False, False, True, ""], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply."],
+                               [False, False, True, ""], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here."]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -3975,6 +4156,12 @@ const out = {};
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 200)
         self.assertEqual((q / "lead.jsonl").read_text(), "")
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 400)  # already gone
+        lines = [json.dumps({"from": "you", "kind": "msg", "text": "a", **t}) + "\n" for t in ({"topic": "aaaaaaaa"}, {"topic": "bbbbbbbb"}, {}, {})]
+        (q / "lead.jsonl").write_text("".join(lines))  # no id, no ts: only the topic tells the first two apart
+        self.assertEqual(post({"from": "you", "text": "a", "topic": "bbbbbbbb"}), 200)
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
+        self.assertEqual(post({"from": "you", "text": "a"}), 400)  # two alike, with no topic: neither goes
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
 
     def test_member_files(self):
         shot = self.tmp / "shot.png"
@@ -4345,7 +4532,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails");
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", noteAsks = () => {}, drawTopics = () => {}, drawSeps = () => {};
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
@@ -4362,11 +4549,11 @@ const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("
         quiet = app[app.index("const lastDraw"):app.index("\n}\n", app.index("function unchanged")) + 3]
         src = (ROOT / "rail.js").read_text()
         i = src.index("let overSeq")
-        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", marked = [], document = {hidden: false};
+        js = quiet + """let over = null, seen = {}, blkGone = {}, view = "team", tab, team = "t", current = "lead", logKey = "t/lead", marked = [], document = {hidden: false};
 const api = async () => ({teams: []}), $ = () => ({replaceChildren() {}}), h = () => 0, teamOf = () => ({members: [{name: "lead", answer: {ts: "1"}}]});
-const markSeen = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {}, limitWins = () => [];
+const readLog = () => marked.push(tab), toastLeads = () => {}, paintBlocks = () => {}, drawRail = () => {}, drawLimits = () => {}, drawTeamHead = () => {}, limitWins = () => [];
 """ + src[i:src.index("\n}\n", i) + 3] + """
-(async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); console.log(JSON.stringify(marked)); })();"""
+(async () => { for (tab of ["members", "chat", "activity"]) await loadOverview(); tab = "chat"; logKey = null; await loadOverview(); console.log(JSON.stringify(marked)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout), ["chat"])
 
     def test_overview_says_when_a_member_last_worked(self):
@@ -5196,6 +5383,15 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the first delta")
         leftovers = [p.name for p in (self.home / "logs").iterdir() if p.name.startswith("rita.draft")]
         self.assertEqual(leftovers, ["rita.draft.json"])  # written whole through a tmp file, which is renamed away
+        self.assertNotIn("topic", json.loads((self.home / "logs" / "rita.draft.json").read_text()))
+        gate.write_text("")
+        self.wait_idle("rita")
+        gate.unlink()
+        a = self.new_topic(member="rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "STREAM1", "topic": a})[0], 200)
+        self.wait_for(lambda: (self.api_member()["draft"] or {}).get("text") == "Hel", "the delta in a topic")
+        self.assertEqual(json.loads((self.home / "logs" / "rita.draft.json").read_text())["topic"], a)
+        self.assertEqual(self.get_api(f"/api/log/rita?topic={a}")["draft"]["text"], "Hel")
         gate.write_text("")
         self.wait_idle("rita")
 
@@ -6466,7 +6662,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
     def test_pins_that_cant_be_read_arent_written_over(self):
         mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
         p.parent.mkdir(exist_ok=True)
-        for text in ("  \n", "[nope"):
+        for text in ("", "  \n", "[nope"):
             p.write_text(text)
             with self.assertRaises(ValueError):
                 mod.set_pin("lead", "k", "you", "t", "hi", True)
@@ -6480,6 +6676,19 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         self.assertEqual(mod.read_pins("lead"), [])  # the page still shows the chat
         p.unlink()
         self.assertEqual([x["key"] for x in mod.set_pin("lead", "k", "you", "t", "hi", True)], ["k"])
+
+    def test_bad_pins_are_dropped_and_not_written_over(self):
+        mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
+        p.parent.mkdir(exist_ok=True)
+        good = {"key": "k", "who": "you", "ts": "t", "text": "hi"}
+        bad = ['{"key": "n", "who": "you", "ts": NaN, "text": "x"}', '{"key": "i", "who": "you", "ts": "t", "text": 1e999}',
+               '{"key": "l", "who": ["you"], "ts": "t", "text": "x"}', '{"key": "short"}', '"x"', "null"]
+        for text, want in (("[%s]" % ", ".join([json.dumps(good), *bad]), [good]), ('{"key": "k"}', []), ("{}", []), ("Infinity", []), ("[" * 100000, [])):
+            p.write_text(text)
+            self.assertEqual(mod.read_pins("lead"), want, text[:40])
+            with self.assertRaises(ValueError):  # an edit would lose what was dropped
+                mod.set_pin("lead", "new", "you", "t", "hi", True)
+            self.assertEqual(p.read_text(), text)
 
     def test_argv_keeps_the_fs_encoding(self):
         # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
@@ -7462,6 +7671,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_stop_one_background_task(self):
+        self.env["COTEAM_TOPIC"] = topic = "0a0a0a0a"  # the turn, and so its notice, is in a topic
         pids = self.stop_bg_task()
         self.wait_for(lambda: not self.alive(pids["task"]), "the task's shell to die")
         self.wait_for(lambda: self.rita_replies()[1:2] == ["second report"], "the turn going on after the stop")
@@ -7476,6 +7686,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(prompts[2], "[from lead]\nlater")
         self.assertEqual(self.rita_replies()[2], "echo: [from lead]\nlater")  # the notice's answer goes to nobody
         self.assertIn("background task stopped by you: rspec spec/models", [e["text"] for e in self.log("rita") if e["kind"] == "event"])
+        self.assertEqual([c["topic"] for c in self.calls_list() if c["member"] == "rita"], [topic] * 3)
+        self.assertEqual({e.get("topic") for e in self.log("rita") if e["text"].startswith("background task stopped")}, {topic})
         self.assertFalse(any(e["kind"] == "error" for e in self.log("rita")))
         self.assertFalse(self.gate.exists())
         self.wait_idle("rita")
@@ -7599,12 +7811,12 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             def __init__(self, target, **kw):
                 self.start = target
         tasks = self.tmp / "tasks.json"
-        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "out": "/x"}]))
+        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "since": "t", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
-        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
+        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt", "turn_topic")}
         fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
                      kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
-                     path=lambda *a: tasks, read=lambda *a: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
+                     path=lambda *a: tasks, read=lambda *a, **k: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
         for value in (None, "abc"):
             with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(core, "ROOT", self.tmp), \
@@ -7840,6 +8052,306 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
                 mod.stop("lead")
         self.assertIn("next", q.read_text())
         self.assertTrue(pidfile.exists())
+
+    def new_topic(self, name="Deploy", member="lead"):
+        status, out = self.post("/api/topic", {"member": member, "name": name})
+        self.assertEqual(status, 200, out)
+        return out["id"]
+
+    def get_api(self, url):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}{as_main(url)[0]}") as r:
+            return json.loads(r.read())
+
+    def lead_topics(self):
+        return {t["id"]: t for t in next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"]}
+
+    def test_topics_create_rename_close(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
+        a = self.new_topic("  Deploy\n plan ")
+        self.assertRegex(a, "^[0-9a-f]{8}$")
+        t = self.lead_topics()[a]
+        self.assertEqual((t["name"], t["member"], t["closed"], t["queued"], t["running"], t["answered"]), ("Deploy plan", "lead", None, 0, False, None))
+        self.assertEqual(t["last"], t["created"])
+        for body in ({"member": "lead"}, {"member": "lead", "name": " "}, {"member": "lead", "name": "x" * 81}, {"member": "nobody", "name": "x"},
+                     {"member": "../lead", "name": "x"}, {"name": "x"}, {"id": "00000000", "name": "x"}, {"id": a, "name": ""}, {"id": a, "closed": "false"}):
+            self.assertEqual(self.post("/api/topic", body)[0], 400, body)
+        self.assertEqual(self.post("/api/topic", {"id": a, "name": "Release", "closed": True}), (200, {"ok": True, "id": a}))
+        self.assertEqual(self.lead_topics()[a]["name"], "Release")
+        self.assertTrue(self.lead_topics()[a]["closed"])
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "hi", "topic": a, "files": [{"name": "a.txt", "data": ""}]}),
+                         (400, {"error": "reopen the topic first"}))
+        self.assertFalse((self.home / "uploads").exists())
+        self.assertEqual(self.post("/api/topic", {"id": a, "closed": False})[0], 200)
+        self.assertEqual((self.lead_topics()[a]["name"], self.lead_topics()[a]["closed"]), ("Release", None))
+        # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
+        files = [{"name": "a.txt", "data": ""}]
+        for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
+                     *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
+            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}), body)
+        self.assertFalse((self.home / "uploads").exists())
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
+        self.wait_idle("lead")
+        # the list's lock is beside it: one in the team folder could be swapped, and two servers would each save over the other
+        self.assertTrue((self.root / "teams" / ".run-main" / "topics.lock").is_file())
+        self.assertFalse((self.home / "locks" / "topics").exists())
+        # the list is where members can't write, and a damaged one is never saved over
+        store = self.root / "teams" / ".run-main" / "topics.json"
+        self.assertTrue(store.is_file())
+        store.write_text("{not json")
+        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
+        self.assertEqual(self.post("/api/topic", {"member": "lead", "name": "x"})[0], 400)
+        self.assertEqual(store.read_text(), "{not json")
+
+    def test_topic_follows_a_delegated_answer(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        a = self.new_topic()
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "DELEGATE", "topic": a})[0], 200)
+        replies = lambda: [c for c in self.calls_list() if c["prompt"].startswith("[reply from bob]")]  # noqa: E731
+        self.wait_for(replies, "bob's answer to reach lead")
+        self.wait_idle("lead")
+        self.wait_idle("bob")
+        self.assertEqual([(c["member"], c["topic"]) for c in self.calls_list()], [("lead", a), ("bob", a), ("lead", a)])
+        for name in ("lead", "bob"):  # every line of those turns
+            self.assertEqual({e.get("topic") for e in self.log(name) if e["kind"] != "event"}, {a}, name)
+        t = self.lead_topics()[a]
+        self.assertTrue(t["answered"])
+        self.assertGreaterEqual(t["last"], t["answered"])
+        # the drainers above inherited the topic in their environment: a plain message has none, and neither has the human's say
+        self.coteam("say", "bob", "plain", COTEAM_TOPIC=a)
+        self.wait_for(lambda: any(c["prompt"] == "plain" for c in self.calls_list()), "the plain turn")
+        self.wait_idle("bob")
+        self.assertEqual(self.calls_list()[-1]["topic"], "")
+        self.assertNotIn("topic", self.log("bob")[-1])
+        self.coteam("say", "bob", "to another team", COTEAM_MEMBER="you", COTEAM_TOPIC=a, CODEX_SANDBOX="1")
+        self.assertNotIn("topic", json.loads((self.home / "queue" / "bob.jsonl").read_text()))
+
+    def test_stop_drops_only_its_topic(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        for running, waiting, left in ((a, [a, b, None], ["b", "plain"]), (None, [a, None], ["a"])):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": running})[0], 200)
+            run = self.root / "teams" / ".run-main"
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text(), "the turn")
+            cli = int((run / "lead.pid").read_text().split()[0])
+            for t in waiting:  # SLOW again, so what survives is still there to look at
+                self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW " + ("a" if t == a else "b" if t == b else "plain"), "topic": t})[0], 200)
+            queue = self.get_api("/api/queue/lead")
+            self.assertEqual([q.get("topic") for q in queue], waiting)
+            topics = self.lead_topics()
+            self.assertEqual((topics[a]["running"], topics[a]["queued"]), (running == a, waiting.count(a)))
+            # the draft shows in All and in its own topic only, by the topic in the file: not the running turn's marker, which a
+            # poll may have read before the next turn (b here) began writing
+            for of in (running, b):
+                (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", **({"topic": of} if of else {})}))
+                self.assertEqual(self.get_api("/api/log/lead")["draft"], {"text": "Hel", "ts": "t"})
+                for t in (a, b):
+                    self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]), of == t, (of, t))
+            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+            self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1], ("stopped by you", running))
+            # the next of the other topics runs; stop until nothing is left
+            ran = []
+            while left:
+                self.wait_for(lambda: self.calls_list()[-1]["prompt"] == "SLOW " + left[0], left[0])
+                self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+                ran.append(left.pop(0))
+                self.coteam("stop", "lead")
+            self.wait_idle("lead")
+            self.assertEqual(self.get_api("/api/queue/lead"), [])
+        # shutdown's note is the running turn's too
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": b})[0], 200)
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+        self.coteam("shutdown")
+        self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic")), ("stopped: app closed", b))
+
+    def test_stop_with_a_damaged_queue(self):
+        self.background_api()
+        a = self.new_topic()
+        queue = self.home / "queue" / "lead.jsonl"
+        run = self.root / "teams" / ".run-main"
+
+        def turn(text, topic=None):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": text, "topic": topic})[0], 200)
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+            return int((run / "lead.pid").read_text().split()[0])
+
+        # a line too deeply nested to parse is a damaged line: it doesn't break Stop halfway, nor the queue's readers
+        cli = turn("SLOW", a)
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "dropped", "topic": a})[0], 200)
+        with queue.open("a") as f:
+            f.write("[" * 100000 + "\n")
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW next"})[0], 200)
+        self.assertEqual([q["text"] for q in self.get_api("/api/queue/lead")], ["dropped", "SLOW next"])
+        self.assertEqual(self.lead_topics()[a]["queued"], 1)
+        self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": "nope"}), (400, {"error": "already started or gone"}))
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: self.calls_list()[-1]["prompt"] == "SLOW next", "the plain message to run")
+        texts = [e["text"] for e in self.log("lead")]
+        self.assertIn("stopped by you", texts)
+        self.assertTrue(any(t.startswith("dropped a damaged queue line") for t in texts))
+        self.assertNotIn("dropped", [c["prompt"] for c in self.calls_list()])
+        self.coteam("stop", "lead")
+        self.wait_idle("lead")
+        # a queue that can't be read at all never blocks Stop (a member could make itself unstoppable), and is left alone
+        cli = turn("SLOW")
+        queue.unlink(missing_ok=True)
+        queue.mkdir()
+        status, out = self.post("/api/stop", {"name": "lead", "turn": cli})
+        self.assertEqual(status, 400)
+        self.assertIn("not a plain file", out["error"])
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.assertEqual(self.log("lead")[-1]["text"], "stopped by you")
+        self.assertTrue(queue.is_dir())
+        queue.rmdir()
+
+    def test_topic_lists_its_latest_answers(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        lines = [{"ts": f"t{i:02}", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"} for i in range(22)]
+        lines.append({"ts": "t99", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "bob"})  # not for the human
+        log.write_text("".join(json.dumps(e) + "\n" for e in lines))
+        t = self.lead_topics()
+        self.assertEqual(t[a]["answers"], [f"t{i:02}" for i in range(21, 1, -1)])
+        self.assertEqual(t[a]["answered"], "t21")
+        self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
+
+    def test_topic_log_pages_and_queue_drop(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        lines = [{"ts": f"t{i}", "from": "you", "kind": "msg", "text": str(i), **({"topic": t} if t else {})}
+                 for i, t in enumerate([a, None, b, a, None, a, b])]
+        lines.insert(3, {"ts": "t", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"})
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(json.dumps(e) + "\n" for e in lines) + f"quotes {a}, not JSON\n")
+        page = lambda q: (lambda d: ([e["text"] for e in d["entries"]], d["start"], d["next"]))(self.get_api(f"/api/log/lead?topic={a}{q}"))  # noqa: E731
+        self.assertEqual(page(""), (["0", "3", "5"], 0, 9))
+        self.assertEqual(page("&limit=2"), (["3", "5"], 4, 9))  # start: where Show older goes on from
+        self.assertEqual(page("&limit=2&before=4"), (["0"], 0, 9))  # nothing older of this topic
+        self.assertEqual(page("&limit=3"), (["0", "3", "5"], 0, 9))
+        self.assertEqual(page("&after=5"), (["5"], 5, 9))
+        self.assertEqual(len(self.get_api("/api/log/lead")["entries"]), 7)  # All: everything, as before
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.get_api("/api/log/lead?topic=nope")
+        self.assertEqual(e.exception.code, 400)
+        self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        # an unchanged log (size and time) isn't reread for the topic marks; a changed one is, past a line too deep to parse
+        was, st = log.read_text(), log.stat()
+        log.write_text(was.replace('"ts": "t", "from": "lead", "kind": "result"', '"ts": "u", "from": "lead", "kind": "result"'))
+        os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.lead_topics()[a]["answered"], "t")
+        with log.open("a") as f:
+            f.write('{"topic": ' + "[" * 100000 + "\n")
+        self.assertEqual(self.lead_topics()[a]["answered"], "u")
+        log.write_text(was)
+        # a queued message of a topic removed by the human: the note stays in the topic
+        self.coteam("say", "lead", "waiting", COTEAM_MEMBER="bob", COTEAM_TOPIC=b, CODEX_SANDBOX="1")
+        queue = self.get_api("/api/queue/lead")
+        self.assertEqual([q["topic"] for q in queue], [b])
+        self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": queue[0]["id"]})[0], 200)
+        note = json.loads(log.read_text().splitlines()[-1])
+        self.assertEqual((note.get("topic"), note["kind"]), (b, "event"))
+        # a turn that fails, and an answer with nobody to take it, are noted in the topic too
+        self.coteam("say", "lead", "x", COTEAM_MEMBER="bob", COTEAM_TOPIC=a, COTEAM_CLAUDE="/nonexistent")
+        self.wait_for(lambda: "reply not delivered" in log.read_text() and "turn failed" in log.read_text(), "the errors")
+        errors = [json.loads(line) for line in log.read_text().splitlines()[-2:]]
+        self.assertEqual([(e["kind"], e.get("topic")) for e in errors], [("error", a)] * 2)
+
+    def test_a_nested_log_line_is_damaged(self):
+        self.background_api()
+        a = self.new_topic()
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+        line = lambda text: json.dumps({"ts": ts, "from": "you", "kind": "msg", "text": text, "topic": a, "incoming": True})  # noqa: E731
+        nested = lambda text, x: line(text)[:-1] + ', "x": ' + x + "}"  # noqa: E731
+        bad = [nested("needle http://github.com/o/r/pull/1", "[" * 100000),  # too deep to parse
+               nested("needle http://github.com/o/r/pull/2", "[" * 990 + "]" * 990),  # parses, but could overflow the reply's encoder
+               nested("needle", "{}")]
+        # numbers a browser's JSON.parse refuses, so one would blank the whole chat
+        numbers = [nested("needle", "Infinity"), nested("needle", "1e999")]
+        log = self.home / "logs" / "lead.jsonl"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("".join(l + "\n" for l in [bad[2], line("needle one"), bad[1], bad[2], line("needle two http://github.com/o/r/pull/3"), *numbers, bad[0]]))  # all within the tails' 128 KB
+        for url in ("/api/log/lead", f"/api/log/lead?topic={a}"):
+            d = self.get_api(url)
+            self.assertEqual(([e["text"][:10] for e in d["entries"]], d["next"]), (["needle one", "needle two"], 8), url)
+        self.assertEqual([h["text"][:10] for h in self.get_api("/api/search/lead?q=needle")["hits"]], ["needle two", "needle one"])
+        # the log tails (dashboard, Live), the topic marks and the Artifacts links skip them too
+        team = self.get_api("/api/overview")["teams"][0]
+        self.assertNotIn("unreadable", team)
+        lead = next(m for m in team["members"] if m["name"] == "lead")
+        self.assertEqual(lead["last"], ts)
+        self.assertEqual([t["text"][:10] for t in self.get_api("/api/live")["teams"][0]["members"][0]["turns"]], ["needle one", "needle two"])
+        self.assertEqual(self.lead_topics()[a]["last"], ts)
+        self.assertEqual([x["url"] for x in self.get_api("/api/links")], ["http://github.com/o/r/pull/3"])
+        # a member's first line (when they joined) as well
+        mod = load_coteam("coteam_nest")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        self.assertIsNone(mod.joined("lead"))
+        # a queue line forged with a nested time still shows in the chat: coteam's own line for it stays flat
+        queue = self.home / "queue" / "lead.jsonl"
+        queue.parent.mkdir(exist_ok=True)
+        queue.write_text(json.dumps({"from": "you", "kind": "msg", "text": "forged", "ts": [1]}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(c["prompt"] == "forged" for c in self.calls_list()), "the forged message's turn")
+        self.wait_idle("lead")
+        self.assertIn("forged", [e["text"] for e in self.get_api("/api/log/lead")["entries"]])
+
+    def test_bad_values_in_background_tasks_are_dropped(self):
+        mod = load_coteam("coteam_bgsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        good = {"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": False}
+        with unittest.mock.patch.object(mod.views, "busy", lambda name: True):
+            f.write_text('[{"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": false, "id": NaN, "out": [1], "step": 1e999},'
+                         ' {"description": Infinity, "since": "x"}, {"since": "x"}, 7, "x", null]')
+            self.assertEqual(mod.background("lead"), [good])
+            f.write_text(json.dumps([{**good, "agent": "false", "id": True, "out": False, "command": True, "step": True}]))
+            self.assertEqual(mod.background("lead"), [{"description": "build", "since": good["since"]}])
+            for text in ("Infinity", "{}", "[" * 100000):
+                f.write_text(text)
+                self.assertEqual(mod.background("lead"), [], text[:20])
+
+    def test_background_stop_survives_a_damaged_tasks_file(self):
+        mod = load_coteam("coteam_bgstopsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        with unittest.mock.patch.object(mod.turns, "busy", lambda name: True), unittest.mock.patch.object(mod.turns, "read_pid", lambda p: 1):
+            for text in ("[" * 100000, '[{"id": "bg1", "out": "x"}]', "{}"):
+                f.write_text(text)
+                with self.assertRaisesRegex(mod.Err, "can't be stopped"):
+                    mod.stop_task("lead", "bg1")
+
+    def test_bad_values_in_slash_commands_are_dropped(self):
+        self.background_api()
+        f = self.home / "logs" / "lead.commands.json"
+        f.parent.mkdir(exist_ok=True)
+        for text, want in (('["compact", NaN, 1e999, ["x"], {"a": 1}, null, "cost"]', ["compact", "cost"]),
+                           ('{"a": Infinity}', []), ("[" * 100000, [])):
+            f.write_text(text)
+            self.assertEqual(self.get_api("/api/commands?name=lead"), want, text[:20])
+
+    def test_bad_id_or_time_in_a_queue_line_is_ignored(self):
+        mod = load_coteam("coteam_qsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        q = self.home / "queue" / "lead.jsonl"
+        q.parent.mkdir(exist_ok=True)
+        q.write_text("".join('{"from": "you", "kind": "msg", "text": "%s", "id": %s, "ts": %s}\n' % x for x in (
+            ("a", "NaN", "Infinity"), ("b", "[1]", '{"x": 1}'), ("c", "7", "1e999"))))
+        items = mod.queue_list("lead")
+        self.assertEqual([(i["id"], i["ts"], i["text"]) for i in items], [(None, None, t) for t in "abc"])
+        for i in items:  # what the page sends back still finds the line, so it can be removed
+            mod.drop("lead", "", "", i["from"], i["text"])
+        self.assertEqual(q.read_text(), "")
 
     def test_stop_checks_the_turn_before_dropping_the_queue(self):
         self.coteam("hire", "bob", "--role", "x")
@@ -9198,7 +9710,8 @@ function h(tag, props, ...kids) { const e = document.createElement(tag); e.appen
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
-let replyTo; const $ = () => ({ replaceChildren() {}, focus() {} }), first = s => s.split("\\n")[0];
+let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
+const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined;
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
@@ -9212,7 +9725,8 @@ console.log(JSON.stringify([
   ["> [you]\\n> look\\n> \\n> Attached files:\\n> - /t/upl…\\n\\nok", "> [you]\\n> \\n> \\n> Attached files:\\n> - " + up + "a\\n\\nok",
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> - " + up + "b\\n> then this\\n\\nok",
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> -…\\n\\nok",
-   "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title])]));
+   "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title]),
+  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)]))]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -9232,6 +9746,7 @@ console.log(JSON.stringify([
         self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],
                                   ["<div>you: look then this</div>", "look\nthen this"], ["<div>you: look</div>", "look"],
                                   ["<div>you: mine Attached files: - /etc/hosts keep</div>", "mine\nAttached files:\n- /etc/hosts\nkeep"]])
+        self.assertEqual(out[10], [["", "<span>Replying to lead: hi</span>"], ["d", "<span>Replying to lead in Design: hi</span>"]])
 
     def test_page_choices(self):
         # an agent's ```choice blocks (chat.js) under node with a tiny fake DOM: parsing, answering with a click, closing once you wrote
@@ -9250,6 +9765,7 @@ const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
 let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
 const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
+const topicOf = id => members[0].topics?.find(x => x.id === id);
 """ + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
@@ -9283,13 +9799,28 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
     pick("Q: No\\nR: Yes", false), pick("No", false)]));
   // a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
   const w = entry(one), other = entry(two);
-  queuedMine = ["hello", w._quote + "120 a minute"]; log = [w, other]; settleChoices();
+  const mine = (text, topic = "") => ({ text, topic });
+  queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; log = [w, other]; settleChoices();
   const read = [fields[0].disabled]; ot = { archived: true }; settleChoices(); read.push(fields[0].disabled);
   console.log(JSON.stringify([state(w), state(other), read]));
+  // an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
+  ot = {}; queuedMine = []; sent = [];
+  members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
+  const asked = entry(one), elsewhere = entry(one), shut = entry(one);
+  asked._e = { topic: "aaaaaaaa" }; elsewhere._e = {}; shut._e = { topic: "bbbbbbbb" };
+  log = [asked, elsewhere, { _mine: "no", _e: { topic: "bbbbbbbb" } }]; fields.splice(0, 1, ...[asked, shut].map(box => ({ closest: () => box })));
+  settleChoices();
+  const open = [state(asked), state(elsewhere), fields.map(f => f.disabled)];
+  await asked._choices[0].buttons[1].onclick();
+  // the same question in two topics: an answer still queued closes only its own topic's
+  const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
+  members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
+  console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        parsed, answered, settled, picked, queued = out
+        parsed, answered, settled, picked, queued, topics = out
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa"], [[["on", "on"]], [["off", "off chosen"]]]])
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

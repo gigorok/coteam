@@ -168,7 +168,7 @@ def serve(port):
                     return self.reply(200, search_log(m[1], q.get("q", "")))
                 m = re.fullmatch(r"/api/log/([a-z0-9-]+)", u.path)
                 if m:
-                    return self.reply(200, read_log(m[1], int(q.get("after", 0)), int(q.get("limit", 0)), int(q["before"]) if "before" in q else None))
+                    return self.reply(200, read_log(m[1], int(q.get("after", 0)), int(q.get("limit", 0)), int(q["before"]) if "before" in q else None, q.get("topic")))
                 self.reply(404, {"error": "not found"})
             except (Err, ValueError) as e:
                 self.reply(400, {"error": str(e)})
@@ -236,18 +236,20 @@ def serve(port):
                 if self.path == "/api/settings":
                     apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
                     return self.reply(200, {"ok": True})
+                if self.path == "/api/topic":  # no id: create (member, name); an id: rename and/or close or reopen
+                    return self.reply(200, {"ok": True, "id": save_topic(b.get("id"), b.get("name"), None if b.get("id") is not None else to_id(s("member")), b.get("closed"))})
                 if self.path == "/api/group-save":
                     return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
                 if self.path == "/api/archive":
                     return self.reply(200, {"ok": True, "notes": archive()})
                 actions = {
-                    "/api/say": lambda: send(to_id(s("name")), attach(to_id(s("name")), s("text"), b.get("files") or [])),
+                    "/api/say": lambda: page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic")),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
                                               split_groups(s("groups")),
                                               s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),
                     "/api/fire": lambda: fire(to_id(s("name"))),
                     "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
-                    "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text")),
+                    "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text"), s("topic")),
                     "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
                     "/api/terminal": lambda: open_terminal(to_id(s("name"))),
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),

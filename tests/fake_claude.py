@@ -24,7 +24,9 @@ if prompt.startswith("SLOW") and "stubborn" in prompt:  # before the call is rec
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
-                        "member": os.environ.get("COTEAM_MEMBER")}) + "\n")
+                        "member": os.environ.get("COTEAM_MEMBER"), "topic": os.environ.get("COTEAM_TOPIC")}) + "\n")
+if prompt.endswith("DELEGATE"):  # the member asks bob from inside its turn
+    subprocess.run(["coteam", "say", "bob", "sub task"], check=True, capture_output=True)
 if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" also ignores SIGTERM
     time.sleep(120)
 if prompt.endswith("NAP"):  # a short turn, for a Stop that comes just as it ends

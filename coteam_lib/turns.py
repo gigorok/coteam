@@ -1,5 +1,6 @@
 """A member's turn: files and links it names, run_turn, stop/halt, shutdown and resume."""
 import contextlib
+import functools
 import json
 import os
 import re
@@ -61,7 +62,7 @@ def joined(name):
     """When a member joined: the ts of the first entry in their log (fired members keep theirs), as epoch seconds."""
     try:
         with open_safe(path("logs", f"{name}.jsonl"), "r") as f:
-            return int(datetime.fromisoformat(json.loads(f.readline())["ts"]).timestamp())
+            return int(datetime.fromisoformat(log_entry(f.readline())["ts"]).timestamp())
     except (Err, OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -151,7 +152,7 @@ def team_links():
                 if "http" not in line:
                     continue
                 try:
-                    e = json.loads(line)
+                    e = log_entry(line)
                     if e["kind"] not in ("msg", "reply"):
                         continue
                     # a Reply's "> " quote lines repeat (and cut) an older message: not a mention
@@ -171,7 +172,9 @@ DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
-    log(name, msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg.get("ts"))  # the mark tells a message to itself from its own words
+    topic = topic_id(msg.get("topic"))
+    tlog = functools.partial(log, name, **topic_tag(topic))  # every line of this turn carries its topic
+    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
@@ -184,7 +187,7 @@ def run_turn(name, msg):
     # shortcut: a project's settings.json "env" isn't read for it; read it too if anyone sets the list id there
     todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
     env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
-           **team_env(), "COTEAM_MEMBER": name,
+           **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
            "PATH": turn_path()}
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
     unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
@@ -245,9 +248,10 @@ def run_turn(name, msg):
         with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
             rewrite(name, json.dumps(msg) + "\n" + read("queue", f"{name}.jsonl", strip=False, strict=True))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
-        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error")
+        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(topic))
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
     with locked(f"{name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
+        write_safe(run_file(f"{name}.topic"), topic or "")  # turn_topic(): what Stop drops and the page marks
         write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
@@ -281,7 +285,7 @@ def run_turn(name, msg):
                     if value and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now()}))
+                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now(), **topic_tag(topic)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -305,10 +309,10 @@ def run_turn(name, msg):
             elif kind == "text" and value.strip():
                 draft = ""
                 drop_draft()
-                log(name, name, value)
+                tlog(name, value)
                 answer = value
             elif kind == "tool":
-                log(name, name, value, "tool")
+                tlog(name, value, "tool")
                 last_tool = value
             elif kind == "plan":
                 with contextlib.suppress(Err, OSError):
@@ -317,7 +321,7 @@ def run_turn(name, msg):
                 last_tool = value
             elif kind == "blocked" and value not in hit:  # once per domain and turn; the page shows Allow
                 hit.add(value)
-                log(name, "coteam", f"{value}\n{last_tool}", "block")
+                tlog("coteam", f"{value}\n{last_tool}", "block")
             elif kind == "done":
                 draft = ""
                 drop_draft()  # the answer is out; the CLI may stay alive for background commands
@@ -328,26 +332,26 @@ def run_turn(name, msg):
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
-                        log(name, name, value)
+                        tlog(name, value)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
                         try:
-                            log(name, name, first_line(text.strip())[:200], "result", to=to)
+                            tlog(name, first_line(text.strip())[:200], "result", to=to)
                         except (Err, OSError):
                             pass  # a lost feed row must not fail a turn whose answer is already out
             elif kind == "error":
                 draft = ""
                 drop_draft()
                 if done:  # a later result failing must not lose the report already written
-                    log(name, "coteam", f"a later result failed: {value}", "error")
+                    tlog("coteam", f"a later result failed: {value}", "error")
                 else:
                     error = value
             elif kind == "compacting":
                 with contextlib.suppress(Err, OSError):
                     replace_safe(compactfile, json.dumps(now())) if value else unlink_safe(compactfile)
             elif kind == "compacted":
-                log(name, "coteam", value, "event")  # /compact's own result is empty: this is its answer
+                tlog("coteam", value, "event")  # /compact's own result is empty: this is its answer
                 with contextlib.suppress(Err, OSError):
                     unlink_safe(compactfile)
             elif kind == "file":
@@ -404,12 +408,12 @@ def run_turn(name, msg):
         return
     if error or not done:
         detail = error or f"see {path('logs', name + '.stderr')}"
-        log(name, "coteam", f"turn failed (exit {rc}): {detail}", "error")
+        tlog("coteam", f"turn failed (exit {rc}): {detail}", "error")
         reply(f"(turn failed: {detail})")
         return
     if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
         note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
-        log(name, "coteam", note, "error")
+        tlog("coteam", note, "error")
         reply(f"({note})")
     seen = transcript_model(m)
     with contextlib.suppress(Err, OSError):  # as above
@@ -438,8 +442,9 @@ def kill_grace(default):
 
 
 def stop(name, turn=None):
-    """Stop a member's turn, its background commands too, and drop its queue. turn: the CLI pid the caller saw (the
-    page's members poll), so a Stop arriving after that turn ended neither stops the next one nor drops its messages."""
+    """Stop a member's turn, its background commands too, and drop the queued messages of its topic (none is a topic of
+    its own). turn: the CLI pid the caller saw (the page's members poll), so a Stop arriving after that turn ended neither
+    stops the next one nor drops its messages."""
     member(name)
     pidfile = run_file(f"{name}.pid")
     with locked(f"{name}.queue"):  # the drainer pops under it: no next turn starts between the check and the clearing
@@ -451,14 +456,26 @@ def stop(name, turn=None):
             raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
+        # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
+        topic, unread = turn_topic(name), None
+        try:
+            lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
+            keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
+        except Err as e:  # never blocks Stop (a member could make itself unstoppable): the queue is left alone, the error raised after
+            keep, unread = "", e
         res = stop_turn(pid, start)
         if res is None:  # not that process any more, it ended before the TERM: nothing stopped, nothing dropped
             raise Err(f"{name} isn't working")
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
         threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
-        unlink_safe(path("queue", f"{name}.jsonl"))
-        log_quietly(name, f"stopped by {who()}")  # under the lock: the next turn's lines must come after it (Live reads by order)
+        if keep:
+            rewrite(name, keep)
+        elif not unread:
+            unlink_safe(path("queue", f"{name}.jsonl"))
+        log_quietly(name, f"stopped by {who()}", **topic_tag(topic))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        if unread:
+            raise unread
 
 
 def ps_env():
@@ -594,6 +611,20 @@ def signal_all(targets, sig):
     return sent
 
 
+# what write_bg writes, field by field; `description` and `since` are on every task
+TASK_FIELDS = {"description": str, "since": str, "agent": bool, "id": str, "out": str, "command": str, "step": str}
+
+
+def bg_tasks(name):
+    """The member's background tasks file. The member can write it, so only well-typed fields of well-formed tasks come back."""
+    try:
+        got = json.loads(read("logs", f"{name}.background.json"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    tasks = [{k: v for k, v in t.items() if isinstance(v, TASK_FIELDS.get(k, ()))} for t in got if isinstance(t, dict)] if isinstance(got, list) else []
+    return [t for t in tasks if "description" in t and "since" in t]
+
+
 def stop_task(name, task_id):
     """Stop one background Bash command of a busy Claude member, never the CLI: it sees the command fail and goes on."""
     member(name)
@@ -601,10 +632,10 @@ def stop_task(name, task_id):
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
-        desc, out = next((t["description"], t["out"]) for t in json.loads(read("logs", f"{name}.background.json")) if t.get("id") == task_id)
-    except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
+        desc, out = next((t["description"], t["out"]) for t in bg_tasks(name) if t.get("id") == task_id)
+    except (StopIteration, KeyError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
-    out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
+    out = os.path.realpath(out)  # lsof names files by their real path (/tmp is /private/tmp on macOS)
     targets = task_procs(pid, out)
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),
@@ -619,9 +650,10 @@ def stop_task(name, task_id):
         if not sent:
             raise Err("that task's process is gone; it may have just ended")
         threading.Thread(target=kill_rest, daemon=True).start()  # first, as in stop_turn: a failed notice can't skip the KILL
+        topic = turn_topic(name)
         send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
-             frm="coteam", first=True, held=True)
-    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event")
+             frm="coteam", first=True, held=True, topic=topic)
+    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event", **topic_tag(topic))
 
 
 def run_file(name):
@@ -649,10 +681,19 @@ def read_turn(p):
     return (pid, start.strip() or None) if pid > 1 else (None, None)  # killpg(0) or (-1) would hit us or everything
 
 
-def log_quietly(name, text, kind="event"):
+def turn_topic(name):
+    """The topic of the member's running (or last) turn, as run_turn recorded it; None: none."""
+    try:
+        with open_safe(run_file(f"{name}.topic"), "r") as f:
+            return topic_id(f.read(9))
+    except (Err, OSError):
+        return None
+
+
+def log_quietly(name, text, kind="event", **extra):
     """A stop's or requeue's line; a log that can't be written (a member can break its own) mustn't undo either."""
     try:
-        log(name, "coteam", text, kind)
+        log(name, "coteam", text, kind, **extra)
     except (OSError, Err):
         pass
 
@@ -695,7 +736,7 @@ def halt(name):
             signal_group(pid, signal.SIGTERM)
             return None
         if res:
-            log_quietly(name, "stopped: app closed")  # still locked, as in stop()
+            log_quietly(name, "stopped: app closed", **topic_tag(turn_topic(name)))  # still locked, as in stop()
     return res
 
 

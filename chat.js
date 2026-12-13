@@ -8,7 +8,9 @@ async function loadMembers() {
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
+  if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
+  noteAsks(); drawTopics(); drawSeps();
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -319,6 +321,7 @@ function render() {
   });
   box.firstChild.textContent = bg.length;  // app.css words it: "2 running:", or the panel's heading with the count
   drawPlan(m?.plan);
+  drawTopics();
   // The lead's status is the panel on top of the Chat tab, so the member header skips it.
   const lead = members.find(m => m.name === "lead");
   drawStatus($("lead-status"), lead, state("lead"), "lead");
@@ -335,15 +338,19 @@ function render() {
 }
 
 function select(name) {
-  if (name === current) return;
-  stash(); swapDraft(name && `${team}/${name}`); current = name; next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
+  if (name !== current) openChat(name, savedTab(name));
+}
+// A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
+function openChat(name, id) {
+  const key = name && chatKey(team, name, id);
+  stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
-  const old = name && saved.get(`${team}/${name}`);
+  const old = key && saved.get(key);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
     $("log").replaceChildren(...old.nodes); next = old.next; oldest = old.oldest; thumbWait = old.thumbWait; lastTop = old.lastTop; pin(old.pinned); lastIn = [...old.nodes].reverse().find(n => n._in) || null;
     unseen = old.newmsg; drawJump(); restoreScroll();  // the saved place only: logKey is still null
   }
-  logKey = name && `${team}/${name}`;
+  logKey = key;
   const stale = $("log").querySelector(":scope > .unread-line");  // the last visit's
   // removed after the restore, so the browser's scroll anchoring keeps the reader's message in place: take its new position
   if (stale) { stale.remove(); if ($("log").offsetParent) lastTop = $("log").scrollTop; }
@@ -392,11 +399,30 @@ function restoreScroll() {
 function catchUp(l) {
   const answers = [...l.children].filter(n => n._answer);
   if (seen && since === null && !l.querySelector(":scope > .unread-line")) {
-    since = seen[logKey] || "";  // read before markSeen; the next load places the divider if no drawn answer is newer
+    // read before markSeen; the next load places the divider if no drawn answer is newer
+    since = (seen[logKey] || "").split("#")[0];  // a topic's mark carries a count too
     const box = answers.find(b => b._answer > since);
     if (box) box.before(lineWait = unreadLine());
   }
-  if (answers.length) markSeen(team, current, answers.at(-1)._answer);
+  readLog();
+}
+// Read = drawn. The member's own mark (the tree's and the dashboard's dot) goes up to the last answer in the log, but waits
+// while a topic still has unread ones: it would pass them.
+function readLog() {
+  const list = members.find(x => x.name === current);  // not loaded yet: its topics aren't known
+  if (!list || !$("log").offsetParent || topicsOf(current).some(x => tpCount(x))) return;
+  const last = [...$("log").children].filter(n => n._answer).at(-1);
+  if (last) markSeen(team, current, last._answer);
+}
+// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window.
+// known: [id, answer times] from before the log request, so what it drew holds them.
+function readTopics(known) {
+  const from = !topic && oldest ? [...$("log").children].map(nodeEntry).find(Boolean)?.ts : "";  // All: what is above this isn't drawn
+  // shortcut: a result is stamped after its message, so one just across the window's edge counts as drawn
+  for (const [id, times] of known) {
+    const fresh = unreadTimes(times, seen?.[`${team}/${current}/${id}`]);
+    if (fresh.length && !(fresh.at(-1) < from)) markSeen(team, `${current}/${id}`, tpMarkAt(times));
+  }
 }
 const unreadLine = () => h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New");
 let lineWait = null;  // a divider drawn while the log was hidden: scrolled to once it shows
@@ -472,29 +498,38 @@ async function showThumbs() {
 
 // Messages waiting for the selected member, above the composer. Not in the log until their turn starts.
 let queueOpen = false, qAll = new Set(), qBusy = false;
-let queuedMine = [];  // your messages waiting for the member shown: one that quotes a question answers it
+let queuedMine = [];  // your messages waiting for the member shown, {text, topic}: one that quotes a question of its topic answers it
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
 function drawQueue(items) {
-  const box = $("queue"), name = current, t = team, k = JSON.stringify([items, queueOpen, [...qAll]]);
-  box.hidden = !items.length;
+  const m = members.find(x => x.name === current), here = topic ? items.filter(e => e.topic === topic) : items;
+  const open = topic ? tpQueueOpen : queueOpen, running = m?.topics?.find(x => x.running), one = new Set(items.map(e => e.topic)).size === 1 && topicOf(items[0]?.topic);
+  const box = $("queue"), name = current, t = team, k = JSON.stringify([here, open, [...qAll], topic, m?.busy, running?.name, m?.topics?.map(x => x.name)]);
+  box.hidden = !here.length;
   if (box.dataset.k === k) return;  // polls redraw only on change: scroll and selection survive
   box.dataset.k = k;
   const had = box.contains(document.activeElement);
-  const fold = h("button", { class: "sfold", type: "button", "aria-expanded": String(queueOpen), onclick: () => {
-    queueOpen = !queueOpen;
-    try { localStorage.setItem("coteam.queueopen", queueOpen ? "1" : "0"); } catch (e) {}
+  const why = topic ? m?.busy && ` · waits until ${nameOf(name)} finishes its turn${running && running.id !== topic ? ` in ${running.name}` : ""}` : one && ` in ${one.name}`;
+  const fold = h("button", { class: "sfold", type: "button", "aria-expanded": String(open), onclick: () => {
+    if (topic) tpQueueOpen = !tpQueueOpen;
+    else {
+      queueOpen = !queueOpen;
+      try { localStorage.setItem("coteam.queueopen", queueOpen ? "1" : "0"); } catch (e) {}
+    }
     drawQueue(items);
-  } }, el("span", "chev", queueOpen ? "▾" : "▸"), `${items.length} queued`);
-  box.replaceChildren(fold, ...(queueOpen ? [h("ol", null, ...items.map(e => {
+  } }, el("span", "chev", open ? "▾" : "▸"), `${here.length} queued${topic ? " here" : ""}`, why ? el("span", "qwhy", why) : null);
+  box.replaceChildren(fold, ...(open ? [h("ol", null, ...here.map(e => {
     const [words, paths] = attached(e.text), key = `${e.ts}|${e.text}`, all = qAll.has(key), long = words.length > 200 || words.split("\n").length > 3;
-    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`),
+    const into = !topic && !one && topicOf(e.topic);
+    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`, into ? ` · in ${into.name}` : null),
       words && el("div", `qt${all ? " all" : ""}`, words), paths.length > 0 && h("div", { class: "thumbs" }, ...paths.map(attachment)),
       long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
-        await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text }, t);
-        queuedMine = queuedMine.filter(x => x !== e.text);  // an answer taken back opens its question
-        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote)) openAsks(b);
+        await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text, topic: e.topic || "" }, t);
+        if (name !== current || t !== team) return;  // switched meanwhile: this log and queue are another chat's
+        queuedMine = queuedMine.filter(x => x.text !== e.text || x.topic !== (e.topic || ""));  // an answer taken back opens its question
+        const known = new Set(topicsOf(name).map(x => x.id));  // a question in another topic isn't the one it answered
+        for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote) && (known.has(b._e?.topic) ? b._e.topic : "") === (e.topic || "")) openAsks(b);
         settleChoices();
         await loadMembers(); await loadQueue();
       }) }, "Remove"));
@@ -503,12 +538,12 @@ function drawQueue(items) {
 }
 async function loadQueue() {
   const name = current, t = team, m = members.find(x => x.name === name);
-  if (view !== "team" || tab !== "chat" || !m || qBusy || (!m.queued && $("queue").hidden)) return;
+  if (view !== "team" || tab !== "chat" || !m || qBusy || (!m.queued && !queuedMine.length && $("queue").hidden)) return;  // hidden may only mean: none for this topic
   qBusy = true;
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
     if (name !== current || t !== team) return;  // a late answer for the member we left is dropped
-    queuedMine = items.filter(e => e.from === "you").map(e => e.text);
+    queuedMine = items.filter(e => e.from === "you").map(e => ({ text: e.text, topic: e.topic || "" }));
     drawQueue(items); settleChoices();
   } finally { qBusy = false; }
 }
@@ -535,7 +570,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words); }
+    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id); }  // into the question's topic, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();
@@ -557,12 +592,13 @@ function wireChoices(box, asks, who, text, name, t) {
 // A message's choices close once you have written after it (your next message in the log marks what it picked),
 // or while an answer quoting it is still queued.
 function settleChoices() {
-  let mine = null;
+  const mine = new Map(), topics = new Set(members.find(m => m.name === current)?.topics?.map(x => x.id));
   for (const b of [...$("log").children].reverse()) {
-    if (b._mine !== undefined) mine = b._mine;
+    const id = topics.has(b._e?.topic) ? b._e.topic : "";  // an answer in another topic is none to this question
+    if (b._mine !== undefined) mine.set(id, b._mine);
     else if (b._choices) {
-      const waiting = queuedMine.find(x => x.startsWith(b._quote));
-      if (mine !== null) closeAsks(b, mine);
+      const waiting = queuedMine.find(x => x.topic === id && x.text.startsWith(b._quote))?.text;
+      if (mine.has(id)) closeAsks(b, mine.get(id));
       else if (waiting) closeAsks(b, waiting.slice(b._quote.length));
     }
   }
@@ -570,8 +606,8 @@ function settleChoices() {
 }
 const readOnly = (m, ot) => m?.state === "fired" || !!ot?.archived || !!ot?.unreadable;  // a chat that takes no messages
 function lockChoices() {  // disabled, not only dimmed: Enter on a focused button must not send
-  const ro = readOnly(members.find(m => m.name === current), teamOf(team));
-  for (const f of $("log").querySelectorAll("fieldset.choice")) f.disabled = ro;
+  const m = members.find(m => m.name === current), ro = readOnly(m, teamOf(team)), shut = new Set(m?.topics?.filter(x => x.closed).map(x => x.id));
+  for (const f of $("log").querySelectorAll("fieldset.choice")) f.disabled = ro || shut.has(f.closest?.(".entry")?._e?.topic);
 }
 
 // Consecutive tool entries share one <details>; the last group in the log takes the next step. Closed unless the reader opened it.
@@ -704,7 +740,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (report) report.asks = asks;
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", who), time(e.ts)),
-      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text) }, "Reply"),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, who, e.text, name, t);
@@ -732,7 +768,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (from !== " you" && ["msg", "reply"].includes(e.kind)) fresh.push(box);
     if (e.kind === "msg" && e.from === name) {
       box._answer = e.ts; box._said = e.text;  // _said: for the turn ticks
-      if ($("log").offsetParent) markSeen(t, name, e.ts);  // a hidden log reads nothing; catchUp marks it once shown (not `log`: older()'s wrapper has no offsetParent)
     }
   }
   paintCap();
@@ -742,21 +777,21 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
 const WINDOW = 200;
 let oldest = 0, loadingOlder = null;  // oldest: the log line the first drawn entry starts at, 0 = nothing older; loadingOlder: the request in flight (a second caller waits for it)
 function older() {
-  const k = `${team}/${current}`;
+  const k = chatKey(team, current, topic);
   if (loadingOlder?.k !== k) { const p = loadOlder().finally(() => { if (loadingOlder === p) loadingOlder = null; }); p.k = k; loadingOlder = p; }
   return loadingOlder;
 }
 async function loadOlder() {
   const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older");
   if (!btn) return;
-  const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}`);
+  const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
   if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
   btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
   draw(d.entries, w, name, t, []);
   lastIn = keep;
   w.replaceWith(...w.childNodes);
-  settleChoices();
+  settleChoices(); drawSeps();
   oldest = d.start;
   if (!oldest) btn.remove();
   pin(false);  // reading history: new messages say so instead of pulling the log down
@@ -771,8 +806,9 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
+  const known = (topic ? [topicOf(topic)] : topicsOf(current)).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
-    const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}`);  // the first load: only the last WINDOW lines
+    const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
@@ -781,7 +817,7 @@ async function loadLog() {
     const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
     if (d.entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
     draw(d.entries, log, name, t, fresh, had ? null : since);
-    if (d.entries.length) settleChoices();
+    if (d.entries.length) { settleChoices(); drawSeps(); }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
@@ -795,8 +831,10 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
+    if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
-    log.toggleAttribute("data-nomsg", !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
+    log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
+    log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
     showThumbs();
   } finally {
     loadingLog = false;
@@ -823,7 +861,7 @@ function dropDraft(key) {
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
 
 // The one way a message is sent (the composer and the Cmd+K palette).
-const sendTo = (t, name, text, files = []) => inRunQ(() => api("/api/say", { name, text, files }, t));
+const sendTo = (t, name, text, files = [], topic) => inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t));
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
@@ -836,10 +874,12 @@ async function sendMessage() {
   const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
   if ((!text && !sent.length) || !name) return;
+  // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
+  const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
   if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
-  await sendTo(t, name, text, files);
+  await sendTo(t, name, text, files, into);
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -906,14 +946,21 @@ async function setPin(p, on) {
 }
 const togglePin = guard((btn, e) => setPin({ key: pinKey(e), who: nameOf(e.from), ts: e.ts, text: brief(e.text) }, btn.textContent === "Pin"));
 // The log's entry that `match` picks, loading older pages back to it. null: not in the chat; undefined: the chat was left,
-// or live() turned false, meanwhile.
-async function entryOf(match, live = () => true) {
-  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match);
+// or cancelled, meanwhile. watch() starts a check that turns false once the jump isn't wanted any more.
+async function entryOf(match, watch = () => () => true) {
+  const l = $("log"), name = current, t = team, find = () => [...l.children].find(match), live = watch();
   while (!find() && oldest > 0 && l.querySelector(":scope > .older")) {  // older than the window: load back to it
     const was = oldest;
     await older();
     if (name !== current || t !== team || view !== "team" || tab !== "chat" || !live()) return;
     if (oldest === was) break;
+  }
+  if (!find() && topic) {  // it may be another topic's: All has everything
+    openTopic("");  // closes the search, which is no cancel: watched again from here
+    const still = watch();
+    for (let i = 0; i < 100 && (loadingLog || !next); i++) await new Promise(ok => setTimeout(ok, 50));
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !still()) return;
+    return entryOf(match, watch);
   }
   return find() || null;
 }
@@ -964,7 +1011,7 @@ async function runSearch(q) {
   if (seq === searchSeq && name === current && t === team) drawHits(r.hits, r.more, q);  // not one for older words or a chat we left
 }
 const pickHit = guard(async p => {
-  const seq = searchSeq, b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => seq === searchSeq);
+  const b = await entryOf(x => x._e?.ts === p.ts && x._e.from === p.from && x._e.text === p.text, () => { const seq = searchSeq; return () => seq === searchSeq; });
   if (b === undefined) return;  // left, closed or typed on while older pages loaded
   if (!b) { $("searchnote").textContent = "That message is no longer in the chat."; return; }
   hideSearch(); $("searchbtn").focus({ preventScroll: true }); showEntry(b);
@@ -1017,11 +1064,13 @@ document.addEventListener("keydown", e => {
 
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
-function setReply(who, text) {
-  replyTo = who ? replyRef(who, text) : null;
-  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}: ${first(brief(replyTo.text)).slice(0, 120)}`),
+function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
+  replyTo = who ? { ...replyRef(who, text), topic: id } : null;
+  const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
-  if (replyTo) $("msg").focus();
+  drawShut();
+  if (replyTo) $($("say").classList.contains("shut") ? "tp-reopen" : "msg").focus();
 }
 function replyRef(who, text) {  // a reply to a reply quotes its own words, not the older quote
   const [old, own] = quoteParts(text);
@@ -1377,7 +1426,11 @@ function pickCmd(c) {
 }
 // The textarea is two rows and grows with its text (CSS caps it at 30vh, then it scrolls); call after any programmatic change of the text.
 let ghost;
-const hint = () => suggestion || ($("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT);  // the hint has a short form when narrow
+const hint = () => {
+  if (suggestion) return suggestion;
+  const base = $("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT, in_ = topic && topicOf(topic);  // the hint has a short form when narrow
+  return in_ ? base.replace(/^Message/, `Message in ${in_.name}`) : base;
+};
 function fit() {
   const m = $("msg");
   syncBox();
@@ -1433,9 +1486,11 @@ $("fire").onclick = guard(async () => {
   if (!arm("fire", `Fire ${nameOf(current)}? Click again`)) return;
   const name = current, t = team, label = nameOf(name), key = `${t}/${name}`, r = await api("/api/fire", { name }, t);
   $("err").textContent = r.note ? `Fired ${label}: ${r.note}` : "";
-  saved.delete(key);  // a rehired member of the same name starts a fresh chat
-  dropDraft(key);  // and an empty composer
-  if (logKey === key) logKey = null;
+  // a rehired member of the same name starts a fresh chat and an empty composer, in every topic
+  for (const k of [key, logKey, draftKey, ...saved.keys(), ...drafts.keys()]) if (k === key || k?.startsWith(`${key}/`)) {
+    saved.delete(k); dropDraft(k);
+    if (logKey === k) logKey = null;
+  }
   if (team === t && current === name) current = null;  // the page may show another chat by now: leave that one alone
   await loadMembers(); poll(loadOverview)();
 });
@@ -1558,3 +1613,184 @@ $("turnmap").onkeydown = ev => {  // arrows, Home and End move between the ticks
 $("turnmap").addEventListener("wheel", ev => $("log").scrollBy(0, ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY), { passive: true });
 new MutationObserver(turnsSoon).observe($("log"), { childList: true });
 new ResizeObserver(turnsSoon).observe($("log"));  // shown again, or a new height
+
+// ---------- topics ----------
+// Your threads inside one member's chat (the member's `topics` in /api/members). The member has one session and memory; topics only sort.
+// All is the whole chat and what you write there has no topic. Kept here per chat: the open tab and the topics with an open question.
+const TOPICS = "coteam.topics";
+let tpStore = {}; try { tpStore = JSON.parse(localStorage.getItem(TOPICS) || "{}") || {}; } catch (e) {}
+let naming = null, tpInput = null, tpQueueOpen = true;  // naming: {id} of the tab being renamed, id "" for a new one
+function saveTopic(t, name, patch) {
+  tpStore[`${t}/${name}`] = { ...tpStore[`${t}/${name}`], ...patch };
+  try { localStorage.setItem(TOPICS, JSON.stringify(tpStore)); } catch (e) {}
+}
+const topicsOf = name => members.find(m => m.name === name)?.topics || [];
+const topicOf = id => topicsOf(current).find(x => x.id === id);  // of the chat shown; none for another member's id on a line
+const savedTab = name => topicsOf(name).find(x => x.id === tpStore[`${team}/${name}`]?.open)?.id || "";
+const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
+const topicQuery = () => topic ? `&topic=${topic}` : "";
+const tpAsked = x => !x.closed && !!tpStore[`${team}/${current}`]?.ask?.includes(x.id);
+// A topic's read mark: the last read answer's time and how many carried that second ("<time>#02"), as two can share one.
+const tpMarkAt = times => `${times[0]}#${String(times.filter(t => t === times[0]).length).padStart(2, "0")}`;
+function unreadTimes(times = [], mark = "") {  // times newest first, as the server sends them
+  const [at, n = 0] = mark.split("#");
+  let more = times.filter(t => t === at).length - n;
+  return times.filter(t => t > at || (t === at && more-- > 0));
+}
+// The server sends the last 20 times, so 20 unread means "20+".
+const tpCount = x => seen ? unreadTimes(x.answers, seen[`${team}/${current}/${x.id}`]).length : 0;
+const tpMark = x => tpAsked(x) ? st("needs") : x.running ? st("working") : x.queued ? st("queued") : null;
+const tpBadge = (n, plus = n >= 20) => { const s = `${n}${plus ? "+" : ""}`; return n ? h("span", { class: "tp-n", role: "img", "aria-label": `${s} unread` }, s) : null; };
+
+function openTopic(id) {
+  if (!current) return;
+  saveTopic(team, current, { open: id });
+  if (id !== topic) openChat(current, id);
+  else if (naming) { naming = null; drawTopics(); }
+}
+
+// Every members poll: which topics have an open question is noted from the drawn log.
+function noteAsks() {
+  const list = topicsOf(current);
+  // !next: the log isn't drawn yet (a poll in flight is no reason: both polls fire together)
+  if (!list.length || view !== "team" || tab !== "chat" || !next) return;
+  // shortcut: a question in a topic not loaded since (or older than the window) shows only as unread; needs a server field to do better
+  const open = [...$("log").children].filter(b => b._choices && !b._closed).map(b => b._e?.topic);
+  const was = tpStore[`${team}/${current}`]?.ask || [];
+  const ask = list.map(x => x.id).filter(id => (topic && id !== topic ? was : open).includes(id));
+  if (`${ask}` !== `${was}`) saveTopic(team, current, { ask });
+}
+
+const nodeEntry = n => (n.classList.contains("tools") ? n.children[1] : n)?._e;  // of a node in #log; a tool group gives its first
+
+// In All, a line wherever the topic changes. A pass of its own, not drawn with the entries: Show older and a rename move or change the lines.
+function drawSeps() {
+  if (topic) return;
+  let at = "";
+  for (const n of [...$("log").children]) {
+    const e = nodeEntry(n);
+    if (!e || (!e.topic && e.from === "coteam")) continue;  // coteam's own notes belong to no turn
+    const x = topicOf(e.topic), id = x?.id || "";
+    let p = n.previousElementSibling;
+    if (p?.classList.contains("unread-line")) p = p.previousElementSibling;
+    const sep = p?.classList.contains("tsep") ? p : null, label = id === at ? null : x ? x.name : "No topic";
+    at = id;
+    if (label === null) sep?.remove();
+    else if (sep?.textContent !== label) {
+      const line = h("div", { class: "tsep" }, x ? h("button", { type: "button", title: "Open this topic", onclick: () => openTopic(id) }, label) : el("span", "", label));
+      sep ? sep.replaceWith(line) : n.before(line);
+    }
+  }
+}
+
+function startNaming(x) {  // x: the topic to rename; none: a new one
+  naming = { id: x?.id || "" };
+  tpInput = h("input", { maxlength: "80", placeholder: "Topic name", "aria-label": "Topic name (Enter saves, Escape cancels)", autocomplete: "off", onkeydown: ev => {
+    if (ev.key === "Escape") { ev.preventDefault(); endNaming(); }
+    else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); guard(saveName)(); }
+  } });
+  tpInput.value = x?.name || "";
+  drawTopics(); tpInput.focus(); tpInput.select();
+}
+const focusTab = () => ($("topics").hidden ? $("tp-new") : $("topics").querySelector("button.on"))?.focus({ preventScroll: true });
+function endNaming() { naming = null; drawTopics(); focusTab(); }
+async function saveName() {
+  const n = naming, text = tpInput.value.trim(), t = team, name = current;
+  if (!text) return endNaming();
+  if (n.busy) return;  // a second Enter must not create it twice
+  n.busy = true;
+  let r;
+  try { r = await api("/api/topic", n.id ? { id: n.id, name: text } : { member: name, name: text }, t); }
+  catch (e) { n.busy = false; throw e; }
+  const m = members.find(m => m.name === name);
+  if (naming === n && m) {  // else the chat was left meanwhile
+    naming = null;
+    if (n.id) { const x = topicOf(n.id); if (x) x.name = text; drawTopics(); focusTab(); }
+    else {  // shown at once; the next poll brings the server's
+      m.topics = [...m.topics || [], { id: r.id, name: text, member: name, created: "", closed: null, last: null, queued: 0, running: false }];
+      openTopic(r.id); $("msg").focus();
+    }
+  }
+  await loadMembers();
+}
+async function setClosed(id, closed) { await api("/api/topic", { id, closed }, team); await loadMembers(); }
+
+// The menu is a popover: the browser toggles it from its button (popovertarget) and closes it on Escape or a click outside.
+function fillMenu(btn, items) {
+  const menu = $("tp-menu"), r = btn.getBoundingClientRect(), z = uiZoom();
+  menu.replaceChildren(...items);
+  menu.style.left = `${Math.max(8, Math.min(r.left / z, document.documentElement.clientWidth / z - 278))}px`;
+  menu.style.top = `${r.bottom / z + 4}px`;
+}
+const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", onclick: () => { $("tp-menu").hidePopover(); run(); } }, ...kids);
+const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", { class: "g" }, tpMark(x)), el("span", `tn${x.closed ? " muted" : ""}`, x.name), tpBadge(tpCount(x)),
+  el("span", "when", x.closed || x.last ? pinWhen(x.closed || x.last) : ""));
+
+// A closed topic takes nothing: on its tab, or for a reply from All to one of its messages, a Reopen bar replaces the composer.
+function drawShut() {
+  const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
+  const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
+  $("say").classList.toggle("shut", shut);
+  $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
+  $("tp-shut").hidden = !shut;
+  $("tp-shut").firstElementChild.textContent = !shut ? "" : reply ? `“${x.name}” is closed${ro ? "." : "; reopen it to send this reply."}`
+    : `Closed ${pinWhen(x.closed)}. Its messages stay in All${ro ? "." : "; reopen it to write here."}`;
+  $("tp-reopen").hidden = ro;
+  $("tp-cancel").hidden = !reply;
+}
+
+// The tabs under the chat's head, and what the open one changes around the log: the chip by Send, the closed topic's bar, the empty log's note.
+function drawTopics() {
+  const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
+  const cur = topic ? topicOf(topic) : null, strip = $("topics");
+  strip.hidden = !list.length && !naming;
+  $("tp-new").hidden = ro || !strip.hidden;
+  $("tpin").hidden = !cur;
+  $("tpin").lastElementChild.textContent = cur?.name || "";
+  drawShut();
+  const [a, b] = $("tp-empty").querySelectorAll("span");
+  a.textContent = b.textContent = m ? nameOf(m.name) : "";
+  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)])]);
+  if (strip.dataset.k === k) return;  // polls redraw only on a change
+  strip.dataset.k = k;
+  if (strip.hidden) return strip.replaceChildren();
+  const at = document.activeElement, had = strip.contains(at) && (at === tpInput ? "input" : at.dataset.f);
+  const wasLast = strip.dataset.last;  // the last tab More held
+  const button = (cls, f, props, ...kids) => h("button", { class: cls, type: "button", "data-f": f, ...props }, ...kids);
+  const input = () => h("span", { class: "tp on" }, tpInput);
+  const open = list.filter(x => !x.closed || x.id === topic), closed = list.filter(x => x.closed && x.id !== topic), tabs = new Map();
+  for (const x of open) {
+    if (naming?.id === x.id) { tabs.set(x.id, input()); continue; }
+    const on = x.id === topic;
+    const t = button(`tp${on ? " on" : ""}`, x.id, { title: x.name, "aria-current": on ? "true" : null, onclick: () => openTopic(x.id) },
+      tpMark(x), el("span", "tn", x.name), x.closed ? el("span", "tp-tag", "closed") : null, !on ? tpBadge(tpCount(x)) : null);
+    tabs.set(x.id, on && !ro ? h("span", { class: "tp-open" }, t, button("tp-dots", "dots", { popovertarget: "tp-menu", "aria-label": `Rename or close ${x.name}`, onclick: ev => fillMenu(ev.currentTarget,
+      [menuRow(() => startNaming(x), "Rename"), menuRow(guard(() => setClosed(x.id, !x.closed)), x.closed ? "Reopen" : "Close topic")]) }, "⋯")) : t);
+  }
+  const hidden = [];
+  const more = button("tp aux", "more", { popovertarget: "tp-menu", onclick: ev => fillMenu(ev.currentTarget, [...hidden.map(topicRow),
+    ...closed.length ? [el("div", "hd", "Closed"), ...closed.map(topicRow)] : []]) });
+  const label = () => {
+    more.hidden = !hidden.length && !closed.length;
+    const counts = [...hidden, ...closed].map(tpCount);
+    more.replaceChildren(...[hidden.some(tpAsked) ? st("needs") : null, hidden.length ? `${hidden.length} more ▾` : "Closed ▾", tpBadge(counts.reduce((a, n) => a + n, 0), counts.some(n => n >= 20))].filter(Boolean));
+  };
+  label();
+  strip.replaceChildren(...[button(`tp${topic ? "" : " on"}`, "all", { "aria-current": topic ? null : "true", title: "The whole chat", onclick: () => openTopic("") }, "All"),
+    ...tabs.values(), naming && !naming.id ? input() : null, more, ro ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New topic")].filter(Boolean));
+  // What doesn't fit goes into the menu, the least recently used first; the open tab stays.
+  const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => (p.last || p.created).localeCompare(q.last || q.created));
+  while (strip.scrollWidth > strip.clientWidth && spare.length) {
+    const x = spare.shift();
+    tabs.get(x.id).remove(); hidden.push(x); label();
+  }
+  hidden.sort((p, q) => list.indexOf(p) - list.indexOf(q));
+  strip.dataset.last = hidden.at(-1)?.id || "";
+  const tabAt = f => strip.querySelector(`[data-f="${CSS.escape(f)}"]`);
+  // a hidden More takes no focus: the tab that was in it, or All
+  if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
+}
+$("tp-new").onclick = () => startNaming();
+$("tp-reopen").onclick = guard(async () => { await setClosed(topic || replyTo?.topic, false); $("msg").focus(); });
+$("tp-cancel").onclick = () => { setReply(); $("msg").focus(); };
+new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again

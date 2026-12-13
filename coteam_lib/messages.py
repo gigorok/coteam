@@ -1,4 +1,4 @@
-"""Messages: attachments, queues, kicking a drainer and the drain loop that runs turns one by one."""
+"""Messages: attachments, chat topics, queues, kicking a drainer and the drain loop that runs turns one by one."""
 import base64
 import json
 import os
@@ -20,6 +20,77 @@ from .roster import *
 
 MAX_UPLOAD = 25 * 2**20  # bytes of files per message
 MAX_SERVE = 50 * 2**20  # shortcut: whole file is read into memory to serve it; stream if members make bigger ones
+TOPIC_ID = re.compile(r"[0-9a-f]{8}")
+TOPIC_NAME_MAX = 80
+
+
+def topic_id(v):
+    """v if it has a topic id's shape, else None: queue lines, log lines and the environment are member-writable."""
+    return v if isinstance(v, str) and TOPIC_ID.fullmatch(v) else None
+
+
+def topic_tag(v):
+    """The extra key of a queue or log line in a topic; no topic, no key."""
+    return {"topic": v} if topic_id(v) else {}
+
+
+def line_topic(line):
+    try:
+        return topic_id(json.loads(line).get("topic"))
+    except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
+        return None
+
+
+def read_topics(strict=False):
+    """The team's chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
+    from .turns import run_file
+    try:
+        with open_safe(run_file("topics.json"), "r") as f:
+            return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
+    except FileNotFoundError:
+        return []
+    except (Err, OSError, ValueError, TypeError, AttributeError) as e:
+        if strict:  # a save over an unreadable list would lose it
+            raise Err(f"can't read the topics: {e}") from None
+        return []
+
+
+def save_topic(id=None, name=None, of=None, closed=None):
+    """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False). Returns its id."""
+    from .turns import run_file
+    if name is not None or id is None:
+        name = " ".join(name.split()) if isinstance(name, str) else ""
+        if not 0 < len(name) <= TOPIC_NAME_MAX:
+            raise Err(f"a topic name is 1 to {TOPIC_NAME_MAX} characters")
+    if closed is not None and type(closed) is not bool:
+        raise Err("closed must be true or false")
+    with locked("topics", at=run_file("topics.lock")):
+        saved = read_topics(strict=True)
+        if id is None:
+            member(of)
+            t = {"id": uuid.uuid4().hex[:8], "name": name, "member": of, "created": now(), "closed": None}
+            saved.append(t)
+        else:
+            t = next((t for t in saved if t["id"] == id), None)
+            if not t:
+                raise Err("no such topic")
+            if name is not None:
+                t["name"] = name
+            if closed is not None:
+                t["closed"] = now() if closed else None
+        write_json(run_file("topics.json"), saved)
+    return t["id"]
+
+
+def page_say(name, text, files, topic=None):
+    """The human's message from the page, optionally inside one of this chat's topics."""
+    if topic is not None:  # both checks before attach() saves anything
+        found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
+        if not found:
+            raise Err("no such topic in this chat")
+        if found.get("closed"):
+            raise Err("reopen the topic first")
+    return send(name, attach(name, text, files), topic=topic)
 
 
 def attach(name, text, files):
@@ -62,7 +133,7 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started."""
     member(name)
@@ -70,7 +141,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False):
         raise Err("empty message")
     with nullcontext() if held else locked(f"{name}.queue"):
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text, **topic_tag(topic)}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
@@ -133,6 +204,12 @@ def queued(name):
     return len(read("queue", f"{name}.jsonl").splitlines())
 
 
+def line_str(e, key):
+    """A queue line's id or ts, for the page and drop(). A member can write the line, so anything but a string counts as none."""
+    v = e.get(key)
+    return v if isinstance(v, str) else None
+
+
 def queue_list(name):
     """What is waiting, next first. Read under the queue lock so pop()'s rewrite is never seen half done; writes nothing."""
     member(name)
@@ -142,8 +219,8 @@ def queue_list(name):
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": e.get("id"), "from": str(e["from"]), "ts": e.get("ts"), "text": str(e["text"])})
-        except (ValueError, KeyError, TypeError, AttributeError):
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
 
@@ -160,9 +237,11 @@ def pop(name):
             try:
                 e = json.loads(line)
                 if e.get("kind") in ("msg", "reply") and isinstance(e.get("from"), str) and isinstance(e.get("text"), str):
+                    if not topic_id(e.get("topic")):
+                        e.pop("topic", None)
                     msg = e
                     continue
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 pass
             if line.strip():
                 bad.append(line)
@@ -172,33 +251,39 @@ def pop(name):
     return msg
 
 
-def drop(name, id, ts, frm, text):
+def drop(name, id, ts, frm, text, topic=None):
     """Remove the queued message with this id; leaves a notice in the log."""
     with locked(f"{name}.queue"):
         member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
         lines = read("queue", f"{name}.jsonl").splitlines()
+        hits = []
         for i, line in enumerate(lines):
             try:
                 e = json.loads(line)
-                # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
-                hit = e.get("id") == id if e.get("id") or id else str(e.get("ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
-            except (ValueError, KeyError, TypeError, AttributeError):
+                # a line with no id (queued before ids, or written by a member) is matched by what the page shows of it
+                eid = line_str(e, "id")
+                hit = eid == id if eid or id else ((line_str(e, "ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+                                                   and topic_id(e.get("topic")) == topic_id(topic))
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             if hit:
-                rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
-                break
-        else:
+                hits.append((i, e))
+        if not hits:
             raise Err("already started or gone")
-    log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event")
+        if len(hits) > 1 and not id:  # nothing tells them apart: removing either could be the wrong one
+            raise Err("two queued messages look the same, so neither was removed")
+        i, e = hits[0]
+        rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+    log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event", **topic_tag(e.get("topic")))
 
 
 def tell_sender(name, msg, text):
     """Answer the member who sent msg (never the human or coteam; replies to replies would ping-pong)."""
     if msg["kind"] == "msg" and msg["from"] not in ("you", "coteam"):
         try:
-            send(msg["from"], text, frm=name, kind="reply")
+            send(msg["from"], text, frm=name, kind="reply", topic=msg.get("topic"))  # the sender carries on in it
         except Err as e:
-            log(name, "coteam", f"reply not delivered: {e}", "error")
+            log(name, "coteam", f"reply not delivered: {e}", "error", **topic_tag(msg.get("topic")))
 
 
 def drain(name, kicked=None):
@@ -230,7 +315,7 @@ def drain(name, kicked=None):
                 if cap:
                     last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
                     try:  # noted already? only coteam's own event counts: any other line may quote the phrase
-                        e = json.loads(last)
+                        e = log_entry(last)
                         noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
                     except (ValueError, KeyError, TypeError, AttributeError):
                         noted = False
@@ -249,7 +334,7 @@ def drain(name, kicked=None):
                     if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
                         signal_group(pid, signal.SIGTERM)
                         unlink_safe(run_file(f"{name}.pid"))
-                    log(name, "coteam", f"turn failed: {detail}", "error")
+                    log(name, "coteam", f"turn failed: {detail}", "error", **topic_tag(msg.get("topic")))
                     tell_sender(name, msg, f"(turn failed: {detail})")
                 for other in roster():  # messages this turn queued from a sandbox
                     if other != name and queued(other) and not busy(other):

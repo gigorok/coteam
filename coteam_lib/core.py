@@ -5,6 +5,7 @@ tests change them, and a star-imported copy would go stale.
 """
 import functools
 import json
+import math
 import os
 import re
 import shutil
@@ -148,6 +149,27 @@ def now():
 
 def who():
     return os.environ.get("COTEAM_MEMBER", "you")
+
+
+def finite(s):
+    """A JSON number or constant; NaN and the infinities (1e999 too) are ValueError: a browser can't parse them back."""
+    n = float(s)
+    if not math.isfinite(n):
+        raise ValueError("not a finite number")
+    return n
+
+
+def log_entry(line):
+    """json.loads for a line of a member's log, which the member can write. coteam's lines are flat, so one with a nested
+    value is damaged (ValueError): deep nesting overflows the parser, or later the encoder that sends it to the page. So is
+    one with a number the page can't parse."""
+    try:
+        e = json.loads(line, parse_float=finite, parse_constant=finite)
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+    if isinstance(e, dict) and any(isinstance(v, (dict, list)) for v in e.values()):
+        raise ValueError("a nested value")
+    return e
 
 
 # shortcut: no size cap, a huge file goes whole into the prompt and the page (log.md is read here too); cap it like read_group if one gets that big

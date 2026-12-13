@@ -5,7 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections import deque
+from collections import Counter, deque
 import signal
 import stat
 import subprocess
@@ -19,7 +19,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
-from .turns import read_pid, run_file
+from .turns import bg_tasks, read_pid, run_file, turn_topic
 
 
 # Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
@@ -266,26 +266,22 @@ def commands(name):
     if member(name).get("cli", "claude") != "claude":
         return []
     try:
-        return json.loads(read("logs", f"{name}.commands.json"))
-    except (OSError, ValueError):
+        got = json.loads(read("logs", f"{name}.commands.json"))
+    except (OSError, ValueError, RecursionError):
         return []
+    return [c for c in got if isinstance(c, str)] if isinstance(got, list) else []  # the member can write the file
 
 
 def background(name):
     """Background tasks of a running turn; a file left by a crash counts for nothing once the member isn't busy."""
-    if not busy(name):
-        return []
-    try:
-        return json.loads(read("logs", f"{name}.background.json"))
-    except (OSError, ValueError):
-        return []
+    return bg_tasks(name) if busy(name) else []
 
 
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
 
 
-def draft(name):
-    """The answer a running turn is writing so far ({text, ts}), or None. Only while the CLI's pid file exists: a draft left by a
+def draft(name, topic=None):
+    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it. Only while the CLI's pid file exists: a draft left by a
     crash can't show in the moment between a new drainer taking the run lock and its turn clearing it."""
     if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
         return None
@@ -294,7 +290,7 @@ def draft(name):
             raw = f.read(DRAFT_MAX + 1)
         d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
         ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok else None
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or d.get("topic") == topic) else None  # the file's own topic: the next turn may have started
     except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
         return None
 
@@ -352,8 +348,7 @@ def bg_tail(name, task_id):
     realpath(CLAUDE_CODE_TMPDIR or /tmp)/claude-<uid>/<slug of the workdir>/<session id>/tasks/<id>.output, walked below
     that prefix without following symlinks, a plain file; the recorded path must be that one. At most TAIL_BYTES of it."""
     m = member(name)
-    bg = background(name)
-    out = next((t.get("out") for t in bg if isinstance(t, dict) and t.get("id") == task_id and task_id), None) if isinstance(bg, list) else None
+    out = next((t.get("out") for t in background(name) if t.get("id") == task_id and task_id), None)
     if not isinstance(out, str):
         raise Err("that background task isn't running any more")
     # shortcut: the server's own CLAUDE_CODE_TMPDIR, while the CLI gets its drainer's (a `coteam say` passes its caller's on), and no
@@ -399,7 +394,7 @@ def bg_tail(name, task_id):
 
 
 def subagents(tasks):
-    return sum(bool(t.get("agent")) for t in tasks if isinstance(t, dict))
+    return sum(bool(t.get("agent")) for t in tasks)
 
 
 def status_mtime(name):
@@ -420,9 +415,10 @@ def last_worked(name, entries):
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
+    topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -433,25 +429,82 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
     return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "from", "kind", "text"))
 
 
-def read_log(name, after, limit=0, before=None):
+MARKS = {}  # log path -> (what stat said, last, answers): an unchanged log isn't reread on each members poll
+ANSWERS = 20  # answer times kept per topic; the page shows a longer unread count as "20+"
+
+
+def log_marks(name):
+    """({topic: time of its last log line}, {topic: times of its latest answers to the human, newest first})."""
+    p = path("logs", f"{name}.jsonl")
+    try:
+        st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if p in MARKS and MARKS[p][0] == key:
+            return MARKS[p][1:]
+        text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
+    except (OSError, Err):
+        return {}, {}
+    last, answers = {}, {}
+    # shortcut: a changed log is reread whole; keep the times in the topic list if logs get big
+    for line in text.splitlines():
+        if '"topic"' not in line:
+            continue
+        try:
+            e = log_entry(line)
+        except ValueError:
+            continue
+        if is_entry(e) and topic_id(e.get("topic")):
+            last[e["topic"]] = e["ts"]
+            if e["kind"] == "result" and e.get("to") == "you":
+                times = answers.setdefault(e["topic"], [])
+                times.insert(0, e["ts"])
+                del times[ANSWERS:]
+    MARKS[p] = key, last, answers
+    return last, answers
+
+
+def topic_marks(name, on, topics):
+    """The member's topics, each with what its tab is marked by: the time of its last log line, of its last answer to the
+    human and of those before it (the page counts the ones it hasn't seen), how many messages wait in it, and whether the
+    running turn is in it."""
+    mine = [t for t in topics if t["member"] == name]
+    if not mine:
+        return []
+    last, answers = log_marks(name)
+    waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
+    running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
+    return [{**t, "last": last.get(t["id"], t["created"]), "answered": answers.get(t["id"], [None])[0], "answers": answers.get(t["id"], []), "queued": waiting.get(t["id"], 0),
+             "running": running == t["id"]} for t in mine]
+
+
+def read_log(name, after, limit=0, before=None, topic=None):
     """Log lines after `after`; or, with a limit, the last `limit` lines before line `before` (default: the end).
-    `start` is the first line returned: the page knows there are older ones while it is above 0."""
+    `start` is the first line returned: the page knows there are older ones while it is above 0. topic: that topic's
+    entries only; the limit then counts entries, and `start` is 0 once there are no older ones of that topic."""
     check_name(name)
+    if topic is not None and not topic_id(topic):
+        raise Err("bad topic id")
     lines = read("logs", f"{name}.jsonl", strip=False).split("\n")[:-1]  # drop a partly written last line; it is picked up next poll
     # shortcut: rereads the whole log on every poll; tail by byte offset if logs get big
     end = len(lines) if before is None else max(0, min(before, len(lines)))
-    start = max(0, end - limit) if limit > 0 else after
-    entries = []
-    for line in lines[start:end]:
+    start = after if limit <= 0 else 0 if topic else max(0, end - limit)
+    entries, at = [], []
+    for i, line in enumerate(lines[start:end], start):
+        if topic and topic not in line:  # not worth parsing
+            continue
         try:
-            e = json.loads(line)
+            e = log_entry(line)
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
-        if is_entry(e) and e["kind"] != "result":  # the dashboard feed's mark: the text is in the chat already
+        if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
             entries.append(e)
+            at.append(i)
+    if topic and limit > 0:
+        start = at[-limit] if len(at) > limit else 0
+        entries = entries[-limit:]
     out = {"entries": entries, "next": len(lines), "start": start}
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
-        out["draft"] = draft(name)
+        out["draft"] = draft(name, topic)
     return out
 
 
@@ -471,7 +524,7 @@ def search_log(name, q):
                 if not line.endswith("\n"):  # partly written: read_log drops it too, so the page couldn't jump to it
                     break
                 try:
-                    e = json.loads(line)
+                    e = log_entry(line)
                 except ValueError:
                     continue
                 if is_entry(e) and e["kind"] in ("msg", "reply", "error", "event") and q in e["text"].casefold():
@@ -486,9 +539,19 @@ MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpi
 
 
 def read_pins(name, strict=False):
+    """The member's pins. The member can write the file, so only well-shaped ones are served (no NaN or nesting reaches the
+    page). strict (set_pin): a damaged, blank or unreadable file fails instead, so it isn't written over."""
     check_name(name)
     text = read("pins", f"{name}.json", strip=not strict, strict=strict)
-    return json.loads(text) if text else []  # strict (set_pin): a damaged, blank or unreadable one fails, so it isn't written over
+    try:
+        # read() says "" for a missing file and for an empty one; strict takes an empty one as damaged, not as "no pins yet"
+        got = json.loads(text) if text or strict and os.path.lexists(path("pins", f"{name}.json")) else []
+    except (ValueError, RecursionError):
+        got = None
+    pins = [p for p in got if isinstance(p, dict) and set(p) == {"key", "who", "ts", "text"} and all(isinstance(v, str) for v in p.values())] if isinstance(got, list) else []
+    if strict and (not isinstance(got, list) or len(pins) != len(got)):
+        raise ValueError(f"pins/{name}.json is damaged: fix or delete it")
+    return pins
 
 
 def set_pin(name, key, who, ts, text, on):
@@ -600,7 +663,7 @@ def tail(p, max_bytes=128 * 1024):
     out = []
     for line in lines[:-1]:  # the last one may be half written
         try:
-            e = json.loads(line)
+            e = log_entry(line)
         except ValueError:
             continue
         if is_entry(e):

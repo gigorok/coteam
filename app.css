@@ -404,6 +404,44 @@
   #queue li { margin: 4px 0; } #queue .meta { font-size: 12px; color: var(--muted); }
   #queue .qt { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   #queue .qt.all { display: block; }
+  /* topics: the tabs under the chat's head (chat.js drawTopics fits them into one row) */
+  #topics { flex: none; display: flex; align-items: stretch; gap: 2px; min-height: 34px; padding: 0 8px; overflow: hidden; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .tp { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 6px; max-width: 190px; padding: 0 8px; color: var(--muted); white-space: nowrap; border-bottom: 2px solid transparent; cursor: pointer; }
+  .tp:hover { color: var(--text); }
+  .tp.on { font-weight: 600; color: var(--text); border-bottom-color: var(--focus); }
+  .tp-open { flex: none; display: flex; align-items: stretch; border-bottom: 2px solid var(--focus); }
+  .tp-open > .tp { border: 0; }
+  .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tp .st { flex: none; }
+  .tp-n { flex: none; min-width: 16px; box-sizing: border-box; padding: 0 5px; font: 600 10.5px/16px var(--sans); text-align: center; color: var(--on-focus); background: var(--focus); border-radius: 8px; }
+  .tp-dots { align-self: center; padding: 0 4px; border: 0; border-radius: 4px; }
+  .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
+  .tp:focus-visible, .tp-menu .row:focus-visible, .tsep button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .tp input { box-sizing: border-box; width: 150px; padding: 2px 6px; font: inherit; font-weight: 400; }
+  .tp-menu { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: 270px; max-height: calc(60 * var(--vh)); padding: 6px 0; overflow: auto; font: 13px/1.4 var(--sans); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
+  .tp-menu .row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 12px; cursor: pointer; }
+  .tp-menu .row:hover { background: var(--raise); }
+  .tp-menu .g { flex: none; display: flex; justify-content: center; width: 12px; }
+  .tp-menu .g:empty:last-child { display: none; }
+  .tp-menu .tn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tp-menu .when { flex: none; font: 11px var(--mono); color: var(--muted); }
+  .tp-menu .hd { margin-top: 6px; padding: 8px 12px 2px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
+  .tp-menu .hd:first-child { margin: 0; padding-top: 2px; border: 0; }
+  /* All: a line where the topic changes */
+  .tsep { flex: none; display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font: 600 11px/16px var(--sans); color: var(--muted); }
+  .tsep::before, .tsep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .tsep::before { flex: 0 0 24px; }
+  .tsep button { all: unset; cursor: pointer; } .tsep button:hover { color: var(--text); }
+  .tp-in { flex: none; display: flex; align-items: baseline; gap: 4px; max-width: 240px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .tp-in b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text); }
+  #queue .qwhy { font-weight: 400; }
+  #tp-empty { display: none; position: absolute; inset: 40px 0 8px; margin: auto; width: min(26rem, 100% - 48px); height: fit-content; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
+  #tp-empty b { display: block; margin-bottom: 4px; font-size: 14px; color: var(--text); }
+  #log[data-empty] ~ #tp-empty { display: block; }
+  .tp-closed { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
+  .tp-closed span { flex: 1; }
+  #say.shut :is(#compose, #under, #cmds) { display: none; }  /* a closed topic takes no messages */
+  .conv:has(#say.shut:not(.byreply)) .reply-btn { display: none; }
   /* a member's plan: a section in Details; with them shut, one line above the composer that opens to the list */
   #plan { flex: none; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
   #plan:not([hidden]) ~ :is(#queue, #say) { border-top: 0; }
