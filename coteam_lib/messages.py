@@ -247,24 +247,29 @@ def pop(name):
     return msg
 
 
-def drop(name, id, ts, frm, text):
+def drop(name, id, ts, frm, text, topic=None):
     """Remove the queued message with this id; leaves a notice in the log."""
     with locked(f"{name}.queue"):
         member(name)  # checked under the lock: raises for a fired member, whose queue fire cleared; don't bring the file back
         lines = read("queue", f"{name}.jsonl").splitlines()
+        hits = []
         for i, line in enumerate(lines):
             try:
                 e = json.loads(line)
-                # shortcut: a line queued before ids existed is matched by ts+from+text, so a twin in the same second can go instead; fine once old queues are gone
+                # a line with no id (queued before ids, or written by a member) is matched by what the page shows of it
                 eid = line_str(e, "id")
-                hit = eid == id if eid or id else (line_str(e, "ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+                hit = eid == id if eid or id else ((line_str(e, "ts") or "") == ts and str(e["from"]) == frm and str(e["text"]) == text
+                                                   and topic_id(e.get("topic")) == topic_id(topic))
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 continue
             if hit:
-                rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
-                break
-        else:
+                hits.append((i, e))
+        if not hits:
             raise Err("already started or gone")
+        if len(hits) > 1 and not id:  # nothing tells them apart: removing either could be the wrong one
+            raise Err("two queued messages look the same, so neither was removed")
+        i, e = hits[0]
+        rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
     log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event", **topic_tag(e.get("topic")))
 
 

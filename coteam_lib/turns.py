@@ -611,6 +611,20 @@ def signal_all(targets, sig):
     return sent
 
 
+# what write_bg writes, field by field; `description` and `since` are on every task
+TASK_FIELDS = {"description": str, "since": str, "agent": bool, "id": str, "out": str, "command": str, "step": str}
+
+
+def bg_tasks(name):
+    """The member's background tasks file. The member can write it, so only well-typed fields of well-formed tasks come back."""
+    try:
+        got = json.loads(read("logs", f"{name}.background.json"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    tasks = [{k: v for k, v in t.items() if isinstance(v, TASK_FIELDS.get(k, ()))} for t in got if isinstance(t, dict)] if isinstance(got, list) else []
+    return [t for t in tasks if "description" in t and "since" in t]
+
+
 def stop_task(name, task_id):
     """Stop one background Bash command of a busy Claude member, never the CLI: it sees the command fail and goes on."""
     member(name)
@@ -618,10 +632,10 @@ def stop_task(name, task_id):
     if not busy(name) or pid is None:
         raise Err(f"{name} isn't working")
     try:
-        desc, out = next((t["description"], t["out"]) for t in json.loads(read("logs", f"{name}.background.json")) if t.get("id") == task_id)
-    except (OSError, ValueError, StopIteration, AttributeError, KeyError, TypeError):
+        desc, out = next((t["description"], t["out"]) for t in bg_tasks(name) if t.get("id") == task_id)
+    except (StopIteration, KeyError):
         raise Err("that background task isn't running any more, or can't be stopped") from None
-    out = os.path.realpath(str(out))  # lsof names files by their real path (/tmp is /private/tmp on macOS)
+    out = os.path.realpath(out)  # lsof names files by their real path (/tmp is /private/tmp on macOS)
     targets = task_procs(pid, out)
 
     def kill_rest():  # off the request: after a grace second, SIGKILL what still writes the file and was TERMed (by pid or group),

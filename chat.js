@@ -492,7 +492,7 @@ function drawQueue(items) {
       long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
       h("button", { class: "small", type: "button", onclick: guard(async () => {
         if (name !== current || t !== team) return;  // drawn for another member or team
-        await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text }, t);
+        await api("/api/queue-drop", { name, id: e.id || "", ts: e.ts || "", from: e.from, text: e.text, topic: e.topic || "" }, t);
         queuedMine = queuedMine.filter(x => x !== e.text);  // an answer taken back opens its question
         for (const b of $("log").children) if (b._quote && e.text.startsWith(b._quote)) openAsks(b);
         settleChoices();

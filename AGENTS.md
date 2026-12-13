@@ -188,7 +188,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   the spend cap), which raises where taking it as empty would lose data or lift a check.
   A line of a member's log is parsed with `log_entry` (core), never bare `json.loads`: coteam's lines are flat, so one with a
   nested value (or too deep to parse), NaN or an infinity is a damaged line, skipped like any other.
-  Other member-writable values go to the page only type-checked (`background()`, `commands()`, `read_pins()`, a queue line's `id`/`ts`):
+  Other member-writable values go to the page only type-checked (`bg_tasks()`, the one reader of background.json; `commands()`, `read_pins()`, a queue line's `id`/`ts`):
   `json.loads` takes NaN, which the browser's parser refuses.
   What members must not touch at all lives in `teams/` under the root (outside every team's folder): the pid
   files stop/halt/shutdown signal (`teams/.run-<team>/`, `run_file`), the files list `/api/file` serves (`files.json` there: a lock

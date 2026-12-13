@@ -3975,6 +3975,12 @@ const out = {};
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 200)
         self.assertEqual((q / "lead.jsonl").read_text(), "")
         self.assertEqual(post({"id": "i1", "ts": "t1", "from": "you", "text": "a"}), 400)  # already gone
+        lines = [json.dumps({"from": "you", "kind": "msg", "text": "a", **t}) + "\n" for t in ({"topic": "aaaaaaaa"}, {"topic": "bbbbbbbb"}, {}, {})]
+        (q / "lead.jsonl").write_text("".join(lines))  # no id, no ts: only the topic tells the first two apart
+        self.assertEqual(post({"from": "you", "text": "a", "topic": "bbbbbbbb"}), 200)
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
+        self.assertEqual(post({"from": "you", "text": "a"}), 400)  # two alike, with no topic: neither goes
+        self.assertEqual((q / "lead.jsonl").read_text(), "".join([lines[0], *lines[2:]]))
 
     def test_member_files(self):
         shot = self.tmp / "shot.png"
@@ -6475,7 +6481,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
     def test_pins_that_cant_be_read_arent_written_over(self):
         mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
         p.parent.mkdir(exist_ok=True)
-        for text in ("  \n", "[nope"):
+        for text in ("", "  \n", "[nope"):
             p.write_text(text)
             with self.assertRaises(ValueError):
                 mod.set_pin("lead", "k", "you", "t", "hi", True)
@@ -7624,7 +7630,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             def __init__(self, target, **kw):
                 self.start = target
         tasks = self.tmp / "tasks.json"
-        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "out": "/x"}]))
+        tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "since": "t", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
         fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt", "turn_topic")}
         fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
@@ -8109,9 +8115,23 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             f.write_text('[{"description": "build", "since": "2020-01-01T00:00:00+00:00", "agent": false, "id": NaN, "out": [1], "step": 1e999},'
                          ' {"description": Infinity, "since": "x"}, {"since": "x"}, 7, "x", null]')
             self.assertEqual(mod.background("lead"), [good])
+            f.write_text(json.dumps([{**good, "agent": "false", "id": True, "out": False, "command": True, "step": True}]))
+            self.assertEqual(mod.background("lead"), [{"description": "build", "since": good["since"]}])
             for text in ("Infinity", "{}", "[" * 100000):
                 f.write_text(text)
                 self.assertEqual(mod.background("lead"), [], text[:20])
+
+    def test_background_stop_survives_a_damaged_tasks_file(self):
+        mod = load_coteam("coteam_bgstopsafe")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.use_team("main")
+        f = self.home / "logs" / "lead.background.json"
+        f.parent.mkdir(exist_ok=True)
+        with unittest.mock.patch.object(mod.turns, "busy", lambda name: True), unittest.mock.patch.object(mod.turns, "read_pid", lambda p: 1):
+            for text in ("[" * 100000, '[{"id": "bg1", "out": "x"}]', "{}"):
+                f.write_text(text)
+                with self.assertRaisesRegex(mod.Err, "can't be stopped"):
+                    mod.stop_task("lead", "bg1")
 
     def test_bad_values_in_slash_commands_are_dropped(self):
         self.background_api()

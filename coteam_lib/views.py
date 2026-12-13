@@ -19,7 +19,7 @@ from .roster import *
 from .messages import *
 from .clis import *
 from .teams import *
-from .turns import read_pid, run_file, turn_topic
+from .turns import bg_tasks, read_pid, run_file, turn_topic
 
 
 # Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
@@ -274,15 +274,7 @@ def commands(name):
 
 def background(name):
     """Background tasks of a running turn; a file left by a crash counts for nothing once the member isn't busy."""
-    if not busy(name):
-        return []
-    try:
-        got = json.loads(read("logs", f"{name}.background.json"))
-    except (OSError, ValueError, RecursionError):
-        return []
-    # the member can write the file: coteam writes only strings and bools, so nothing else (NaN, nesting) reaches the page
-    tasks = [{k: v for k, v in t.items() if isinstance(v, (str, bool))} for t in got if isinstance(t, dict)] if isinstance(got, list) else []
-    return [t for t in tasks if isinstance(t.get("description"), str) and isinstance(t.get("since"), str)]  # every task has both
+    return bg_tasks(name) if busy(name) else []
 
 
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
@@ -548,7 +540,8 @@ def read_pins(name, strict=False):
     check_name(name)
     text = read("pins", f"{name}.json", strip=not strict, strict=strict)
     try:
-        got = json.loads(text) if text else []
+        # read() says "" for a missing file and for an empty one; strict takes an empty one as damaged, not as "no pins yet"
+        got = json.loads(text) if text or strict and os.path.lexists(path("pins", f"{name}.json")) else []
     except (ValueError, RecursionError):
         got = None
     pins = [p for p in got if isinstance(p, dict) and set(p) == {"key", "who", "ts", "text"} and all(isinstance(v, str) for v in p.values())] if isinstance(got, list) else []
