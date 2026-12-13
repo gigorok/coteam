@@ -277,6 +277,8 @@ function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); 
 function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
 // the bar covers the bottom of the window: main keeps its height clear (padding, the chat view's height, the settings save bar)
 new ResizeObserver(() => { document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`); limPlace(); }).observe($("lims"));
+// Live's time axis and team headings stick under its pinned top, whose height follows its wrapping
+new ResizeObserver(() => $("v-live").style.setProperty("--pin", `${$("lv-pin").offsetHeight}px`)).observe($("lv-pin"));
 window.addEventListener("resize", limPlace);  // the window's height alone leaves the bar's size, and the observer, as they were
 document.addEventListener("keydown", limEscape);
 $("lims").addEventListener("focusout", limLeave);

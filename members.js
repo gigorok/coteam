@@ -346,16 +346,32 @@ async function previewText(url, body, markdown) {
 // ---------- live page (#/live): the last hour, a lane per member, and the messages between them ----------
 // Turns and messages come from /api/live; who is stuck right now comes from the overview.
 // shortcut: 1 h only, and queued or blocked show from the last turn's end (when they began isn't recorded)
-let liveData = null, liveBusy = false, lvTeam = "";  // the team filter, until a reload
+let liveData = null, liveBusy = false, liveWait = 0, lvCard = null;  // liveWait: when the oldest unanswered poll was asked, 0 once answered
+let lvTeam = "", lvAll = false, lvOnly = "";  // until a reload: a team id or "f:<folder>"; idle members too; only those in this state
+const lvOpen = new Set();  // teams whose idle members show
 $("lv-team").onchange = e => { lvTeam = e.target.value; drawLive(); };
+$("lv-all").onchange = e => { lvAll = e.target.checked; drawLive(); };
+function lvStale() {
+  const text = liveWait && Date.now() - liveWait > 8e3 ? "Data is stale: no fresh answer for 10 s" : "";
+  if ($("lv-stale").textContent !== text) $("lv-stale").textContent = text;  // a live region: not rewritten every poll
+}
+// the card's member as /api/members has them now: their running turn's pid and tokens
+const lvMember = c => api("/api/members", undefined, c.t.id).then(list => list.find(x => x.name === c.m.name));
 async function loadLive() {
-  if (view !== "live" || liveBusy) return;  // one request at a time: a slow one isn't overtaken by the next poll
+  if (view !== "live") return;
+  liveWait ||= Date.now();
+  lvStale();
+  if (liveBusy) return;  // one request at a time: a slow one isn't overtaken by the next poll
   liveBusy = true;
   try {
+    const c = $("lv-card").open ? lvCard : null, now = c && !c.done ? await lvMember(c).catch(() => null) : null;  // before the turns: see openTurn
     const d = await api("/api/live?since=60", undefined, null);
+    liveWait = 0;
+    lvStale();
     if (view !== "live") return;
     liveData = d;
     drawLive();
+    if (c && c === lvCard) lvFill(c, d, now);
   } finally { liveBusy = false; }
 }
 // where a time is across the lanes, in %: `since` at the left edge, "now" a little short of the right one
@@ -378,14 +394,8 @@ function lvState(m) {
     note: need ? "needs you" : working ? (m.since ? span(m.since.ts) : "working") : m.queued ? `${m.queued} queued` : m.state === "idle" ? "" : m.state,
     text: kind === "needs" ? `Needs you: ${need}` : kind === "blocked" ? m.status : kind ? `${m.queued} message${m.queued > 1 ? "s wait" : " waits"}` : "" };
 }
-function lvChips() {
-  return needsYou().filter(i => i.st !== "unread" && (!lvTeam || i.t.id === lvTeam)).map(i => {
-    const waiting = i.t.members.reduce((n, m) => n + m.queued, 0), who = i.m ? `${i.t.name} / ${i.m.display}` : i.t.name;
-    const what = { needs: "needs you", blocked: `blocked${i.when ? ` ${span(i.when)}` : ""}`, failed: `failed${i.when ? ` ${ago(i.when)}` : ""}`, queued: `${i.what.toLowerCase()}, ${waiting} wait${waiting > 1 ? "" : "s"}` }[i.st];
-    return h("a", { class: "lv-chip", href: i.m ? `#/teams/${i.t.id}/chat/${i.m.name}` : `#/teams/${i.t.id}/settings`, title: i.quote, "data-k": `chip:${i.t.id}/${i.m?.name || ""}/${i.st}` },
-      st(i.st), h("b", {}, who), ` ${what}`);
-  });
-}
+// a long name keeps its end ("Integration tests 2"), which tells two apart
+const lvName = s => h("span", { class: "lv-nm" }, s.length > 14 ? [el("span", "", s.slice(0, -6)), el("span", "end", s.slice(-6))] : el("span", "", s));
 // Where a lane's turns are drawn, [left, width] in %. Right to left: a bar ends no later than the next one begins (the last
 // no later than now) and is at least `min` wide for the pointer, so a short one grows leftward.
 // shortcut: a burst of short turns spreads back from when it happened; group them if that misleads. `min` follows a window resize only at the next redraw.
@@ -418,82 +428,121 @@ function lvArrow(x, from, to) {
 function drawLive() {
   if (view !== "live" || !liveData || !over) return;
   const d = liveData, working = over.teams.some(t => t.members.some(m => m.state === "working"));
-  if (unchanged("live", working, lvTeam, d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
-  const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, $("lv-tl").clientWidth - 182), ids = allTeams().map(t => t.id), lanes = {}, rows = [];
-  const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team"), sig = JSON.stringify(listed.map(t => [t.id, teamName(t)]));
-  if (!listed.some(t => t.id === lvTeam)) lvTeam = "";  // gone from the page: all teams again
+  if (unchanged("live", working, lvTeam, lvAll, lvOnly, [...lvOpen], d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
+  const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, $("lv-tl").clientWidth - 182), ids = allTeams().map(t => t.id), lanes = {}, sections = [];
+  const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team");
+  const folders = byFolder(over.teams.filter(t => !t.archived && listed.some(x => x.id === t.id))).map(g => g[0]).filter(Boolean);
+  const sig = JSON.stringify([folders, listed.map(t => [t.id, teamName(t)])]);
+  if (!(lvTeam.startsWith("f:") ? folders.includes(lvTeam.slice(2)) : listed.some(t => t.id === lvTeam))) lvTeam = "";  // gone from the page: all teams again
   if (pick.dataset.sig !== sig) {  // only when the teams change: a redraw would disturb an open list
     pick.dataset.sig = sig;
-    pick.replaceChildren(h("option", { value: "" }, "All teams"), ...listed.map(t => h("option", { value: t.id, selected: t.id === lvTeam }, teamName(t))));
+    const option = (value, text) => h("option", { value, selected: value === lvTeam }, text), teamOptions = listed.map(t => option(t.id, teamName(t)));
+    pick.replaceChildren(option("", "All teams"), ...folders.length ? [h("optgroup", { label: "Folders" }, folders.map(f => option(`f:${f}`, f))), h("optgroup", { label: "Teams" }, teamOptions)] : teamOptions);
   }
-  const teams = listed.filter(t => !lvTeam || t.id === lvTeam);
-  let y = 28;  // the axis row; the heights are app.css's, for the arrows
-  for (const t of teams) {
+  const folderOf = id => { const o = over.teams.find(x => x.id === id); return o && !o.archived && o.folder || ""; };
+  const teams = listed.filter(t => !lvTeam || t.id === lvTeam || lvTeam === `f:${folderOf(t.id)}`).map(t => {
     const o = over.teams.find(x => x.id === t.id);
+    return { t, o, list: t.members.map(m => { const om = o?.members.find(x => x.name === m.name); return { m, s: om ? lvState(om) : { st: "idle", note: m.fired ? "fired" : "" } }; }) };
+  });
+  const stuck = { needs: "need you", blocked: "blocked", failed: "failed", queued: "queued" }, busy = ["working", ...Object.keys(stuck)];
+  const counts = Object.entries(stuck).flatMap(([k, what]) => {
+    const n = teams.reduce((sum, x) => sum + x.list.filter(r => r.s.st === k).length, 0);
+    return n || lvOnly === k ? [h("button", { type: "button", class: "lv-count", "aria-pressed": String(lvOnly === k), "data-k": `n:${k}`, onclick: () => { lvOnly = lvOnly === k ? "" : k; drawLive(); } },
+      h("span", { class: `st ${k}`, "aria-hidden": "true" }), `${n} ${n === 1 && k === "needs" ? "needs you" : what}`)] : [];
+  });
+  let y = 28, shown = 0;  // the axis row; the heights are app.css's, for the arrows
+  for (const { t, o, list } of teams) {
+    const on = r => lvOnly ? r.s.st === lvOnly : lvAll || busy.includes(r.s.st);
+    const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
+    if (lvOnly && !active.length) continue;
+    const name = t.archived ? `${t.name} (archived)` : t.name;
     const note = t.unreadable ? "unreadable files" : o?.over && !o.archived ? `${spendUnknown(o) ? "" : "spend cap reached: "}${o.over}, new turns wait` : "";
-    rows.push(h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name" }, t.archived ? `${t.name} (archived)` : t.name),
-      h("div", { class: "lv-track" }, note && h("span", { class: "lv-cap", title: note }, note))));
+    const rows = [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: name }, lvName(name)),
+      h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: `#/teams/${t.id}/settings`, "data-k": `cap:${t.id}` }, note))))];
     y += 28;
-    for (const m of t.members) {
-      const om = o?.members.find(x => x.name === m.name);
-      const s = om ? lvState(om) : { st: "idle", note: m.fired ? "fired" : "" };
+    const lane = ({ m, s }) => {
       const spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
       if (s.kind && now > from) bars.push(h("span", { class: `sp ${s.kind}`, style: `left:${from}%;width:${now - from}%`, title: s.text }, now - from >= 5 && h("b", {}, s.text)));
       if (m.turns.length && !m.turns.at(-1).end) bars.push(h("span", { class: "lv-end", style: `left:${now}%;${spin("working") || ""}` }));
-      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}` }, st(s.st), h("span", {}, m.display), el("span", "n", s.note)),
-        h("div", { class: "lv-track" }, bars)));
+      rows.push(h("div", { class: "lv-row" }, h("a", { class: "lv-name", href: `#/teams/${t.id}/chat/${m.name}`, "data-k": `ln:${t.id}/${m.name}`, title: m.display, "aria-label": [m.display, s.st, s.note !== s.st && s.note].filter(Boolean).join(", ") },
+        st(s.st), lvName(m.display), el("span", "n", s.note)), h("div", { class: "lv-track" }, bars)));
       lanes[`${t.id}/${m.name}`] = y + 20;
       y += 40;
+      shown++;
+    };
+    active.forEach(lane);
+    if (idle.length) {
+      rows.push(h("div", { class: "lv-row lv-fold" }, h("button", { type: "button", class: "lv-name", "aria-expanded": String(open), "data-k": `li:${t.id}`, onclick: () => { open ? lvOpen.delete(t.id) : lvOpen.add(t.id); drawLive(); } },
+        el("span", "chev", open ? "▾" : "▸"), `${idle.length} idle`), h("div", { class: "lv-track" })));
+      y += 28;
+      if (open) idle.forEach(lane);
     }
+    sections.push(h("div", { class: "lv-sec" }, rows));  // its heading sticks while its rows scroll by
   }
-  const marks = [];
+  const ticks = [], times = [];
   for (let ts = Math.ceil(Date.parse(d.since) / 6e5) * 6e5; ts < Date.parse(d.now); ts += 6e5) {
     const iso = new Date(ts).toISOString(), left = `left:${X(iso)}%`;
-    marks.push(h("span", { class: "lv-tick", style: left }));
-    if (Date.parse(d.now) - ts > 27e4) marks.push(h("span", { class: "lv-time", style: left }, time(iso, true)));  // else it runs into "now"
+    ticks.push(h("span", { class: "lv-tick", style: left }));
+    if (Date.parse(d.now) - ts > 27e4) times.push(h("span", { class: "lv-time", style: left }, time(iso, true)));  // else it runs into "now"
   }
+  // shortcut: a message to or from a folded or filtered member has no arrow; point it at the "idle" row if that's missed
   const arrows = d.messages.flatMap(x => {
     const from = lanes[`${x.team}/${x.from}`], to = lanes[`${x.team}/${x.to}`];
     return from && to ? lvArrow(`${X(x.t)}%`, from, to) : [];
   });
-  const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, marks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
-    h("span", { class: "lv-now", style: `left:${now}%` }), h("span", { class: "lv-nowl", style: `left:${now}%` }, time(d.now, true)));
-  const count = teams.reduce((n, t) => n + t.members.length, 0);
-  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name" }, `${teams.length} team${teams.length === 1 ? "" : "s"}, ${count} member${count === 1 ? "" : "s"}`), h("div", { class: "lv-track" }));
-  const chips = lvChips();
-  keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...chips.length ? [el("span", "muted", "Stuck now"), ...chips] : []));
-  keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(teams.length ? h("div", { class: "lv-box" }, layer, axis, rows) : el("p", "empty", "No teams yet.")));
+  const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, ticks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
+    h("span", { class: "lv-now", style: `left:${now}%` }));
+  const count = teams.reduce((n, x) => n + x.list.length, 0);
+  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name" }, `${teams.length} team${teams.length === 1 ? "" : "s"}, ${shown === count ? "" : `${shown} of `}${count} member${count === 1 ? "" : "s"}`),
+    h("div", { class: "lv-track", "aria-hidden": "true" }, times, h("span", { class: "lv-nowl", style: `left:${now}%` }, time(d.now, true))));
+  keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...counts.flatMap((b, i) => i ? [el("span", "muted", "·"), b] : [b])));
+  keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(sections.length ? h("div", { class: "lv-box" }, layer, axis, sections) : el("p", "empty", lvOnly ? "No members match." : "No teams yet.")));
 }
-// The card of a bar: who asked, what, when; Open chat, and Stop while it runs.
+// The card of a bar: who asked, what, when; Open chat, and Stop while it runs. It follows the polls while open.
+const lvWhen = u => u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working";
+// What a later /api/live answer says about the card's turn. `now`: the member as asked before it.
+function lvFill(c, d, now) {
+  const turns = d.teams.find(x => x.id === c.t.id)?.members.find(x => x.name === c.m.name)?.turns, last = turns?.at(-1);
+  // shortcut: two turns with the same sender and text starting in the same second look alike; add a turn id to /api/live if that happens
+  const u = turns?.find(x => x.start === c.u.start && x.from === c.u.from && x.text === c.u.text);
+  if (!u && last && !last.end && !last.start) return;  // a long turn whose start left the log tail: nothing new to tell
+  if (u) c.when.textContent = lvWhen(u);
+  else if (!c.done) c.when.textContent = "ended";
+  if (u && u === last && !u.end) {
+    const out = outTok(now);  // "↓ 1.2k tokens"; "" for Codex and before the model's first
+    c.tok.textContent = out ? `This turn: ${out.slice(2)} out` : "";
+    if (c.stop) { c.pid = now?.turn; c.stop.disabled = !c.pid; }
+  } else {
+    c.done = true;
+    c.tok.textContent = "";
+    if (c.stop) { if (document.activeElement === c.stop) c.close.focus(); c.stop.remove(); c.stop = null; }
+  }
+}
 function openTurn(t, m, u) {
   const box = $("lv-card"), v = lvTurn(u), err = el("p", "lv-err"), close = () => box.close();
   err.setAttribute("role", "alert");
-  let pid = null;  // the turn the card was opened on: a late Stop then leaves the next one alone
-  const stop = !u.end && u.start && h("button", { type: "button", disabled: true, onclick: async () => {
-    try { await api("/api/stop", { name: m.name, turn: pid }, t.id); } catch (e) { err.textContent = e.message; return; }
+  // pid: the turn the card was opened on, so a late Stop leaves the next one alone
+  const c = lvCard = { t, m, u, done: !!u.end, pid: null, when: el("p", "muted", lvWhen(u)), tok: el("p", "lv-tok"), close: h("button", { type: "button", onclick: close }, "Close") };
+  c.stop = !u.end && u.start && h("button", { type: "button", disabled: true, onclick: async () => {
+    try { await api("/api/stop", { name: m.name, turn: c.pid }, t.id); } catch (e) { err.textContent = e.message; return; }
     close();
     await poll(loadOverview)(); await poll(loadLive)();
   } }, "Stop");
   // Armed only for the card's own turn. The pid first, then the running turn: a turn is one stretch of time, so if the card's
   // still runs at the second answer it did at the first, and the pid is its own.
   // The output tokens are read the same way, so they are never a later turn's.
-  if (!u.end) (async () => {
-    const list = await api("/api/members", undefined, t.id), d = await api("/api/live?since=60", undefined, null);
-    const last = d.teams.find(x => x.id === t.id)?.members.find(x => x.name === m.name)?.turns.at(-1);
-    // shortcut: two turns with the same sender and text starting in the same second look alike; add a turn id to /api/live if that happens
-    if (!last || last.end || last.start !== u.start || last.from !== u.from || last.text !== u.text) return stop && stop.remove();
-    const now = list.find(x => x.name === m.name), out = outTok(now);  // "↓ 1.2k tokens"; "" for Codex and before the model's first
-    if (out) err.before(el("p", "", `This turn: ${out.slice(2)} out`));
-    if (stop) { pid = now?.turn; stop.disabled = !pid; }
+  if (!c.done) (async () => {
+    const now = await lvMember(c), d = await api("/api/live?since=60", undefined, null);
+    lvFill(c, d, now);
   })().catch(e => { err.textContent = e.message; });
   const from = v.from && (t.members.find(x => x.name === v.from)?.display || v.from);
   box.replaceChildren(
     h("h2", { id: "lv-h" }, `${t.name} / ${m.display}`),
-    h("p", { class: "muted" }, u.end ? `${u.start ? time(u.start) : "earlier"} to ${time(u.end)}${u.outcome ? `, ${u.outcome}` : ""}` : u.start ? `working ${span(u.start)}, since ${time(u.start)}` : "working"),
+    c.when,
     ...from ? [h("p", {}, "Asked by ", h("b", {}, from))] : [],
-    ...v.text ? [h("p", { class: "lv-text" }, v.text)] : [], err,
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: close }, "Close"), h("a", { class: "btn", href: `#/teams/${t.id}/chat/${m.name}`, onclick: close }, "Open chat"), stop || ""));
+    ...v.text ? [h("p", { class: "lv-text" }, v.text)] : [], c.tok, err,
+    h("div", { class: "actions" }, c.close, h("a", { class: "btn", href: `#/teams/${t.id}/chat/${m.name}`, onclick: close }, "Open chat"), c.stop || ""));
   // the poll may have replaced the bar that opened the card: focus its successor, or the member's lane
   box.onclose = () => [`tb:${t.id}/${m.name}/${u.start}`, `ln:${t.id}/${m.name}`].map(k => [...$("lv-tl").querySelectorAll("a, button")].find(e => e.dataset.k === k))
     .find(Boolean)?.focus({ preventScroll: true });

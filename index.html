@@ -73,8 +73,10 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
     <ol class="journal" id="journal"></ol>
   </section>
   <section id="v-live" hidden>
-    <div class="head"><div><h1>Live</h1><p class="lede">Every team's turns and messages in the last hour.</p></div><label>Team <select id="lv-team"><option value="">All teams</option></select></label></div>
-    <div id="lv-stuck" class="lv-stuck"></div>
+    <div id="lv-pin" class="lv-pin">
+      <div class="head"><div><h1>Live</h1><p class="lede">Every team's turns and messages in the last hour.</p><span id="lv-stale" class="lv-stale" role="status"></span></div><div><label>Team <select id="lv-team" autocomplete="off"><option value="">All teams</option></select></label><label><input type="checkbox" id="lv-all" autocomplete="off"> All members</label></div></div>
+      <div id="lv-stuck" class="lv-stuck"></div>
+    </div>
     <div id="lv-tl" class="lv"></div>
     <p class="lv lv-legend"><span><i class="tb"></i>turn</span><span><i class="tb working"></i>working</span><span><i class="tb failed"></i>failed</span><span><i class="tb you"></i>started by you</span><span><i class="tb foryou"></i>answer for you</span><span><i class="tb auto"></i>automation</span><span><i class="sp queued"></i>queued</span><span><i class="sp blocked"></i>blocked</span><span><i class="sp needs"></i>needs you</span><span>↓ message</span></p>
     <dialog id="lv-card" class="modal" aria-labelledby="lv-h"></dialog>

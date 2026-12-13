@@ -204,8 +204,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member; Live: the last hour as a lane per member, with their turns (those that answered you
-  marked), the messages between them and who is stuck now, for all teams or one (click a turn for who asked and Open
-  chat or Stop).
+  marked) and the messages between them, for all teams, one, or a folder. It shows who is working or stuck (All
+  members shows the rest too), counts who needs you, is blocked, failed or queued (click a count to see only them),
+  and a click on a turn says who asked, with Open chat or Stop.
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
