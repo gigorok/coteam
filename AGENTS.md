@@ -21,7 +21,10 @@ CLI and a local web page. See README.md for usage. This file is for agents chang
   `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one), `#/automations` (every team's automations from one `GET /api/schedules`, grouped by team, archived and missing teams' too with why they won't run; a New/Edit dialog, whose Team moves one; the team settings panel has none),
   `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled),
   `#/live` (members.js: a lane per member for the last hour from `/api/live`, polled every 3 s while open, with arrows for messages; who needs you, is
-  blocked, failed or queued now comes from the overview; a Team select shows one team's lanes and chips, until a reload; a finished turn whose answer went to you (`to_you`) has a blue right edge; a bar opens a card with Open chat and, while it runs, its output tokens and Stop),
+  blocked, failed or queued now comes from the overview. A team shows only the members working or stuck, the rest in one `N idle` row (click
+  shows them), All members shows everyone; a Team select takes one team or a folder of the tree; a line of counts (`3 need you · 9 blocked`)
+  filters the lanes on click; all of it lasts until a reload. The filters and counts, the time axis and the team heading are sticky (app.js keeps
+  their height in `--pin`). An open card follows the polls, so a turn that ended loses Stop; a note says the data is stale after about 10 s without an answer; a finished turn whose answer went to you (`to_you`) has a blue right edge; a bar opens a card with Open chat and, while it runs, its output tokens and Stop),
   `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel that reads a text file's first lines from `/api/file`),
   `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and the
   tree's + Hire the hire form in its place). The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams,

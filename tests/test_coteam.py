@@ -60,6 +60,11 @@ def has_locale(name):
     return r.returncode == 0
 
 
+def line_of(page, start):  # one line of the page's script, for node tests
+    i = page.index(start)
+    return page[i:page.index("\n", i) + 1]
+
+
 def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
@@ -1011,7 +1016,7 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
         self.assertEqual(then, ["b", "rita"])
         self.assertEqual(fired, ["a", ""])
 
-    def test_page_live_lanes_bars_states_and_chips(self):
+    def test_page_live_lanes_bars_and_states(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -1021,10 +1026,7 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
 const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
-const span = () => "5 min", ago = () => "20 min ago", st = s => s, h = (tag, p, ...k) => ({ p: p || {}, kids: k });
-let items = [];
-const needsYou = () => items;
-let lvTeam = "";
+const span = () => "5 min";
 """ + cut("function lvScale", "function lvBar") + """
 const out = {};
 const at = u => ({ start: u[0], end: u[1] }), id = t => t;
@@ -1036,10 +1038,6 @@ out.turns = [{ from: "you", text: "go", end: "x", outcome: "done" }, { from: "yo
 const m = (o) => ({ name: "rita", state: "idle", queued: 0, status: "", ...o });
 out.states = [m({}), m({ state: "working", since: { ts: 1 }, queued: 1 }), m({ state: "blocked", status: "blocked: no key" }), m({ state: "queued", queued: 2 }),
   m({ name: "lead", state: "done", status_text: "Needs you: pick one" }), m({ name: "lead", state: "working", status_text: "Needs you: pick one" })].map(lvState);
-const t = { id: "web", name: "Web", members: [m({ queued: 2 })] }, who = { name: "lead", display: "Lead" };
-items = [{ st: "unread", t, m: who, what: "Lead answered" }, { st: "needs", t, m: who, what: "Lead needs you" }, { st: "queued", t, what: "Spend cap reached" }];
-out.chips = lvChips().map(c => [c.p.href, c.kids[1].kids[0], c.kids[2]]);
-lvTeam = "docs"; out.other = lvChips().length;
 out.answered = [{ from: "lead", end: "x", outcome: "done", to_you: true }, { from: "you", end: "x", outcome: "failed", to_you: true }, { from: "you", end: null, to_you: true }].map(u => lvTurn(u).cls);
 console.log(JSON.stringify(out));
 """
@@ -1055,38 +1053,70 @@ console.log(JSON.stringify(out));
                          [("idle", "", ""), ("working", "", "5 min"), ("blocked", "blocked", "blocked"), ("queued", "queued", "2 queued"),
                           ("needs", "needs", "needs you"), ("needs", "", "needs you")])
         self.assertEqual(out["states"][3]["text"], "2 messages wait")
-        self.assertEqual(out["chips"], [["#/teams/web/chat/lead", "Web / Lead", " needs you"], ["#/teams/web/settings", "Web", " spend cap reached, 2 wait"]])
-        self.assertEqual(out["other"], 0)  # another team picked: none of web's chips
         # the end mark: a finished turn whose answer went to you; not a failed or a running one
         self.assertEqual(out["answered"], ["tb foryou", "tb failed you", "tb working you"])
 
-    def test_page_live_team_filter(self):
+    def test_page_live_shows_active_members_and_filters(self):
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
         js = """
-const view = "live", needsOf = () => "", needsYou = () => [], span = () => "", time = () => "", st = s => s, spin = () => "", spendUnknown = () => false;
-const allTeams = () => [], ordAt = () => 0, teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
+const view = "live", span = () => "", time = () => "", st = s => ({ p: {}, kids: [] }), spin = () => "", spendUnknown = () => false;
+const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
+const order = { folders: [], teams: [] }, ARCH = " Archived";
+const allTeams = () => [], teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
 const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const document = { createElementNS: () => ({ setAttribute() {}, append() {} }) };
 const boxes = {}, $ = id => boxes[id] ||= { dataset: {}, clientWidth: 800, sets: 0, replaceChildren(...k) { this.kids = k; this.sets++; } };
-const over = { teams: [] };
-const team = (id, n) => ({ id, name: id.toUpperCase(), members: Array.from({ length: n }, (_, i) => ({ name: `m${i}`, display: `m${i}`, turns: [] })) });
-""" + cut("let liveData", "async function loadLive") + cut("function lvScale", "// The card of a bar") + """
-liveData = { since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00", teams: [team("web", 2), team("api", 1)], messages: [] };
-const out = [], shown = () => out.push([lvTeam, $("lv-tl").kids[0].kids[1].kids[0].kids[0], $("lv-team").sets]);
-drawLive(); shown();
-$("lv-team").onchange({ target: { value: "api" } }); shown();
-liveData.teams = [team("web", 2)]; drawLive(); shown();  // the picked team left the page
-out.push($("lv-team").kids.map(o => o.kids[0]));
+const mem = (name, state, more) => ({ name, display: name, state, queued: 0, status: "", ...more });
+const over = { teams: [
+  { id: "web", name: "Web", folder: "Shop", members: [mem("lead", "done", { status_text: "Needs you: pick" }), mem("Integration tests 2", "blocked"), mem("docs", "done"), mem("ux", "idle")] },
+  { id: "api", name: "API", members: [mem("lead", "idle"), mem("server", "working"), mem("qa", "failed"), mem("db", "queued", { queued: 1 })] }] };
+""" + line_of(page, "const ordAt =") + cut("function byFolder", "// Drag and drop") + cut("let liveData", "async function loadLive") + cut("function lvScale", "// The card of a bar") + """
+liveData = { since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00", messages: [],
+  teams: over.teams.map(t => ({ id: t.id, name: t.name, members: t.members.map(m => ({ name: m.name, display: m.display, turns: [] })) })) };
+const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
+const all = (n, f) => n?.kids ? [...f(n) ? [n] : [], ...n.kids.flatMap(k => all(k, f))] : [];
+const tl = () => $("lv-tl").kids[0];
+const rows = () => all(tl(), n => n.p.class === "lv-name" || n.p.class === "lv-row lv-grp" || n.p["data-k"]?.startsWith("li:")).filter(n => n.p.class !== "lv-row lv-grp")
+  .map(n => n.p.href ? n.p.href.split("/").slice(2).filter(x => x !== "chat").join("/") : n.p["data-k"] ? `${n.p["data-k"]} ${text(n)} ${n.p["aria-expanded"]}` : null).filter(Boolean);
+const counts = () => $("lv-stuck").kids.filter(n => n.p.class === "lv-count");
+const press = k => counts().find(n => n.p["data-k"] === `n:${k}`).p.onclick();
+const out = {};
+const snap = key => out[key] = { axis: tl().p.class === "empty" ? text(tl()) : text(tl().kids[1].kids[0]), rows: rows(), counts: counts().map(n => text(n) + (n.p["aria-pressed"] === "true" ? "*" : "")) };
+drawLive(); snap("first");
+out.long = all(tl(), n => n.p.class === "lv-nm").map(n => n.kids.map(text)).find(k => k.length > 1);
+const ux = liveData.teams[0].members[3];  // running by the turns, still idle in the older overview
+ux.turns = [{ start: "2026-12-13T13:59:00+00:00", end: null }]; drawLive(); snap("running"); ux.turns = []; drawLive();
+all(tl(), n => n.p["data-k"] === "li:web")[0].p.onclick(); snap("open");
+$("lv-all").onchange({ target: { checked: true } }); snap("all");
+$("lv-all").onchange({ target: { checked: false } });
+press("blocked"); snap("blocked");
+over.teams[0].members[1].state = "done"; drawLive(); snap("gone");  // the filtered state is over: the count stays, to clear it
+press("blocked"); snap("cleared");
+out.options = all($("lv-team").kids[1], n => true).map(n => n.p.label || n.p.value);
+$("lv-team").onchange({ target: { value: "f:Shop" } }); snap("folder");
+over.teams[0].folder = "Old"; drawLive(); snap("moved");  // the picked folder is gone: all teams again
 console.log(JSON.stringify(out));
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        # the options are filled only when the teams change, so an open list isn't disturbed by a redraw
-        self.assertEqual(json.loads(r.stdout), [["", "2 teams, 3 members", 1], ["api", "1 team, 1 member", 1], ["", "1 team, 2 members", 2], ["All teams", "WEB"]])
+        out = json.loads(r.stdout)
+        # only those working, queued, blocked, failed or needing you; the rest behind one row per team. No folder comes first.
+        self.assertEqual(out["first"], {"axis": "2 teams, 5 of 8 members", "counts": ["1 needs you", "1 blocked", "1 failed", "1 queued"],
+                                        "rows": ["web/lead", "web/Integration tests 2", "li:web ▸2 idle false", "api/server", "api/qa", "api/db", "li:api ▸1 idle false"]})
+        self.assertEqual(out["long"], ["Integration t", "ests 2"])  # the end stays readable
+        self.assertEqual(out["running"]["rows"][:4], ["web/lead", "web/Integration tests 2", "web/ux", "li:web ▸1 idle false"])
+        self.assertEqual(out["open"]["rows"][:5], ["web/lead", "web/Integration tests 2", "li:web ▾2 idle true", "web/docs", "web/ux"])
+        self.assertEqual((out["all"]["axis"], len(out["all"]["rows"])), ("2 teams, 8 members", 8))
+        self.assertEqual((out["blocked"]["rows"], out["blocked"]["counts"][1]), (["web/Integration tests 2"], "1 blocked*"))
+        self.assertEqual((out["gone"]["counts"], out["gone"]["axis"]), (["1 needs you", "0 blocked*", "1 failed", "1 queued"], "No members match."))
+        self.assertEqual((out["cleared"]["counts"], out["cleared"]["axis"]), (["1 needs you", "1 failed", "1 queued"], "2 teams, 7 of 8 members"))  # web's fold is still open
+        self.assertEqual(out["options"], ["Folders", "f:Shop"])
+        self.assertEqual((out["folder"]["axis"], out["folder"]["rows"][0]), ("1 team, 4 members", "web/lead"))
+        self.assertEqual(out["moved"]["axis"].split(",")[0], "2 teams")
 
     def test_page_live_keeps_one_request_and_stops_only_the_cards_turn(self):
         import shutil
@@ -1094,38 +1124,77 @@ console.log(JSON.stringify(out));
             self.skipTest("node not installed")
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
-        line = lambda a: cut(a, "\n") + "\n"
         js = """
-let view = "live", asked = 0, drawn = 0, turns = [], release, used = [], out_tokens = 3100;
-const drawLive = () => drawn++, lvTurn = u => u, span = () => "", time = () => "", poll = f => f;
-const el = (tag, cls, text) => ({ text, setAttribute() {}, before: p => used.push(p.text) });
+let view = "live", asked = 0, drawn = 0, members = 0, turns = [], release, fail = false, out_tokens = 3100, clock = 1, held = false, free;
+Date.now = () => clock;
+const drawLive = () => drawn++, lvTurn = u => u, span = () => "a while", time = t => t, poll = f => f, document = { activeElement: null };
+const el = (tag, cls, text) => ({ textContent: text, setAttribute() {} });
 const h = (tag, p, ...k) => ({ tag, p: p || {}, kids: k, remove() { this.gone = true; }, get disabled() { return this.off ?? this.p.disabled; }, set disabled(v) { this.off = v; } });
-let box; const $ = () => ({ replaceChildren: (...k) => box = k, showModal() {}, querySelectorAll: () => [] });
-const api = async url => url === "/api/members" ? [{ name: "bob", turn: 7, out_tokens }] : asked++ || release === null ? { teams: [{ id: "web", members: [{ name: "bob", turns }] }] } : new Promise(r => release = r);
-""" + line("const tok =") + line("const outTok") + cut("let liveData", "// where a time is") + cut("function openTurn", "  box.showModal();") + """  box.showModal();
+let box; const card = { open: false, textContent: "", replaceChildren: (...k) => box = k, showModal() { this.open = true; }, querySelectorAll: () => [] };
+const stale = { textContent: "" }, $ = id => id === "lv-stale" ? stale : card;
+const api = async url => { if (url === "/api/members") { members++; return [{ name: "bob", turn: 7, out_tokens }]; }
+  if (fail) throw new Error("down");
+  const d = { teams: [{ id: "web", members: [{ name: "bob", turns }] }] };
+  if (held) { held = false; return new Promise(r => free = () => r(d)); }  // an answer that comes late, with what was so then
+  return asked++ || release === null ? d : new Promise(r => release = r); };
+""" + line_of(page, "const tok =") + line_of(page, "const outTok") + cut("let liveData", "// where a time is") + cut("const lvWhen", "  box.showModal();") + """  box.showModal();
 }
+""" + cut("function keepFocus", "\n}\n") + """
+}
+const leave = () => {
+""" + line_of(page, '  if (view === "live") poll(loadLive)()') + """
+};
 (async () => {
-  const out = [], tick = () => new Promise(r => setTimeout(r));
+  const out = [], tick = () => new Promise(r => setTimeout(r)), stop = () => box.at(-1).kids.at(-1), tokens = () => box.at(-3).textContent || "";
+  const state = () => stop().gone ? "gone" : stop().disabled ? "off" : "on", bob = [{ id: "web", name: "Web", members: [] }, { name: "bob" }];
   const one = loadLive(); await loadLive(); out.push(asked);  // the second tick is skipped
-  view = "dash"; release({}); await one; out.push(drawn);  // left Live: the answer is ignored
+  view = "dash"; release({ teams: [] }); await one; out.push(drawn);  // left Live: the answer is ignored
   view = "live"; await loadLive(); out.push(asked, drawn);
   const u = { start: "s1", from: "you", text: "go", end: null };
   for (const last of [u, { ...u, start: "s2" }, { ...u, end: "e" }]) {
-    turns = [last]; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, u); await tick();
-    const stop = box.at(-1).kids.at(-1); out.push(stop.gone ? "gone" : stop.disabled ? "off" : "on");
+    turns = [last]; openTurn(...bob, u); await tick(); out.push(state());
   }
-  openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, { ...u, start: null }); out.push(box.at(-1).kids.at(-1));
-  await tick(); out.push(used.splice(0));
+  openTurn(...bob, { ...u, start: null }); out.push(stop());
   // a start further back than the log tail: no Stop, but the tokens; none yet (or Codex): no line
-  turns = [{ ...u, start: null }]; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, turns[0]); await tick(); out.push(used.splice(0));
-  out_tokens = null; openTurn({ id: "web", name: "Web", members: [] }, { name: "bob" }, turns[0]); await tick(); out.push(used.splice(0));
+  turns = [{ ...u, start: null }]; openTurn(...bob, turns[0]); await tick(); out.push(tokens());
+  out_tokens = null; openTurn(...bob, turns[0]); await tick(); out.push(tokens());
+  // the open card follows the polls: the tokens, then the end and outcome, without Stop
+  out_tokens = 100; turns = [u]; openTurn(...bob, u); await tick(); out.push(tokens());
+  out_tokens = 200; await loadLive(); out.push([tokens(), state()]);
+  turns = [{ ...u, end: "s9", outcome: "done" }]; await loadLive(); out.push([box[1].textContent, tokens(), state()]);
+  members = 0; await loadLive(); out.push(members);  // a finished turn: its member isn't asked for again
+  // no fresh answer for a while: a note, gone with the next one
+  const note = () => stale.textContent ? "stale" : "";
+  fail = true; const failed = () => loadLive().catch(() => {});
+  clock = 1000; await failed(); out.push(note());
+  clock = 12000; await failed(); out.push(note());
+  fail = false; await loadLive(); out.push(note());
+  // leaving Live drops an unanswered poll's clock: no "stale" on the way back
+  clock = 20000; fail = true; await failed(); view = "dash"; leave();
+  clock = 40000; view = "live"; await failed(); out.push(note()); fail = false; await loadLive();
+  // the opening ask answers after a later poll: what the card shows stays
+  turns = [u]; held = true; openTurn(...bob, u); await tick();
+  turns = [{ ...u, end: "s9", outcome: "done" }]; await loadLive(); free(); await tick(); out.push([box[1].textContent, tokens(), state()]);
+  // the turn's start left the log tail under an armed Stop
+  turns = [u]; openTurn(...bob, u); await tick(); const armed = state();
+  turns = [{ ...u, start: null }]; await loadLive(); out.push([armed, tokens(), state()]);
+  // focus, when what had it is gone: the lane, the team's Idle row, the Team filter (all `card` here)
+  let keys = []; const got = [];
+  card.querySelectorAll = () => keys.map(k => ({ dataset: { k }, focus: () => got.push(k) }));
+  card.focus = () => got.push("filter");
+  for (keys of [["ln:web/bob", "li:web"], ["li:web"], []]) card.onclose();
+  const lane = { dataset: { k: "ln:web/bob" } }; document.activeElement = lane; keys = ["li:web"];
+  keepFocus({ contains: () => true, querySelectorAll: card.querySelectorAll }, () => {});
+  out.push(got);
   console.log(JSON.stringify(out));
 })();
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        line_ = "This turn: 3.1k tokens out"  # once, on the card whose turn was still the running one
-        self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", "", [line_], [line_], []])
+        line = "This turn: 3.1k tokens out"  # only on a card whose turn is still the running one
+        self.assertEqual(json.loads(r.stdout), [1, 0, 2, 1, "on", "gone", "gone", "", line, "", "This turn: 100 tokens out",
+                                                ["This turn: 200 tokens out", "on"], ["s1 to s9, done", "", "gone"], 0, "", "stale", "",
+                                                "", ["s1 to s9, done", "", "gone"], ["on", "", "gone"], ["ln:web/bob", "li:web", "filter", "li:web"]])
 
     def test_page_automations_list_every_team_from_one_request(self):
         import shutil

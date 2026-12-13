@@ -234,6 +234,7 @@ function keepFocus(box, redraw) {
   // a member folded under Idle, or the Idle row left with its last member: the Idle row, else the team's arrow
   const id = /^[mi]:([^/]+)/.exec(had)?.[1];
   if (!to && id) to = find(`i:${id}`) || find(`c:${id}`);
+  if (!to && /^(tb|ln|li):/.test(had)) to = lvNear(had);  // Live
   to?.focus({ preventScroll: true });
   // starred or unstarred: the star went elsewhere in the tree, maybe off screen. A plain redraw leaves the scroll alone.
   if (to && had.startsWith("s:") && to.ariaPressed !== pressed) to.scrollIntoView({ block: "nearest" });
@@ -540,7 +541,7 @@ function route() {
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
   for (const p of ["activity", "artifacts"]) $(`nav-${p}`).href = view === "team" ? `#/${p}/${id}` : `#/${p}`;  // from a team, its own first
   if (view === "activity") journalTeam = id || "";
-  if (view === "live") poll(loadLive)(); else $("lv-card").close?.();  // Back under an open card must not leave it modal and unseen
+  if (view === "live") poll(loadLive)(); else { liveWait = 0; $("lv-card").close?.(); }  // Back under an open card must not leave it modal and unseen; an unanswered poll isn't stale data on return
   if (view === "artifacts") artTeam = id || "";
   if (view === "new") drawNewTeam();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
