@@ -6490,6 +6490,19 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         p.unlink()
         self.assertEqual([x["key"] for x in mod.set_pin("lead", "k", "you", "t", "hi", True)], ["k"])
 
+    def test_bad_pins_are_dropped_and_not_written_over(self):
+        mod, p = self.in_process()[0], self.home / "pins" / "lead.json"
+        p.parent.mkdir(exist_ok=True)
+        good = {"key": "k", "who": "you", "ts": "t", "text": "hi"}
+        bad = ['{"key": "n", "who": "you", "ts": NaN, "text": "x"}', '{"key": "i", "who": "you", "ts": "t", "text": 1e999}',
+               '{"key": "l", "who": ["you"], "ts": "t", "text": "x"}', '{"key": "short"}', '"x"', "null"]
+        for text, want in (("[%s]" % ", ".join([json.dumps(good), *bad]), [good]), ('{"key": "k"}', []), ("{}", []), ("Infinity", []), ("[" * 100000, [])):
+            p.write_text(text)
+            self.assertEqual(mod.read_pins("lead"), want, text[:40])
+            with self.assertRaises(ValueError):  # an edit would lose what was dropped
+                mod.set_pin("lead", "new", "you", "t", "hi", True)
+            self.assertEqual(p.read_text(), text)
+
     def test_argv_keeps_the_fs_encoding(self):
         # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
         r = json.loads((self.home / "roster.json").read_text())

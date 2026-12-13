@@ -543,9 +543,18 @@ MAX_PINS = 50  # per member; at the limit a new pin is refused until one is unpi
 
 
 def read_pins(name, strict=False):
+    """The member's pins. The member can write the file, so only well-shaped ones are served (no NaN or nesting reaches the
+    page). strict (set_pin): a damaged, blank or unreadable file fails instead, so it isn't written over."""
     check_name(name)
     text = read("pins", f"{name}.json", strip=not strict, strict=strict)
-    return json.loads(text) if text else []  # strict (set_pin): a damaged, blank or unreadable one fails, so it isn't written over
+    try:
+        got = json.loads(text) if text else []
+    except (ValueError, RecursionError):
+        got = None
+    pins = [p for p in got if isinstance(p, dict) and set(p) == {"key", "who", "ts", "text"} and all(isinstance(v, str) for v in p.values())] if isinstance(got, list) else []
+    if strict and (not isinstance(got, list) or len(pins) != len(got)):
+        raise ValueError(f"pins/{name}.json is damaged: fix or delete it")
+    return pins
 
 
 def set_pin(name, key, who, ts, text, on):
