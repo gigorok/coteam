@@ -2089,7 +2089,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const unmic = () => {}, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
+const unmic = () => {}, talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
@@ -2135,7 +2135,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const unmic = () => {}, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
+const unmic = () => {}, talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -3478,10 +3478,11 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             self.skipTest("node not installed")
         chat = (ROOT / "chat.js").read_text()
         part = chat[chat.index("function drawVoice("):chat.index('$("voicebtn").onclick')] + chat[chat.index("const Recognition = "):chat.index("const MIC_ERRORS")]
-        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = null, hush = () => {{}}, unmic = () => {{}}, window = {window};
+        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = {synth}, hush = () => {{}}, unmic = () => {{}}, window = {window};
 {part}
-drawVoice({{}}, false); console.log($("micbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip() for window in ("{}", "{ SpeechRecognition: class {} }")]
-        self.assertEqual(out, ["true", "false"])
+drawVoice({{}}, false); console.log($("micbtn").hidden, $("talkbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip()
+               for window, synth in (("{}", "{}"), ("{ SpeechRecognition: class {} }", "null"), ("{ SpeechRecognition: class {} }", "{}"))]
+        self.assertEqual(out, ["true true", "false true", "false false"])  # a conversation needs both hearing and speech
 
     def test_page_mic_listens_for_the_picked_language_then_the_voices(self):
         import shutil
@@ -3578,10 +3579,10 @@ const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...ki
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
 let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = { querySelector: () => null };
 $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
-let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
+let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -3597,18 +3598,19 @@ URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
-let sayGate = {}; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
+let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 window.webkitSpeechRecognition = class {
   constructor() { recs.push(this); this.log = []; }
   start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
 };
-const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) unmic(); },  // as the real one begins
+   disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : k === "coteam.voicelang" && voiceWant.startsWith("say:") ? "uk-UA" : null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
-  calls++; await 0;
+  calls++; await logGate;
   if (down) throw new Error("down");
   urls.push(url);
   const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -3820,6 +3822,64 @@ const out = {};
   select("qa"); await wait(); let release; sayGate = new Promise(ok => release = ok);
   box_.value = "already sent"; const made = recs.length, sending_ = $("say").requestSubmit(); await click(); out.pending = [recs.length - made, pressed];
   release({}); await sending_; sayGate = {}; await click(); hear(["new speech", true]); await ended(); out.pending.push(sent_());
+  // conversation: the mic, what is heard is sent, the summary is spoken, the mic again
+  const qa = () => members.find(m => m.name === "qa"), on = $("talkbtn"); let talking_;
+  on.setAttribute = (k, v) => { talking_ = v; };
+  const listed_now = state => { Object.assign(qa(), { busy: false, queued: 0, background: [], answers: [] }, state); memAt = ++memSeq; };  // a members list asked for now
+  const mics = () => recs.length, state = () => [talking_, pressed];
+  const say_ = async text => { hear([text, true]); await ended(); return sent_(); };
+  const answered = async voice => { LOGS.qa.push({ ...entry(30), from: "qa", kind: "msg", ...(voice && { voice }) }); await loadLog(); await wait(); };
+  await go("#/teams/t/chat/qa"); await wait(); qa().voice = false; voicePosts.length = 0; box_.value = ""; spoke.splice(0); pressed = "false";
+  let n = mics(); await on.onclick(); await wait(); qa().voice = true; out.talk = [mics() - n, state(), voicePosts.splice(0)];
+  out.talk.push(await say_("hi")); n = mics();
+  await loadLog(); out.talk.push(mics() - n);  // the list is older than the message: it doesn't know yet
+  listed_now({ busy: true }); await loadLog(); out.talk.push(mics() - n);  // working
+  await answered("spoken"); out.talk.push(mics() - n, spoke.length);  // not while it plays
+  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n);  // played, but the turn goes on
+  await answered("and more"); out.talk.push(spoke.length);  // so its later summary is heard
+  listed_now(); await loadLog(); out.talk.push(mics() - n);  // over, still playing
+  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n, state());
+  await say_("again"); n = mics(); listed_now({ queued: 1 }); await loadLog(); out.talk.push(mics() - n);
+  // background tasks keep it busy: an answer, or a topic made elsewhere, doesn't end the turn
+  listed_now({ busy: true, background: [{}], answers: ["t9"], topics: [{ answers: [] }] }); await loadLog(); out.talk.push(mics() - n);
+  delete qa().topics;
+  listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
+  replyTo = { from: "qa", text: "q" }; hear(["a reply", true]); await ended(); out.talk.push(sent_().length, state());  // a reply sent goes on
+  listed_now(); await loadLog(); await wait(); n = mics(); winOn.keydown({ key: "Escape", preventDefault() {} }); out.ends = [state()];
+  listed_now(); await loadLog(); await wait(); out.ends.push(mics() - n);
+  const ends = async (name, how) => { await on.onclick(); await wait(); await how(); await wait(); out.ends.push([name, ...state()]); };
+  await ends("silence", ended);
+  await ends("stop voice", () => $("hush").onclick());
+  await ends("typing", () => unmic(true));
+  await ends("toggle", () => on.onclick());
+  await ends("chat", () => select("lead"));
+  select("qa"); await wait(); await on.onclick(); await wait(); await say_("bye"); await answered("unheard"); await playing();
+  async function playing() { const c = cancels; winOn.keydown({ key: "Escape", preventDefault() {} }); n = mics(); spoke.splice(0).forEach(u => u.onend()); await wait(); out.playing = [cancels - c, mics() - n, state()]; }
+  const esc = () => winOn.keydown({ key: "Escape", preventDefault() {} }), turnOn = async () => { await on.onclick(); await wait(); };
+  // a poll that saw one send's turn over, back only after a newer conversation's send
+  await turnOn(); await say_("one"); listed_now(); let free; logGate = new Promise(r => free = r); const held = loadLog();
+  esc(); await turnOn(); await say_("two"); listed_now(); n = mics(); free(); logGate = 0; await held; await wait(); out.oldpoll = [mics() - n];
+  await loadLog(); out.oldpoll.push(mics() - n); esc();
+  // voice on fails for a conversation that has ended: the newer one goes on
+  qa().voice = false; let fail; voiceGate = new Promise((ok, no) => fail = no);
+  const first = on.onclick().catch(e => e.message); await wait(); esc(); qa().voice = true; await turnOn();
+  fail(new Error("late")); out.late = [await first, ...state()]; voiceGate = undefined;
+  box_.value = ""; n = mics(); await $("say").requestSubmit(); await wait(); out.empty = [sent_(), ...state(), mics() - n];  // Enter on nothing
+  // a choice clicked while the summary plays is a send too
+  await say_("three"); listed_now(); await answered("choose"); n = mics();
+  await sendTo("t", "qa", "option"); sent_(); spoke.splice(0)[0].onend(); await wait(); out.choice = [mics() - n];
+  listed_now(); await loadLog(); out.choice.push(mics() - n); esc();
+  // a choice still on its way: the send before it, over and read, doesn't restart the mic; refused, the conversation ends
+  const posting = () => { let p; sayGate = new Promise((ok, no) => p = { ok, no }); return p; };
+  await turnOn(); await say_("four"); listed_now(); await answered("choose"); n = mics();
+  let post = posting(); const refused = sendTo("t", "qa", "option").catch(e => e.message); await wait();
+  spoke.splice(0)[0].onend(); await wait(); out.unsent = [mics() - n];
+  post.no(new Error("refused")); out.unsent.push(await refused, ...state()); sayGate = {}; sent_();
+  // two choices on their way: the first one's arrival doesn't count for the second
+  await turnOn(); await say_("five"); n = mics(); post = posting(); const one = sendTo("t", "qa", "one"), post2 = posting(), two = sendTo("t", "qa", "two");
+  post.ok({}); await one; listed_now(); await loadLog(); await wait(); out.overlap = [mics() - n];
+  post2.ok({}); await two; listed_now(); await loadLog(); await wait(); out.overlap.push(mics() - n); sayGate = {}; sent_(); esc();
+  drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
 """
@@ -3842,6 +3902,19 @@ const out = {};
         self.assertEqual(out["cancel"], ["start,abort", ["draft", "false", []], ["draft", "false", []], 1, ["draft", "false", []]])
         self.assertEqual(out["error"], [["draft", "false", []], "The microphone isn't allowed:", "", ["draft", "false", []], ["no final", "false", []]])
         self.assertEqual(out["byHand"], ["abort", [["qa", "by hand"]]])
+        heard = lambda t: [["qa", t]]
+        self.assertEqual(out["talk"], [1, ["true", "true"], [{"name": "qa", "on": True}], heard("hi"), 0, 0, 0, 1, 0, 1, 0, 1, ["true", "true"],
+                                       0, 0, 1, 1, ["true", "false"]])
+        self.assertEqual(out["oldpoll"], [0, 1])
+        self.assertEqual(out["late"], ["late", "true", "true"])
+        self.assertEqual(out["empty"], [[], "true", "true", 0])
+        self.assertEqual(out["choice"], [0, 1])
+        self.assertEqual(out["unsent"], [0, "refused", "false", "false"])
+        self.assertEqual(out["overlap"], [0, 1])
+        off = ["false", "false"]
+        self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
+        self.assertEqual(out["playing"], [1, 0, off])
+        self.assertEqual(out["talkbtn"], [False, True])  # none in a read-only chat
         self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
         self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
         self.assertEqual(out["button"], [[False, False, "false", "Voice answers: off"], [False, True, "true", "Voice answers: on"],
