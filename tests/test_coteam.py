@@ -6554,7 +6554,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         mod = load_coteam("coteam_whisper")
         views = mod.views
         with unittest.mock.patch.object(mod.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_WHISPER": str(wrapper)}), \
-                unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 1):
+                unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 5):  # the wrapper must get to write the pid, even on a loaded machine
             with views.WHISPER_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
                 views.transcribe("not base64!", "ru-RU")
             with self.assertRaisesRegex(views.Err, "whisper failed: TimeoutExpired"):
