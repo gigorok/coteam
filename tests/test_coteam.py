@@ -8342,6 +8342,48 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(t[a]["answered"], "t21")
         self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
 
+    def test_members_list_the_latest_answers_with_no_topic(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        a = self.new_topic("a")
+        logs = self.home / "logs"
+        logs.mkdir(exist_ok=True)
+        answers = lambda: {m["name"]: m["answers"] for m in self.get_api("/api/members")}
+        line = lambda who, kind, ts, **more: json.dumps({"ts": ts, "from": who, "kind": kind, "text": "x", **more}) + "\n"
+        result = lambda who, ts, to="you", **more: line(who, "result", ts, to=to, **more)
+        (logs / "lead.jsonl").write_text("".join(result("lead", f"t{i:02}") for i in range(22))
+                                         + result("lead", "t90", "bob") + result("lead", "t99", topic=a))
+        # whose line started the turn: only the human's count for a member, though a turn on a reply is marked "you" too
+        turns = [("you", "msg", "you", "1"), ("lead", "msg", "lead", "2"), ("lead", "reply", "you", "3"),
+                 ("coteam", "msg", "you", "4"), ("you", "msg", "you", "5")]
+        (logs / "bob.jsonl").write_text(result("bob", "u0")  # its start is unknown
+                                        + "".join(line(frm, kind, f"u{n}", incoming=True) + result("bob", f"u{n}", to) for frm, kind, to, n in turns))
+        got = answers()
+        self.assertEqual(got["lead"], ["t90"] + [f"t{i:02}" for i in range(21, 2, -1)])  # to anyone; none of a topic's
+        self.assertEqual(got["bob"], ["u5", "u1", "u0"])
+        self.assertEqual(self.lead_topics()[a]["answers"], ["t99"])
+        # a log from before the mark: a reply, or someone else's message, starts a turn
+        (logs / "bob.jsonl").write_text("".join(line(frm, kind, f"o{n}") + line("bob", "msg", f"o{n}") + result("bob", f"o{n}")
+                                                for n, frm, kind in ((1, "you", "msg"), (2, "lead", "reply"), (3, "lead", "msg"))))
+        self.assertEqual(answers()["bob"], ["o1"])
+        self.coteam("fire", "bob")
+        self.assertEqual(answers()["bob"], [])  # the badge has no fired members
+
+    def test_a_message_to_itself_is_not_an_answer_to_the_human(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        log = self.home / "logs" / "bob.jsonl"
+        line = lambda who, kind, ts, **more: json.dumps({"ts": ts, "from": who, "kind": kind, "text": ts, **more}) + "\n"
+        log.write_text(line("you", "msg", "s1", incoming=True) + line("bob", "msg", "s2") + line("bob", "result", "s3", to="you")
+                       + line("bob", "msg", "s4", incoming=True))  # `coteam say bob`, from bob
+        bob = lambda url, pick: pick(next(m for m in url if m["name"] == "bob"))
+        sidebar = lambda: bob(self.get_api("/api/overview")["teams"][0]["members"], lambda m: (m["answer"]["text"], m["answer"]["to"]))
+        self.assertEqual(sidebar(), ("s2", "you"))  # the message itself is no answer
+        with log.open("a") as f:
+            f.write(line("bob", "msg", "s5") + line("bob", "result", "s6", to="bob"))
+        self.assertEqual(sidebar(), ("s5", "bob"))  # no dot for it
+        self.assertEqual(bob(self.get_api("/api/members"), lambda m: m["answers"]), ["s3"])  # nor a count
+
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
