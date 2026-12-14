@@ -6372,7 +6372,7 @@ if "FAIL" in prompt:
     sys.exit(3)
 while "HOLD" in prompt and not os.path.exists(__file__ + ".go"):
     time.sleep(0.02)
-sys.stdout.buffer.write("\n  Привет, \n\n мир.  \n".encode())
+sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Привет, \n\n мир.  \n").encode())
 ''')
         fake.chmod(0o755)
         model.write_bytes(b"m")
@@ -6395,6 +6395,9 @@ sys.stdout.buffer.write("\n  Привет, \n\n мир.  \n".encode())
             self.assertNotIn("--prompt", ran()[-1][0])
         self.assertEqual(ran()[-1][0][3], "en")
         self.assertEqual(ask(prompt="x" * 500)[0], 200)
+        for printed, text in ((" [BLANK_AUDIO]\n", ""), ("[Music]\n (музыка) \n[ Silence ]", ""),  # non-speech markers are dropped
+                              ("[Music] Привет (смех) мир [BLANK_AUDIO]", "Привет мир"), ("f(x), a[0] и (не закрыто", "f(x), a[0] и (не закрыто")):
+            self.assertEqual(ask(prompt="SAY:" + printed), (200, {"text": text}), printed)
         before = len(ran())
         for kw, why in [({"audio": "not base64!"}, "base64"), ({"audio": None}, "base64"), ({"audio": 7}, "base64"), ({"audio": "ёё"}, "base64"),
                         ({"audio": ""}, "WAV"), ({"audio": b64(b"OggS" + wav[4:])}, "WAV"), ({"audio": b64(b"RIFF\x04\0\0\0AVI data")}, "WAV"),

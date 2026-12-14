@@ -216,8 +216,13 @@ def whisper():
     return (exe, model) if exe and os.path.isfile(model) else None
 
 
+# [BLANK_AUDIO], [ Silence ], (музыка): what whisper prints where nobody speaks. Only standing alone: not f(x) or a[0]
+# shortcut: words whisper puts in brackets of their own go too; list the markers if that loses speech
+NON_SPEECH = re.compile(r"(?<!\S)(?:\[[^\[\]]*\]|\([^()]*\))(?!\S)")
+
+
 def transcribe(audio, lang, prompt=None):
-    """The words in `audio` (a base64 WAV), by whisper.cpp on this machine."""
+    """The words in `audio` (a base64 WAV), by whisper.cpp on this machine; "" if there are none."""
     found = whisper()
     if not found:
         raise Err("whisper is not set up: see Settings")
@@ -244,7 +249,7 @@ def transcribe(audio, lang, prompt=None):
             raise Err(f"whisper failed: {type(e).__name__}") from None
         finally:
             WHISPER_LOCK.release()
-    return " ".join(x.strip() for x in out.decode("utf-8", "replace").splitlines() if x.strip())
+    return " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
