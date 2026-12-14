@@ -212,6 +212,8 @@ def serve(port):
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
                 # automations aren't scoped to a team: `team` is the automation's own (add, edit), and ignored by the rest
                 if self.path == "/api/schedule-add":
+                    if b.get("topic") is not None and not isinstance(b["topic"], str):
+                        raise Err("topic must be text")
                     return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team(), topic=b.get("topic"))})
                 if self.path == "/api/schedule-edit":
                     if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name", "topic")):

@@ -5908,6 +5908,27 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             mod.run_schedules(datetime(2030, 1, 7, 10, 0))
             line = json.loads(queue.read_text().splitlines()[-1])
             self.assertEqual((line["text"], line["topic"], closed()), ("[schedule] ping", runs, None))
+            # validate, reopen and queue are under the topic lock: a Close waits; a failed or refused send changes nothing
+            sched = sys.modules["coteam_lib.schedules"]
+            send, closing = sched.send, threading.Thread(target=mod.save_topic, args=(runs,), kwargs={"closed": True})
+
+            def close_meanwhile(*a, **kw):
+                closing.start()
+                closing.join(0.2)
+                self.assertTrue(closing.is_alive(), "Close didn't wait for the run")
+                return send(*a, **kw)
+            with unittest.mock.patch.object(sched, "send", close_meanwhile):
+                mod.schedule_run(sid, "you")
+            closing.join()
+            was = closed()
+            self.assertTrue(was)
+            with unittest.mock.patch.object(sched, "send", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                mod.schedule_run(sid, "you")
+            self.assertEqual(closed(), was)
+            before = queue.read_text()
+            with self.assertRaisesRegex(mod.Err, "no topic"):
+                mod.post("lead", "ping", topic="00000000")
+            self.assertEqual(queue.read_text(), before)
             # a topic that isn't there: kept and not sent, and the list says why
             before = queue.read_text()
             mod.edit_schedules(lambda lst: lst[0].update(last=None, kick=None, topic="00000000"))
@@ -5921,8 +5942,8 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertEqual(status, 400)
         self.assertIn("no topic 00000000", body["error"])
         add = {"to": "lead", "at": "09:00", "days": "daily", "text": "x"}
-        for t in (hers, 5):
-            self.assertEqual(self.post("/api/schedule-add", {**add, "topic": t})[0], 400)
+        for t in (hers, 5, 0, False, [], {}):
+            self.assertEqual(self.post("/api/schedule-add", {**add, "topic": t})[0], 400, t)
         listed = lambda i=sid: next(x for x in self.get_api("/api/schedules") if x["id"] == i)
         self.assertIsNone(listed(self.post("/api/schedule-add", {**add, "topic": None})[1]["id"])["topic"])
         edit = lambda **kw: self.post("/api/schedule-edit", {"id": sid, **kw})[0]

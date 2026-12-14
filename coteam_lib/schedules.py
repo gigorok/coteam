@@ -308,11 +308,28 @@ def schedule_due(sc, at_time):
 
 def post(to, text, frm="you", topic=None):
     """A schedule's message, with a "[schedule] " prefix to show where it came from. A due run goes like a human's (a sender
-    like "schedule" would get the member's answer routed to it). Into `topic` of the current team, reopening it if closed.
-    False: queued, but no drainer started."""
-    if topic and any(t["id"] == topic and t.get("closed") for t in read_topics()):
-        save_topic(topic, closed=False)
-    return send(to, "[schedule] " + text, frm, into=topic)
+    like "schedule" would get the member's answer routed to it). Into `topic` of the current team's chat with `to`, under the
+    topic lock so no Close slips in between: a closed one is reopened, and closed again if the message couldn't be queued.
+    False: queued, but no drainer started. Raises only before the message is queued."""
+    if not topic:
+        return send(to, "[schedule] " + text, frm)
+    from .turns import run_file
+    with locked("topics", at=run_file("topics.lock")):
+        saved = read_topics(strict=True)
+        t = next((t for t in saved if t["id"] == topic and t["member"] == to), None)
+        if not t:
+            raise Err(f"no topic {topic} in {to}'s chat")
+        was = t.get("closed")
+        if was:  # before the send: a failed write here must not come after the message is queued, or it is sent again
+            t["closed"] = None
+            write_json(run_file("topics.json"), saved)
+        try:
+            return send(to, "[schedule] " + text, frm, into=topic)
+        except Exception:
+            if was:
+                t["closed"] = was
+                write_json(run_file("topics.json"), saved)
+            raise
 
 
 def schedule_run(sid, frm):
