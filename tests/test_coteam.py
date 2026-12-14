@@ -1046,9 +1046,9 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         page = page_text()
         code = page[page.index("function autoName"):page.index("\n}\n", page.index("function openAutomation")) + 3]
         js = """
-let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [], sent = [], topics = [];
+let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [], sent = [], topics = [], held = null;
 const topic = (id, name, closed = null) => ({id, name, closed});
-const server = {a: [{name: "rita", topics: [topic("t1", "Nightly"), topic("t2", "Old", "2026-12-01")]}, {name: "lead", topics: []}]};
+const server = {a: [{name: "rita", topics: [topic("t1", "Nightly"), topic("t2", "Old", "2026-12-01")]}, {name: "lead", topics: []}], constructor: [{name: "rita", topics: [topic("c1", "Own")]}]};
 const h = (tag, a, ...kids) => {
   const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", isConnected: true, append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
   if (tag === "select") {  // as a real one: only a listed value sticks, a refill selects the first
@@ -1060,15 +1060,16 @@ const h = (tag, a, ...kids) => {
 };
 const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}}, page_ = {}, $ = () => page_;
 const T = (id, ...m) => ({id, name: id, members: m.map(name => ({name, display: name}))});
-const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob")], teamOf = id => teams.find(t => t.id === id);
-const api = async (url, body, t) => { if (!body) return structuredClone(server[t] ?? []);
-  if (url === "/api/topic") { topics.push([body.member, body.name, t]); server[t][0].topics.push(topic("t3", body.name)); return {id: "t3"}; }
+const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob"), T("constructor", "lead", "rita")], teamOf = id => teams.find(t => t.id === id);
+const api = async (url, body, t) => {
+  if (!body) { const now = structuredClone(server[t] ?? []); return held ? new Promise((res, rej) => held.push({answer: () => res(now), rej})) : now; }  // held: answered later, as the server was then
+  if (url === "/api/topic") { topics.push([body.member, body.name, t]); const id = `t${2 + topics.length}`; server[t][0].topics.push(topic(id, body.name)); return {id}; }
   calls.push([url.slice(14), t, body.to]); sent.push(body.topic); if (fail) throw new Error("no"); };
 const drawAutomations = async () => drawn++;
 """ + code + """
 const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
   const [tsel, msel, , tps] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
-  return {tsel, msel, tps, err, form, opts: () => tps.kids.map(o => o.textContent ?? o.kids[0]), pick: v => { tps.value = v; tps.onchange(); }, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
+  return {tsel, msel, tps, err, form, save: made.find(n => n.tag === "button" && n.a.class === "primary"), opts: () => tps.kids.map(o => o.textContent ?? o.kids[0]), pick: v => { tps.value = v; tps.onchange(); }, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
 (async () => {
   const out = [];
   let d = open(); out.push([d.tsel.a.disabled ?? false, d.tsel.a.required, d.msel.a.required, d.picked()]);
@@ -1090,12 +1091,40 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
   d = open({topic: "t1"}); await wait(); d.pick(""); await d.submit(); tp.push(sent.splice(0));
   d = open({topic: "t2"}); await wait(); tp.push([d.tps.value, d.opts()]);  // the kept one stays, closed or not
   d = open({name: "Night check"}); await wait(); d.pick("new"); fail = true; await d.submit(); await wait(); fail = false; await d.submit();
-  tp.push([topics, sent.splice(0), d.tps.value]);  // the save failed: the retry uses the topic already made
-  d = open({text: " "}); await wait(); d.pick("new"); await d.submit(); tp.push([topics.length, sent, d.err.textContent]);
+  tp.push([topics.slice(), sent.splice(0), d.tps.value]);  // the save failed: the retry uses the topic already made
+  d = open({text: " "}); await wait(); d.pick("new"); await d.submit(); tp.push([topics.length, sent.slice(), d.err.textContent]);
+  // a saved topic the chat hasn't got stays picked, so another edit can't move the automation to All
+  d = open({topic: "gone1"}); await wait(); tp.push([d.tps.value, d.opts().slice(0, 2)]); await d.submit();
+  d.go("b"); await wait(); tp.push([sent.splice(0), d.tps.value]);  // another team is another chat
+  d = open(); d.go("constructor"); await wait(); tp.push(d.opts());
+  // a second submit while the first is on its way does nothing; after a failure Save works again
+  d = open(); await wait(); d.pick("new"); const two = [d.submit(), d.submit()], off = d.save.disabled; await Promise.all(two);
+  tp.push([off, d.save.disabled, topics.length, sent.splice(0).length]);
+  // names asked for before the topic was made come in late: they don't unpick it, before the fresh ones or after
+  const late_ = [];
+  for (const order of [[0, 1], [1, 0]]) {
+    held = []; d = open({name: "Slow"}); d.pick("new"); fail = true; await d.submit(); fail = false;
+    const made_ = sent.splice(0)[0], got_ = [];
+    for (const i of order) { held[i].answer(); await wait(); got_.push(d.tps.value === made_); }
+    held = null; await d.submit(); late_.push([got_, sent.splice(0)[0] === made_, d.opts().includes("Slow")]);
+  }
+  tp.push(late_);
+  // the member changed while the topic was being made: the next save makes one in the new chat
+  d = open(); await wait(); d.pick("new"); fail = true; const moving = d.submit(); d.msel.value = "lead"; d.msel.onchange(); await moving; fail = false; tp.push(d.tps.value);
+  // a load that fails says so only while its team is the one picked
+  held = []; d = open(); d.go("b"); held[0].rej(new Error("boom")); await wait(); const stale_ = d.err.textContent;
+  d = open(); held[2].rej(new Error("boom")); await wait(); const shown = d.err.textContent; d.go("b"); tp.push([stale_, shown, d.err.textContent]); held = null;
   console.log(JSON.stringify([out, tp]));
 })();"""
         out, tp = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        early, early_sent, loaded, other, none, closed, new, empty = tp
+        early, early_sent, loaded, other, none, closed, new, empty, missing, moved_off, own, twice, slow, moved_on, load_errors = tp
+        self.assertEqual(missing, ["gone1", ["No topic", "Missing topic"]])
+        self.assertEqual(moved_off, [["gone1"], ""])
+        self.assertIn("Own", own)
+        self.assertEqual(twice, [True, False, 2, 1])
+        self.assertEqual(slow, [[[True, True], True, True]] * 2)
+        self.assertEqual(moved_on, "new")
+        self.assertEqual(load_errors, ["", "Could not load topics: boom", ""])
         self.assertEqual(early, ["t1", ["No topic", "Loading…", "New topic: go"]])
         self.assertEqual(early_sent, ["t1"])
         self.assertEqual(loaded, ["t1", ["No topic", "Nightly", "New topic: go"]])

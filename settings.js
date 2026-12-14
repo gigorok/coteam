@@ -524,23 +524,29 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   const tsel = h("select", { required: true }, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select", { required: true }), at = h("input", { type: "time", value: "09:00", required: true });
   const kind = h("select", null, [["daily", "Daily"], ["mon-fri", "Weekdays (mon-fri)"], ["sat-sun", "Weekends (sat-sun)"], ["", "Custom"]].map(([v, l]) => h("option", { value: v }, l)));
   const days = h("input", { placeholder: "mon,wed or mon-fri", "aria-label": "Custom days", hidden: true });
-  // Topic: none, one of the member's open ones (or the kept one, closed or not), or a new one named after the automation.
-  const tps = h("select", null), fresh = h("option", { value: "new" }), got = {};  // got: team id -> its /api/members
+  // Topic: none, one of the member's open ones (or the kept one, closed, missing or not), or a new one named after the automation.
+  const tps = h("select", null), fresh = h("option", { value: "new" });
+  const got = new Map(), latest = new Map();  // team id -> its /api/members; -> the only request for it whose answer counts
   let topic = edit?.topic ?? "";
   const newName = () => [...(name.value.trim() || autoName(text.value) || first(text.value.trim()))].slice(0, 80).join("");  // 80: the server's limit
   const relabel = () => { fresh.textContent = ["New topic", newName()].filter(Boolean).join(": "); };
+  const dropTopic = () => { if (topic !== "new") topic = ""; };  // another team's or member's chat
   const fillTopics = () => {
-    const all = got[tsel.value], list = all && (all.find(m => m.name === msel.value)?.topics ?? []);
-    if (list && topic !== "new" && !list.some(t => t.id === topic)) topic = "";  // another member's
-    const kept = list ? list.filter(t => !t.closed || t.id === edit?.topic).map(t => [t.id, t.closed ? `${t.name} (closed)` : t.name])
-      : tsel.value && topic && topic !== "new" ? [[topic, "Loading…"]] : [];  // not loaded yet: Save keeps it
-    tps.replaceChildren(h("option", { value: "" }, "No topic"), ...kept.map(([v, l]) => h("option", { value: v }, l)), fresh);
+    const all = got.get(tsel.value), list = all?.find(m => m.name === msel.value)?.topics ?? [];
+    const opts = list.filter(t => !t.closed || t.id === topic || t.id === edit?.topic).map(t => [t.id, t.closed ? `${t.name} (closed)` : t.name]);
+    // not offered, or not loaded yet: it stays picked until the human picks another, so a Save can't quietly move it to All
+    if (topic && topic !== "new" && !opts.some(([v]) => v === topic)) opts.unshift([topic, all ? "Missing topic" : "Loading…"]);
+    tps.replaceChildren(h("option", { value: "" }, "No topic"), ...opts.map(([v, l]) => h("option", { value: v }, l)), fresh);
     tps.value = topic;
   };
   const loadTopics = () => {
     const id = tsel.value;
     fillTopics();
-    if (id && !got[id]) api("/api/members", undefined, id).then(list => { got[id] = list; fillTopics(); }, e => { err.textContent = `Could not load topics: ${e.message}`; });
+    if (!id || got.has(id)) return;
+    const req = api("/api/members", undefined, id);
+    latest.set(id, req);
+    req.then(list => { if (latest.get(id) === req) { got.set(id, list); fillTopics(); } },
+      e => { if (latest.get(id) === req && tsel.value === id) err.textContent = `Could not load topics: ${e.message}`; });
   };
   tps.onchange = () => { topic = tps.value; };
   text.oninput = () => { if (!typed) name.value = autoName(text.value); relabel(); };
@@ -552,7 +558,8 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
     msel.replaceChildren(...list.map(m => h("option", { value: m.name }, m.display)));
     if (list.some(m => m.name === who)) msel.value = who;
   };
-  tsel.onchange = () => { fillMembers(); loadTopics(); }; msel.onchange = () => { who = msel.value; fillTopics(); }; fillMembers();
+  tsel.onchange = () => { err.textContent = ""; fillMembers(); dropTopic(); loadTopics(); };  // the error was about the other team
+  msel.onchange = () => { who = msel.value; dropTopic(); fillTopics(); }; fillMembers();
   if (edit) {
     text.value = edit.text; name.value = edit.name ?? ""; typed = name.value !== autoName(edit.text); at.value = edit.at; msel.value = edit.to;
     const known = ["daily", "mon-fri", "sat-sun"].includes(edit.days);
@@ -560,7 +567,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   }
   relabel(); loadTopics();
   kind.onchange = () => { days.hidden = kind.value !== ""; if (!days.hidden) days.focus(); };
-  const lab = (t, c) => h("label", null, t, c);
+  const lab = (t, c) => h("label", null, t, c), save = h("button", { class: "primary" }, edit ? "Save" : "Create");
   const form = h("form", { method: "dialog" },
     h("header", null, h("h2", { id: "auto-h" }, edit ? "Edit automation" : "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
     h("div", { class: "autobody" },
@@ -568,16 +575,19 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
       h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Topic", tps), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
     h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
-      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), h("button", { class: "primary" }, edit ? "Save" : "Create"))));
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), save)));
   form.onsubmit = async ev => {
-    ev.preventDefault(); err.textContent = "";
+    ev.preventDefault();
+    if (save.disabled) return;  // one is on its way: a second would make a second topic and automation
+    save.disabled = true; err.textContent = "";
     try {
       const tm = tsel.value, body = { name: name.value, to: msel.value, at: at.value, days: kind.value || days.value, text: text.value, topic };
       if (topic === "new") {
         if (!text.value.trim()) throw new Error("empty message");  // the server would refuse it after the topic was made
         // shortcut: if the save then fails, the empty topic stays; it is picked here, so a retry uses it
-        body.topic = topic = (await api("/api/topic", { member: body.to, name: newName() }, tm)).id;
-        delete got[tm]; loadTopics();
+        body.topic = (await api("/api/topic", { member: body.to, name: newName() }, tm)).id;
+        if (topic === "new" && tsel.value === tm && msel.value === body.to) topic = body.topic;  // else the human has moved on
+        got.delete(tm); latest.delete(tm); loadTopics();  // an answer asked for before the topic was made doesn't count
       }
       // the third argument is sent as `team`, the automation's own: another one picked on edit moves it
       await api(edit ? "/api/schedule-edit" : "/api/schedule-add", edit ? { id: edit.id, ...body } : body, tm);
@@ -586,7 +596,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
     } catch (e) {
       if (form.isConnected) err.textContent = e.message;
       else $("err").textContent = `Automation not saved: ${e.message}`;
-    }
+    } finally { save.disabled = false; }
   };
   autoBox.replaceChildren(form);
   autoBox.showModal(); (edit ? text : name).focus();
