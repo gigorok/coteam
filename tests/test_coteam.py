@@ -7702,6 +7702,23 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         for query in ("since=0", "since=-5", "since=soon"):
             self.assertEqual(get(query)[0], 400, query)
 
+    def test_live_draws_messages_between_teams(self):
+        self.coteam("new-team", "other")
+        get = self.live_server()
+        self.coteam("--team", "other", "say", "lead", "hi there", COTEAM_TEAM="main", COTEAM_MEMBER="lead")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "the other lead's turn, then ours on its answer")
+        self.wait_idle("lead")
+        self.wait_idle("lead", self.root / "teams" / "other")
+        arrows = lambda: sorted((m["from"], m.get("from_team"), m["to"], m["team"]) for m in get()[1]["messages"])
+        want = [("lead", "main", "lead", "other"), ("lead", "other", "lead", "main")]
+        self.assertEqual(arrows(), want)
+        # log lines are member-written: a sender no roster has draws nothing
+        ts = get()[1]["now"]
+        with (self.home / "logs" / "lead.jsonl").open("a") as f:
+            for frm in ("ghost@other", "lead@nowhere", "lead@../other", "lead@", "lead@main", 5):
+                f.write(json.dumps({"ts": ts, "from": frm, "kind": "msg", "text": "x", "incoming": True}) + "\n")
+        self.assertEqual(arrows(), want)
+
     def test_live_message_time_is_when_it_was_sent(self):
         from datetime import datetime, timedelta, timezone
         sent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(timespec="seconds")

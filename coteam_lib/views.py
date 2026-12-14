@@ -800,13 +800,13 @@ def live(since=None):
         raise Err("since takes epoch seconds, or minutes back")
     cut = min(n if n >= 10**8 else now - n * 60, now)
     inside = lambda ts: ts is None or when(ts).timestamp() >= cut  # noqa: E731
-    out, sent = [], []
+    out, sent, rosters = [], [], {}
     for t in teams(with_archived=True):
         use_team(t["id"], archived_ok=True)
         gone = bool(t.get("archived"))
         lanes, arrows = [], []
         try:
-            r = roster()
+            r = rosters[t["id"]] = roster()
             for name, m in r.items():
                 active = m["state"] == "active" and not gone
                 # a CLI on record, not just busy(): the drainer holds its lock a while after a turn ended
@@ -824,8 +824,9 @@ def live(since=None):
                 for u in turns:
                     at = u.pop("sent")
                     at = at if when(at) else u["start"]  # older lines have no send time
-                    if u["from"] in r and u["from"] != name and u["start"] and inside(at):
-                        arrows.append({"from": u["from"], "to": name, "team": t["id"], "t": at})
+                    frm, other, home = str(u["from"]).partition("@")  # "name@team": another team's member
+                    if u["from"] != name and home != t["id"] and u["start"] and inside(at):
+                        arrows.append({"from": frm, **({"from_team": home} if other else {}), "to": name, "team": t["id"], "t": at})
                 if active or turns:
                     lanes.append({"name": name, "display": m.get("display", name), **({} if m["state"] == "active" else {"fired": True}), "turns": turns})
         except (ValueError, OSError, KeyError, TypeError, AttributeError, Err):  # as overview(): one bad team must not blank the rest
@@ -834,6 +835,8 @@ def live(since=None):
         if lanes or not gone:
             out.append({"id": t["id"], "name": t["name"], **({"archived": True} if gone else {}), "members": lanes})
             sent += arrows
+    # only real senders: log lines are member-written, so a name or team no roster has is dropped here
+    sent = [x for x in sent if x["from"] in rosters.get(x.get("from_team", x["team"]), ())]
     iso = lambda s: datetime.fromtimestamp(s, timezone.utc).isoformat(timespec="seconds")  # noqa: E731
     return {"since": iso(cut), "now": iso(now), "teams": out, "messages": sorted(sent, key=lambda x: when(x["t"]))}
 
