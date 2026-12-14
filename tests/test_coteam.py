@@ -444,6 +444,57 @@ class CoteamTest(unittest.TestCase):
         self.wait_idle("lead", other)
         self.assertEqual(log(self.home), before)
 
+    def test_another_teams_reply_record_serves_one_message_of_one_member(self):
+        self.coteam("new-team", "other")
+        self.coteam("--team", "other", "hire", "bob", "--role", "x")
+        other, run = self.root / "teams" / "other", self.root / "teams" / ".run-other"
+        entries = lambda home, name: [json.loads(l) for l in (home / "logs" / f"{name}.jsonl").read_text().splitlines()] if (home / "logs" / f"{name}.jsonl").exists() else []
+        replies = lambda: [e["from"] for e in entries(self.home, "lead") if e["kind"] == "reply" and e.get("incoming")]
+        refused = lambda name: sum("reply not delivered" in e["text"] for e in entries(other, name))
+        # queued with no drainer (CODEX_SANDBOX), so the queue line can be read and copied first
+        ask = lambda: self.coteam("--team", "other", "say", "lead", "hi", COTEAM_TEAM="main", COTEAM_MEMBER="lead", CODEX_SANDBOX="1")
+        ask()
+        line = (other / "queue" / "lead.jsonl").read_text()
+        record = run / f"{json.loads(line)['id']}.from"
+        (other / "queue" / "bob.jsonl").write_text(line)  # the id in another member's queue
+        self.coteam("--team", "other", "say", "bob", "go")  # bob's drainer then starts the lead's queued message
+        self.wait_for(lambda: replies() == ["lead@other"] and not record.exists(), "one reply, the lead's, and the record gone")
+        self.wait_idle("bob", other)
+        self.wait_idle("lead", other)
+        self.wait_idle("lead")
+        self.assertEqual((refused("bob"), replies()), (1, ["lead@other"]))
+        (other / "queue" / "lead.jsonl").write_text(line)  # the answered id queued again
+        self.coteam("--team", "other", "say", "lead", "again")
+        self.wait_for(lambda: refused("lead") == 1, "the refusal")
+        self.wait_idle("lead", other)
+        self.assertEqual(replies(), ["lead@other"])
+
+        # a message removed from the queue, or dropped by Stop, takes its record with it
+        ask()
+        mid = json.loads((other / "queue" / "lead.jsonl").read_text())["id"]
+        from coteam_lib import core, messages
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(core, "HOME", other), unittest.mock.patch.object(core, "TEAM", "other"):
+            messages.drop("lead", mid, "", "", "")
+        self.assertFalse((run / f"{mid}.from").exists())
+        self.coteam("--team", "other", "say", "lead", "SLOW")
+        self.wait_for(lambda: any(c["prompt"] == "SLOW" for c in self.calls_list()), "the slow turn")
+        ask()
+        self.assertEqual(len(list(run.glob("*.from"))), 1)
+        self.coteam("--team", "other", "stop", "lead")
+        self.assertEqual(list(run.glob("*.from")), [])
+        self.wait_idle("lead", other)
+
+    def test_a_team_label_in_coteam_team_is_not_another_team(self):
+        self.coteam("new-team", "Web Team")
+        self.coteam("--team", "web-team", "hire", "bob", "--role", "x")
+        self.coteam("--team", "web-team", "settings", "--sandbox", "on")
+        self.coteam("say", "lead", "hi", COTEAM_TEAM="Web Team", COTEAM_MEMBER="bob")
+        web = self.root / "teams" / "web-team"
+        self.assertEqual(json.loads((web / "queue" / "lead.jsonl").read_text())["from"], "bob")
+        self.assertEqual(list((self.root / "teams").glob(".run-web-team/*.from")), [])
+        time.sleep(0.5)
+        self.assertEqual(self.calls_list(), [])  # a sandboxed member's message waits for its turn's end, as ever
+
     def test_assistant_lead_gets_the_assistant_rules(self):
         self.coteam("new-team", "Assistant")  # the id counts, not the label
         self.coteam("--team", "assistant", "hire", "rita", "--role", "x")

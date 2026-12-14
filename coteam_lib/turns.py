@@ -457,7 +457,7 @@ def stop(name, turn=None):
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
         # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
-        topic, unread = turn_topic(name), None
+        topic, unread, lines = turn_topic(name), None, []
         try:
             lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
             keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
@@ -473,6 +473,10 @@ def stop(name, turn=None):
             rewrite(name, keep)
         elif not unread:
             unlink_safe(path("queue", f"{name}.jsonl"))
+        for l in lines:
+            if line_topic(l) == topic:  # dropped just now
+                with contextlib.suppress(ValueError, AttributeError, RecursionError):
+                    retire_sender(name, json.loads(l))
         log_quietly(name, f"stopped by {who()}", **topic_tag(topic))  # under the lock: the next turn's lines must come after it (Live reads by order)
         if unread:
             raise unread
