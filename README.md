@@ -247,6 +247,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
   and asks for the microphone first. It stays on your machine where it can (Chrome after it has fetched the language,
   Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
   language of the voice chosen in Settings (with none, the browser's own); Mic language there picks another.
+- The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
+  aloud (it turns voice answers on for that member), and the mic starts again. Click it again, press Escape, type,
+  leave the chat or say nothing to end it.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.

@@ -1,10 +1,10 @@
 // ---------- chat tab ----------
-let memSeq = 0;
+let memSeq = 0, memAt = 0;  // memAt: the request the list in members came from
 async function loadMembers() {
   if (view !== "team" || !team) return;
   const t = team, n = ++memSeq, list = await api("/api/members");
   if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
-  members = list;
+  members = list; memAt = n;
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
@@ -808,6 +808,7 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
+  const idle = talkIdle();  // before the request too
   const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
   const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
@@ -834,7 +835,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (view === "team" && tab === "chat") readAloud(d.entries, name, opened);  // not if left mid-request
+    if (view === "team" && tab === "chat") { readAloud(d.entries, name, opened); listenAgain(idle); }  // not if left mid-request
     if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
@@ -862,13 +863,13 @@ function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve
 function leaveChat() { heardSeq = -1; hush(); unmic(); }  // and what arrives while away stays unread
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
-  // shortcut: an answer that lands while the mic listens isn't read (it would be heard); queue it with conversation mode
+  // an answer that lands while the mic listens isn't read (it would be heard): a conversation listens only after one
   if (!tail || !synth || mic || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
   for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const u = new SpeechSynthesisUtterance(e.voice);
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    const over = () => { talking.delete(u); drawHush(); };
+    const over = () => { talking.delete(u); drawHush(); listenAgain(); };
     u.onend = u.onerror = over;
     const say = want?.startsWith("say:") && want.slice(4);
     const speak = () => {
@@ -878,6 +879,7 @@ function readAloud(entries, name, seq) {
       synth.speak(u);
     };
     talking.add(u); drawHush();
+    if (talk) talk.spoke = true;
     if (say) sayLine = sayLine.then(() => playSay(u, say, () => new Promise(done => { u.onend = u.onerror = () => { over(); done(); }; speak(); })));
     else if (!want || synth.getVoices().length) speak();
     else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
@@ -902,7 +904,7 @@ async function playSay(u, voice, fallback) {
         done();
       });
     });
-    talking.delete(u); drawHush();
+    talking.delete(u); drawHush(); listenAgain();
   }
   if (url) URL.revokeObjectURL(url);
 }
@@ -910,6 +912,7 @@ function drawVoice(m, off) {
   const b = $("voicebtn");
   if (off) { hush(); unmic(); }  // a read-only chat has no composer
   $("micbtn").hidden = !m || !Recognition || off;
+  $("talkbtn").hidden = !m || !Recognition || !synth || off;
   b.hidden = !m || !synth; b.disabled = off;
   b.setAttribute("aria-pressed", String(!!m?.voice));
   b.title = `Voice answers: ${m?.voice ? "on" : "off"}`;
@@ -919,15 +922,14 @@ $("voicebtn").onclick = guard(async () => {
   if (!m) return;
   const seq = openSeq;
   await api("/api/voice", { name: m.name, on: !m.voice });
-  if (m.voice && seq === openSeq) hush();  // another chat by now: its speech goes on
+  if (m.voice && seq === openSeq) { if (talk) unmic(); hush(); }  // another chat by now: its speech goes on
   await loadMembers();
 });
-$("hush").onclick = hush;
+$("hush").onclick = () => { hush(); unmic(); };
 addEventListener("pagehide", hush);  // some browsers go on talking through a reload
 
 // ---------- mic ----------
 // Speak instead of typing: what the browser hears goes into the box, after what was typed, and is sent once it stops listening.
-// shortcut: one message a click; listening again after the answer (a conversation) is for later.
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const MIC_ERRORS = {
   "not-allowed": "The microphone isn't allowed: allow it for this page, or in System Settings > Privacy & Security.",
@@ -954,14 +956,16 @@ function micLang() {
   return saved("coteam.miclang") || saved("coteam.voicelang") || navigator.language;
 }
 function drawMic() { $("micbtn").setAttribute("aria-pressed", String(!!mic)); }
-function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (typed in, or about to be sent by hand)
+// Nothing is sent. keep: leave the box as it is now (typed in), or "sent": it is being sent, so a conversation goes on.
+// Every other way of cancelling the mic ends a conversation too, the mic on or not.
+function unmic(keep) {
+  if (talk && keep !== "sent") { talk = null; drawTalk(); hush(); }
   if (!mic) return;
   const { r, before } = mic;
   mic = null; r.abort(); drawMic();
   if (!keep) { $("msg").value = before; fit(); }
 }
-$("micbtn").onclick = guard(async () => {
-  if (mic) return unmic();
+async function listen() {
   if (sending) return;  // the box still holds what is on its way: it would go twice
   hush();  // so it doesn't hear itself
   const r = new Recognition(), me = { r, before: $("msg").value };
@@ -988,7 +992,7 @@ $("micbtn").onclick = guard(async () => {
     clearTimeout(quiet);
     if (mic !== me) return;
     mic = null; drawMic();
-    if (!final) return;  // what was heard stays in the box, unsent
+    if (!final) return unmic();  // nothing said ends a conversation; what was heard stays in the box, unsent
     $("msg").value = after(final); fit();
     $("say").requestSubmit();  // as the Send button does: topic, files and reply go along
   };
@@ -998,10 +1002,39 @@ $("micbtn").onclick = guard(async () => {
   if (mic !== me) return;  // cancelled meanwhile
   try { r.start(); } catch (e) { unmic(); throw e; }
   wait(8000);  // nothing said at all
-});
+}
+$("micbtn").onclick = guard(() => mic ? unmic() : listen());
 addEventListener("keydown", e => {  // on window, so it comes last: whatever is open takes its Escape first
-  if (e.key !== "Escape" || !mic || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
+  if (e.key !== "Escape" || !mic && !talk || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
   e.preventDefault(); unmic();
+});
+
+// ---------- conversation ----------
+// Hands-free: the mic, what is heard is sent, the answer's summary is spoken, the mic again. unmic ends it.
+// shortcut: turning it off leaves voice answers on
+let talk = null;  // while on: {sent: memSeq at a send, until the mic is back; spoke: a summary has been queued since}
+function drawTalk() { $("talkbtn").setAttribute("aria-pressed", String(!!talk)); }
+// The open member, from a list asked for after what was sent: an older one may not know of it yet.
+const answering = () => memAt > talk?.sent ? members.find(m => m.name === current) : null;
+const talkIdle = () => { const m = answering(); return !!m && !m.busy && !m.queued; };
+// Listen again once the summary has been played or, where the answer has none, once the member is idle.
+// idle: asked before the log load just read, so a summary that load had is queued by now.
+function listenAgain(idle) {
+  const m = answering();
+  if (!m || m.queued || mic || talking.size || sending || !(talk.spoke || idle)) return;
+  delete talk.sent;
+  poll(listen)();
+}
+$("talkbtn").onclick = guard(async () => {
+  if (talk) return unmic();
+  if (sending) return;
+  const m = members.find(m => m.name === current);
+  talk = {}; drawTalk();
+  try {
+    const started = mic || listen();  // at once, from the click
+    if (!m.voice) { await api("/api/voice", { name: m.name, on: true }); await loadMembers(); }
+    await started;
+  } catch (e) { unmic(); throw e; }
 });
 
 // Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
@@ -1029,10 +1062,10 @@ const sendTo = (t, name, text, files = [], topic) => inRunQ(() => api("/api/say"
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
-  unmic(true);  // sent by hand while listening: once
+  unmic("sent");  // sent by hand while listening: once
   if (sending) return;
   sending = true;
-  try { await sendMessage(); } finally { sending = false; }
+  try { await sendMessage(); } catch (e) { unmic(); throw e; } finally { sending = false; }
 });
 async function sendMessage() {
   const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
@@ -1049,9 +1082,10 @@ async function sendMessage() {
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
   if (here) {
     $("msg").value = left.text; pending = left.files; fit(); $("cmds").hidden = true; showChips();
-    if (replyTo === reply) setReply();
+    if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
+  if (talk) { talk.sent = memSeq; talk.spoke = false; }  // the members list asked for below is the first to count
   loadLog(); loadMembers();
 }
 
