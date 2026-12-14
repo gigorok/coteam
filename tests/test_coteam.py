@@ -6083,6 +6083,23 @@ open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in tex
             views.VOICES["retry"] -= views.SAY_RETRY
             mode.write_text("")
             self.assertEqual(listed(), ([], [], 2))  # an empty list is kept
+            # while a render holds the lock: the cached list is served, a second render gives up
+            views.VOICES["list"] = [{"name": "Bad News", "lang": "en_US"}]
+            got = []
+
+            def ask():
+                got.append(views.voices())
+                try:
+                    views.speak("Bad News", "hi")
+                except views.Err as e:
+                    got.append(str(e))
+
+            asking = threading.Thread(target=ask, daemon=True)  # a thread, so a regression fails instead of hanging
+            with views.SAY_LOCK, unittest.mock.patch.object(views, "SAY_TIMEOUT", 0.1):
+                asking.start()
+                asking.join(5)
+                self.assertEqual(got, [views.VOICES["list"], "busy: another answer is being spoken"])
+            self.assertEqual(len(calls.read_text().split()), 2)  # say wasn't run
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
