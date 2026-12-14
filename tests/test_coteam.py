@@ -3555,7 +3555,8 @@ const recs = [], window = { SpeechRecognition: class { constructor() { recs.push
 
     def test_page_mic_records_for_whisper_when_it_is_set_up(self):
         # the mic code under node with a fake mic, recorder and audio contexts: speech, then a pause, is posted as a 16 kHz mono WAV and
-        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time
+        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time; while recording, the
+        # words so far show in the box; at the end a "busy:" server is asked again, and a request that never answers is given up
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -3572,7 +3573,9 @@ class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 let sending = false, level = 0, now = 1000, tick = null, reply, gum;
 const members = [{ name: "lead", display: "lead", voice: true }, { display: "QA Bot" }, { display: "gone", state: "fired" }], listed = m => m.state !== "fired", localStorage = { getItem: () => null };
 Date.now = () => now;
-const setInterval = f => (tick = f, 1), clearInterval = () => { tick = null; }, setTimeout = () => 0, clearTimeout = () => {};
+const setInterval = f => (tick = f, 1), clearInterval = () => { tick = null; };
+const timers = new Map(); let timerId = 0;  // fired by hand
+const setTimeout = (f, ms) => (timers.set(++timerId, [f, ms]), timerId), clearTimeout = id => timers.delete(id);
 const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU", mediaDevices: { getUserMedia: () => gum() } } });
 const recs = [], made = [], posted = [], sent = [], notes = [];
@@ -3587,7 +3590,7 @@ class OfflineAudioContext {
 }
 class MediaRecorder {
   constructor() { recs.push(this); this.mimeType = "audio/webm"; }
-  start() {} stop() { this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
+  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
 }
 class FileReader { readAsDataURL(b) { b.arrayBuffer().then(a => { this.result = "data:;base64," + Buffer.from(a).toString("base64"); this.onload(); }); } }
 const api = (url, body, t) => { posted.push({ url, body, t }); notes.push($("micnote").textContent); return reply(); };
@@ -3612,7 +3615,7 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
   await start(); run(0.2, 60000); out.longest = [!!tick]; run(0.2, 100); await done(); out.longest.push(end()[0]);
   const failing = async answer => { await start(); reply = answer; $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await done(); return end(); };
   out.empty = await failing(async () => ({ text: " " }));
-  out.busy = [await failing(async () => { throw new Error("busy: another recording is being transcribed"); }), $("err").textContent];
+  out.broken = [await failing(async () => { throw new Error("whisper failed: OSError"); }), $("err").textContent];
   // cancelled while the words are on their way: they are dropped
   let free; await start(); reply = () => new Promise(ok => free = ok); $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await wait(); await wait();
   out.late = [$("micnote").textContent]; unmic(); free({ text: "late" }); await done(); out.late.push(end());
@@ -3630,6 +3633,39 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
   // another window may have changed the config: read again on coming back, not while hidden
   document.hidden = true; await on.visibilitychange?.(); document.hidden = false; const hidden = loads;
   await on.visibilitychange?.(); await on.focus?.(); out.reload = [hidden, loads, lastDraw.members ?? null];
+  // the words so far, while speaking: a chunk each second, a pass every 2 s of it, one request at a time
+  cfg.whisper.ok = true; posted.splice(0); sent.splice(0); $("err").textContent = "";
+  const settle = async () => { await wait(); await wait(); }, chunk = async () => { recs.at(-1).ondataavailable({ data: new Blob(["more"]) }); await settle(); };
+  const asks = () => posted.splice(0).length, hold = () => { reply = () => new Promise(ok => free = ok); }, speak = async ms => { run(0.2, ms); await chunk(); };
+  const quiet = async () => { run(0, 1800); await settle(); };  // the pause that ends a recording
+  $("msg").value = "typed"; await start(); await chunk(); out.live = [recs.at(-1).slice, asks()];
+  await speak(500); out.live.push(asks());  // speech has only just begun
+  await speak(1400); out.live.push(asks(), $("msg").value, $("micnote").textContent, sent.length);
+  now += 2000; await chunk(); out.live.push(asks());  // nothing new heard since
+  reply = async () => { throw new Error("busy: another recording is being transcribed"); }; await speak(2000);
+  out.failed = [asks(), $("msg").value, $("err").textContent, !!mic];
+  hold(); await speak(2000); await speak(2000); out.one = [asks()];
+  await quiet(); out.one.push(asks(), $("micnote").textContent);  // the last request waits for the one under way
+  const last = free; hold(); last({ text: "half" }); await settle(); out.one.push(asks(), $("msg").value);
+  free({ text: "whole" }); await done(); out.one.push(end()[1]);
+  // a cancel drops what comes later; the next recording still waits for the request the last one left
+  const left = async () => { $("msg").value = "kept"; await start(); hold(); await speak(2000); asks(); return free; };
+  let old = await left(); unmic(); old({ text: "late" }); await settle(); out.dropped = [$("msg").value, asks(), sent.length];
+  old = await left(); unmic(); await start(); hold(); run(0.2, 100); await quiet(); out.next = [asks()]; old({ text: "late" }); await settle(); out.next.push(asks(), $("msg").value); free({ text: "new" }); await done(); out.next.push(end()[1]);
+  old = await left(); await quiet(); unmic(); made.splice(0); old({ text: "late" }); await done(); await settle(); out.gone = [asks(), made.length, $("msg").value, sent.length];
+  // "busy:" at the end (another window has the server): asked again; given up, the words shown so far stay in the box
+  const fire = async ms => { for (const [id, [f, after]] of [...timers]) if (after === ms) { timers.delete(id); f(); } await settle(); };
+  const busy = async () => { throw new Error("busy: another recording is being transcribed"); };
+  const halfway = async () => { $("msg").value = "typed"; $("err").textContent = ""; await start(); reply = async () => ({ text: "half" }); await speak(2000); asks(); };
+  const failed = () => [asks(), $("msg").value, $("err").textContent, $("micnote").textContent, mic, sent.length];
+  await halfway(); reply = busy; await quiet(); out.retry = [asks(), $("micnote").textContent];
+  reply = async () => ({ text: "whole" }); await fire(1000); await done(); out.retry.push(asks(), end()[1]);
+  await halfway(); reply = busy; await quiet(); asks(); await fire(1000); now += 70001; await fire(1000); await done(); out.givenUp = failed();
+  await halfway(); reply = busy; await quiet(); asks(); unmic(); made.splice(0); await fire(1000); await done(); out.quit = [asks(), made.length, $("msg").value];
+  // a request that never answers: the final one is given up, and one left behind lets a later recording have its turn
+  await halfway(); hold(); await quiet(); await fire(70000); await done(); out.timeout = failed();
+  await left(); unmic(); await start(); run(0.2, 100); await quiet(); out.hung = [asks()];
+  reply = async () => ({ text: "new" }); await fire(70000); await done(); out.hung.push(asks(), end()[1]);
   console.log(JSON.stringify(out));
 })();
 """
@@ -3638,6 +3674,17 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
         self.assertEqual(out["cut"], [lost, lost, lost])
         self.assertEqual(out["spoken"], ["while transcribing"])
         self.assertEqual(out["reload"], [0, 2, None])
+        self.assertEqual(out["live"], [1000, 0, 0, 1, "typed hello", "Listening…", 0, 0])
+        self.assertEqual(out["failed"], [1, "typed hello", "", True])  # ignored: nothing said, the recording goes on
+        self.assertEqual(out["one"], [1, 0, "Transcribing…", 1, "typed half", ["typed whole"]])
+        self.assertEqual(out["dropped"], ["kept", 0, 0])
+        self.assertEqual(out["next"], [0, 1, "kept", ["kept new"]])
+        self.assertEqual(out["gone"], [0, 0, "kept", 0])  # the old audio isn't even converted
+        self.assertEqual(out["retry"], [1, "Transcribing…", 1, ["typed whole"]])
+        self.assertEqual(out["givenUp"], [2, "typed half", "busy: another recording is being transcribed", "", None, 0])
+        self.assertEqual(out["quit"], [0, 0, "typed"])
+        self.assertEqual(out["timeout"], [1, "typed half", "The transcription timed out.", "", None, 0])
+        self.assertEqual(out["hung"], [0, 1, ["kept new"]])
         self.assertEqual(out["listening"], ["Listening…", True])
         self.assertEqual(out["pause"], [True, False])  # 1.7 s of quiet after speech
         self.assertEqual(out["post"], ["/api/transcribe", None, "ru-RU", "lead, QA Bot", ["Transcribing…"], [[1, 16, 16000]]])
@@ -3646,7 +3693,7 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
         self.assertEqual(out["silence"], [True, [0, [], "", "", None, True]])  # 8 s, and nothing is posted
         self.assertEqual(out["longest"], [True, 1])
         self.assertEqual(out["empty"], [1, [], "kept", "", None, True])
-        self.assertEqual(out["busy"], [[1, [], "kept", "", None, True], "busy: another recording is being transcribed"])
+        self.assertEqual(out["broken"], [[1, [], "kept", "", None, True], "whisper failed: OSError"])
         self.assertEqual(out["late"], ["Transcribing…", [1, [], "kept", "", None, True]])
         self.assertEqual(out["asked"], [0, [0, [], "kept", "", None, True]])
         self.assertEqual(out["denied"], ["The microphone isn't allowed:", ["kept", "", None]])

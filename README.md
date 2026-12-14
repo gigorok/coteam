@@ -253,7 +253,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
   yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > General > Whisper.
   When it says on, the mic records until you pause and this Mac writes the text, so the audio goes nowhere else;
-  there are no words on screen while you speak. Without it the browser recognises, as above.
+  the words show in the box as you speak, a few seconds behind. Without it the browser recognises, as above.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.

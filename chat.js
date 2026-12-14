@@ -956,9 +956,10 @@ function micLang() {
   const saved = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   return saved("coteam.miclang") || saved("coteam.voicelang") || navigator.language;
 }
-// note: what a recording is doing, as it has no interim words to show
+// note: what a Whisper recording is doing
 function drawMic(note = "") { $("micbtn").setAttribute("aria-pressed", String(!!mic)); $("micnote").textContent = note; }
-const joined = (before, s) => [before, s].filter(Boolean).join(/\s$/.test(before) ? "" : " ");
+// What is heard, into the box after what was typed.
+function showHeard(me, s) { $("msg").value = [me.before, s].filter(Boolean).join(/\s$/.test(me.before) ? "" : " "); fit(); }
 // Nothing is sent. keep: leave the box as it is now (typed in), or "sent": it is being sent, so a conversation goes on.
 // Every other way of cancelling the mic ends a conversation too, the mic on or not.
 function unmic(keep) {
@@ -972,23 +973,34 @@ function unmic(keep) {
 function heard(me, text) {
   mic = null; drawMic();
   if (!text) return unmic();  // nothing said ends a conversation; what was heard stays in the box, unsent
-  $("msg").value = joined(me.before, text); fit();
+  showHeard(me, text);
   $("say").requestSubmit();
 }
-function micFail(message) { unmic(); $("err").textContent = message; $("err").scrollIntoView({ block: "nearest" }); }
+function micFail(message, keep) { unmic(keep); $("err").textContent = message; $("err").scrollIntoView({ block: "nearest" }); }
 
 // ---------- mic with Whisper ----------
 const whisperOn = () => !!cfg.whisper?.ok && !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder;
-// RMS above which it is speech; a pause that ends it; how long to wait for any; the longest recording.
+// RMS above which it is speech; a pause that ends it; how long to wait for any; the longest recording; how often the words so far are asked for.
 // shortcut: a fixed level and pauses; measure the room's noise, or make them settings, if speech is missed or a noisy room never goes quiet
-const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000;
+const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000, EVERY = 1800;  // a chunk comes each second: every second one
 // Whisper may be set up or turned off in another window: the config is read again on coming back, not at click time (a wait there could lose the click).
 // shortcut: a change made while this page stays focused is seen only on the next return to it; poll the config if that matters
 const reloadCfg = async () => { if (!document.hidden) { await loadCfg(); delete lastDraw.members; } };  // the next members poll redraws the mic buttons
 addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloadCfg);
 // One AudioContext for the page, made in a click: WebKit keeps one made elsewhere silent, and a conversation reopens the mic with no click.
 let ears;
-// Listen until a pause, then ask the server for the words. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
+// Settles once the transcription under way is done, this recording's or an earlier one's: the server takes one at a time.
+// One that never answers is given up after ASK_WAIT (over the server's 60 s for whisper), or no later recording gets its turn.
+const ASK_WAIT = 70000;
+let asking = null;
+function oneAsk(job) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The transcription timed out.")), ASK_WAIT); });
+  const done = Promise.race([job, late]).finally(() => clearTimeout(timer));
+  asking = done.catch(() => {}).then(() => { asking = null; });
+  return done;
+}
+// Listen until a pause, then ask the server for the words, and meanwhile for those so far. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
 async function record() {
   ears ||= new AudioContext(); ears.resume();
   let stream, source, timer;
@@ -1001,11 +1013,27 @@ async function record() {
     if (mic !== me) return release();  // cancelled while asked
     const meter = ears.createAnalyser(), samples = new Float32Array(meter.fftSize);
     const rec = new MediaRecorder(stream), chunks = [], began = Date.now();
-    let loud = 0, wanted = false;  // when it was last; whether the meter stopped the recording: any other end would send half a dictation
+    // loud: when it was last; asked: when words were last asked for (before the first time: when speech began);
+    // wanted: whether the meter stopped the recording, as any other end would send half a dictation
+    let loud = 0, asked = 0, wanted = false;
+    const words = async () => {  // of all that is recorded so far
+      const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }));
+      if (mic !== me) return "";  // cancelled: not sent
+      const prompt = members.filter(listed).map(m => m.display).join(", ").slice(0, 500);  // so it spells their names
+      return (await api("/api/transcribe", { audio, lang: micLang(), prompt }, null)).text.trim();
+    };
     rec.onerror = lost;
     stream.getTracks().forEach(t => { t.onended = lost; });  // unplugged, or taken away
     source = ears.createMediaStreamSource(stream); source.connect(meter);
-    rec.ondataavailable = e => chunks.push(e.data);
+    // shortcut: every pass is the whole recording, so a long one shows its words later; a browser that can't decode an
+    // unfinished recording shows none until the end
+    rec.ondataavailable = e => {
+      chunks.push(e.data);
+      const now = Date.now();
+      if (rec.state === "inactive" || asking || loud <= asked || now - asked < EVERY) return;
+      asked = now;
+      oneAsk(words()).then(text => { if (mic === me && text) showHeard(me, text); }, () => {});  // "busy:" and the like: the next pass will do
+    };
     rec.onstop = async () => {
       release();  // the mic is let go once it has heard
       if (mic !== me) return;
@@ -1014,18 +1042,24 @@ async function record() {
       if (!loud) return heard(me, "");  // silence isn't sent: whisper makes words up
       drawMic("Transcribing…");
       try {
-        const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }));
-        if (mic !== me) return;
-        const prompt = members.filter(listed).map(m => m.display).join(", ").slice(0, 500);  // so it spells their names
-        const { text } = await api("/api/transcribe", { audio, lang: micLang(), prompt }, null);
-        if (mic === me) heard(me, text.trim());
-      } catch (e) { if (mic === me) micFail(e.message); }
+        // "busy:" here is another window's recording: ask again, for as long as one may take
+        let text;
+        for (const until = Date.now() + ASK_WAIT; text === undefined;) {
+          while (asking) await asking;  // a second request meanwhile would be refused as busy
+          if (mic !== me) return;
+          try { text = await oneAsk(words()); } catch (e) {
+            if (!e.message.startsWith("busy:") || Date.now() > until) throw e;
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        }
+        if (mic === me) heard(me, text);
+      } catch (e) { if (mic === me) micFail(e.message, true); }  // the box keeps the words shown so far
     };
-    rec.start();
+    rec.start(1000);
     timer = setInterval(() => {
       meter.getFloatTimeDomainData(samples);
       const now = Date.now();
-      if (Math.hypot(...samples) / Math.sqrt(samples.length) > LOUD) loud = now;
+      if (Math.hypot(...samples) / Math.sqrt(samples.length) > LOUD) { asked ||= now; loud = now; }
       if (loud ? now - loud > PAUSE || now - began > LONGEST : now - began > NOBODY) { clearInterval(timer); wanted = true; rec.stop(); }
     }, 100);
   } catch (e) {
@@ -1061,7 +1095,7 @@ async function listen() {
     if (mic !== me) return;
     const parts = [...e.results], text = list => list.map(x => x[0].transcript).join("").trim();
     final = text(parts.filter(x => x.isFinal));
-    $("msg").value = joined(me.before, text(parts)); fit();
+    showHeard(me, text(parts));
     wait(2000);
   };
   r.onerror = e => {
