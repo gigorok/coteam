@@ -337,26 +337,31 @@ function drawAppSettings() {
       h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
   let sayVoices = [];  // the server's `say` voices, downloaded ones included; none off macOS
-  const voices = h("select", { id: "set-voice", onchange: e => { try { localStorage.setItem("coteam.voice", e.target.value); } catch (x) {} } });
+  const tag = lang => lang.replaceAll("_", "-");  // `say` writes zh_Hant_TW
+  const voices = h("select", { id: "set-voice", onchange: e => {  // its language goes along, for the mic
+    const want = e.target.value, v = want.startsWith("say:") ? sayVoices.find(v => `say:${v.name}` === want) : synth.getVoices().find(v => v.voiceURI === want);
+    try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {}
+  } });
   const micLangs = h("select", { id: "set-miclang", onchange: e => { try { localStorage.setItem("coteam.miclang", e.target.value); } catch (x) {} } });
   const langName = tag => { try { return new Intl.DisplayNames("en", { type: "language", languageDisplay: "standard" }).of(tag); } catch (x) { return tag; } };
   const fillVoices = () => {  // the browser may bring its list late
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
     const option = (value, v) => h("option", { value, selected: value === want }, `${v.name} (${v.lang})`);
-    const own = synth.getVoices().map(v => option(v.voiceURI, v));
+    const browser = synth?.getVoices() || [], own = browser.map(v => option(v.voiceURI, v));
     voices.replaceChildren(h("option", { value: "" }, "System default"), ...!sayVoices.length ? own : [
       h("optgroup", { label: "Mac voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
     let lang = ""; try { lang = localStorage.getItem("coteam.miclang"); } catch (x) {}
-    const tags = new Set([...sayVoices, ...synth.getVoices()].map(v => v.lang.replace("_", "-")));
+    // shortcut: a language with no voice that the browser doesn't list isn't offered; take a typed one if someone needs it
+    const tags = new Set([...[...sayVoices, ...browser].map(v => tag(v.lang)), ...navigator.languages]);
     if (lang) tags.add(lang);  // picked before, its voice gone or not listed yet
     micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
   };
-  if (synth) {
-    fillVoices(); synth.onvoiceschanged = fillVoices;
+  if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
+  if (Recognition) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
+  if (synth || Recognition) {
+    fillVoices(); if (synth) synth.onvoiceschanged = fillVoices;
     api("/api/voices", null, null).then(v => { sayVoices = v; fillVoices(); }).catch(() => {});  // a server not restarted yet has none
-    look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices),
-      h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
   }
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);

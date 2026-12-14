@@ -943,20 +943,15 @@ async function preferLocal(r) {
   try {
     const state = await Recognition.available(options);
     if (state === "available") r.processLocally = true;
-    else if (state === "downloadable") Recognition.install(options).catch(() => {});
+    else if (state === "downloadable" && mic?.r === r) Recognition.install(options).catch(() => {});
   } catch (e) {}  // it can't say: the browser's service
 }
 // The language to listen for: the one picked in Settings, else the chosen voice's, else the browser's (in the Mac app, macOS's own).
-async function micLang() {
+// Read from storage only: a wait at click time could lose the click, and the browser may not have its voices yet.
+// shortcut: a voice chosen before its language was saved with it counts as none, until picked again in Settings
+function micLang() {
   const saved = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  let lang = saved("coteam.miclang");
-  if (!lang) {
-    const want = saved("coteam.voice") || "";
-    const v = want.startsWith("say:") ? (await api("/api/voices", null, null).catch(() => [])).find(v => v.name === want.slice(4))
-      : window.speechSynthesis?.getVoices().find(v => v.voiceURI === want);
-    lang = v?.lang.replace("_", "-");
-  }
-  return lang || navigator.language;
+  return saved("coteam.miclang") || saved("coteam.voicelang") || navigator.language;
 }
 function drawMic() { $("micbtn").setAttribute("aria-pressed", String(!!mic)); }
 function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (typed in, or about to be sent by hand)
@@ -998,7 +993,7 @@ $("micbtn").onclick = guard(async () => {
     $("say").requestSubmit();  // as the Send button does: topic, files and reply go along
   };
   mic = me; drawMic();
-  r.lang = await micLang();
+  r.lang = micLang();
   if (Recognition.available) await preferLocal(r);
   if (mic !== me) return;  // cancelled meanwhile
   try { r.start(); } catch (e) { unmic(); throw e; }
