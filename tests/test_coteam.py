@@ -2774,11 +2774,12 @@ const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, cha
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
 const synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]};
+let sayList = [];  // what `say` has
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
-const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
+const api = (u, body, t) => u === "/api/voices" ? Promise.resolve(sayList) : new Promise((ok, no) => calls.push({u, body, t, ok, no}));
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
@@ -2797,10 +2798,12 @@ $("h-cli").value = "claude";
   hireClis(true); o.hire = hireNow();
   $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
   cfg.claude.on = false; hireClis();
+  sayList = [{name: "Milena (Enhanced)", lang: "ru_RU"}]; store["coteam.voice"] = "say:Milena (Enhanced)";
   open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open;
   const f = $("app-form"), form = f.kids;
   o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
-  o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
+  o.sel = all(f, e => e.tag === "select").map(e => { const opts = all(e, o => o.tag === "option"); return [e.attrs.id, opts.map(o => o.attrs.value), opts.find(o => "selected" in o.attrs)?.attrs.value ?? ""]; });
+  o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value: "u-ava"}}); o.voice = store["coteam.voice"];
   // two saves, the older answer last: it is ignored
@@ -2843,7 +2846,8 @@ $("h-cli").value = "claude";
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["voice"], "u-ava")
-        self.assertEqual(out["sel"], [["set-voice", ["", "u-ava"], ""], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["groups"], [["Mac voices", ["Milena (Enhanced) (ru_RU)"]], ["Browser voices", ["Ava (en-US)"]]])
+        self.assertEqual(out["sel"], [["set-voice", ["", "say:Milena (Enhanced)", "u-ava"], "say:Milena (Enhanced)"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -3511,12 +3515,20 @@ const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollH
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
-const spoke = [], voicePosts = []; let cancels = 0, voiceGate;
+const spoke = [], voicePosts = []; let cancels = 0, voiceGate, voiceWant = "u-ava";
+const players = [], played = [], revoked = [], fetches = []; let pauses = 0, refuse;
+class Audio {
+  constructor() { players.push(this); }
+  play() { played.push(this.src); return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
+  pause() { pauses++; this.onpause?.(); }
+}
+const fetch = (url, o) => new Promise(ok => fetches.push({ url, body: JSON.parse(o.body), ok }));  // waits until the test answers it
+URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const addEventListener = () => {}, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? "u-ava" : null }, st = s => s, drawTopics = () => {}, urls = [];
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
   calls++; await 0;
@@ -3687,6 +3699,19 @@ const out = {};
   const come = async () => { list = [{ voiceURI: "u-ava" }]; listed_(); await wait(); return spoke.splice(0).map(u => [u.text, u.voice?.voiceURI]); };
   await early("early"); out.early = [spoke.length, $("hush").hidden, await come()];
   await early("dropped"); $("hush").onclick(); out.early.push(await come());
+  // a `say` voice: the server renders each summary and one player plays them in turn
+  synthFake.getVoices = () => [{ voiceURI: "u-ava" }]; voiceWant = "say:Milena (Enhanced)"; spoke.splice(0);
+  const says = async (...texts) => { LOGS.qa.push(...texts.map(t => ({ ...voiced(15, t), from: "qa" }))); await loadLog(); await wait(); };
+  const answer = async (ok = true) => { const f = fetches.shift(); f.ok({ ok, blob: async () => f.body.text }); await wait(); };
+  const end = async () => { players[0].onended(); await wait(); };
+  const now_ = () => [fetches.map(f => f.body.text), played.splice(0), spoke.map(u => u.text), $("hush").hidden];
+  await says("a", "b"); out.say = [fetches.map(f => [f.url, f.body]), now_()];
+  await answer(); out.say.push(now_()); await end(); out.say.push(now_()); await answer(); await end(); out.say.push(now_(), revoked.splice(0), players.length, spoke.length);
+  await says("c", "d"); await answer(); pauses = 0; $("hush").onclick(); await wait(); out.stop = [pauses, now_(), revoked.splice(0)];
+  await says("e"); $("hush").onclick(); await answer(); out.stop.push(now_(), revoked.splice(0));  // in flight when stopped: dropped
+  await says("f", "g"); await answer(false); out.fail = [now_(), spoke[0].voice ?? null]; spoke.splice(0)[0].onend(); await wait(); out.fail.push(now_());  // the browser reads it, the next waits
+  refuse = "no gesture"; await answer(); out.refused = [now_(), $("err").textContent];
+  $("err").textContent = ""; await says("h"); await answer(); out.refused.push(now_(), $("err").textContent);  // said once
   console.log(JSON.stringify(out));
 })();
 """
@@ -3696,6 +3721,12 @@ const out = {};
         self.assertEqual(out["shut"], [["topic"], 1, []])
         self.assertEqual(out["other"], [["qa's"], 0])
         self.assertEqual(out["early"], [0, False, [["early", "u-ava"]], []])
+        speak = ["/api/speak", {"voice": "Milena (Enhanced)", "text": "a"}]
+        self.assertEqual(out["say"], [[speak], [["a"], [], [], False], [[], ["blob:a"], [], False], [["b"], [], [], False],
+                                      [[], ["blob:b"], [], True], ["blob:a", "blob:b"], 1, 0])
+        self.assertEqual(out["stop"], [1, [[], ["blob:c"], [], True], ["blob:c"], [[], [], [], True], ["blob:e"]])
+        self.assertEqual(out["fail"], [[[], [], ["f"], False], None, [["g"], [], [], False]])
+        self.assertEqual(out["refused"], [[[], ["blob:g"], [], True], "Can't play the spoken answer: no gesture", [[], ["blob:h"], [], True], ""])
         self.assertEqual(out["button"], [[False, False, "false", "Voice answers: off"], [False, True, "true", "Voice answers: on"],
                                          True, [{"name": "lead", "on": True}, {"name": "lead", "on": False}]])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])

@@ -847,15 +847,18 @@ async function loadLog() {
 }
 
 // ---------- voice answers ----------
-// A member's spoken summary (`voice` on its answer), read by the browser with a system voice (Settings, localStorage coteam.voice).
+// A member's spoken summary (`voice` on its answer), read by the browser with a system voice (Settings, localStorage coteam.voice),
+// or, for a `say:<name>` voice, rendered by the server (/api/speak) and played here.
 // Only what a tail poll of the open chat brings, so each once: the first load after opening a chat or a topic tab
 // (history, and what arrived while it was shut) stays unread.
 // shortcut: a topic's tab hears its own answers only; All hears every one.
 const synth = window.speechSynthesis, talking = new Set();  // talking: held until they end (a collected one may never say so)
 let heardSeq = -1;  // the openSeq whose first log answer has come
 synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first answer gets the chosen voice
+const player = new Audio();  // one for all: the `say` summaries play one after another
+let sayLine = Promise.resolve(), sayBlocked = false;
 const drawHush = () => { $("hush").hidden = !talking.size; };
-function hush() { if (talking.size) { talking.clear(); synth.cancel(); drawHush(); } }  // wherever Stop voice goes out of sight
+function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve(); synth.cancel(); player.pause(); drawHush(); } }  // wherever Stop voice goes out of sight
 function leaveChat() { heardSeq = -1; hush(); }  // and what arrives while away stays unread
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
@@ -864,7 +867,9 @@ function readAloud(entries, name, seq) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const u = new SpeechSynthesisUtterance(e.voice);
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    u.onend = u.onerror = () => { talking.delete(u); drawHush(); };
+    const over = () => { talking.delete(u); drawHush(); };
+    u.onend = u.onerror = over;
+    const say = want?.startsWith("say:") && want.slice(4);
     const speak = () => {
       if (!talking.has(u)) return;  // hushed while waiting for the list
       const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
@@ -872,9 +877,33 @@ function readAloud(entries, name, seq) {
       synth.speak(u);
     };
     talking.add(u); drawHush();
-    if (!want || synth.getVoices().length) speak();
+    if (say) sayLine = sayLine.then(() => playSay(u, say, () => new Promise(done => { u.onend = u.onerror = () => { over(); done(); }; speak(); })));
+    else if (!want || synth.getVoices().length) speak();
     else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
   }
+}
+// Resolves once the summary is over, so the next waits its turn. u stays in `talking` while it is wanted: hush() drops it.
+async function playSay(u, voice, fallback) {
+  if (!talking.has(u)) return;
+  let url;
+  try {
+    const r = await fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text: u.text }) });
+    if (r.ok) url = URL.createObjectURL(await r.blob());
+  } catch (e) {}
+  if (talking.has(u)) {
+    if (!url) return fallback();  // the server can't: the browser's own voice
+    await new Promise(done => {
+      player.onended = player.onerror = player.onpause = done;
+      player.src = url;
+      player.play().catch(e => {
+        // no click on the page yet, most likely: say so once
+        if (talking.has(u) && !sayBlocked) { sayBlocked = true; $("err").textContent = `Can't play the spoken answer: ${e.message}`; }
+        done();
+      });
+    });
+    talking.delete(u); drawHush();
+  }
+  if (url) URL.revokeObjectURL(url);
 }
 function drawVoice(m, off) {
   const b = $("voicebtn");
