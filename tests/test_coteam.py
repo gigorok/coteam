@@ -2191,7 +2191,7 @@ const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : [
 let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
-const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop;
+const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, leaveChat = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -2375,7 +2375,7 @@ const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = 
 const md = text => [el("md", "", text)];
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
-const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop;
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, leaveChat = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).concat(n.textContent || []).join(" ");
@@ -3194,7 +3194,7 @@ console.log(JSON.stringify([...out, lost]));"""
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
         js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
-const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
+const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, leaveChat = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };
 function select(name) { if (name === current) return; current = name;
 """ + named + """ }
@@ -3510,14 +3510,14 @@ const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollH
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
-const spoke = [], voicePosts = []; let cancels = 0;
+const spoke = [], voicePosts = []; let cancels = 0, voiceGate;
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const addEventListener = () => {}, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? "u-ava" : null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
-  if (url === "/api/voice") return voicePosts.push(body);
+  if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
   calls++; await 0;
   if (down) throw new Error("down");
   urls.push(url);
@@ -3663,21 +3663,38 @@ const out = {};
   out.voice.push(spoke.map(u => u.voice?.voiceURI), said(), hushed());
   $("hush").onclick(); out.voice.push(hushed());
   LOG.push(voiced(5, "ends")); await loadLog(); spoke.splice(0)[0].onend(); out.voice.push(hushed());
-  LOG.push(voiced(6, "cut")); await loadLog(); tab = "settings"; LOG.push(voiced(7, "on settings")); await loadLog(); out.voice.push(said(), hushed());
-  tab = "chat"; await loadLog(); LOG.push(voiced(8, "back")); await loadLog(); out.voice.push(said());
+  LOG.push(voiced(6, "cut")); await loadLog(); LOG.push(voiced(7, "in flight")); const late = loadLog(); await go("#/teams/t/settings"); await late; out.voice.push(said(), hushed());  // Settings stops it at once, and the answer on its way stays unread
+  await go("#/teams/t/chat/lead"); await loadLog(); LOG.push(voiced(8, "back")); await loadLog(); out.voice.push(said());
   select("qa"); await wait(); out.voice.push(hushed()); LOG.push(voiced(9, "away")); select("lead"); await wait(); out.voice.push(said());
   members[0].voice = false; LOG.push(voiced(10, "voice off")); await loadLog(); out.voice.push(said());
   const b = $("voicebtn"), attrs = {}; b.setAttribute = (k, v) => { attrs[k] = v; };
   const btn = () => [b.hidden, b.disabled, attrs["aria-pressed"], b.title];
   drawVoice(members[0], false); out.button = [btn()]; await b.onclick();
   members[0].voice = true; drawVoice(members[0], true); out.button.push(btn()); await b.onclick();
-  drawVoice(undefined, false); out.button.push(b.hidden, voicePosts);
+  drawVoice(undefined, false); out.button.push(b.hidden, [...voicePosts]);
+  // Stop voice out of sight: another topic stops the speech, and a closed topic's composer reads nothing
+  members = [{ name: "lead", voice: true, topics: [{ id: "d", name: "D" }] }, { name: "qa", voice: true }]; await loadLog(); said();
+  LOG.push(voiced(11, "topic")); await loadLog(); const was_ = cancels; openTopic("d"); out.shut = [said(), cancels - was_];
+  openTopic(""); await wait(); await loadLog(); $("say").classList.add("shut"); LOG.push(voiced(12, "shut")); await loadLog(); out.shut.push(said()); $("say").cls = $("say").cls.replace(" shut", "");  // this fake's classList.remove does nothing
+ 
+  // voice turned off for one chat, saved after the human went to another: that one's speech goes on
+  let saved_; voiceGate = new Promise(r => saved_ = r); const off = b.onclick(); select("qa"); await wait();
+  LOGS.qa.push({ ...voiced(13, "qa's"), from: "qa" }); await loadLog(); const at_ = cancels; saved_(); await off; out.other = [said(), cancels - at_];
+  // the saved voice is not listed yet: speak once it is, not at all if hushed meanwhile
+  let list = [], listed_; synthFake.getVoices = () => list; synthFake.addEventListener = (type, f) => { listed_ = f; };
+  const early = async text => { list = []; LOGS.qa.push({ ...voiced(14, text), from: "qa" }); await loadLog(); };
+  const come = async () => { list = [{ voiceURI: "u-ava" }]; listed_(); await wait(); return spoke.splice(0).map(u => [u.text, u.voice?.voiceURI]); };
+  await early("early"); out.early = [spoke.length, $("hush").hidden, await come()];
+  await early("dropped"); $("hush").onclick(); out.early.push(await come());
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["voice"], [[], ["u-ava", "u-ava"], ["one", "two"], [0, False], [1, True], [1, True],
                                         ["cut"], [2, True], ["back"], [3, True], [], []])
+        self.assertEqual(out["shut"], [["topic"], 1, []])
+        self.assertEqual(out["other"], [["qa's"], 0])
+        self.assertEqual(out["early"], [0, False, [["early", "u-ava"]], []])
         self.assertEqual(out["button"], [[False, False, "false", "Voice answers: off"], [False, True, "true", "Voice answers: on"],
                                          True, [{"name": "lead", "on": True}, {"name": "lead", "on": False}]])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
@@ -3905,14 +3922,15 @@ const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1"
 const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
 const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
 const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
+let hushes = 0; const hush = () => hushes++;  // Stop voice goes with the composer
 """ + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
-const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent]); };
+const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent, hushes]); };
 see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[False, False, True, ""], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply."],
-                               [False, False, True, ""], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here."]])
+        self.assertEqual(out, [[False, False, True, "", 0], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply.", 1],
+                               [False, False, True, "", 1], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here.", 2]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -6280,6 +6298,7 @@ const document = { activeElement: nodes[1] }, box = { contains: e => nodes.inclu
 keepFocus(box, () => { nodes = [node("cap:a"), node("tp:a/lead")]; });
 document.activeElement = nodes[1]; keepFocus(box, () => { nodes = [node("cap:a")]; });  // gone: nothing takes focus
 document.activeElement = {}; keepFocus(box, () => {});  // focus elsewhere: left alone
+const leaveChat = () => {};
 let view = "automations", team = null, flash = "", current = null, journalTeam, artTeam, nextDue = 9, nextGot = ["old"], over = {}, seenAtDraw;
 const location = { hash: "#/" }, el = () => ({ classList: { toggle() {} } }), $ = el, window = { scrollTo() {} }, setTitle = () => {}, paintBlocks = () => {}, drawRail = () => {}, loadNext = () => {}, poll = f => f;
 const drawDash = () => { seenAtDraw = [nextGot, nextDue]; };

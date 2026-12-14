@@ -342,7 +342,7 @@ function select(name) {
 }
 // A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
 function openChat(name, id) {
-  if (name !== current) hush();
+  if (name !== current || id !== topic) hush();
   const key = name && chatKey(team, name, id);
   stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
@@ -802,7 +802,6 @@ async function loadOlder() {
 }
 
 async function loadLog() {
-  if (view !== "team" || tab !== "chat") { heardSeq = -1; hush(); }  // left the chat: its Stop voice button went with it
   if (view !== "team" || tab !== "chat" || !current || loadingLog) return;
   loadQueue();
   loadPins();
@@ -835,7 +834,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    readAloud(d.entries, name, opened);
+    if (view === "team" && tab === "chat") readAloud(d.entries, name, opened);  // not if left mid-request
     if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
@@ -856,22 +855,30 @@ const synth = window.speechSynthesis, talking = new Set();  // talking: held unt
 let heardSeq = -1;  // the openSeq whose first log answer has come
 synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first answer gets the chosen voice
 const drawHush = () => { $("hush").hidden = !talking.size; };
-function hush() { if (talking.size) { talking.clear(); synth.cancel(); drawHush(); } }
+function hush() { if (talking.size) { talking.clear(); synth.cancel(); drawHush(); } }  // wherever Stop voice goes out of sight
+function leaveChat() { heardSeq = -1; hush(); }  // and what arrives while away stays unread
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
-  if (!tail || !synth || !members.find(m => m.name === name)?.voice) return;
+  if (!tail || !synth || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
   for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const u = new SpeechSynthesisUtterance(e.voice);
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
-    if (v) u.voice = v;
     u.onend = u.onerror = () => { talking.delete(u); drawHush(); };
-    talking.add(u); synth.speak(u); drawHush();
+    const speak = () => {
+      if (!talking.has(u)) return;  // hushed while waiting for the list
+      const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
+      if (v) u.voice = v;
+      synth.speak(u);
+    };
+    talking.add(u); drawHush();
+    if (!want || synth.getVoices().length) speak();
+    else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
   }
 }
 function drawVoice(m, off) {
   const b = $("voicebtn");
+  if (off) hush();  // a read-only chat has no composer
   b.hidden = !m || !synth; b.disabled = off;
   b.setAttribute("aria-pressed", String(!!m?.voice));
   b.title = `Voice answers: ${m?.voice ? "on" : "off"}`;
@@ -879,8 +886,9 @@ function drawVoice(m, off) {
 $("voicebtn").onclick = guard(async () => {
   const m = members.find(m => m.name === current);
   if (!m) return;
+  const seq = openSeq;
   await api("/api/voice", { name: m.name, on: !m.voice });
-  if (m.voice) hush();
+  if (m.voice && seq === openSeq) hush();  // another chat by now: its speech goes on
   await loadMembers();
 });
 $("hush").onclick = hush;
@@ -1787,6 +1795,7 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", 
 function drawShut() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
   const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
+  if (shut) hush();  // Stop voice goes with the composer
   $("say").classList.toggle("shut", shut);
   $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
   $("tp-shut").hidden = !shut;
