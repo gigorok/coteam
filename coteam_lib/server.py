@@ -111,6 +111,8 @@ def serve(port):
                     return self.reply(200, EFFORTS)
                 if u.path == "/api/config":  # app-wide, so before the team switch
                     return self.reply(200, app_config())
+                if u.path == "/api/voices":  # this Mac's, for any team
+                    return self.reply(200, voices())
                 if u.path == "/api/schedules":  # every team's automations, or ?team=X's
                     return self.reply(200, schedules(team=q.get("team") or None))
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
@@ -202,6 +204,8 @@ def serve(port):
                 if self.path == "/api/teams":
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
+                if self.path == "/api/speak":  # this Mac's voices, for any team
+                    return self.reply(200, speak(b.get("voice"), b.get("text")), "audio/mp4")
                 if self.path == "/api/config":
                     saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
                     keep_awake()  # a changed mode applies now, not at the next tick

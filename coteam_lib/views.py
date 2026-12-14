@@ -138,6 +138,47 @@ def app_config():
                                                                      "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
 
 
+VOICES = []  # shortcut: listed once per server, so a newly downloaded voice shows after a restart
+SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
+SAY_TIMEOUT = 10  # seconds
+
+
+def say_bin():
+    """macOS `say`, or None where there is none. COTEAM_SAY (tests) stands in for it."""
+    return os.environ.get("COTEAM_SAY") or ("/usr/bin/say" if sys.platform == "darwin" else None)
+
+
+def voices():
+    """[{name, lang}] of the voices `say` has, the downloaded ones WebKit hides from the page included."""
+    if not VOICES and say_bin():
+        try:
+            out = subprocess.run([say_bin(), "-v", "?"], stdin=subprocess.DEVNULL, capture_output=True, timeout=SAY_TIMEOUT, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        # "Eddy (German (Germany)) de_DE    # Hallo!": a long name leaves one space before the locale; some are listed twice
+        found = re.findall(r"^(.+?)[ \t]+([a-z]{2,3}[_-]\w+)[ \t]+#", out.decode("utf-8", "replace"), re.M)
+        VOICES[:] = [{"name": n, "lang": lang} for n, lang in dict(found).items()]
+    return VOICES
+
+
+def speak(voice, text):
+    """`text` read by the macOS voice `voice`, as AAC audio (.m4a) for the page to play."""
+    if voice not in [v["name"] for v in voices()]:  # say itself exits 0 for a voice it doesn't have
+        raise Err("no such voice")
+    if not isinstance(text, str) or not text.strip() or len(text) > SPEAK_MAX:
+        raise Err(f"text must be 1 to {SPEAK_MAX} characters")
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "a.m4a")
+        try:
+            # text on stdin, so it can't be an option; "[[slnc 60000]]" and the like are commands to say, so break them up
+            # shortcut: renders inside the request (about 1.5 s for 1000 characters) while other requests wait; thread it if that is felt
+            subprocess.run([say_bin(), "-v", voice, "-o", out, "--file-format=m4af", "--data-format=aac", "-f", "-"],
+                           input=re.sub(r"\[(?=\[)", "[ ", text).encode(), capture_output=True, timeout=SAY_TIMEOUT, check=True)
+            return Path(out).read_bytes()
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Err(f"say failed: {type(e).__name__}") from None
+
+
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
 
 
