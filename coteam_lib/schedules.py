@@ -159,17 +159,19 @@ def live_team(team):
     return tid, got["roster.json"]
 
 
-def target(team, to):
-    """The team's id, if it is a live team where `to` is an active member; else Err."""
+def target(team, to, topic=None):
+    """The team's id, if it is a live team where `to` is an active member and `topic` (if any) one of that chat's; else Err."""
     tid, r = live_team(team)
     member(to, r)
+    if topic and not any(t["id"] == topic and t["member"] == to for t in read_topics(strict=True, team=tid)):
+        raise Err(f"no topic {topic} in {to}'s chat (give one of theirs, or none)")
     return tid
 
 
 def problem(sc):
-    """Why the runner skips it (its team or member), or None."""
+    """Why the runner skips it (its team, member or topic), or None."""
     try:
-        target(sc.get("team"), sc.get("to"))
+        target(sc.get("team"), sc.get("to"), sc.get("topic"))
     except (Err, TypeError, AttributeError) as e:
         return str(e)
 
@@ -181,9 +183,9 @@ def find(lst, sid):
     return cur
 
 
-def schedule_add(to, at, days, text, at_time=None, name=None, team=None):
+def schedule_add(to, at, days, text, at_time=None, name=None, team=None, topic=None):
     """In `team` (default: the current one). Added after its time today: it first runs on the next listed day, not at once (last = today)."""
-    tid = target(team or core.TEAM, to)
+    tid = target(team or core.TEAM, to, topic)
     check_at(at), check_days(days)
     if not (text or "").strip():
         raise Err("empty message")
@@ -195,14 +197,15 @@ def schedule_add(to, at, days, text, at_time=None, name=None, team=None):
         sid, ids = secrets.token_hex(3), {x.get("id") for x in lst if isinstance(x, dict)}
         while sid in ids:  # unique across all teams
             sid = secrets.token_hex(3)
-        lst.append({"id": sid, "team": tid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last, **({"name": name} if name else {})})
+        lst.append({"id": sid, "team": tid, "to": to, "at": at, "days": (days or "daily").strip().lower(), "text": text, "last": last, **({"name": name} if name else {}), **({"topic": topic} if topic else {})})
         return sid
     return edit_schedules(add)
 
 
-def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None, team=None):
-    """Change only the given fields, checked as in schedule_add. A new team or member is checked together: the member must
-    be in the (new) team, which must be live. A changed time/days follows the add rule: already past today = today done."""
+def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, name=None, team=None, topic=None):
+    """Change only the given fields, checked as in schedule_add. A new team, member or topic is checked together: the member
+    must be in the (new) team, which must be live, and the topic (the new or the kept one; "" drops it) in the member's chat.
+    A changed time/days follows the add rule: already past today = today done."""
     if at is not None:
         check_at(at)
     if days is not None:
@@ -215,8 +218,8 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
 
     def go(lst):
         cur = find(lst, sid)
-        if team is not None or to is not None:
-            tid = target(cur.get("team") if team is None else team, cur.get("to") if to is None else to)
+        if team is not None or to is not None or topic:
+            tid = target(cur.get("team") if team is None else team, cur.get("to") if to is None else to, cur.get("topic") if topic is None else topic)
             if tid != cur.get("team"):  # paused and last go along, so a run done today isn't sent again
                 k = cur.get("kick")
                 if k and not isinstance(k, dict):  # a message queued in the old team still needs its drainer: retried there
@@ -226,6 +229,10 @@ def schedule_edit(sid, to=None, at=None, days=None, text=None, at_time=None, nam
             cur.pop("name", None)
         elif name:
             cur["name"] = name
+        if topic == "":
+            cur.pop("topic", None)
+        elif topic:
+            cur["topic"] = topic
         # the page sends both on every save: the same value again must not skip a run that is due but not sent yet
         new_at = None if at == cur.get("at") else at
         new_days = None if days is None or days.strip().lower() == cur.get("days") else days.strip().lower()
@@ -274,7 +281,7 @@ def next_run(sc, at_time):
         return None
     try:
         days, at = check_days(sc["days"]), check_at(sc["at"])
-        target(sc["team"], sc["to"])
+        target(sc["team"], sc["to"], sc.get("topic"))
         sc["id"], "" + sc["text"]  # run_schedules needs both
     except (Err, OSError, KeyError, TypeError, AttributeError):
         return None
@@ -288,7 +295,7 @@ def next_run(sc, at_time):
 def schedules(at_time=None, team=None):
     """Every team's automations (or one team's), with their label, next run and `error`: why the runner skips one, or None."""
     at_time = at_time or datetime.now()
-    return [{**x, "paused": x.get("paused") is True, "name": label(x), "next": next_run(x, at_time), "error": problem(x)}
+    return [{**x, "topic": x.get("topic"), "paused": x.get("paused") is True, "name": label(x), "next": next_run(x, at_time), "error": problem(x)}
             for x in automations() if isinstance(x, dict) and (team is None or x.get("team") == team)]
 
 
@@ -299,10 +306,13 @@ def schedule_due(sc, at_time):
             and sc.get("last") != at_time.date().isoformat())
 
 
-def post(to, text, frm="you"):
+def post(to, text, frm="you", topic=None):
     """A schedule's message, with a "[schedule] " prefix to show where it came from. A due run goes like a human's (a sender
-    like "schedule" would get the member's answer routed to it). False: queued, but no drainer started."""
-    return send(to, "[schedule] " + text, frm)
+    like "schedule" would get the member's answer routed to it). Into `topic` of the current team, reopening it if closed.
+    False: queued, but no drainer started."""
+    if topic and any(t["id"] == topic and t.get("closed") for t in read_topics()):
+        save_topic(topic, closed=False)
+    return send(to, "[schedule] " + text, frm, into=topic)
 
 
 def schedule_run(sid, frm):
@@ -313,11 +323,10 @@ def schedule_run(sid, frm):
     from .teams import use_team
     sc = find(automations(), sid)
     to, text = sc.get("to"), sc.get("text")
-    use_team(live_team(sc.get("team"))[0])
-    member(to)
+    use_team(target(sc.get("team"), to, sc.get("topic")))
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
-    return to, post(to, text, frm) is not False
+    return to, post(to, text, frm, sc.get("topic")) is not False
 
 
 def run_schedules(at_time=None):
@@ -354,10 +363,12 @@ def run_schedules(at_time=None):
                 except Err:  # fired: skip it today, a retry every minute won't help
                     cur["last"] = at_time.date().isoformat()
                     return
+                if cur.get("topic") and problem(cur):  # its topic is gone or unreadable: kept, not sent; the list's error says why
+                    return
                 # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
                 # marked if and only if it was queued: a failed queue write leaves the store as it was and retries next minute
                 # shortcut: if the store can't be written after the send, the next minute sends it again; give messages ids per run if that shows up
-                if post(cur["to"], cur["text"]) is False:
+                if post(cur["to"], cur["text"], topic=cur.get("topic")) is False:
                     cur["kick"] = cur["to"]
                 cur["last"] = at_time.date().isoformat()
             edit_schedules(claim)

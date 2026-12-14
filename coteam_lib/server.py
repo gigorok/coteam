@@ -212,12 +212,13 @@ def serve(port):
                     return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
                 # automations aren't scoped to a team: `team` is the automation's own (add, edit), and ignored by the rest
                 if self.path == "/api/schedule-add":
-                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team())})
+                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team(), topic=b.get("topic"))})
                 if self.path == "/api/schedule-edit":
-                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name")):
-                        raise Err("team, to, at, days, text and name must be text")
+                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name", "topic")):
+                        raise Err("team, to, at, days, text, name and topic must be text")
                     f = {k: b[k] for k in ("team", "to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
-                    schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"), team=f.get("team"))
+                    schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"), team=f.get("team"),
+                                  topic=b["topic"] or "" if "topic" in b else None)  # null or "" clears it
                     return self.reply(200, {"ok": True})
                 if self.path == "/api/schedule-pause":
                     schedule_pause(s("id"), b.get("paused"))

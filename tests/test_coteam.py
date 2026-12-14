@@ -5888,6 +5888,69 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             self.assertEqual((status, body["error"]), (400, why))
         self.coteam("schedule", "run", "nope", ok=False)
 
+    def test_schedule_topic(self):
+        from datetime import datetime
+        mod = load_coteam("coteam_stopic")
+        mod.core.ROOT = self.root
+        mod.use_team("main")
+        self.coteam("hire", "rita", "--role", "r")
+        runs, hers = mod.save_topic(None, "Runs", "lead"), mod.save_topic(None, "Hers", "rita")
+        closed = lambda: next(t for t in mod.read_topics() if t["id"] == runs)["closed"]
+        for bad in (hers, "00000000", "nope"):
+            with self.assertRaisesRegex(mod.Err, "no topic"):
+                mod.schedule_add("lead", "09:00", "daily", "ping", topic=bad)
+        sid = mod.schedule_add("lead", "09:00", "daily", "ping", topic=runs)
+        # a due run: the queue line is in the topic, and a closed one is reopened
+        mod.edit_schedules(lambda lst: lst[0].update(last=None))
+        mod.save_topic(runs, closed=True)
+        queue = self.home / "queue" / "lead.jsonl"
+        with unittest.mock.patch.object(mod.messages, "kick", side_effect=OSError("no fork")):
+            mod.run_schedules(datetime(2030, 1, 7, 10, 0))
+            line = json.loads(queue.read_text().splitlines()[-1])
+            self.assertEqual((line["text"], line["topic"], closed()), ("[schedule] ping", runs, None))
+            # a topic that isn't there: kept and not sent, and the list says why
+            before = queue.read_text()
+            mod.edit_schedules(lambda lst: lst[0].update(last=None, kick=None, topic="00000000"))
+            mod.run_schedules(datetime(2030, 1, 8, 10, 0))
+            sc = mod.schedules()[0]
+            self.assertEqual((queue.read_text(), sc["last"], sc["next"]), (before, None, None))
+            self.assertIn("no topic 00000000", sc["error"])
+        mod.edit_schedules(lambda lst: lst[0].update(paused=True))  # the server's runner leaves it alone; run-now still sends
+        self.background_api()
+        status, body = self.post("/api/schedule-run", {"id": sid})
+        self.assertEqual(status, 400)
+        self.assertIn("no topic 00000000", body["error"])
+        add = {"to": "lead", "at": "09:00", "days": "daily", "text": "x"}
+        for t in (hers, 5):
+            self.assertEqual(self.post("/api/schedule-add", {**add, "topic": t})[0], 400)
+        listed = lambda i=sid: next(x for x in self.get_api("/api/schedules") if x["id"] == i)
+        self.assertIsNone(listed(self.post("/api/schedule-add", {**add, "topic": None})[1]["id"])["topic"])
+        edit = lambda **kw: self.post("/api/schedule-edit", {"id": sid, **kw})[0]
+        self.assertEqual((edit(topic=runs), listed()["topic"]), (200, runs))
+        self.assertEqual((edit(to="rita"), edit(topic=hers), edit(topic=5)), (400, 400, 400))  # the kept topic isn't rita's
+        self.assertEqual((edit(to="rita", topic=hers), edit(text="ping"), listed()["topic"]), (200, 200, hers))
+        for none in (None, ""):
+            self.assertEqual((edit(topic=hers), edit(topic=none), listed()["topic"]), (200, 200, None))
+        self.assertEqual((edit(to="lead", topic=runs), listed()["topic"]), (200, runs))
+        # run now: into the topic, reopened; a member of another team running it doesn't lose the topic
+        mod.save_topic(runs, closed=True)
+        got = lambda frm: [e.get("topic") for e in self.log("lead") if e.get("incoming") and e["from"] == frm and "[schedule] ping" in e["text"]]
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid})[0], 200)
+        self.wait_for(lambda: got("you")[-1:] == [runs], "the run")
+        self.assertIsNone(closed())
+        self.coteam("new-team", "Other")
+        self.coteam("--team", "other", "hire", "olga", "--role", "x")
+        with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "olga", "COTEAM_TEAM": "other"}):
+            self.coteam("schedule", "run", sid)
+        self.wait_for(lambda: got("olga@other") == [runs], "olga's run")
+        # CLI
+        self.coteam("schedule", "edit", sid, "--to", "rita", ok=False)
+        self.coteam("schedule", "edit", sid, "--to", "rita", "--topic", "")
+        self.assertIsNone(listed()["topic"])
+        self.assertIn("no topic", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
+        out = self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", runs, "x").stdout
+        self.assertEqual(listed(out.split()[1].rstrip(":"))["topic"], runs)
+
     def test_schedule_next_run(self):
         from datetime import datetime
         import time
