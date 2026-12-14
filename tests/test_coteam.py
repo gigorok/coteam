@@ -3598,7 +3598,7 @@ URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
-let sayGate = {}; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
+let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 window.webkitSpeechRecognition = class {
   constructor() { recs.push(this); this.log = []; }
@@ -3610,7 +3610,7 @@ let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = 
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
-  calls++; await 0;
+  calls++; await logGate;
   if (down) throw new Error("down");
   urls.push(url);
   const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
@@ -3825,7 +3825,7 @@ const out = {};
   // conversation: the mic, what is heard is sent, the summary is spoken, the mic again
   const qa = () => members.find(m => m.name === "qa"), on = $("talkbtn"); let talking_;
   on.setAttribute = (k, v) => { talking_ = v; };
-  const listed_now = state => { Object.assign(qa(), { busy: false, queued: 0 }, state); memAt = ++memSeq; };  // a members list asked for now
+  const listed_now = state => { Object.assign(qa(), { busy: false, queued: 0, background: [], answers: [] }, state); memAt = ++memSeq; };  // a members list asked for now
   const mics = () => recs.length, state = () => [talking_, pressed];
   const say_ = async text => { hear([text, true]); await ended(); return sent_(); };
   const answered = async voice => { LOGS.qa.push({ ...entry(30), from: "qa", kind: "msg", ...(voice && { voice }) }); await loadLog(); await wait(); };
@@ -3835,9 +3835,14 @@ const out = {};
   await loadLog(); out.talk.push(mics() - n);  // the list is older than the message: it doesn't know yet
   listed_now({ busy: true }); await loadLog(); out.talk.push(mics() - n);  // working
   await answered("spoken"); out.talk.push(mics() - n, spoke.length);  // not while it plays
-  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n, state());  // played: listen, busy or not
+  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n);  // played, but the turn goes on
+  await answered("and more"); out.talk.push(spoke.length);  // so its later summary is heard
+  listed_now(); await loadLog(); out.talk.push(mics() - n);  // over, still playing
+  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n, state());
   await say_("again"); n = mics(); listed_now({ queued: 1 }); await loadLog(); out.talk.push(mics() - n);
-  listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
+  const task = { busy: true, background: [{}] }; listed_now(task); await loadLog(); out.talk.push(mics() - n);  // not answered yet
+  listed_now({ ...task, answers: ["t9"] }); await loadLog(); out.talk.push(mics() - n);  // only the background task goes on
+  await say_("idle"); n = mics(); listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
   replyTo = { from: "qa", text: "q" }; hear(["a reply", true]); await ended(); out.talk.push(sent_().length, state());  // a reply sent goes on
   listed_now(); await loadLog(); await wait(); n = mics(); winOn.keydown({ key: "Escape", preventDefault() {} }); out.ends = [state()];
   listed_now(); await loadLog(); await wait(); out.ends.push(mics() - n);
@@ -3849,6 +3854,20 @@ const out = {};
   await ends("chat", () => select("lead"));
   select("qa"); await wait(); await on.onclick(); await wait(); await say_("bye"); await answered("unheard"); await playing();
   async function playing() { const c = cancels; winOn.keydown({ key: "Escape", preventDefault() {} }); n = mics(); spoke.splice(0).forEach(u => u.onend()); await wait(); out.playing = [cancels - c, mics() - n, state()]; }
+  const esc = () => winOn.keydown({ key: "Escape", preventDefault() {} }), turnOn = async () => { await on.onclick(); await wait(); };
+  // a poll that saw one send's turn over, back only after a newer conversation's send
+  await turnOn(); await say_("one"); listed_now(); let free; logGate = new Promise(r => free = r); const held = loadLog();
+  esc(); await turnOn(); await say_("two"); listed_now(); n = mics(); free(); logGate = 0; await held; await wait(); out.oldpoll = [mics() - n];
+  await loadLog(); out.oldpoll.push(mics() - n); esc();
+  // voice on fails for a conversation that has ended: the newer one goes on
+  qa().voice = false; let fail; voiceGate = new Promise((ok, no) => fail = no);
+  const first = on.onclick().catch(e => e.message); await wait(); esc(); qa().voice = true; await turnOn();
+  fail(new Error("late")); out.late = [await first, ...state()]; voiceGate = undefined;
+  box_.value = ""; n = mics(); await $("say").requestSubmit(); await wait(); out.empty = [sent_(), ...state(), mics() - n];  // Enter on nothing
+  // a choice clicked while the summary plays is a send too
+  await say_("three"); listed_now(); await answered("choose"); n = mics();
+  await sendTo("t", "qa", "option"); sent_(); spoke.splice(0)[0].onend(); await wait(); out.choice = [mics() - n];
+  listed_now(); await loadLog(); out.choice.push(mics() - n); esc();
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
@@ -3873,8 +3892,12 @@ const out = {};
         self.assertEqual(out["error"], [["draft", "false", []], "The microphone isn't allowed:", "", ["draft", "false", []], ["no final", "false", []]])
         self.assertEqual(out["byHand"], ["abort", [["qa", "by hand"]]])
         heard = lambda t: [["qa", t]]
-        self.assertEqual(out["talk"], [1, ["true", "true"], [{"name": "qa", "on": True}], heard("hi"), 0, 0, 0, 1, 1, ["true", "true"],
-                                       0, 1, 1, ["true", "false"]])
+        self.assertEqual(out["talk"], [1, ["true", "true"], [{"name": "qa", "on": True}], heard("hi"), 0, 0, 0, 1, 0, 1, 0, 1, ["true", "true"],
+                                       0, 0, 1, 1, 1, ["true", "false"]])
+        self.assertEqual(out["oldpoll"], [0, 1])
+        self.assertEqual(out["late"], ["late", "true", "true"])
+        self.assertEqual(out["empty"], [[], "true", "true", 0])
+        self.assertEqual(out["choice"], [0, 1])
         off = ["false", "false"]
         self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
         self.assertEqual(out["playing"], [1, 0, off])

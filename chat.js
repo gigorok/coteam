@@ -808,7 +808,7 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
-  const idle = talkIdle();  // before the request too
+  const over = turnOver();  // before the request too
   const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
   const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
@@ -835,7 +835,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (view === "team" && tab === "chat") { readAloud(d.entries, name, opened); listenAgain(idle); }  // not if left mid-request
+    if (view === "team" && tab === "chat") { readAloud(d.entries, name, opened); listenAgain(over); }  // not if left mid-request
     if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
@@ -879,7 +879,6 @@ function readAloud(entries, name, seq) {
       synth.speak(u);
     };
     talking.add(u); drawHush();
-    if (talk) talk.spoke = true;
     if (say) sayLine = sayLine.then(() => playSay(u, say, () => new Promise(done => { u.onend = u.onerror = () => { over(); done(); }; speak(); })));
     else if (!want || synth.getVoices().length) speak();
     else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
@@ -1012,29 +1011,35 @@ addEventListener("keydown", e => {  // on window, so it comes last: whatever is 
 // ---------- conversation ----------
 // Hands-free: the mic, what is heard is sent, the answer's summary is spoken, the mic again. unmic ends it.
 // shortcut: turning it off leaves voice answers on
-let talk = null;  // while on: {sent: memSeq at a send, until the mic is back; spoke: a summary has been queued since}
+// shortcut: a background task's later answer that lands while the mic listens isn't read
+let talk = null;  // while on: {send: the last one, until the mic is back: {at: memSeq then, answered: answeredAt then, read}}
 function drawTalk() { $("talkbtn").setAttribute("aria-pressed", String(!!talk)); }
-// The open member, from a list asked for after what was sent: an older one may not know of it yet.
-const answering = () => memAt > talk?.sent ? members.find(m => m.name === current) : null;
-const talkIdle = () => { const m = answering(); return !!m && !m.busy && !m.queued; };
-// Listen again once the summary has been played or, where the answer has none, once the member is idle.
-// idle: asked before the log load just read, so a summary that load had is queued by now.
-function listenAgain(idle) {
-  const m = answering();
-  if (!m || m.queued || mic || talking.size || sending || !(talk.spoke || idle)) return;
-  delete talk.sent;
+// The times of the member's latest answers, to see that another came.
+const answeredAt = name => { const m = members.find(m => m.name === name); return JSON.stringify([m?.answers, m?.topics?.map(x => x.answers)]); };
+// The last send, if its turn has ended: by a members list asked for after it (an older one may not know of it yet), the
+// member is free, or it has answered and only background tasks keep it busy.
+function turnOver() {
+  const send = talk?.send, m = memAt > send?.at && members.find(m => m.name === current);
+  return m && !m.queued && (!m.busy || m.background?.length && answeredAt(current) !== send.answered) ? send : null;
+}
+// Listen again once the turn has ended and nothing is playing. over: turnOver() from before the log load just read,
+// so every summary that load had is queued by now (a playback's end has none to tell).
+function listenAgain(over) {
+  if (over && over === talk?.send) over.read = true;
+  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending) return;
+  delete talk.send;
   poll(listen)();
 }
 $("talkbtn").onclick = guard(async () => {
   if (talk) return unmic();
   if (sending) return;
   const m = members.find(m => m.name === current);
-  talk = {}; drawTalk();
+  const mine = talk = {}; drawTalk();
   try {
     const started = mic || listen();  // at once, from the click
     if (!m.voice) { await api("/api/voice", { name: m.name, on: true }); await loadMembers(); }
     await started;
-  } catch (e) { unmic(); throw e; }
+  } catch (e) { if (talk === mine) unmic(); throw e; }  // a late failure leaves a newer conversation alone
 });
 
 // Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
@@ -1057,11 +1062,16 @@ function dropDraft(key) {
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
 
 // The one way a message is sent (the composer and the Cmd+K palette).
-const sendTo = (t, name, text, files = [], topic) => inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t));
+async function sendTo(t, name, text, files = [], topic) {
+  const mine = t === team && name === current && talk, answered = mine && answeredAt(name);  // before its answer can be there
+  await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t));
+  if (mine && talk === mine) talk.send = { at: memSeq, answered };  // only a members list asked for from now on counts
+}
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
+  if (!$("msg").value.trim() && !pending.length) return;  // nothing to send: a mic or a conversation stays as it is
   unmic("sent");  // sent by hand while listening: once
   if (sending) return;
   sending = true;
@@ -1085,7 +1095,6 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  if (talk) { talk.sent = memSeq; talk.spoke = false; }  // the members list asked for below is the first to count
   loadLog(); loadMembers();
 }
 
