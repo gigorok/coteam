@@ -6416,41 +6416,43 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         conn.endheaders()
         self.assertEqual(conn.getresponse().status, 413)
 
-        # a run holds up nobody else, and only one goes at a time
+        # a run holds up nobody else, and a second one is refused at once rather than queued
         before, got = len(ran()), []
-        held = [threading.Thread(target=lambda: got.append(ask(prompt="HOLD")[0])) for _ in range(2)]
-        for t in held:
-            t.start()
+        held = threading.Thread(target=lambda: got.append(ask(prompt="HOLD")[0]))
+        held.start()
         self.wait_for(lambda: len(ran()) == before + 1, "the first run")
+        start = time.monotonic()
+        self.assertEqual(ask(), (400, {"error": "busy: another recording is being transcribed"}))
+        self.assertLess(time.monotonic() - start, 5)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
             self.assertEqual(r.status, 200)
-        time.sleep(0.3)
         self.assertEqual((got, len(ran())), ([], before + 1))
         Path(f"{fake}.go").touch()
-        for t in held:
-            t.join(10)
-        self.assertEqual((got, len(ran())), ([200, 200], before + 2))
+        held.join(10)
+        self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
 
-        # a waiter gives up, and a run that hangs is killed
-        Path(f"{fake}.go").unlink()
+        # busy comes before decoding; a run that hangs is killed with what it started
+        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
+        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
+        wrapper.chmod(0o755)
         mod = load_coteam("coteam_whisper")
-        views, got = mod.views, []
-
-        def hear():
-            try:
-                got.append(views.transcribe(b64(wav), "ru-RU", "HOLD"))
-            except views.Err as e:
-                got.append(str(e))
-
-        with unittest.mock.patch.object(mod.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_WHISPER": str(fake)}), \
-                unittest.mock.patch.object(views, "WHISPER_WAIT", 0.1), unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 1):
-            for lock in (views.WHISPER_LOCK, contextlib.nullcontext()):
-                asking = threading.Thread(target=hear, daemon=True)  # a thread, so a regression fails instead of hanging
-                with lock:
-                    asking.start()
-                    asking.join(10)
-        self.assertEqual(got, ["busy: another recording is being transcribed", "whisper failed: TimeoutExpired"])
+        views = mod.views
+        with unittest.mock.patch.object(mod.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_WHISPER": str(wrapper)}), \
+                unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 1):
+            with views.WHISPER_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
+                views.transcribe("not base64!", "ru-RU")
+            with self.assertRaisesRegex(views.Err, "whisper failed: TimeoutExpired"):
+                views.transcribe(b64(wav), "ru-RU")
         self.assertFalse(views.WHISPER_LOCK.locked())
+
+        def gone():
+            try:
+                os.kill(int(child.read_text()), 0)  # signal 0: only asks
+            except ProcessLookupError:
+                return True
+            return False
+
+        self.wait_for(gone, "the wrapper's child to die")
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"

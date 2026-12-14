@@ -199,11 +199,11 @@ def speak(voice, text):
     return audio
 
 
-WHISPER_WAIT = 10  # seconds a request waits for the one before it
 WHISPER_TIMEOUT = 60  # seconds
 WHISPER_PROMPT_MAX = 500
 # shortcut: one run at a time (a model takes gigabytes) and it loads the model each time; whisper-server if the second or so is
-# felt. A run going on when the server exits isn't stopped and may leave its temp folder, as for `say`
+# felt. A run going on when the server exits isn't stopped (in its own group, Ctrl-C doesn't reach it: a hung one stays) and
+# may leave its temp folder; track the child as AWAKE does if that matters
 WHISPER_LOCK = threading.Lock()
 
 
@@ -230,25 +230,34 @@ def transcribe(audio, lang, prompt=None):
         raise Err("lang must be a language tag like ru-RU")
     if prompt is not None and (not isinstance(prompt, str) or len(prompt) > WHISPER_PROMPT_MAX):
         raise Err(f"prompt must be text of at most {WHISPER_PROMPT_MAX} characters")
+    if not WHISPER_LOCK.acquire(blocking=False):  # no queue: a waiting request would hold its recording
+        raise Err("busy: another recording is being transcribed")
     try:
-        wav = base64.b64decode(audio, validate=True)
-    except (TypeError, ValueError):
-        raise Err("audio must be base64") from None
-    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
-        raise Err("audio must be a WAV file")
-    with tempfile.TemporaryDirectory() as d:
-        f = os.path.join(d, "a.wav")
-        if not WHISPER_LOCK.acquire(timeout=WHISPER_WAIT):
-            raise Err("busy: another recording is being transcribed")
         try:
-            Path(f).write_bytes(wav)
-            out = subprocess.run([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
-                                  *(["--prompt", prompt] if prompt else []), "-f", f],
-                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=WHISPER_TIMEOUT, check=True).stdout
-        except (OSError, subprocess.SubprocessError) as e:
-            raise Err(f"whisper failed: {type(e).__name__}") from None
-        finally:
-            WHISPER_LOCK.release()
+            wav = base64.b64decode(audio, validate=True)
+        except (TypeError, ValueError):
+            raise Err("audio must be base64") from None
+        if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+            raise Err("audio must be a WAV file")
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.wav")
+            try:
+                Path(f).write_bytes(wav)
+                # its own process group, so the timeout takes a wrapper's workers too
+                with subprocess.Popen([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
+                                       *(["--prompt", prompt] if prompt else []), "-f", f], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as p:
+                    try:
+                        out = p.communicate(timeout=WHISPER_TIMEOUT)[0]
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
+                        raise  # leaving the block waits for it
+                if p.returncode:
+                    raise subprocess.CalledProcessError(p.returncode, found[0])
+            except (OSError, subprocess.SubprocessError) as e:
+                raise Err(f"whisper failed: {type(e).__name__}") from None
+    finally:
+        WHISPER_LOCK.release()
     return " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
 
 
