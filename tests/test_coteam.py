@@ -6010,7 +6010,6 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             except urllib.error.HTTPError as e:
                 return e.code, e.headers["Content-Type"], json.loads(e.read())["error"]
 
-        self.assertEqual(self.get_api("/api/voices"), [])  # no say
         listing = ("Bad News            en_US    # Hello!\n"
                    "Eddy (German (Germany)) de_DE    # Hallo!\n"
                    "Milena (Enhanced)   ru_RU    # Привет! # not a comment\n"
@@ -6019,7 +6018,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
                    "Majed               ar_001   # مرحبا\n")
         say = Path(self.env["COTEAM_SAY"])
         say.write_text(f"#!{sys.executable}\n" + r"""
-import json, sys
+import json, os, sys, time
 a = sys.argv[1:]
 if a == ["-v", "?"]:
     sys.stdout.buffer.write(LISTING.encode())
@@ -6029,10 +6028,13 @@ with open(__file__ + ".log", "a") as f:
     f.write(json.dumps([a, text]) + "\n")
 if "FAIL" in text:
     sys.exit(1)
-open(out, "wb").write(b"AUDIO " + text.encode())
+while "HOLD" in text and not os.path.exists(__file__ + ".go"):
+    time.sleep(0.02)
+audio = b"AUDIO " + text.encode()
+open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in text else 1))
 """.replace("LISTING", repr(listing)))
         say.chmod(0o755)
-        self.assertEqual(self.get_api("/api/voices"), [  # the empty answer above wasn't kept
+        self.assertEqual(self.get_api("/api/voices"), [
             {"name": "Bad News", "lang": "en_US"}, {"name": "Eddy (German (Germany))", "lang": "de_DE"},
             {"name": "Milena (Enhanced)", "lang": "ru_RU"}, {"name": "Milena (Russian (Russia))", "lang": "ru_RU"},
             {"name": "Majed", "lang": "ar_001"}])
@@ -6043,12 +6045,44 @@ open(out, "wb").write(b"AUDIO " + text.encode())
         self.assertEqual(args, ["-v", "Milena (Enhanced)", "-o", out, "--file-format=m4af", "--data-format=aac", "-f", "-"])
         self.assertFalse(os.path.exists(os.path.dirname(out)))  # the temp folder is gone
         self.assertEqual(speak("Bad News", "x" * 1000)[0], 200)
+        self.assertEqual(speak("Bad News", "BIG")[2], b"AUDIO BIG" * 500000)  # more than one write of the socket
         for voice, bad, why in [("Nobody", "hi", "no such voice"), (None, "hi", "no such voice"), ("Bad News", "", "1 to 1000"),
                                 ("Bad News", "  ", "1 to 1000"), ("Bad News", "x" * 1001, "1 to 1000"), ("Bad News", 7, "1 to 1000"),
-                                ("Bad News", "FAIL", "say failed")]:
+                                ("Bad News", "FAIL", "say failed"), ("Bad News", "MUTE", "no audio")]:
             code, _, error = speak(voice, bad)
             self.assertEqual(code, 400, (voice, bad))
             self.assertIn(why, error)
+
+        # a render holds up nobody else, and only one runs at a time
+        rendered = lambda: len(Path(f"{say}.log").read_text().splitlines())
+        before, got = rendered(), []
+        held = [threading.Thread(target=lambda: got.append(speak("Bad News", "HOLD")[0])) for _ in range(2)]
+        for t in held:
+            t.start()
+        self.wait_for(lambda: rendered() == before + 1, "the first render")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        time.sleep(0.3)
+        self.assertEqual((got, rendered()), ([], before + 1))
+        Path(f"{say}.go").touch()
+        for t in held:
+            t.join(10)
+        self.assertEqual((got, rendered()), ([200, 200], before + 2))
+
+    def test_say_voices_cache(self):
+        say, calls, mode = Path(self.env["COTEAM_SAY"]), self.tmp / "say.calls", self.tmp / "say.mode"
+        say.write_text(f'#!/bin/sh\necho x >> "{calls}"\n[ "$(cat "{mode}")" = fail ] && exit 1\ncat "{mode}"\n')
+        say.chmod(0o755)
+        views = load_coteam("coteam_say").views
+        views.VOICES.update(list=None, retry=0.0)
+        self.addCleanup(views.VOICES.update, list=None, retry=0.0)
+        listed = lambda: (views.voices(), views.voices(), len(calls.read_text().split()))
+        with unittest.mock.patch.dict(os.environ, {"COTEAM_SAY": str(say)}):
+            mode.write_text("fail")
+            self.assertEqual(listed(), ([], [], 1))  # a failure isn't retried at once
+            views.VOICES["retry"] -= views.SAY_RETRY
+            mode.write_text("")
+            self.assertEqual(listed(), ([], [], 2))  # an empty list is kept
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
