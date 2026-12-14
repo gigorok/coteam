@@ -407,14 +407,15 @@ function catchUp(l) {
   readLog();
 }
 // Read = drawn. The member's own mark (the tree's and the dashboard's dot) goes up to the last answer in the log, but waits
-// while a topic still has unread ones: it would pass them.
+// while a topic, or All, still has unread ones: it would pass them.
 function readLog() {
   const list = members.find(x => x.name === current);  // not loaded yet: its topics aren't known
-  if (!list || !$("log").offsetParent || topicsOf(current).some(x => tpCount(x))) return;
+  if (!list || !$("log").offsetParent || topicsOf(current).some(x => tpCount(x)) || allCount(list)) return;
   const last = [...$("log").children].filter(n => n._answer).at(-1);
   if (last) markSeen(team, current, last._answer);
 }
-// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window.
+// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window; so are the ones
+// with no topic ("all"), in All only.
 // known: [id, answer times] from before the log request, so what it drew holds them.
 function readTopics(known) {
   const from = !topic && oldest ? [...$("log").children].map(nodeEntry).find(Boolean)?.ts : "";  // All: what is above this isn't drawn
@@ -806,7 +807,8 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq;
-  const known = (topic ? [topicOf(topic)] : topicsOf(current)).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
+  const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
+  const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
     const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
@@ -1639,6 +1641,18 @@ function unreadTimes(times = [], mark = "") {  // times newest first, as the ser
 }
 // The server sends the last 20 times, so 20 unread means "20+".
 const tpCount = x => seen ? unreadTimes(x.answers, seen[`${team}/${current}/${x.id}`]).length : 0;
+// All's count: the member's answers with no topic, by a mark of its own (reading a newer topic answer moves the member's mark
+// past them). It starts at what the member's mark has passed. That is a message's time and a result is stamped just after its
+// message, so 1 s is allowed: times are whole seconds, and no further turn fits in it.
+// shortcut: a result stamped later than that shows as unread once; needs a time the two marks share
+function allCount(m) {
+  if (!seen || !m?.answers || !m.topics?.length || readOnly(m, teamOf(team))) return 0;  // read-only: none served, and a restore brings them back
+  const key = `${team}/${m.name}/all`, at = Date.parse(seen[`${team}/${m.name}`]);
+  const read = m.answers.filter(t => Date.parse(t) <= at + 1000);  // no member mark: NaN, nothing
+  const mark = seen[key] ?? (read.length ? tpMarkAt(read) : "0");
+  markSeen(team, `${m.name}/all`, mark);
+  return unreadTimes(m.answers, mark).length;
+}
 const tpMark = x => tpAsked(x) ? st("needs") : x.running ? st("working") : x.queued ? st("queued") : null;
 const tpBadge = (n, plus = n >= 20) => { const s = `${n}${plus ? "+" : ""}`; return n ? h("span", { class: "tp-n", role: "img", "aria-label": `${s} unread` }, s) : null; };
 
@@ -1750,7 +1764,7 @@ function drawTopics() {
   drawShut();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
-  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)])]);
+  const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)]), allCount(m)]);
   if (strip.dataset.k === k) return;  // polls redraw only on a change
   strip.dataset.k = k;
   if (strip.hidden) return strip.replaceChildren();
@@ -1776,7 +1790,7 @@ function drawTopics() {
     more.replaceChildren(...[hidden.some(tpAsked) ? st("needs") : null, hidden.length ? `${hidden.length} more ▾` : "Closed ▾", tpBadge(counts.reduce((a, n) => a + n, 0), counts.some(n => n >= 20))].filter(Boolean));
   };
   label();
-  strip.replaceChildren(...[button(`tp${topic ? "" : " on"}`, "all", { "aria-current": topic ? null : "true", title: "The whole chat", onclick: () => openTopic("") }, "All"),
+  strip.replaceChildren(...[button(`tp${topic ? "" : " on"}`, "all", { "aria-current": topic ? null : "true", title: "The whole chat", onclick: () => openTopic("") }, "All", topic ? tpBadge(allCount(m)) : null),
     ...tabs.values(), naming && !naming.id ? input() : null, more, ro ? null : button("tp aux", "new", { onclick: () => startNaming() }, "+ New topic")].filter(Boolean));
   // What doesn't fit goes into the menu, the least recently used first; the open tab stays.
   const spare = open.filter(x => x.id !== topic && x.id !== naming?.id).sort((p, q) => (p.last || p.created).localeCompare(q.last || q.created));
