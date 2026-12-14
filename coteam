@@ -94,6 +94,7 @@ def main():
     sa.add_argument("--at", required=True, help="HH:MM, local time")
     sa.add_argument("--days", default="daily", help="daily (default), a list like mon,wed or a range like mon-fri")
     sa.add_argument("--name", dest="title", help="a short title (default: made from the message)")
+    sa.add_argument("--topic", help="the id of a topic in the member's chat to send it into")
     sa.add_argument("text", nargs="+")
     se = sc.add_parser("edit", help="change a schedule's team, member, time, days, text or name")
     se.add_argument("id")
@@ -102,6 +103,7 @@ def main():
     se.add_argument("--days")
     se.add_argument("--text", help="the new message (starting with - and no space: --text=-x)")
     se.add_argument("--name", dest="title", help="'' goes back to the title made from the message")
+    se.add_argument("--topic", help="a topic id of the member's chat; '' sends it with no topic")
     se.add_argument("--team", dest="new_team", help="move it to another team (--to, or its member, must be in that team)")
     sc.add_parser("ls", help="list the team's schedules")
     sc.add_parser("rm", help="remove a schedule").add_argument("id")
@@ -157,7 +159,7 @@ def main():
                 to, started = schedule_run(a.id, who())  # the sender `say` uses: a member gets the answer back
                 print(f"sent to {to}" if started else f"Queued for {to}; couldn't start them")
             elif a.sub == "edit":
-                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title, team=a.new_team)
+                schedule_edit(a.id, to_id(a.to) if a.to else None, a.at, a.days, a.text, name=a.title, team=a.new_team, topic=a.topic)
                 print(f"edited {a.id}")
             else:
                 schedule_pause(a.id, a.sub == "pause")
@@ -193,7 +195,7 @@ def main():
             print(f"queued for {a.name}")
         elif a.cmd == "schedule":
             if a.sub == "add":
-                print(f"schedule {schedule_add(a.name, a.at, a.days, ' '.join(a.text), name=a.title)}: {a.name} at {a.at} {a.days}")
+                print(f"schedule {schedule_add(a.name, a.at, a.days, ' '.join(a.text), name=a.title, topic=a.topic)}: {a.name} at {a.at} {a.days}")
             else:
                 for x in schedules(team=core.TEAM):
                     print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {'PAUSED  ' if x['paused'] else ''}{x['name']}")

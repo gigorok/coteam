@@ -41,11 +41,11 @@ def line_topic(line):
         return None
 
 
-def read_topics(strict=False):
-    """The team's chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
+def read_topics(strict=False, team=None):
+    """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
     from .turns import run_file
     try:
-        with open_safe(run_file("topics.json"), "r") as f:
+        with open_safe(core.ROOT / "teams" / f".run-{team}" / "topics.json" if team else run_file("topics.json"), "r") as f:
             return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
     except FileNotFoundError:
         return []
@@ -133,9 +133,10 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
-    Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it."""
+    Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
+    topic is the sender's; into: a topic of this team to put the message in, whoever sends it."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
@@ -150,7 +151,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
             from .turns import run_file
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(topic)}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic)}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
