@@ -3712,6 +3712,38 @@ console.log(JSON.stringify(out));
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [2, 2, 0, 1, 2, "07#02", 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
 
+    def test_page_chat_topics_unread_count_on_all(self):
+        # answers with no topic, seen from a topic tab; opening All reads them
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        cut = lambda a, b: src[src.index(a):src.index(b)]
+        js = r"""
+let team = "t", current = "lead", topic = "a", oldest = 0, seen = { "t/lead": "09" };
+const m = { name: "lead", state: "active", topics: [{ id: "a", answers: [] }], answers: ["10", "05"] };
+const members = [m], teamOf = () => ({}), topicsOf = () => m.topics, topicOf = () => m.topics[0];
+const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; };
+const log = { offsetParent: true, children: [{ _answer: "40" }] }, $ = () => log, nodeEntry = () => ({ ts: "30" });
+""" + line_of(src, "const readOnly") + cut("// A topic's read mark", "const tpMark = x") + cut("function readLog", "const unreadLine") + r"""
+const load = () => {
+""" + line_of(src, "  const all = {") + line_of(src, "  const known = (topic ?") + r"""  readTopics(known); readLog();
+};
+const at = () => [allCount(m), seen["t/lead/all"], seen["t/lead"]];
+const out = [at()];  // the first time: what was there is read, though its result is newer than the member's mark
+m.answers = ["20", "10", "05"]; load(); out.push(at());  // a topic tab reads neither, nor moves the member's mark past them
+seen["t/lead"] = "25"; out.push(at());  // the member's mark moving on anyway doesn't read it
+topic = ""; oldest = 1; load(); out.push(at());  // All: read, though above the drawn window
+seen = {}; out.push(at()[0]);  // never read: all of them
+seen = { "t/lead": "09" }; m.answers = []; out.push(at()); m.answers = ["50"]; out.push(at()[0]);
+seen = {}; m.state = "fired"; out.push(at()); m.state = "active"; m.topics = []; out.push(at());  // nothing to start a mark from
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[0, "10#01", "09"], [1, "10#01", "09"], [1, "10#01", "25"], [0, "20#01", "40"], 3,
+                               [0, "0", "09"], 1, [0, None, None], [0, None, None]])
+        self.assertIn('"All", topic ? tpBadge(allCount(m)) : null)', src)
+
     def test_page_chat_topics_focus_moves_to_more(self):
         # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
         import shutil
