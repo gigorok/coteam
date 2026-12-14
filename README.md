@@ -250,6 +250,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
   aloud (it turns voice answers on for that member), and the mic starts again. Click it again, press Escape, type,
   leave the chat or say nothing to end it.
+- Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a model
+  yourself, then set their paths in Settings; the audio stays on the Mac.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.

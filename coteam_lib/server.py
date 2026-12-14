@@ -79,7 +79,7 @@ def serve(port):
             self.wfile.write(data)
 
         def aside(self, job):
-            """Answer from a thread: `say` takes seconds, and this loop is also Stop's, the automations' and every page's.
+            """Answer from a thread: `say` or whisper takes seconds, and this loop is also Stop's, the automations' and every page's.
             job() gives the body and its content type."""
             conn = socket.socket(fileno=self.connection.detach())  # detached, so the server's close leaves it open
             conn.settimeout(10)
@@ -232,6 +232,8 @@ def serve(port):
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/speak":  # this Mac's voices, for any team
                     return self.aside(lambda: (speak(b.get("voice"), b.get("text")), "audio/mp4"))
+                if self.path == "/api/transcribe":
+                    return self.aside(lambda: ({"text": transcribe(b.get("audio"), b.get("lang"), b.get("prompt"))}, "application/json"))
                 if self.path == "/api/config":
                     saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
                     keep_awake()  # a changed mode applies now, not at the next tick

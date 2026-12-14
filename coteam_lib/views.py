@@ -1,4 +1,5 @@
 """What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
+import base64
 import json
 import os
 import re
@@ -132,11 +133,13 @@ def mcp_available():
 
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
-    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added."""
+    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added; whisper: {bin, model} as saved
+    and ok, whether /api/transcribe would run."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
                   "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
-                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
+                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS},
+                                                                     "whisper": {"bin": "", "model": ""} | c.get("whisper", {}) | {"ok": bool(whisper())}}
 
 
 VOICES = {"list": None, "retry": 0.0}  # shortcut: listed once per server, so a newly downloaded voice shows after a restart
@@ -194,6 +197,54 @@ def speak(voice, text):
     if not audio:  # an empty 200 would play as silence and keep the page from falling back
         raise Err("say wrote no audio")
     return audio
+
+
+WHISPER_WAIT = 10  # seconds a request waits for the one before it
+WHISPER_TIMEOUT = 60  # seconds
+WHISPER_PROMPT_MAX = 500
+# shortcut: one run at a time (a model takes gigabytes) and it loads the model each time; whisper-server if the second or so is
+# felt. A run going on when the server exits isn't stopped and may leave its temp folder, as for `say`
+WHISPER_LOCK = threading.Lock()
+
+
+def whisper():
+    """(binary, model) for transcribe, None unless both are there. The binary is COTEAM_WHISPER (tests), else the config's,
+    else whisper-cli, looked up as a CLI's is."""
+    c = config().get("whisper", {})
+    exe = shutil.which(os.environ.get("COTEAM_WHISPER") or c.get("bin") or "whisper-cli", path=turn_path())
+    model = c.get("model", "")
+    return (exe, model) if exe and os.path.isfile(model) else None
+
+
+def transcribe(audio, lang, prompt=None):
+    """The words in `audio` (a base64 WAV), by whisper.cpp on this machine."""
+    found = whisper()
+    if not found:
+        raise Err("whisper is not set up: see Settings")
+    if not isinstance(lang, str) or not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*", lang):
+        raise Err("lang must be a language tag like ru-RU")
+    if prompt is not None and (not isinstance(prompt, str) or len(prompt) > WHISPER_PROMPT_MAX):
+        raise Err(f"prompt must be text of at most {WHISPER_PROMPT_MAX} characters")
+    try:
+        wav = base64.b64decode(audio, validate=True)
+    except (TypeError, ValueError):
+        raise Err("audio must be base64") from None
+    if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise Err("audio must be a WAV file")
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "a.wav")
+        if not WHISPER_LOCK.acquire(timeout=WHISPER_WAIT):
+            raise Err("busy: another recording is being transcribed")
+        try:
+            Path(f).write_bytes(wav)
+            out = subprocess.run([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
+                                  *(["--prompt", prompt] if prompt else []), "-f", f],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=WHISPER_TIMEOUT, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Err(f"whisper failed: {type(e).__name__}") from None
+        finally:
+            WHISPER_LOCK.release()
+    return " ".join(x.strip() for x in out.decode("utf-8", "replace").splitlines() if x.strip())
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
@@ -268,8 +319,8 @@ def keep_awake():
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}}, any subset; checked whole,
-    then only the given keys are saved (a CLI's model list is replaced)."""
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}, whisper?: {bin?, model?}},
+    any subset; checked whole, then only the given keys are saved (a CLI's model list is replaced)."""
     term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
     awake = None
     if isinstance(changes, dict) and "awake" in changes:
@@ -282,8 +333,13 @@ def save_config(changes):
         if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) and x != "default" for x in v)
                                                for cli, v in mine.items())):
             raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80, and not 'default'")
+    hear = {}
+    if isinstance(changes, dict) and "whisper" in changes:
+        hear = changes["whisper"]
+        if not (isinstance(hear, dict) and all(k in ("bin", "model") and whisper_path(k, x) for k, x in hear.items())):
+            raise Err("whisper must be {bin, model}: bin an absolute path or a bare name, model an absolute path; empty clears")
     if isinstance(changes, dict):
-        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models")}
+        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models", "whisper")}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
     if term is not False and term != "" and term not in TERMINALS:
@@ -312,6 +368,8 @@ def save_config(changes):
             c["awake"] = awake
         if mine:
             c["models"] = {**c.get("models", {}), **{cli: list(dict.fromkeys(v)) for cli, v in mine.items()}}
+        if hear:
+            c["whisper"] = {**c.get("whisper", {}), **hear}
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
