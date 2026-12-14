@@ -254,6 +254,21 @@ On Linux and WSL2, see also [Platforms](#platforms).
   yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > General > Whisper.
   When it says on, the mic records until you pause and this Mac writes the text, so the audio goes nowhere else;
   the words show in the box as you speak, a few seconds behind. Without it the browser recognises, as above.
+- Optional [Silero](https://github.com/snakers4/silero-models) Russian voices (xenia, baya, aidar, kseniya),
+  made on this computer. Make a venv with PyTorch and download the model (about 150 MB):
+
+  ```sh
+  python3 -m venv ~/silero/venv && ~/silero/venv/bin/pip install torch
+  curl -o ~/silero/v5_6_ru.pt https://models.silero.ai/models/tts/ru/v5_6_ru.pt
+  ```
+
+  Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Settings > General > Silero.
+  When it says on, the voices are listed under Voice. Loading the model runs the code inside the
+  `.pt` file, so take it only from Silero, and keep it and the venv where members can't write: outside their folders
+  keeps sandboxed members out (an unsandboxed one can write anywhere you can). **The model is licensed for
+  non-commercial use only** (CC BY-NC-SA 4.0; see Silero's repository). It speaks Russian:
+  coteam spells Latin words letter by letter in Russian and numbers, minus and % as words, and drops other signs, so an English
+  answer comes out badly. Each answer takes about 2 s, as the model is loaded every time.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.

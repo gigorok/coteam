@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import tempfile
+import textwrap
 import threading
 from collections import Counter, deque
 import signal
@@ -133,13 +134,14 @@ def mcp_available():
 
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
-    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added; whisper: {bin, model} as saved
-    and ok, whether /api/transcribe would run."""
+    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added; whisper: {bin, model} and
+    silero: {python, model} as saved, each with ok, whether /api/transcribe or a Silero voice would run."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
                   "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
                                                                      "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS},
-                                                                     "whisper": {"bin": "", "model": ""} | c.get("whisper", {}) | {"ok": bool(whisper())}}
+                                                                     **{t: dict.fromkeys(keys, "") | c.get(t, {}) | {"ok": bool(found())}
+                                                                        for (t, keys), found in zip(TOOL_PATHS.items(), (whisper, silero))}}
 
 
 VOICES = {"list": None, "retry": 0.0}  # shortcut: listed once per server, so a newly downloaded voice shows after a restart
@@ -159,7 +161,7 @@ def say_bin():
 
 
 def voices():
-    """[{name, lang}] of the voices `say` has, the downloaded ones WebKit hides from the page included."""
+    """[{name, lang}] of the voices `say` has, the downloaded ones WebKit hides from the page included, then Silero's if set up."""
     if VOICES["list"] is None:  # a cached list needs no lock, which a render holds
         with SAY_LOCK:
             if VOICES["list"] is None and say_bin() and time.monotonic() >= VOICES["retry"]:
@@ -171,15 +173,17 @@ def voices():
                     # "Eddy (German (Germany)) de_DE    # Hallo!": a long name leaves one space before the locale; some are listed twice
                     found = re.findall(r"^(.+?)[ \t]+([a-z]{2,3}[_-]\w+)[ \t]+#", out.decode("utf-8", "replace"), re.M)
                     VOICES["list"] = [{"name": n, "lang": lang} for n, lang in dict(found).items()]
-    return VOICES["list"] or []
+    return (VOICES["list"] or []) + ([{"name": SILERO + v, "lang": "ru_RU"} for v in SILERO_VOICES] if silero() else [])
 
 
 def speak(voice, text):
-    """`text` read by the macOS voice `voice`, as AAC audio (.m4a) for the page to play."""
+    """(audio, its content type) of `text` read by `voice`, for the page to play: a macOS voice as AAC (.m4a), a Silero one as WAV."""
     if voice not in [v["name"] for v in voices()]:  # say itself exits 0 for a voice it doesn't have
         raise Err("no such voice")
     if not isinstance(text, str) or not text.strip() or len(text) > SPEAK_MAX:
         raise Err(f"text must be 1 to {SPEAK_MAX} characters")
+    if voice.startswith(SILERO):
+        return silero_speak(voice[len(SILERO):], text), "audio/wav"
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "a.m4a")
         try:
@@ -196,7 +200,128 @@ def speak(voice, text):
             raise Err(f"say failed: {type(e).__name__}") from None
     if not audio:  # an empty 200 would play as silence and keep the page from falling back
         raise Err("say wrote no audio")
+    return audio, "audio/mp4"
+
+
+SILERO = "Silero "  # what its voices are named with in /api/voices
+# the speakers every listed v5_*_ru model has; shortcut: eugene (not in v5_4_ru) is left out, ask the model if it is missed
+SILERO_VOICES = ("xenia", "baya", "aidar", "kseniya")
+SILERO_TIMEOUT = 60  # seconds: a run takes about 2, the first after a reboot more
+SILERO_CHUNK = 500  # characters a call: the model refuses somewhere past 1000
+# shortcut: one run at a time and each loads the model (about 2 s, 1 GB); a process kept loaded if that is felt. As whisper,
+# a run going on when the server exits isn't stopped
+SILERO_LOCK = threading.Lock()
+# run by the configured python with -I: argv is model, speaker, out.wav; stdin a chunk a line. Loading the .pt runs its code.
+SILERO_PY = """
+import array, sys, warnings, wave
+warnings.filterwarnings("ignore")
+import torch
+path, speaker, out = sys.argv[1:]
+model = torch.package.PackageImporter(path).load_pickle("tts_models", "model")
+with wave.open(out, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(48000)
+    for line in sys.stdin.buffer.read().decode().splitlines():
+        audio = model.apply_tts(text=line, speaker=speaker, sample_rate=48000)
+        w.writeframes(array.array("h", (audio.clamp(-1, 1) * 32767).short().tolist()).tobytes())
+"""
+
+# the model speaks Russian letters only and drops the rest, so Latin words and numbers are spelled in Russian first
+# shortcut: letter by letter, no dictionary (acronyms read as words), cardinals only whatever the case around them, "процентов"
+# after any number, and "5 100" is read as one number, as thousands are written
+TRANSLIT = dict(zip("abcdefghijklmnopqrstuvwxyz", "а б к д е ф г х и дж к л м н о п к р с т у в в кс и з".split())) | {
+    "sh": "ш", "ch": "ч", "zh": "ж", "kh": "х", "th": "т", "ph": "ф", "wh": "в", "ck": "к", "qu": "кв", "ce": "се", "ci": "си",
+    "cy": "си", "oo": "у", "ee": "и", "ea": "и", "ai": "ей", "ay": "ей", "oi": "ой", "oy": "ой", "ou": "ау", "ya": "я",
+    "ye": "е", "yu": "ю", "yo": "йо"}
+LATIN = re.compile("|".join(sorted(TRANSLIT, key=len, reverse=True)))  # the pairs first
+ONES = ("ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать "
+        "пятнадцать шестнадцать семнадцать восемнадцать девятнадцать").split()
+TENS = "двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split()
+HUNDREDS = "сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split()
+SCALES = ((10**9, ("миллиард", "миллиарда", "миллиардов")), (10**6, ("миллион", "миллиона", "миллионов")),
+          (1000, ("тысяча", "тысячи", "тысяч")), (1, None))
+
+
+def number_words(digits):
+    """A run of digits as a Russian cardinal; digit by digit with a leading zero or past 12 digits."""
+    if digits == "0" or len(digits) > 12 or digits.startswith("0"):
+        return " ".join(ONES[int(d)] for d in digits)
+    words = []
+    for scale, forms in SCALES:
+        group = int(digits) // scale % 1000
+        if not group:
+            continue
+        hundreds, rest = divmod(group, 100)
+        if hundreds:
+            words.append(HUNDREDS[hundreds - 1])
+        if rest >= 20:
+            words.append(TENS[rest // 10 - 2])
+            rest %= 10
+        if rest:
+            words.append({1: "одна", 2: "две"}.get(rest, ONES[rest]) if scale == 1000 else ONES[rest])  # тысяча is feminine
+        if forms:
+            n = group % 100
+            words.append(forms[0 if n % 10 == 1 and n != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n <= 14 else 2])
+    return " ".join(words)
+
+
+def silero_chunks(text):
+    """`text` as the lines Silero is given: Russian letters for Latin words and numbers, a sentence each, a long one split."""
+    text = LATIN.sub(lambda m: TRANSLIT[m[0]], text.lower())
+    text = re.sub(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f][0-9]{3})+(?![0-9])", lambda m: "".join(m[0].split()), text)
+    text = re.sub(r"(?<![^\s(«])[-−](?=[0-9])", "минус ", text)  # not the dash of "v5-6" or "2-3"
+    text = re.sub(r"(?<=[0-9])\s?%", " процентов", text)
+    text = re.sub(r"(?<=[0-9])[.,](?=[0-9])", lambda m: " точка " if m[0] == "." else " запятая ", text)
+    text = re.sub(r"[0-9]+", lambda m: f" {number_words(m[0])} ", text)
+    text = re.sub(r"[_~|]", " ", text.replace("+", " плюс "))  # to the model "+" marks a stress
+    sentences = (re.sub(r" (?=[.,!?;:…])", "", " ".join(s.split())) for s in re.split(r"(?<=[.!?…])\s+|\n+", text))
+    # a line with no letter to say makes the model fail
+    return [c for s in sentences for c in textwrap.wrap(s, SILERO_CHUNK) if re.search("[а-яё]", c)]
+
+
+def silero():
+    """(python, model) for the Silero voices, None unless both are there."""
+    c = config().get("silero", {})
+    python, model = c.get("python", ""), c.get("model", "")
+    return (python, model) if os.path.isfile(python) and os.access(python, os.X_OK) and os.path.isfile(model) else None
+
+
+def silero_speak(speaker, text):
+    """`text` read by Silero's `speaker`, as a WAV."""
+    found, chunks = silero(), silero_chunks(text)
+    if not found:
+        raise Err("silero is not set up: see Settings")
+    if not chunks:
+        raise Err("nothing to say")
+    if not SILERO_LOCK.acquire(timeout=SAY_TIMEOUT):
+        raise Err("busy: another answer is being spoken")
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "a.wav")
+            run_group([found[0], "-I", "-c", SILERO_PY, found[1], speaker, out], SILERO_TIMEOUT, "\n".join(chunks).encode("utf-8", "replace"))
+            audio = Path(out).read_bytes()
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Err(f"silero failed: {type(e).__name__}") from None
+    finally:
+        SILERO_LOCK.release()
+    if len(audio) <= 44:  # nothing, or the header `wave` writes with no frames: it would play as silence, with no fallback
+        raise Err("silero wrote no audio")
     return audio
+
+
+def run_group(argv, timeout, stdin=None):
+    """argv's stdout (`stdin`: bytes to give it), in a process group of its own, so the timeout kills a wrapper's workers too."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=True) as p:
+        try:
+            out = p.communicate(stdin, timeout=timeout)[0]
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            raise  # leaving the block waits for it
+    if p.returncode:
+        raise subprocess.CalledProcessError(p.returncode, argv[0])
+    return out
 
 
 WHISPER_TIMEOUT = 60  # seconds
@@ -243,17 +368,8 @@ def transcribe(audio, lang, prompt=None):
             f = os.path.join(d, "a.wav")
             try:
                 Path(f).write_bytes(wav)
-                # its own process group, so the timeout takes a wrapper's workers too
-                with subprocess.Popen([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
-                                       *(["--prompt", prompt] if prompt else []), "-f", f], stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as p:
-                    try:
-                        out = p.communicate(timeout=WHISPER_TIMEOUT)[0]
-                    except subprocess.TimeoutExpired:
-                        os.killpg(p.pid, signal.SIGKILL)
-                        raise  # leaving the block waits for it
-                if p.returncode:
-                    raise subprocess.CalledProcessError(p.returncode, found[0])
+                out = run_group([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
+                                 *(["--prompt", prompt] if prompt else []), "-f", f], WHISPER_TIMEOUT)
             except (OSError, subprocess.SubprocessError) as e:
                 raise Err(f"whisper failed: {type(e).__name__}") from None
     finally:
@@ -333,7 +449,7 @@ def keep_awake():
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}, whisper?: {bin?, model?}},
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}, whisper?: {bin?, model?}, silero?: {python?, model?}},
     any subset; checked whole, then only the given keys are saved (a CLI's model list is replaced)."""
     term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
     awake = None
@@ -347,13 +463,15 @@ def save_config(changes):
         if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) and x != "default" for x in v)
                                                for cli, v in mine.items())):
             raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80, and not 'default'")
-    hear = {}
-    if isinstance(changes, dict) and "whisper" in changes:
-        hear = changes["whisper"]
-        if not (isinstance(hear, dict) and all(k in ("bin", "model") and whisper_path(k, x) for k, x in hear.items())):
-            raise Err("whisper must be {bin, model}: bin an absolute path or a bare name, model an absolute path; empty clears")
+    tools = {}
+    for t, keys in TOOL_PATHS.items():
+        if isinstance(changes, dict) and t in changes:
+            tools[t] = v = changes[t]
+            if not (isinstance(v, dict) and all(k in keys and tool_path(k, x) for k, x in v.items())):
+                first = "an absolute path or a bare name" if keys[0] == "bin" else "an absolute path"
+                raise Err(f"{t} must be {{{', '.join(keys)}}}: {keys[0]} {first}, model an absolute path; empty clears")
     if isinstance(changes, dict):
-        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models", "whisper")}
+        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models", *TOOL_PATHS)}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
     if term is not False and term != "" and term not in TERMINALS:
@@ -382,8 +500,8 @@ def save_config(changes):
             c["awake"] = awake
         if mine:
             c["models"] = {**c.get("models", {}), **{cli: list(dict.fromkeys(v)) for cli, v in mine.items()}}
-        if hear:
-            c["whisper"] = {**c.get("whisper", {}), **hear}
+        for t, v in tools.items():
+            c[t] = {**c.get(t, {}), **v}
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
