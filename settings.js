@@ -336,6 +336,15 @@ function drawAppSettings() {
     h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
       h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
+  const voices = h("select", { id: "set-voice", onchange: e => { try { localStorage.setItem("coteam.voice", e.target.value); } catch (x) {} } });
+  const fillVoices = () => {  // the browser may bring its list late
+    let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
+    voices.replaceChildren(h("option", { value: "" }, "System default"), ...synth.getVoices().map(v => h("option", { value: v.voiceURI, selected: v.voiceURI === want }, `${v.name} (${v.lang})`)));
+  };
+  if (synth) {
+    fillVoices(); synth.onvoiceschanged = fillVoices;
+    look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
+  }
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
     const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };

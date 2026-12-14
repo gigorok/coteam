@@ -536,6 +536,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
+  if (view !== "team" || tab !== "chat") leaveChat();  // at once: Stop voice is out of sight
   if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
   $("main").classList.toggle("chat", view === "team" && tab === "chat");
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
@@ -583,7 +584,7 @@ function drawPanel() {
 }
 
 function switchTeam(t) {
-  stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
+  hush(); stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; topic = ""; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button
