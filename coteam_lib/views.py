@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import core
@@ -136,6 +137,63 @@ def app_config():
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
                   "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
                                                                      "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
+
+
+VOICES = {"list": None, "retry": 0.0}  # shortcut: listed once per server, so a newly downloaded voice shows after a restart
+SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
+SAY_TIMEOUT = 10  # seconds
+SAY_RETRY = 60  # seconds before a failed listing is tried again
+# shortcut: one `say` at a time, and a request still queued renders though its page has gone (a page plays one at a time);
+# a pool, or a check for that, if it is felt
+# shortcut: a render running when the server exits isn't stopped (`say` ends by itself in seconds) and may leave its temp
+# folder; track the child as AWAKE does if that matters
+SAY_LOCK = threading.Lock()
+
+
+def say_bin():
+    """macOS `say`, or None where there is none. COTEAM_SAY (tests) stands in for it."""
+    return os.environ.get("COTEAM_SAY") or ("/usr/bin/say" if sys.platform == "darwin" else None)
+
+
+def voices():
+    """[{name, lang}] of the voices `say` has, the downloaded ones WebKit hides from the page included."""
+    if VOICES["list"] is None:  # a cached list needs no lock, which a render holds
+        with SAY_LOCK:
+            if VOICES["list"] is None and say_bin() and time.monotonic() >= VOICES["retry"]:
+                try:
+                    out = subprocess.run([say_bin(), "-v", "?"], stdin=subprocess.DEVNULL, capture_output=True, timeout=SAY_TIMEOUT, check=True).stdout
+                except (OSError, subprocess.SubprocessError):
+                    VOICES["retry"] = time.monotonic() + SAY_RETRY
+                else:
+                    # "Eddy (German (Germany)) de_DE    # Hallo!": a long name leaves one space before the locale; some are listed twice
+                    found = re.findall(r"^(.+?)[ \t]+([a-z]{2,3}[_-]\w+)[ \t]+#", out.decode("utf-8", "replace"), re.M)
+                    VOICES["list"] = [{"name": n, "lang": lang} for n, lang in dict(found).items()]
+    return VOICES["list"] or []
+
+
+def speak(voice, text):
+    """`text` read by the macOS voice `voice`, as AAC audio (.m4a) for the page to play."""
+    if voice not in [v["name"] for v in voices()]:  # say itself exits 0 for a voice it doesn't have
+        raise Err("no such voice")
+    if not isinstance(text, str) or not text.strip() or len(text) > SPEAK_MAX:
+        raise Err(f"text must be 1 to {SPEAK_MAX} characters")
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "a.m4a")
+        try:
+            # text on stdin, so it can't be an option; "[[slnc 60000]]" and the like are commands to say, so break them up
+            if not SAY_LOCK.acquire(timeout=SAY_TIMEOUT):  # not forever: each waiter holds a thread and a socket
+                raise Err("busy: another answer is being spoken")
+            try:
+                subprocess.run([say_bin(), "-v", voice, "-o", out, "--file-format=m4af", "--data-format=aac", "-f", "-"],
+                               input=re.sub(r"\[(?=\[)", "[ ", text).encode(), capture_output=True, timeout=SAY_TIMEOUT, check=True)
+            finally:
+                SAY_LOCK.release()
+            audio = Path(out).read_bytes()
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Err(f"say failed: {type(e).__name__}") from None
+    if not audio:  # an empty 200 would play as silence and keep the page from falling back
+        raise Err("say wrote no audio")
+    return audio
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child

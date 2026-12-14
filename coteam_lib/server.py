@@ -1,9 +1,12 @@
 """The HTTP server behind the page: single-threaded, localhost only, JSON POSTs."""
+import copy
 import json
 import mimetypes
 import os
 import re
+import socket
 import stat
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -75,6 +78,29 @@ def serve(port):
             self.end_headers()
             self.wfile.write(data)
 
+        def aside(self, job):
+            """Answer from a thread: `say` takes seconds, and this loop is also Stop's, the automations' and every page's.
+            job() gives the body and its content type."""
+            conn = socket.socket(fileno=self.connection.detach())  # detached, so the server's close leaves it open
+            conn.settimeout(10)
+            late = copy.copy(self)  # finish() closes this handler's writer: the thread needs its own
+            late.wfile = conn.makefile("wb")
+
+            def run():
+                try:
+                    code, body, ctype = 200, *job()
+                except (Err, ValueError) as e:
+                    code, body, ctype = 400, {"error": str(e)}, "application/json"
+                except Exception as e:
+                    code, body, ctype = 500, {"error": f"{type(e).__name__}: {e}"}, "application/json"
+                try:
+                    with conn, late.wfile:
+                        late.reply(code, body, ctype)
+                except OSError:  # the page went away
+                    pass
+
+            threading.Thread(target=run, daemon=True).start()
+
         def trusted(self):
             # Any web page you visit could otherwise POST here (or DNS-rebind to it) and make members run code.
             origin = self.headers.get("Origin")
@@ -111,6 +137,8 @@ def serve(port):
                     return self.reply(200, EFFORTS)
                 if u.path == "/api/config":  # app-wide, so before the team switch
                     return self.reply(200, app_config())
+                if u.path == "/api/voices":  # this Mac's, for any team
+                    return self.aside(lambda: (voices(), "application/json"))
                 if u.path == "/api/schedules":  # every team's automations, or ?team=X's
                     return self.reply(200, schedules(team=q.get("team") or None))
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
@@ -202,6 +230,8 @@ def serve(port):
                 if self.path == "/api/teams":
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
+                if self.path == "/api/speak":  # this Mac's voices, for any team
+                    return self.aside(lambda: (speak(b.get("voice"), b.get("text")), "audio/mp4"))
                 if self.path == "/api/config":
                     saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
                     keep_awake()  # a changed mode applies now, not at the next tick

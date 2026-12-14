@@ -210,7 +210,8 @@ class CoteamTest(unittest.TestCase):
         self.env = {**os.environ, "COTEAM_HOME": str(self.root), "FAKE_CALLS": str(self.calls),
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
-                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
+                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"'),
+                    "COTEAM_SAY": str(self.tmp / "say")}  # not there, so the real one never runs; test_speak writes a fake
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
@@ -5996,6 +5997,109 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             status, body = self.post("/api/schedule-run", {"id": bad})
             self.assertEqual((status, body["error"]), (400, why))
         self.coteam("schedule", "run", "nope", ok=False)
+
+    def test_speak(self):
+        self.background_api()
+
+        def speak(voice, text):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/speak", json.dumps({"voice": voice, "text": text}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, r.headers["Content-Type"], r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers["Content-Type"], json.loads(e.read())["error"]
+
+        listing = ("Bad News            en_US    # Hello!\n"
+                   "Eddy (German (Germany)) de_DE    # Hallo!\n"
+                   "Milena (Enhanced)   ru_RU    # Привет! # not a comment\n"
+                   "Milena (Russian (Russia)) ru_RU    # Привет!\n"
+                   "Milena (Russian (Russia)) ru_RU    # Привет!\n"
+                   "Majed               ar_001   # مرحبا\n")
+        say = Path(self.env["COTEAM_SAY"])
+        say.write_text(f"#!{sys.executable}\n" + r"""
+import json, os, sys, time
+a = sys.argv[1:]
+if a == ["-v", "?"]:
+    sys.stdout.buffer.write(LISTING.encode())
+    sys.exit()
+text, out = sys.stdin.buffer.read().decode(), a[a.index("-o") + 1]
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps([a, text]) + "\n")
+if "FAIL" in text:
+    sys.exit(1)
+while "HOLD" in text and not os.path.exists(__file__ + ".go"):
+    time.sleep(0.02)
+audio = b"AUDIO " + text.encode()
+open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in text else 1))
+""".replace("LISTING", repr(listing)))
+        say.chmod(0o755)
+        self.assertEqual(self.get_api("/api/voices"), [
+            {"name": "Bad News", "lang": "en_US"}, {"name": "Eddy (German (Germany))", "lang": "de_DE"},
+            {"name": "Milena (Enhanced)", "lang": "ru_RU"}, {"name": "Milena (Russian (Russia))", "lang": "ru_RU"},
+            {"name": "Majed", "lang": "ar_001"}])
+        text = "-o /tmp/x [[[slnc 60000]] Готово"
+        self.assertEqual(speak("Milena (Enhanced)", text), (200, "audio/mp4", "AUDIO -o /tmp/x [ [ [slnc 60000]] Готово".encode()))
+        args, got = json.loads(Path(f"{say}.log").read_text())
+        out = args[3]
+        self.assertEqual(args, ["-v", "Milena (Enhanced)", "-o", out, "--file-format=m4af", "--data-format=aac", "-f", "-"])
+        self.assertFalse(os.path.exists(os.path.dirname(out)))  # the temp folder is gone
+        self.assertEqual(speak("Bad News", "x" * 1000)[0], 200)
+        self.assertEqual(speak("Bad News", "BIG")[2], b"AUDIO BIG" * 500000)  # more than one write of the socket
+        for voice, bad, why in [("Nobody", "hi", "no such voice"), (None, "hi", "no such voice"), ("Bad News", "", "1 to 1000"),
+                                ("Bad News", "  ", "1 to 1000"), ("Bad News", "x" * 1001, "1 to 1000"), ("Bad News", 7, "1 to 1000"),
+                                ("Bad News", "FAIL", "say failed"), ("Bad News", "MUTE", "no audio")]:
+            code, _, error = speak(voice, bad)
+            self.assertEqual(code, 400, (voice, bad))
+            self.assertIn(why, error)
+
+        # a render holds up nobody else, and only one runs at a time
+        rendered = lambda: len(Path(f"{say}.log").read_text().splitlines())
+        before, got = rendered(), []
+        held = [threading.Thread(target=lambda: got.append(speak("Bad News", "HOLD")[0])) for _ in range(2)]
+        for t in held:
+            t.start()
+        self.wait_for(lambda: rendered() == before + 1, "the first render")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        time.sleep(0.3)
+        self.assertEqual((got, rendered()), ([], before + 1))
+        Path(f"{say}.go").touch()
+        for t in held:
+            t.join(10)
+        self.assertEqual((got, rendered()), ([200, 200], before + 2))
+
+    def test_say_voices_cache(self):
+        say, calls, mode = Path(self.env["COTEAM_SAY"]), self.tmp / "say.calls", self.tmp / "say.mode"
+        say.write_text(f'#!/bin/sh\necho x >> "{calls}"\n[ "$(cat "{mode}")" = fail ] && exit 1\ncat "{mode}"\n')
+        say.chmod(0o755)
+        views = load_coteam("coteam_say").views
+        views.VOICES.update(list=None, retry=0.0)
+        self.addCleanup(views.VOICES.update, list=None, retry=0.0)
+        listed = lambda: (views.voices(), views.voices(), len(calls.read_text().split()))
+        with unittest.mock.patch.dict(os.environ, {"COTEAM_SAY": str(say)}):
+            mode.write_text("fail")
+            self.assertEqual(listed(), ([], [], 1))  # a failure isn't retried at once
+            views.VOICES["retry"] -= views.SAY_RETRY
+            mode.write_text("")
+            self.assertEqual(listed(), ([], [], 2))  # an empty list is kept
+            # while a render holds the lock: the cached list is served, a second render gives up
+            views.VOICES["list"] = [{"name": "Bad News", "lang": "en_US"}]
+            got = []
+
+            def ask():
+                got.append(views.voices())
+                try:
+                    views.speak("Bad News", "hi")
+                except views.Err as e:
+                    got.append(str(e))
+
+            asking = threading.Thread(target=ask, daemon=True)  # a thread, so a regression fails instead of hanging
+            with views.SAY_LOCK, unittest.mock.patch.object(views, "SAY_TIMEOUT", 0.1):
+                asking.start()
+                asking.join(5)
+                self.assertEqual(got, [views.VOICES["list"], "busy: another answer is being spoken"])
+            self.assertEqual(len(calls.read_text().split()), 2)  # say wasn't run
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
