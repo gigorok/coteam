@@ -307,7 +307,8 @@ live in one file, `automations.json` in the coteam home; the team is one of a sc
 archived or gone, or whose member was fired, isn't sent and is kept.
 
 The Automations page (`#/automations`) lists every team's schedules with their next run (or why one won't run), and
-creates, edits, moves, pauses, resumes and removes them. The dashboard shows the next five runs
+creates, edits, moves, pauses, resumes and removes them. Its Topic field sends the runs into a topic of the member's
+chat: an open one, or a new one named after the automation. The dashboard shows the next five runs
 across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
