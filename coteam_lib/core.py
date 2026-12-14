@@ -230,7 +230,7 @@ def home_of(tid):
 
 def config():
     """App-wide settings, ROOT/config.json: {cli: {on, path, model, effort}, terminal, awake, models: {cli: [id]},
-    whisper: {bin, model}}, only the keys the human set; {} when missing or bad."""
+    whisper: {bin, model}, silero: {python, model}}, only the keys the human set; {} when missing or bad."""
     try:
         c = json.loads((ROOT / "config.json").read_text())
     except (OSError, ValueError):
@@ -241,10 +241,10 @@ def config():
     ok = {"on": lambda x: isinstance(x, bool), "path": good_path, "model": lambda x: isinstance(x, str), "effort": lambda x: isinstance(x, str)}
     own = c.get("models") if isinstance(c.get("models"), dict) else {}  # model ids offered besides the built-in ones
     own = {cli: ids for cli in CLIS if isinstance(v := own.get(cli), list) and (ids := [x for x in v if isinstance(x, str) and MODEL.fullmatch(x) and x != "default"])}
-    w = c.get("whisper") if isinstance(c.get("whisper"), dict) else {}
-    w = {k: x for k, x in w.items() if k in ("bin", "model") and whisper_path(k, x)}
+    tools = {t: paths for t, keys in TOOL_PATHS.items() if isinstance(v := c.get(t), dict)
+             and (paths := {k: x for k, x in v.items() if k in keys and tool_path(k, x)})}
     return {**({"models": own} if own else {}),
-            **({"whisper": w} if w else {}),
+            **tools,
             **{cli: {k: x for k, x in v.items() if k in ok and ok[k](x)} for cli, v in c.items() if cli in CLIS and isinstance(v, dict)},
             **({"terminal": c["terminal"]} if c.get("terminal") in TERMINALS else {}),  # the Terminal button's app; unset: Auto
             **({"awake": c["awake"]} if c.get("awake") in AWAKE_MODES else {})}
@@ -256,8 +256,11 @@ def good_path(x):
     return isinstance(x, str) and len(x) < 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in x) and (x.startswith("/") or "/" not in x)
 
 
-def whisper_path(k, x):
-    """whisper.bin is looked up like a CLI's path; whisper.model is a file the server hands it, so absolute. "" is unset."""
+TOOL_PATHS = {"whisper": ("bin", "model"), "silero": ("python", "model")}  # the optional tools' settings in config.json
+
+
+def tool_path(k, x):
+    """whisper.bin is looked up like a CLI's path; the others are files coteam runs or hands over, so absolute. "" is unset."""
     return good_path(x) and (k == "bin" or x == "" or x.startswith("/"))
 
 

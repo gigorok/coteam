@@ -2790,7 +2790,7 @@ const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function whisperState()", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -2858,14 +2858,23 @@ $("h-cli").value = "claude";
   o.whisper.push(state(), shows(), lastDraw.members ?? null);
   const bin = $("cfg-whisper-bin"); bin.value = "rel/w"; bin.onkeydown({key: "Enter", target: bin}); calls.pop().no(new Error("bad bin")); await tick();  // the field of the form as last drawn
   o.whisper.push(bin.value, state(), all($("app-form"), e => e.className === "ferr").map(text).filter(Boolean));
+  // Silero's group saves the same way, and its line follows the answer
+  calls.length = 0;
+  const py = $("cfg-silero-python"), line = () => text($("cfg-silero-sum"));
+  o.silero = [line()];
+  sayList = [{name: "Silero xenia", lang: "ru_RU"}];  // the server has it once both fields are set
+  py.value = " /v/bin/python "; py.onchange({target: py}); o.silero.push(calls[0].body);
+  calls.shift().ok({...conf(true), silero: {python: "/v/bin/python", model: "/m/ru.pt", ok: true}}); await tick();
+  o.silero.push(line(), all($("app-form"), e => e.tag === "optgroup")[0].kids.map(text));
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found"])
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found", "Silero (optional) not found"])
         self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
+        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", ["Silero xenia (ru_RU)"]])  # the voices are asked for anew
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["voice"], [["say:Meijia", "zh-Hant-TW"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
         self.assertEqual(out["miclang"], ["Same as the voice", "Chinese (Traditional, Taiwan)", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
@@ -5488,7 +5497,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
         self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
-                                                        "whisper": {"bin": "", "model": "", "ok": False}})
+                                                        "whisper": {"bin": "", "model": "", "ok": False},
+                                                        "silero": {"python": "", "model": "", "ok": False}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -5569,7 +5579,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
         self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
-                                                        "whisper": {"bin": "", "model": "", "ok": False}})
+                                                        "whisper": {"bin": "", "model": "", "ok": False},
+                                                        "silero": {"python": "", "model": "", "ok": False}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
@@ -6466,7 +6477,7 @@ open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in tex
         views.VOICES.update(list=None, retry=0.0)
         self.addCleanup(views.VOICES.update, list=None, retry=0.0)
         listed = lambda: (views.voices(), views.voices(), len(calls.read_text().split()))
-        with unittest.mock.patch.dict(os.environ, {"COTEAM_SAY": str(say)}):
+        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_SAY": str(say)}):
             mode.write_text("fail")
             self.assertEqual(listed(), ([], [], 1))  # a failure isn't retried at once
             views.VOICES["retry"] -= views.SAY_RETRY
@@ -6489,6 +6500,105 @@ open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in tex
                 asking.join(5)
                 self.assertEqual(got, [views.VOICES["list"], "busy: another answer is being spoken"])
             self.assertEqual(len(calls.read_text().split()), 2)  # say wasn't run
+
+    def test_silero(self):
+        fake, model = self.tmp / "python", self.tmp / "ru.pt"
+        fake.write_text(f"#!{sys.executable}\n" + r'''
+import json, sys
+a = sys.argv[1:]
+lines = sys.stdin.buffer.read().decode().split("\n")
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps([a, lines]) + "\n")
+if any("фейл" in x for x in lines):
+    sys.exit(1)
+open(a[-1], "wb").write(("RIFF " + " / ".join(lines)).encode())
+''')
+        fake.chmod(0o755)
+        model.write_bytes(b"m")
+        self.background_api()
+
+        def speak(voice, text):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/speak", json.dumps({"voice": voice, "text": text}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status, r.headers["Content-Type"], r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers["Content-Type"], json.loads(e.read())["error"]
+
+        got = lambda: self.get_json("/api/config")["silero"]
+
+        def save(**kw):
+            code, body = self.post("/api/config", {"silero": kw})
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body["silero"], got())
+            return body["silero"]
+
+        self.assertEqual(got(), {"python": "", "model": "", "ok": False})
+        self.assertFalse(save(python=str(fake))["ok"])  # no model
+        self.assertEqual((self.get_api("/api/voices"), speak("Silero xenia", "привет")[2]), ([], "no such voice"))
+        self.assertTrue(save(model=str(model))["ok"])
+        self.assertFalse(save(python=str(model))["ok"])  # not executable
+        for bad in ("x", {"python": "python3"}, {"python": "venv/bin/python"}, {"model": "ru.pt"}, {"bin": "/x"}):
+            self.assertEqual(self.post("/api/config", {"silero": bad})[0], 400, bad)
+        self.assertTrue(save(python=str(fake))["ok"])
+        code, body = self.post("/api/config", {"claude": {"model": "opus"}, "whisper": {"model": str(model)}})  # all kinds together
+        self.assertEqual((code, body["claude"]["model"], body["whisper"]["model"], body["silero"]["ok"]), (200, "opus", str(model), True), body)
+        self.assertEqual(self.get_json("/api/config"), body)
+        self.assertEqual(self.get_api("/api/voices"), [{"name": f"Silero {v}", "lang": "ru_RU"} for v in ("xenia", "baya", "aidar", "eugene", "kseniya")])
+
+        said = "Ветка front готова. Тестов 380!\nДальше?"
+        self.assertEqual(speak("Silero baya", said), (200, "audio/wav", "RIFF ветка фронт готова. / тестов триста восемьдесят! / дальше?"))
+        args, lines = json.loads(Path(f"{fake}.log").read_text())
+        self.assertEqual(args[:2], ["-I", "-c"])
+        self.assertIn('load_pickle("tts_models", "model")', args[2])
+        compile(args[2], "silero", "exec")  # the real run needs torch, so only its syntax is checked here
+        self.assertEqual(args[3:5], [str(model), "baya"])
+        self.assertEqual(lines, ["ветка фронт готова.", "тестов триста восемьдесят!", "дальше?"])
+        self.assertFalse(os.path.exists(os.path.dirname(args[5])))  # the temp folder is gone
+        for voice, bad, why in [("Silero nobody", "да", "no such voice"), ("Silero xenia", "... — !", "nothing to say"),
+                                ("Silero xenia", "д" * 1001, "1 to 1000"), ("Silero xenia", "фейл", "silero failed: CalledProcessError")]:
+            code, _, error = speak(voice, bad)
+            self.assertEqual(code, 400, (voice, bad))
+            self.assertIn(why, error)
+
+        # one at a time; a run that hangs is killed with what it started
+        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
+        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
+        wrapper.chmod(0o755)
+        views = load_coteam("coteam_silero").views
+        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.object(views, "SAY_TIMEOUT", 0.1), \
+                unittest.mock.patch.object(views, "SILERO_TIMEOUT", 5):  # the wrapper must get to write the pid, even on a loaded machine
+            with views.SILERO_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
+                views.silero_speak("xenia", "да")
+            (self.root / "config.json").write_text(json.dumps({"silero": {"python": str(wrapper), "model": str(model)}}))
+            with self.assertRaisesRegex(views.Err, "silero failed: TimeoutExpired"):
+                views.silero_speak("xenia", "да")
+        self.assertFalse(views.SILERO_LOCK.locked())
+
+        def gone():
+            try:
+                os.kill(int(child.read_text()), 0)  # signal 0: only asks
+            except ProcessLookupError:
+                return True
+        self.wait_for(gone, "the wrapper's child to be killed")
+
+    def test_silero_text(self):
+        views = load_coteam("coteam_silero_text").views
+        for digits, words in [("0", "ноль"), ("7", "семь"), ("12", "двенадцать"), ("40", "сорок"), ("101", "сто один"), ("380", "триста восемьдесят"),
+                              ("1000", "одна тысяча"), ("2002", "две тысячи два"), ("11000", "одиннадцать тысяч"), ("21000", "двадцать одна тысяча"),
+                              ("1000000", "один миллион"), ("5000300", "пять миллионов триста"), ("3000000021", "три миллиарда двадцать один"),
+                              ("007", "ноль ноль семь"), ("1" * 13, " ".join(["один"] * 13))]:
+            self.assertEqual(views.number_words(digits), words, digits)
+        for text, lines in [("Front, back-whisper: README.", ["фронт, бак-виспер: ридме."]),
+                            ("Team lead, C++ и v5.", ["тим лид, к плюс плюс и в пять."]),
+                            ("Коммит 38b6cd8.", ["коммит тридцать восемь б шесть кд восемь."]),
+                            ("Версия 3.9, доля 0,5 — snake_case", ["версия три точка девять, доля ноль запятая пять — снаке касе"]),
+                            ("Да.Нет. ... 🙂 !", ["да.нет."]), ("", [])]:
+            self.assertEqual(views.silero_chunks(text), lines, text)
+        long = views.silero_chunks("слово " * 200 + "а" * 700 + ". Всё")
+        self.assertTrue(all(len(x) <= views.SILERO_CHUNK for x in long), [len(x) for x in long])
+        self.assertEqual("".join(long).replace(" ", ""), "слово" * 200 + "а" * 700 + ".всё")
 
     def test_whisper_config(self):
         bin_dir, model = self.tmp / "bin", self.tmp / "ggml.bin"

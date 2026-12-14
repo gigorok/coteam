@@ -284,10 +284,11 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
     cfgDone = n; cfg = r;
   } catch (e) { err.textContent = e.message; field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : (k === "terminal" ? cfg.terminal : cfg[k]?.[what]) || ""; return; }
   if (k === "terminal") return;
-  if (k === "whisper") { delete lastDraw.members; return whisperState(); }  // the chat's mic buttons are drawn anew
+  if (k === "whisper") { delete lastDraw.members; return toolState(k); }  // the chat's mic buttons are drawn anew
+  if (k === "silero") return toolState(k);
   cliState(k); hireClis();
 }
-function whisperState() { $("cfg-whisper-sum").textContent = cfg.whisper?.ok ? "on" : "not found"; }
+function toolState(k) { $(`cfg-${k}-sum`).textContent = cfg[k]?.ok ? "on" : "not found"; }
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();
 function ownModels(k) {
@@ -359,12 +360,13 @@ function drawAppSettings() {
     micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
   };
+  const loadVoices = () => api("/api/voices", null, null).then(v => { sayVoices = v; fillVoices(); }).catch(() => {});  // a server not restarted yet has none
   if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
   const hears = Recognition || cfg.whisper?.ok;  // the browser's recognition, or Whisper
   if (hears) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
   if (synth || hears) {
     fillVoices(); if (synth) synth.onvoiceschanged = fillVoices;
-    api("/api/voices", null, null).then(v => { sayVoices = v; fillVoices(); }).catch(() => {});  // a server not restarted yet has none
+    loadVoices();
   }
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
@@ -386,21 +388,25 @@ function drawAppSettings() {
   const termErr = el("span", "ferr", "");
   const term = grp("Terminal", "", "", h("label", null, "App for the Terminal button", el("small", "", "macOS only; on Linux the first terminal found is used."),
     h("select", { id: "cfg-terminal", onchange: e => saveCfg("terminal", "terminal", e.target.value, e.target, termErr)}, [["", "Auto"], ...["Terminal", "iTerm", "Ghostty", "Alacritty"].map(x => [x, x])].map(([v, n]) => h("option", { value: v, selected: v === (cfg.terminal || "") }, n))), termErr));
-  const whisper = () => {
+  // an optional tool on this computer: its two paths, each saved on its own
+  const tool = (k, title, about, fields, saved) => {
     const err = el("span", "ferr", "");
-    const field = (what, name, note, placeholder) => {
-      const save = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg.whisper?.[what] || "")) saveCfg("whisper", what, e.target.value, e.target, err); };
-      return h("label", null, name, el("small", "", note), h("input", { id: `cfg-whisper-${what}`, value: cfg.whisper?.[what] || "", placeholder, onchange: save, onkeydown: e => e.key === "Enter" && save(e) }));
-    };
-    return grp("Whisper (optional)", "", "whisper",
-      el("div", "muted", "The mic can use whisper.cpp instead of the browser's recognition: install it and download a ggml model yourself. The audio stays on this Mac."),
-      field("bin", "Program", "Empty: whisper-cli from PATH.", "whisper-cli"),
-      field("model", "Model", "Full path to a ggml model file.", "/path/to/ggml-model.bin"),
-      err);
+    return grp(`${title} (optional)`, "", k, el("div", "muted", about), ...fields.map(([what, name, note, placeholder]) => {
+      const save = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.[what] || "")) saveCfg(k, what, e.target.value, e.target, err).then(saved); };
+      return h("label", null, name, el("small", "", note), h("input", { id: `cfg-${k}-${what}`, value: cfg[k]?.[what] || "", placeholder, onchange: save, onkeydown: e => e.key === "Enter" && save(e) }));
+    }), err);
   };
+  const whisper = () => tool("whisper", "Whisper",
+    "The mic can use whisper.cpp instead of the browser's recognition: install it and download a ggml model yourself. The audio stays on this Mac.",
+    [["bin", "Program", "Empty: whisper-cli from PATH.", "whisper-cli"], ["model", "Model", "Full path to a ggml model file.", "/path/to/ggml-model.bin"]]);
+  const silero = () => tool("silero", "Silero",
+    "Russian voices made on this computer, listed under Voice in Appearance: set up PyTorch and download the model yourself (see README). Non-commercial license.",
+    [["python", "Python", "Full path to the python of a venv with torch.", "/path/to/venv/bin/python"],
+      ["model", "Model", "Full path to a Russian model file. It runs as code, so keep it where members can't write.", "/path/to/v5_6_ru.pt"]],
+    () => synth && loadVoices());  // its voices come and go with these
   $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
-    ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), whisper()]);
-  if (!cfgErr) { cliState("claude"); cliState("codex"); whisperState(); }
+    ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex"), whisper(), silero()]);
+  if (!cfgErr) { cliState("claude"); cliState("codex"); toolState("whisper"); toolState("silero"); }
 }
 
 // ---------- templates (#/settings): the list, and an editor for one; a save writes the whole template (/api/template-put) ----------

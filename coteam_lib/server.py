@@ -79,7 +79,7 @@ def serve(port):
             self.wfile.write(data)
 
         def aside(self, job):
-            """Answer from a thread: `say` or whisper takes seconds, and this loop is also Stop's, the automations' and every page's.
+            """Answer from a thread: `say`, Silero or whisper takes seconds, and this loop is also Stop's, the automations' and every page's.
             job() gives the body and its content type."""
             conn = socket.socket(fileno=self.connection.detach())  # detached, so the server's close leaves it open
             conn.settimeout(10)
@@ -231,7 +231,7 @@ def serve(port):
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/speak":  # this Mac's voices, for any team
-                    return self.aside(lambda: (speak(b.get("voice"), b.get("text")), "audio/mp4"))
+                    return self.aside(lambda: speak(b.get("voice"), b.get("text")))
                 if self.path == "/api/transcribe":
                     return self.aside(lambda: ({"text": transcribe(b.get("audio"), b.get("lang"), b.get("prompt"))}, "application/json"))
                 if self.path == "/api/config":
