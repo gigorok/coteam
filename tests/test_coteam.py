@@ -3555,7 +3555,8 @@ const recs = [], window = { SpeechRecognition: class { constructor() { recs.push
 
     def test_page_mic_records_for_whisper_when_it_is_set_up(self):
         # the mic code under node with a fake mic, recorder and audio contexts: speech, then a pause, is posted as a 16 kHz mono WAV and
-        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time
+        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time; while recording, the
+        # words so far show in the box
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -3587,7 +3588,7 @@ class OfflineAudioContext {
 }
 class MediaRecorder {
   constructor() { recs.push(this); this.mimeType = "audio/webm"; }
-  start() {} stop() { this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
+  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
 }
 class FileReader { readAsDataURL(b) { b.arrayBuffer().then(a => { this.result = "data:;base64," + Buffer.from(a).toString("base64"); this.onload(); }); } }
 const api = (url, body, t) => { posted.push({ url, body, t }); notes.push($("micnote").textContent); return reply(); };
@@ -3630,6 +3631,26 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
   // another window may have changed the config: read again on coming back, not while hidden
   document.hidden = true; await on.visibilitychange?.(); document.hidden = false; const hidden = loads;
   await on.visibilitychange?.(); await on.focus?.(); out.reload = [hidden, loads, lastDraw.members ?? null];
+  // the words so far, while speaking: a chunk each second, a pass every 2 s of it, one request at a time
+  cfg.whisper.ok = true; posted.splice(0); sent.splice(0); $("err").textContent = "";
+  const settle = async () => { await wait(); await wait(); }, chunk = async () => { recs.at(-1).ondataavailable({ data: new Blob(["more"]) }); await settle(); };
+  const asks = () => posted.splice(0).length, hold = () => { reply = () => new Promise(ok => free = ok); }, speak = async ms => { run(0.2, ms); await chunk(); };
+  const quiet = async () => { run(0, 1800); await settle(); };  // the pause that ends a recording
+  $("msg").value = "typed"; await start(); await chunk(); out.live = [recs.at(-1).slice, asks()];
+  await speak(500); out.live.push(asks());  // speech has only just begun
+  await speak(1400); out.live.push(asks(), $("msg").value, $("micnote").textContent, sent.length);
+  now += 2000; await chunk(); out.live.push(asks());  // nothing new heard since
+  reply = async () => { throw new Error("busy: another recording is being transcribed"); }; await speak(2000);
+  out.failed = [asks(), $("msg").value, $("err").textContent, !!mic];
+  hold(); await speak(2000); await speak(2000); out.one = [asks()];
+  await quiet(); out.one.push(asks(), $("micnote").textContent);  // the last request waits for the one under way
+  const last = free; hold(); last({ text: "half" }); await settle(); out.one.push(asks(), $("msg").value);
+  free({ text: "whole" }); await done(); out.one.push(end()[1]);
+  // a cancel drops what comes later; the next recording still waits for the request the last one left
+  const left = async () => { $("msg").value = "kept"; await start(); hold(); await speak(2000); asks(); return free; };
+  let old = await left(); unmic(); old({ text: "late" }); await settle(); out.dropped = [$("msg").value, asks(), sent.length];
+  old = await left(); unmic(); await start(); hold(); run(0.2, 100); await quiet(); out.next = [asks()]; old({ text: "late" }); await settle(); out.next.push(asks(), $("msg").value); free({ text: "new" }); await done(); out.next.push(end()[1]);
+  old = await left(); await quiet(); unmic(); old({ text: "late" }); await done(); await settle(); out.gone = [asks(), $("msg").value, sent.length];
   console.log(JSON.stringify(out));
 })();
 """
@@ -3638,6 +3659,12 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
         self.assertEqual(out["cut"], [lost, lost, lost])
         self.assertEqual(out["spoken"], ["while transcribing"])
         self.assertEqual(out["reload"], [0, 2, None])
+        self.assertEqual(out["live"], [1000, 0, 0, 1, "typed hello", "Listening…", 0, 0])
+        self.assertEqual(out["failed"], [1, "typed hello", "", True])  # ignored: nothing said, the recording goes on
+        self.assertEqual(out["one"], [1, 0, "Transcribing…", 1, "typed half", ["typed whole"]])
+        self.assertEqual(out["dropped"], ["kept", 0, 0])
+        self.assertEqual(out["next"], [0, 1, "kept", ["kept new"]])
+        self.assertEqual(out["gone"], [0, "kept", 0])
         self.assertEqual(out["listening"], ["Listening…", True])
         self.assertEqual(out["pause"], [True, False])  # 1.7 s of quiet after speech
         self.assertEqual(out["post"], ["/api/transcribe", None, "ru-RU", "lead, QA Bot", ["Transcribing…"], [[1, 16, 16000]]])
