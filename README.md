@@ -81,6 +81,8 @@ the lead in its chat what you want done.
   schedules, the shutdown marker).
 - `--team` (or `$COTEAM_TEAM`; with neither, the only team there is) picks a team. Members run with `COTEAM_TEAM` set,
   so they stay in their team, and see only their own team's folder.
+- A member can still write to another team's member (`coteam --team B say <name> "..."`): it shows there as from
+  `name@team`, and the answer goes back to the sender's team. A sandboxed sender can't.
 - Teams and members have a display name (letters, digits, spaces, `-`, `_`) and an id derived from it (`Web team` →
   `web-team`). Folders, branches and logs use the id; the page and `ls` show the name; commands accept either.
 - A team folder holds `roster.json`, `roles/`, `shared.md`, `groups/<group>.md`, `status/<name>.md` (each member's
@@ -204,8 +206,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   newest first (the When header reverses it), filtered by team and kind, with a preview beside it of the row you click
   (a text file's first lines, an image, a link's URL); Activity: every team's journal (the lead's `log.md`) merged by day,
   filtered by team and member; Live: the last hour as a lane per member, with their turns (those that answered you
-  marked) and the messages between them (faint arrows; point at a member, or Tab to them, to see theirs), for all teams,
-  one, or a folder. It shows who is working, stuck or has an
+  marked) and the messages between members, across teams too (faint arrows; point at a member, or Tab to them, to see
+  theirs), for all teams, one, or a folder. It shows who is working, stuck or has an
   answer for you (All members shows the rest too) and what each is on right now, counts who needs you, is blocked, failed or queued (click a count to see only them),
   and a click on a turn says who asked, with Open chat or Stop.
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
@@ -215,7 +217,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   What you write in a tab goes into its topic. All is the whole chat: what you write there has no topic, except a reply to
   a topic's message, which goes into that topic. The member stays one session with one memory and one queue; topics only
   sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
-  reopen it from the Closed menu after the tabs.
+  reopen it from the Closed menu after the tabs. With a topic open, the All tab counts the unread answers that have none.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
