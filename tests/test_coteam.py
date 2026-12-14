@@ -1,5 +1,7 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+import base64
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -211,7 +213,8 @@ class CoteamTest(unittest.TestCase):
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"'),
-                    "COTEAM_SAY": str(self.tmp / "say")}  # not there, so the real one never runs; test_speak writes a fake
+                    "COTEAM_SAY": str(self.tmp / "say"),  # not there, so the real one never runs; test_speak writes a fake
+                    "COTEAM_WHISPER": str(self.tmp / "whisper")}  # the same, for test_transcribe
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
@@ -5321,7 +5324,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
+                                                        "whisper": {"bin": "", "model": "", "ok": False}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -5401,7 +5405,8 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
+                                                        "whisper": {"bin": "", "model": "", "ok": False}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
@@ -6321,6 +6326,133 @@ open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in tex
                 asking.join(5)
                 self.assertEqual(got, [views.VOICES["list"], "busy: another answer is being spoken"])
             self.assertEqual(len(calls.read_text().split()), 2)  # say wasn't run
+
+    def test_whisper_config(self):
+        bin_dir, model = self.tmp / "bin", self.tmp / "ggml.bin"
+        bin_dir.mkdir()
+        (bin_dir / "whisper-cli").write_text("#!/bin/sh\n")  # only looked for here, never run
+        (bin_dir / "whisper-cli").chmod(0o755)
+        model.write_bytes(b"m")
+        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", COTEAM_WHISPER="")
+        self.background_api()
+        got = lambda: self.get_json("/api/config")["whisper"]
+
+        def save(**kw):
+            code, body = self.post("/api/config", {"whisper": kw})
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body["whisper"], got())
+            return body["whisper"]
+
+        self.assertEqual(got(), {"bin": "", "model": "", "ok": False})  # no model, so not set
+        self.assertEqual(save(model=str(model)), {"bin": "", "model": str(model), "ok": True})  # whisper-cli from PATH
+        self.assertEqual(save(bin="/nonexistent/whisper-cli"), {"bin": "/nonexistent/whisper-cli", "model": str(model), "ok": False})
+        self.assertFalse(save(bin=str(model))["ok"])  # not executable
+        self.assertTrue(save(bin=str(bin_dir / "whisper-cli"))["ok"])
+        for bad in (str(self.tmp / "none.bin"), str(self.tmp), ""):  # not there, a folder, cleared
+            self.assertEqual(save(model=bad), {"bin": str(bin_dir / "whisper-cli"), "model": bad, "ok": False})
+        self.assertEqual(save(bin="")["bin"], "")
+        before = (self.root / "config.json").read_text()
+        for bad in ("x", None, {"bin": "./whisper-cli"}, {"bin": 3}, {"bin": None}, {"model": "ggml.bin"}, {"model": "models/ggml.bin"},
+                    {"model": "/x/ggml\n"}, {"other": ""}, {"bin": "whisper-cli", "model": "~/ggml.bin"}):
+            self.assertEqual(self.post("/api/config", {"whisper": bad, "awake": "on"})[0], 400, bad)
+        self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a bad request is saved
+        (self.root / "config.json").write_text(json.dumps({"whisper": {"bin": "./w", "model": "ggml.bin"}}))
+        self.assertEqual(got(), {"bin": "", "model": "", "ok": False})  # as unset
+
+    def test_transcribe(self):
+        fake, model = Path(self.env["COTEAM_WHISPER"]), self.tmp / "ggml.bin"
+        fake.write_text(f"#!{sys.executable}\n" + r'''
+import json, os, sys, time
+a = sys.argv[1:]
+wav = a[a.index("-f") + 1]
+prompt = a[a.index("--prompt") + 1] if "--prompt" in a else ""
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps([a, open(wav, "rb").read().decode("latin-1")]) + "\n")
+if "FAIL" in prompt:
+    sys.exit(3)
+while "HOLD" in prompt and not os.path.exists(__file__ + ".go"):
+    time.sleep(0.02)
+sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Привет, \n\n мир.  \n").encode())
+''')
+        fake.chmod(0o755)
+        model.write_bytes(b"m")
+        self.background_api()
+        wav = b"RIFF\x04\0\0\0WAVEdata"
+        b64 = lambda data: base64.b64encode(data).decode()
+        ask = lambda **kw: self.post("/api/transcribe", {"audio": b64(wav), "lang": "ru-RU", **kw})
+        self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}))
+        self.assertEqual(self.post("/api/config", {"whisper": {"model": str(model)}})[0], 200)
+        ran = lambda: [json.loads(x) for x in Path(f"{fake}.log").read_text().splitlines()] if Path(f"{fake}.log").exists() else []
+        prompt = "-h coteam, саннет"
+        self.assertEqual(ask(prompt=prompt), (200, {"text": "Привет, мир."}))
+        args, heard = ran()[-1]
+        f = args[-1]
+        self.assertEqual(args, ["-m", str(model), "-l", "ru", "-nt", "-np", "--prompt", prompt, "-f", f])
+        self.assertEqual(heard.encode("latin-1"), wav)
+        self.assertFalse(os.path.exists(os.path.dirname(f)))  # the temp folder is gone
+        for kw in ({}, {"prompt": ""}, {"prompt": None}, {"lang": "EN"}):
+            self.assertEqual(ask(**kw)[0], 200, kw)
+            self.assertNotIn("--prompt", ran()[-1][0])
+        self.assertEqual(ran()[-1][0][3], "en")
+        self.assertEqual(ask(prompt="x" * 500)[0], 200)
+        for printed, text in ((" [BLANK_AUDIO]\n", ""), ("[Music]\n (музыка) \n[ Silence ]", ""),  # non-speech markers are dropped
+                              ("[Music] Привет (смех) мир [BLANK_AUDIO]", "Привет мир"), ("f(x), a[0] и (не закрыто", "f(x), a[0] и (не закрыто")):
+            self.assertEqual(ask(prompt="SAY:" + printed), (200, {"text": text}), printed)
+        before = len(ran())
+        for kw, why in [({"audio": "not base64!"}, "base64"), ({"audio": None}, "base64"), ({"audio": 7}, "base64"), ({"audio": "ёё"}, "base64"),
+                        ({"audio": ""}, "WAV"), ({"audio": b64(b"OggS" + wav[4:])}, "WAV"), ({"audio": b64(b"RIFF\x04\0\0\0AVI data")}, "WAV"),
+                        ({"lang": None}, "lang"), ({"lang": ""}, "lang"), ({"lang": "r"}, "lang"), ({"lang": "-ru"}, "lang"), ({"lang": "ru_RU"}, "lang"),
+                        ({"prompt": "x" * 501}, "prompt"), ({"prompt": 7}, "prompt"), ({"prompt": "a\0b"}, "null")]:
+            code, body = ask(**kw)
+            self.assertEqual(code, 400, kw)
+            self.assertIn(why, body["error"])
+        self.assertEqual(len(ran()), before)  # nothing of these reached whisper
+        self.assertEqual(ask(prompt="FAIL"), (400, {"error": "whisper failed: CalledProcessError"}))
+        conn = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=5)  # over the request limit: refused unread
+        self.addCleanup(conn.close)
+        conn.putrequest("POST", "/api/transcribe")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(40 * 2**20))
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 413)
+
+        # a run holds up nobody else, and a second one is refused at once rather than queued
+        before, got = len(ran()), []
+        held = threading.Thread(target=lambda: got.append(ask(prompt="HOLD")[0]))
+        held.start()
+        self.wait_for(lambda: len(ran()) == before + 1, "the first run")
+        start = time.monotonic()
+        self.assertEqual(ask(), (400, {"error": "busy: another recording is being transcribed"}))
+        self.assertLess(time.monotonic() - start, 5)
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        self.assertEqual((got, len(ran())), ([], before + 1))
+        Path(f"{fake}.go").touch()
+        held.join(10)
+        self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
+
+        # busy comes before decoding; a run that hangs is killed with what it started
+        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
+        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
+        wrapper.chmod(0o755)
+        mod = load_coteam("coteam_whisper")
+        views = mod.views
+        with unittest.mock.patch.object(mod.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_WHISPER": str(wrapper)}), \
+                unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 1):
+            with views.WHISPER_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
+                views.transcribe("not base64!", "ru-RU")
+            with self.assertRaisesRegex(views.Err, "whisper failed: TimeoutExpired"):
+                views.transcribe(b64(wav), "ru-RU")
+        self.assertFalse(views.WHISPER_LOCK.locked())
+
+        def gone():
+            try:
+                os.kill(int(child.read_text()), 0)  # signal 0: only asks
+            except ProcessLookupError:
+                return True
+            return False
+
+        self.wait_for(gone, "the wrapper's child to die")
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
