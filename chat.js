@@ -976,7 +976,7 @@ function heard(me, text) {
   showHeard(me, text);
   $("say").requestSubmit();
 }
-function micFail(message) { unmic(); $("err").textContent = message; $("err").scrollIntoView({ block: "nearest" }); }
+function micFail(message, keep) { unmic(keep); $("err").textContent = message; $("err").scrollIntoView({ block: "nearest" }); }
 
 // ---------- mic with Whisper ----------
 const whisperOn = () => !!cfg.whisper?.ok && !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder;
@@ -990,8 +990,16 @@ addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloa
 // One AudioContext for the page, made in a click: WebKit keeps one made elsewhere silent, and a conversation reopens the mic with no click.
 let ears;
 // Settles once the transcription under way is done, this recording's or an earlier one's: the server takes one at a time.
+// One that never answers is given up after ASK_WAIT (over the server's 60 s for whisper), or no later recording gets its turn.
+const ASK_WAIT = 70000;
 let asking = null;
-function oneAsk(job) { asking = job.catch(() => {}).then(() => { asking = null; }); return job; }
+function oneAsk(job) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The transcription timed out.")), ASK_WAIT); });
+  const done = Promise.race([job, late]).finally(() => clearTimeout(timer));
+  asking = done.catch(() => {}).then(() => { asking = null; });
+  return done;
+}
 // Listen until a pause, then ask the server for the words, and meanwhile for those so far. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
 async function record() {
   ears ||= new AudioContext(); ears.resume();
@@ -1034,10 +1042,18 @@ async function record() {
       if (!loud) return heard(me, "");  // silence isn't sent: whisper makes words up
       drawMic("Transcribing…");
       try {
-        while (asking) await asking;  // a second request meanwhile would be refused as busy
-        const text = await oneAsk(words());
+        // "busy:" here is another window's recording: ask again, for as long as one may take
+        let text;
+        for (const until = Date.now() + ASK_WAIT; text === undefined;) {
+          while (asking) await asking;  // a second request meanwhile would be refused as busy
+          if (mic !== me) return;
+          try { text = await oneAsk(words()); } catch (e) {
+            if (!e.message.startsWith("busy:") || Date.now() > until) throw e;
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        }
         if (mic === me) heard(me, text);
-      } catch (e) { if (mic === me) micFail(e.message); }
+      } catch (e) { if (mic === me) micFail(e.message, true); }  // the box keeps the words shown so far
     };
     rec.start(1000);
     timer = setInterval(() => {
