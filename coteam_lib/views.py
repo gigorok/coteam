@@ -417,7 +417,7 @@ def members():
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
-             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
+             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")), "voice": m.get("voice") is True,
              "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
@@ -512,6 +512,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
         if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
+            if not isinstance(e.get("voice", ""), str):  # members write their logs; the page speaks it
+                del e["voice"]
             entries.append(e)
             at.append(i)
     if topic and limit > 0:

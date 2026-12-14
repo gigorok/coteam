@@ -168,6 +168,25 @@ def team_links():
 
 DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 
+# Added to the prompt of a page message while the member's voice is on; the chat shows only what the human typed
+VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
+              "<voice>...</voice>: 1-3 short sentences in plain words, in the language of the question, with no code, paths, ids, "
+              "numbers, lists or markdown.]")
+VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # only the last one, at the very end
+# What a draft holds back: a tag still being written, or the block at its end (open, or closed with nothing after)
+# shortcut: a literal <voice> in prose, with no backtick after it, holds back the rest until the answer arrives
+DRAFT_TAIL = re.compile(r"<(?:v(?:o(?:i(?:ce?)?)?)?)?\Z|<voice>(?:(?!</?voice>)[^`])*(?:</voice>\s*)?\Z")
+SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
+
+
+def split_voice(text):
+    """(the text to show, the spoken summary or ""). An answer that is only the block shows the summary's words."""
+    m = VOICE_BLOCK.search(text)
+    if not m:
+        return text, ""
+    said = " ".join(m[1].split())
+    return text[:m.start()].rstrip() or said or text, said[:1000]
+
 
 def run_turn(name, msg):
     m = member(name)
@@ -179,6 +198,11 @@ def run_turn(name, msg):
         r[name]["suggestion"] = ""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    asked = m.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
+    # once it was on, the session may go on adding blocks (a later message from the lead, voice switched off): cut them too
+    voiced = "voice" in m
+    if asked:
+        prompt += VOICE_NOTE
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
@@ -263,6 +287,7 @@ def run_turn(name, msg):
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
+    heard = ""  # the spoken summary logged with `answer`
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -281,11 +306,12 @@ def run_turn(name, msg):
                     drop_draft()
                 else:
                     draft += value
+                    shown = DRAFT_TAIL.sub("", draft) if voiced else draft  # the block being written isn't shown
                     # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
-                    if value and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
+                    if value and shown and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": draft[-20000:], "ts": now(), **topic_tag(topic)}))
+                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(topic)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -309,8 +335,9 @@ def run_turn(name, msg):
             elif kind == "text" and value.strip():
                 draft = ""
                 drop_draft()
-                tlog(name, value)
-                answer = value
+                value, said = split_voice(value) if voiced else (value, "")
+                tlog(name, value, **({"voice": said} if said and asked else {}))
+                answer, heard = value, said
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -328,11 +355,14 @@ def run_turn(name, msg):
                 # Each result goes out at once: the CLI stays alive until its background commands end, then answers again.
                 # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
                 done = True
+                value, said = split_voice(value) if voiced else (value, "")
                 text = value or answer
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
-                        tlog(name, value)
+                        tlog(name, value, **({"voice": said} if said and asked else {}))
+                    elif said and asked and said != heard:  # only the result has the block: a line of its own, as for a bare block
+                        tlog(name, said, voice=said)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
