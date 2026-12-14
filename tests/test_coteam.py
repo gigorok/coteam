@@ -2773,7 +2773,8 @@ let tplMembers = null;
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
-const synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]};
+let synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]}, Recognition = class {};
+Object.defineProperty(globalThis, "navigator", {value: {languages: ["en-US", "uk-UA"]}});
 let sayList = [];  // what `say` has
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
@@ -2798,14 +2799,18 @@ $("h-cli").value = "claude";
   hireClis(true); o.hire = hireNow();
   $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
   cfg.claude.on = false; hireClis();
-  sayList = [{name: "Milena (Enhanced)", lang: "ru_RU"}]; store["coteam.voice"] = "say:Milena (Enhanced)";
+  sayList = [{name: "Milena (Enhanced)", lang: "ru_RU"}, {name: "Ava (Premium)", lang: "en_US"}, {name: "Meijia", lang: "zh_Hant_TW"}]; store["coteam.voice"] = "say:Milena (Enhanced)";
+  store["coteam.miclang"] = "de-DE";  // picked before, and no voice has it now
   open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open;
   const f = $("app-form"), form = f.kids;
   o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
   o.sel = all(f, e => e.tag === "select").map(e => { const opts = all(e, o => o.tag === "option"); return [e.attrs.id, opts.map(o => o.attrs.value), opts.find(o => "selected" in o.attrs)?.attrs.value ?? ""]; });
   o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
-  all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value: "u-ava"}}); o.voice = store["coteam.voice"];
+  const pick = value => { all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value}}); return [store["coteam.voice"], store["coteam.voicelang"]]; };
+  o.voice = [pick("say:Meijia"), pick("u-ava"), pick("")];
+  const miclang = all(f, e => e.attrs.id === "set-miclang")[0];
+  o.miclang = miclang.kids.map(text); miclang.onchange({target: {value: "ru-RU"}}); o.miclang.push(store["coteam.miclang"]);
   // two saves, the older answer last: it is ignored
   const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
@@ -2837,17 +2842,22 @@ $("h-cli").value = "claude";
   o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
+  // each of the two selects needs only its own half of the browser
+  const shows = () => { drawAppSettings(); return ["set-voice", "set-miclang"].map(id => all($("app-form"), e => e.attrs.id === id).length); };
+  const voice = synth; synth = undefined; o.halves = [shows()]; synth = voice; Recognition = undefined; o.halves.push(shows());
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US)", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
-        self.assertEqual(out["voice"], "u-ava")
-        self.assertEqual(out["groups"], [["Mac voices", ["Milena (Enhanced) (ru_RU)"]], ["Browser voices", ["Ava (en-US)"]]])
-        self.assertEqual(out["sel"], [["set-voice", ["", "say:Milena (Enhanced)", "u-ava"], "say:Milena (Enhanced)"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["voice"], [["say:Meijia", "zh-Hant-TW"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
+        self.assertEqual(out["miclang"], ["Same as the voice", "Chinese (Traditional, Taiwan)", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
+        self.assertEqual(out["halves"], [[0, 1], [1, 0]])
+        self.assertEqual(out["groups"], [["Mac voices", ["Milena (Enhanced) (ru_RU)", "Ava (Premium) (en_US)", "Meijia (zh_Hant_TW)"]], ["Browser voices", ["Ava (en-US)"]]])
+        self.assertEqual(out["sel"], [["set-voice", ["", "say:Milena (Enhanced)", "say:Ava (Premium)", "say:Meijia", "u-ava"], "say:Milena (Enhanced)"], ["set-miclang", ["", "zh-Hant-TW", "en-US", "de-DE", "ru-RU", "uk-UA"], "de-DE"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -3473,6 +3483,21 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
 drawVoice({{}}, false); console.log($("micbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip() for window in ("{}", "{ SpeechRecognition: class {} }")]
         self.assertEqual(out, ["true", "false"])
 
+    def test_page_mic_listens_for_the_picked_language_then_the_voices(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        part = chat[chat.index("function micLang("):chat.index("function drawMic(")]
+        js = """let store = {};
+const localStorage = { getItem: k => store[k] ?? null };
+Object.defineProperty(globalThis, "navigator", { value: { language: "en-GB" } });
+""" + part + """
+const ask = (miclang, voicelang) => { store = { "coteam.miclang": miclang, "coteam.voicelang": voicelang }; return micLang(); };
+console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefined, ""), ask()]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["fr-FR", "ru-RU", "en-GB", "en-GB"])  # at once, not a promise: nothing is asked at click time
+
     def test_page_mic_stays_on_the_machine_and_yields_escape_and_the_reply(self):
         import shutil
         if not shutil.which("node"):
@@ -3505,7 +3530,7 @@ const recs = [], window = { SpeechRecognition: class { constructor() { recs.push
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["esc"], [False, True, True, True, False])
         self.assertEqual(out["reply"], [True, False, "typed", False])
-        self.assertEqual(out["local"], [[True, "start"], [None, "start"], [["ru-RU"], ["ru-RU"]], [None, "abort"]])
+        self.assertEqual(out["local"], [[True, "start"], [None, "start"], [["ru-RU"]], [None, "abort"]])  # nothing fetched for the cancelled one
 
     def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
         # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
@@ -3579,7 +3604,7 @@ window.webkitSpeechRecognition = class {
   start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
 };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : null }, st = s => s, drawTopics = () => {}, urls = [];
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : k === "coteam.voicelang" && voiceWant.startsWith("say:") ? "uk-UA" : null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
@@ -3775,7 +3800,7 @@ const out = {};
   const hear = (...parts) => rec().onresult({ results: parts.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal: !!isFinal })) });
   const now2 = () => [box_.value, pressed, sent_()];
   const click = async () => { await mic_.onclick(); }, ended = async () => { rec().onend(); await wait(); };
-  refuse = ""; await says("i"); await answer(); pauses = 0; await click(); out.micSay = [pauses, $("hush").hidden]; await click(); voiceWant = ""; quiet.splice(0); sentBodies.splice(0);  // the mic stops the `say` player too
+  refuse = ""; await says("i"); await answer(); pauses = 0; await click(); out.micSay = [pauses, $("hush").hidden, rec().lang]; await click(); voiceWant = ""; quiet.splice(0); sentBodies.splice(0);  // the mic stops the `say` player too
   drawVoice(members[1], false); out.mic = [mic_.hidden]; drawVoice(members[1], true); out.mic.push(mic_.hidden); drawVoice(members[1], false);
   LOGS.qa.push({ ...voiced(20, "talking"), from: "qa" }); await loadLog(); spoke.splice(0); box_.value = "";
   let was_c = cancels; await click(); out.mic.push(cancels - was_c, [rec().lang, rec().interimResults, rec().continuous, rec().log.join()], quiet.map(q => q.ms));
@@ -3810,7 +3835,7 @@ const out = {};
         self.assertEqual(out["stop"], [1, [[], ["blob:c"], [], True], ["blob:c"], [[], [], [], True], ["blob:e"]])
         self.assertEqual(out["fail"], [[[], [], ["f"], False], None, [["g"], [], [], False]])
         self.assertEqual(out["refused"], [[[], ["blob:g"], [], True], "Can't play the spoken answer: no gesture", [[], ["blob:h"], [], True], ""])
-        self.assertEqual(out["micSay"], [1, True])
+        self.assertEqual(out["micSay"], [1, True, "uk-UA"])  # and listens in that voice's language
         self.assertEqual(out["mic"], [False, True, 1, ["ru-RU", True, False, "start"], [8000], 0,
                                       ["hello", "true", []], [8000, 2000], "stop", ["", "false", [["qa", "hello there"]]], ["", "false", []]])
         self.assertEqual(out["typed"], [["qa", "see this and that"]])

@@ -943,8 +943,15 @@ async function preferLocal(r) {
   try {
     const state = await Recognition.available(options);
     if (state === "available") r.processLocally = true;
-    else if (state === "downloadable") Recognition.install(options).catch(() => {});
+    else if (state === "downloadable" && mic?.r === r) Recognition.install(options).catch(() => {});
   } catch (e) {}  // it can't say: the browser's service
+}
+// The language to listen for: the one picked in Settings, else the chosen voice's, else the browser's (in the Mac app, macOS's own).
+// Read from storage only: a wait at click time could lose the click, and the browser may not have its voices yet.
+// shortcut: a voice chosen before its language was saved with it counts as none, until picked again in Settings
+function micLang() {
+  const saved = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  return saved("coteam.miclang") || saved("coteam.voicelang") || navigator.language;
 }
 function drawMic() { $("micbtn").setAttribute("aria-pressed", String(!!mic)); }
 function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (typed in, or about to be sent by hand)
@@ -963,7 +970,7 @@ $("micbtn").onclick = guard(async () => {
   // WebKit need not stop by itself: stop after a pause, so it is sent
   // shortcut: fixed pauses; make them a setting if they cut people off
   const wait = ms => { clearTimeout(quiet); quiet = setTimeout(() => { if (mic === me) r.stop(); }, ms); };
-  r.lang = navigator.language; r.interimResults = true; r.continuous = false;
+  r.interimResults = true; r.continuous = false;
   r.onresult = e => {
     if (mic !== me) return;
     const parts = [...e.results], text = list => list.map(x => x[0].transcript).join("").trim();
@@ -986,6 +993,7 @@ $("micbtn").onclick = guard(async () => {
     $("say").requestSubmit();  // as the Send button does: topic, files and reply go along
   };
   mic = me; drawMic();
+  r.lang = micLang();
   if (Recognition.available) await preferLocal(r);
   if (mic !== me) return;  // cancelled meanwhile
   try { r.start(); } catch (e) { unmic(); throw e; }

@@ -245,7 +245,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The mic button there takes speech instead of typing (only in browsers with speech recognition): it is added to what
   you typed and sent after a short pause; click it again or press Escape to cancel. The browser does the recognising
   and asks for the microphone first. It stays on your machine where it can (Chrome after it has fetched the language,
-  Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple.
+  Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
+  language of the voice chosen in Settings (with none, the browser's own); Mic language there picks another.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.
