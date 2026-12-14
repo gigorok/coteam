@@ -131,7 +131,10 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- The CLI and Terminal settings are stored in `config.json` in the data folder; the theme, text sizes and chat background in the browser.
+- **Voice** and **Mic language** (under Appearance), and the optional **Whisper** and **Silero**: see the chat's voice
+  features under [The page](#the-page).
+- The CLI, Terminal, Whisper and Silero settings are stored in `config.json` in the data folder; the theme, text sizes,
+  chat background, voice and mic language in the browser.
 
 **Keep computer awake** is set from the ☾ Awake item in the page's bottom status bar, not on this page, and is stored in
 `config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
@@ -238,21 +241,23 @@ On Linux and WSL2, see also [Platforms](#platforms).
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
 - With voice on for a member (off by default), each message you send them from the page also asks for a short spoken
   summary. The chat shows the answer without it; the speaker button beside the model turns this on, and the page reads
-  the summary aloud with a macOS (browser) voice (Settings picks which). Only the open chat is read: answers that came
-  while it wasn't open, or the page was closed, are not.
+  the summary aloud with the browser's voice (Voice in Settings > General picks another); Stop voice cuts it off. Only
+  the open chat is read: answers that came while it wasn't open, or the page was closed, are not.
   On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
   can't see; the server renders those. A voice downloaded meanwhile shows after coteam restarts.
 - The mic button there takes speech instead of typing (only in browsers with speech recognition, unless Whisper is set up): it is added to what
-  you typed and sent after a short pause; click it again or press Escape to cancel. The browser does the recognising
+  you typed and sent after a short pause; click it again or press Escape to cancel, or type to keep
+  what is in the box and finish by hand. The browser does the recognising
   and asks for the microphone first. It stays on your machine where it can (Chrome after it has fetched the language,
   Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
   language of the voice chosen in Settings (with none, the browser's own); Mic language there picks another.
 - The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
-  aloud (it turns voice answers on for that member), and the mic starts again. Click it again, press Escape, type,
-  leave the chat or say nothing to end it.
+  aloud (it turns voice answers on for that member, and they stay on), and the mic starts again once their turn is over.
+  Click it again, press Escape, type, leave the chat or say nothing to end it.
 - Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
   yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > General > Whisper.
-  When it says on, the mic records until you pause and this Mac writes the text, so the audio goes nowhere else;
+  When it says on, the mic records until you pause (a minute at most) and this computer writes the text, so the audio
+  goes nowhere else;
   the words show in the box as you speak, a few seconds behind. Without it the browser recognises, as above.
 - Optional [Silero](https://github.com/snakers4/silero-models) Russian voices (xenia, baya, aidar, kseniya),
   made on this computer. Make a venv with PyTorch and download the model (about 150 MB):
