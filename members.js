@@ -558,8 +558,8 @@ function drawLive() {
   }
   // shortcut: a message to or from a folded or filtered member has no arrow; point it at the "idle" row if that's missed
   const arrows = d.messages.flatMap(x => {
-    const from = lanes[`${x.team}/${x.from}`], to = lanes[`${x.team}/${x.to}`];
-    return from && to ? [lvSvg("g", { class: "lv-arrow", "data-from": `${x.team}/${x.from}`, "data-to": `${x.team}/${x.to}` }, ...lvArrow(`${X(x.t)}%`, from, to))] : [];
+    const a = `${x.from_team ?? x.team}/${x.from}`, b = `${x.team}/${x.to}`, from = lanes[a], to = lanes[b];  // from_team: a sender in another team
+    return from && to ? [lvSvg("g", { class: "lv-arrow", "data-from": a, "data-to": b }, ...lvArrow(`${X(x.t)}%`, from, to))] : [];
   });
   const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, ticks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
     h("span", { class: "lv-now", style: `left:${now}%` }));
