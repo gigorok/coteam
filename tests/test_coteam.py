@@ -2089,7 +2089,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const unmic = () => {}, talk = null, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
+const unmic = () => {}, talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
@@ -2135,7 +2135,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const unmic = () => {}, talk = null, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
+const unmic = () => {}, talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -3840,9 +3840,10 @@ const out = {};
   listed_now(); await loadLog(); out.talk.push(mics() - n);  // over, still playing
   spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n, state());
   await say_("again"); n = mics(); listed_now({ queued: 1 }); await loadLog(); out.talk.push(mics() - n);
-  const task = { busy: true, background: [{}] }; listed_now(task); await loadLog(); out.talk.push(mics() - n);  // not answered yet
-  listed_now({ ...task, answers: ["t9"] }); await loadLog(); out.talk.push(mics() - n);  // only the background task goes on
-  await say_("idle"); n = mics(); listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
+  // background tasks keep it busy: an answer, or a topic made elsewhere, doesn't end the turn
+  listed_now({ busy: true, background: [{}], answers: ["t9"], topics: [{ answers: [] }] }); await loadLog(); out.talk.push(mics() - n);
+  delete qa().topics;
+  listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
   replyTo = { from: "qa", text: "q" }; hear(["a reply", true]); await ended(); out.talk.push(sent_().length, state());  // a reply sent goes on
   listed_now(); await loadLog(); await wait(); n = mics(); winOn.keydown({ key: "Escape", preventDefault() {} }); out.ends = [state()];
   listed_now(); await loadLog(); await wait(); out.ends.push(mics() - n);
@@ -3868,6 +3869,16 @@ const out = {};
   await say_("three"); listed_now(); await answered("choose"); n = mics();
   await sendTo("t", "qa", "option"); sent_(); spoke.splice(0)[0].onend(); await wait(); out.choice = [mics() - n];
   listed_now(); await loadLog(); out.choice.push(mics() - n); esc();
+  // a choice still on its way: the send before it, over and read, doesn't restart the mic; refused, the conversation ends
+  const posting = () => { let p; sayGate = new Promise((ok, no) => p = { ok, no }); return p; };
+  await turnOn(); await say_("four"); listed_now(); await answered("choose"); n = mics();
+  let post = posting(); const refused = sendTo("t", "qa", "option").catch(e => e.message); await wait();
+  spoke.splice(0)[0].onend(); await wait(); out.unsent = [mics() - n];
+  post.no(new Error("refused")); out.unsent.push(await refused, ...state()); sayGate = {}; sent_();
+  // two choices on their way: the first one's arrival doesn't count for the second
+  await turnOn(); await say_("five"); n = mics(); post = posting(); const one = sendTo("t", "qa", "one"), post2 = posting(), two = sendTo("t", "qa", "two");
+  post.ok({}); await one; listed_now(); await loadLog(); await wait(); out.overlap = [mics() - n];
+  post2.ok({}); await two; listed_now(); await loadLog(); await wait(); out.overlap.push(mics() - n); sayGate = {}; sent_(); esc();
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
@@ -3893,11 +3904,13 @@ const out = {};
         self.assertEqual(out["byHand"], ["abort", [["qa", "by hand"]]])
         heard = lambda t: [["qa", t]]
         self.assertEqual(out["talk"], [1, ["true", "true"], [{"name": "qa", "on": True}], heard("hi"), 0, 0, 0, 1, 0, 1, 0, 1, ["true", "true"],
-                                       0, 0, 1, 1, 1, ["true", "false"]])
+                                       0, 0, 1, 1, ["true", "false"]])
         self.assertEqual(out["oldpoll"], [0, 1])
         self.assertEqual(out["late"], ["late", "true", "true"])
         self.assertEqual(out["empty"], [[], "true", "true", 0])
         self.assertEqual(out["choice"], [0, 1])
+        self.assertEqual(out["unsent"], [0, "refused", "false", "false"])
+        self.assertEqual(out["overlap"], [0, 1])
         off = ["false", "false"]
         self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
         self.assertEqual(out["playing"], [1, 0, off])

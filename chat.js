@@ -1011,16 +1011,13 @@ addEventListener("keydown", e => {  // on window, so it comes last: whatever is 
 // ---------- conversation ----------
 // Hands-free: the mic, what is heard is sent, the answer's summary is spoken, the mic again. unmic ends it.
 // shortcut: turning it off leaves voice answers on
-// shortcut: a background task's later answer that lands while the mic listens isn't read
-let talk = null;  // while on: {send: the last one, until the mic is back: {at: memSeq then, answered: answeredAt then, read}}
+let talk = null;  // while on: {send: the last one, until the mic is back: {at: memSeq once posted, read}}
 function drawTalk() { $("talkbtn").setAttribute("aria-pressed", String(!!talk)); }
-// The times of the member's latest answers, to see that another came.
-const answeredAt = name => { const m = members.find(m => m.name === name); return JSON.stringify([m?.answers, m?.topics?.map(x => x.answers)]); };
-// The last send, if its turn has ended: by a members list asked for after it (an older one may not know of it yet), the
-// member is free, or it has answered and only background tasks keep it busy.
+// The last send, if its turn has ended: by a members list asked for after it (an older one may not know of it yet).
+// shortcut: busy stays true while background tasks run, so the mic waits for them too
 function turnOver() {
   const send = talk?.send, m = memAt > send?.at && members.find(m => m.name === current);
-  return m && !m.queued && (!m.busy || m.background?.length && answeredAt(current) !== send.answered) ? send : null;
+  return m && !m.busy && !m.queued ? send : null;
 }
 // Listen again once the turn has ended and nothing is playing. over: turnOver() from before the log load just read,
 // so every summary that load had is queued by now (a playback's end has none to tell).
@@ -1063,9 +1060,11 @@ const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsW
 
 // The one way a message is sent (the composer and the Cmd+K palette).
 async function sendTo(t, name, text, files = [], topic) {
-  const mine = t === team && name === current && talk, answered = mine && answeredAt(name);  // before its answer can be there
-  await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t));
-  if (mine && talk === mine) talk.send = { at: memSeq, answered };  // only a members list asked for from now on counts
+  const mine = t === team && name === current && talk, send = {};
+  if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
+  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t)); }
+  catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
+  send.at = memSeq;  // only a members list asked for from now on counts
 }
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
