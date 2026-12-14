@@ -341,9 +341,10 @@ function drawAppSettings() {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
   let sayVoices = [];  // the server's `say` voices, downloaded ones included; none off macOS
   const tag = lang => lang.replaceAll("_", "-");  // `say` writes zh_Hant_TW
+  const keepVoice = (want, v) => { try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {} };
   const voices = h("select", { id: "set-voice", onchange: e => {  // its language goes along, for the mic
-    const want = e.target.value, v = want.startsWith("say:") ? sayVoices.find(v => `say:${v.name}` === want) : synth.getVoices().find(v => v.voiceURI === want);
-    try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {}
+    const want = e.target.value;
+    keepVoice(want, want.startsWith("say:") ? sayVoices.find(v => `say:${v.name}` === want) : synth.getVoices().find(v => v.voiceURI === want));
   } });
   const micLangs = h("select", { id: "set-miclang", onchange: e => { try { localStorage.setItem("coteam.miclang", e.target.value); } catch (x) {} } });
   const langName = tag => { try { return new Intl.DisplayNames("en", { type: "language", languageDisplay: "standard" }).of(tag); } catch (x) { return tag; } };
@@ -360,7 +361,14 @@ function drawAppSettings() {
     micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
   };
-  const loadVoices = () => api("/api/voices", null, null).then(v => { sayVoices = v; fillVoices(); }).catch(() => {});  // a server not restarted yet has none
+  const loadVoices = () => api("/api/voices", null, null).then(v => {
+    sayVoices = v;
+    let want = ""; try { want = localStorage.getItem("coteam.voice") || ""; } catch (x) {}
+    // a saved server voice that is gone is dropped, as by picking System default; a Mac one only if Mac voices are listed at all
+    // (a failed `say` listing has none)
+    if (want.startsWith("say:") && !v.some(x => `say:${x.name}` === want) && (want.startsWith("say:Silero ") || v.some(x => !x.name.startsWith("Silero ")))) keepVoice("");
+    fillVoices();
+  }).catch(() => {});  // a server not restarted yet has none
   if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
   const hears = Recognition || cfg.whisper?.ok;  // the browser's recognition, or Whisper
   if (hears) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));

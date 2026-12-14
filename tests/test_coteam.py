@@ -2866,6 +2866,14 @@ $("h-cli").value = "claude";
   py.value = " /v/bin/python "; py.onchange({target: py}); o.silero.push(calls[0].body);
   calls.shift().ok({...conf(true), silero: {python: "/v/bin/python", model: "/m/ru.pt", ok: true}}); await tick();
   o.silero.push(line(), all($("app-form"), e => e.tag === "optgroup")[0].kids.map(text));
+  // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
+  const reload = async (saved, list) => {
+    store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
+    return [store["coteam.voice"], store["coteam.voicelang"]];
+  };
+  const xenia = {name: "Silero xenia", lang: "ru_RU"}, milena = {name: "Milena", lang: "ru_RU"};
+  o.gone = [await reload("say:Silero xenia", [milena]), await reload("say:Silero xenia", []), await reload("say:Silero xenia", [xenia]),
+            await reload("say:Ava", [milena, xenia]), await reload("say:Milena", [xenia]), await reload("u-late", [milena])];
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
@@ -2875,6 +2883,8 @@ $("h-cli").value = "claude";
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found", "Silero (optional) not found"])
         self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
         self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", ["Silero xenia (ru_RU)"]])  # the voices are asked for anew
+        dropped, kept = ["", ""], lambda v: [v, "ru-RU"]
+        self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, kept("say:Milena"), kept("u-late")])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["voice"], [["say:Meijia", "zh-Hant-TW"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
         self.assertEqual(out["miclang"], ["Same as the voice", "Chinese (Traditional, Taiwan)", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
@@ -6511,7 +6521,11 @@ with open(__file__ + ".log", "a") as f:
     f.write(json.dumps([a, lines]) + "\n")
 if any("фейл" in x for x in lines):
     sys.exit(1)
-open(a[-1], "wb").write(("RIFF " + " / ".join(lines)).encode())
+if any("пусто" in x for x in lines):  # exits 0 with no frames: a header alone, as the real script would write
+    with __import__("wave").open(a[-1], "wb") as w:
+        w.setparams((1, 2, 48000, 0, "NONE", ""))
+    sys.exit(0)
+open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RIFF " + " / ".join(lines) + " " * 44).encode())
 ''')
         fake.chmod(0o755)
         model.write_bytes(b"m")
@@ -6545,10 +6559,11 @@ open(a[-1], "wb").write(("RIFF " + " / ".join(lines)).encode())
         code, body = self.post("/api/config", {"claude": {"model": "opus"}, "whisper": {"model": str(model)}})  # all kinds together
         self.assertEqual((code, body["claude"]["model"], body["whisper"]["model"], body["silero"]["ok"]), (200, "opus", str(model), True), body)
         self.assertEqual(self.get_json("/api/config"), body)
-        self.assertEqual(self.get_api("/api/voices"), [{"name": f"Silero {v}", "lang": "ru_RU"} for v in ("xenia", "baya", "aidar", "eugene", "kseniya")])
+        self.assertEqual(self.get_api("/api/voices"), [{"name": f"Silero {v}", "lang": "ru_RU"} for v in ("xenia", "baya", "aidar", "kseniya")])
 
         said = "Ветка front готова. Тестов 380!\nДальше?"
-        self.assertEqual(speak("Silero baya", said), (200, "audio/wav", "RIFF ветка фронт готова. / тестов триста восемьдесят! / дальше?"))
+        code, kind, audio = speak("Silero baya", said)
+        self.assertEqual((code, kind, audio.rstrip()), (200, "audio/wav", "RIFF ветка фронт готова. / тестов триста восемьдесят! / дальше?"))
         args, lines = json.loads(Path(f"{fake}.log").read_text())
         self.assertEqual(args[:2], ["-I", "-c"])
         self.assertIn('load_pickle("tts_models", "model")', args[2])
@@ -6557,7 +6572,8 @@ open(a[-1], "wb").write(("RIFF " + " / ".join(lines)).encode())
         self.assertEqual(lines, ["ветка фронт готова.", "тестов триста восемьдесят!", "дальше?"])
         self.assertFalse(os.path.exists(os.path.dirname(args[5])))  # the temp folder is gone
         for voice, bad, why in [("Silero nobody", "да", "no such voice"), ("Silero xenia", "... — !", "nothing to say"),
-                                ("Silero xenia", "д" * 1001, "1 to 1000"), ("Silero xenia", "фейл", "silero failed: CalledProcessError")]:
+                                ("Silero xenia", "д" * 1001, "1 to 1000"), ("Silero xenia", "фейл", "silero failed: CalledProcessError"),
+                                ("Silero xenia", "пусто", "silero wrote no audio"), ("Silero xenia", "ничего", "silero wrote no audio")]:
             code, _, error = speak(voice, bad)
             self.assertEqual(code, 400, (voice, bad))
             self.assertIn(why, error)
@@ -6594,7 +6610,11 @@ open(a[-1], "wb").write(("RIFF " + " / ".join(lines)).encode())
                             ("Team lead, C++ и v5.", ["тим лид, к плюс плюс и в пять."]),
                             ("Коммит 38b6cd8.", ["коммит тридцать восемь б шесть кд восемь."]),
                             ("Версия 3.9, доля 0,5 — snake_case", ["версия три точка девять, доля ноль запятая пять — снаке касе"]),
-                            ("Да.Нет. ... 🙂 !", ["да.нет."]), ("", [])]:
+                            ("Да.Нет. ... 🙂 !", ["да.нет."]), ("", []),
+                            ("Их 1 000, 12\u00a0500 и 3\u2009000\u202f000.", ["их одна тысяча, двенадцать тысяч пятьсот и три миллиона."]),
+                            ("В 2026 100 раз, 5 10.", ["в две тысячи двадцать шесть сто раз, пять десять."]),
+                            ("-25%, (−3) и 2,5 %", ["минус двадцать пять процентов, (минус три ) и два запятая пять процентов"]),
+                            ("v5-6, 2-3 - 4", ["в пять - шесть, два - три - четыре"])]:
             self.assertEqual(views.silero_chunks(text), lines, text)
         long = views.silero_chunks("слово " * 200 + "а" * 700 + ". Всё")
         self.assertTrue(all(len(x) <= views.SILERO_CHUNK for x in long), [len(x) for x in long])

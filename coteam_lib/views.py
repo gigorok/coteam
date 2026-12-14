@@ -204,7 +204,8 @@ def speak(voice, text):
 
 
 SILERO = "Silero "  # what its voices are named with in /api/voices
-SILERO_VOICES = ("xenia", "baya", "aidar", "eugene", "kseniya")  # the Russian speakers of v5_*_ru
+# the speakers every listed v5_*_ru model has; shortcut: eugene (not in v5_4_ru) is left out, ask the model if it is missed
+SILERO_VOICES = ("xenia", "baya", "aidar", "kseniya")
 SILERO_TIMEOUT = 60  # seconds: a run takes about 2, the first after a reboot more
 SILERO_CHUNK = 500  # characters a call: the model refuses somewhere past 1000
 # shortcut: one run at a time and each loads the model (about 2 s, 1 GB); a process kept loaded if that is felt. As whisper,
@@ -227,7 +228,8 @@ with wave.open(out, "wb") as w:
 """
 
 # the model speaks Russian letters only and drops the rest, so Latin words and numbers are spelled in Russian first
-# shortcut: letter by letter, no dictionary (acronyms read as words) and cardinals only, whatever the case around them
+# shortcut: letter by letter, no dictionary (acronyms read as words), cardinals only whatever the case around them, "процентов"
+# after any number, and "5 100" is read as one number, as thousands are written
 TRANSLIT = dict(zip("abcdefghijklmnopqrstuvwxyz", "а б к д е ф г х и дж к л м н о п к р с т у в в кс и з".split())) | {
     "sh": "ш", "ch": "ч", "zh": "ж", "kh": "х", "th": "т", "ph": "ф", "wh": "в", "ck": "к", "qu": "кв", "ce": "се", "ci": "си",
     "cy": "си", "oo": "у", "ee": "и", "ea": "и", "ai": "ей", "ay": "ей", "oi": "ой", "oy": "ой", "ou": "ау", "ya": "я",
@@ -267,6 +269,9 @@ def number_words(digits):
 def silero_chunks(text):
     """`text` as the lines Silero is given: Russian letters for Latin words and numbers, a sentence each, a long one split."""
     text = LATIN.sub(lambda m: TRANSLIT[m[0]], text.lower())
+    text = re.sub(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f][0-9]{3})+(?![0-9])", lambda m: "".join(m[0].split()), text)
+    text = re.sub(r"(?<![^\s(«])[-−](?=[0-9])", "минус ", text)  # not the dash of "v5-6" or "2-3"
+    text = re.sub(r"(?<=[0-9])\s?%", " процентов", text)
     text = re.sub(r"(?<=[0-9])[.,](?=[0-9])", lambda m: " точка " if m[0] == "." else " запятая ", text)
     text = re.sub(r"[0-9]+", lambda m: f" {number_words(m[0])} ", text)
     text = re.sub(r"[_~|]", " ", text.replace("+", " плюс "))  # to the model "+" marks a stress
@@ -300,6 +305,8 @@ def silero_speak(speaker, text):
         raise Err(f"silero failed: {type(e).__name__}") from None
     finally:
         SILERO_LOCK.release()
+    if len(audio) <= 44:  # nothing, or the header `wave` writes with no frames: it would play as silence, with no fallback
+        raise Err("silero wrote no audio")
     return audio
 
 
