@@ -133,15 +133,24 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
-    Raises only before the message is queued; False: queued, but no drainer could be started."""
+    Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
+    frm = frm or who()
+    origin = os.environ.get("COTEAM_TEAM")  # the caller's own team: set when a member writes to another one (--team)
+    origin = to_id(origin, True) if origin and kind == "msg" and frm == who() != "you" else None  # "Web team" is web-team, as for --team
+    origin = None if origin == core.TEAM else origin
     with nullcontext() if held else locked(f"{name}.queue"):
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": uuid.uuid4().hex[:12], "ts": now(), "from": frm or who(), "kind": kind, "text": text, **topic_tag(topic)}) + "\n"
+        mid = uuid.uuid4().hex[:12]
+        if origin:  # where the answer goes: kept where members can't write, so a queue line can't send text into another team
+            from .turns import run_file
+            write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
+            frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(topic)}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
@@ -168,7 +177,8 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None):
     # A drainer started from inside a sandbox would run the receiver sandboxed too (Claude runs `coteam say` outside it
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     # COTEAM_MEMBER=you is the human (how the assistant sends to another team, whose drainers never look for it).
-    if not os.environ.get("CODEX_SANDBOX") and not (who() != "you" and sandbox_on()):
+    # From another team it is the sender's sandbox that counts: no turn of this team would kick a message left queued.
+    if start and not os.environ.get("CODEX_SANDBOX") and not (who() != "you" and team_info(home_of(origin or core.TEAM)).get("sandbox") == "true"):
         try:
             kick(name)
         except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it
@@ -274,6 +284,7 @@ def drop(name, id, ts, frm, text, topic=None):
             raise Err("two queued messages look the same, so neither was removed")
         i, e = hits[0]
         rewrite(name, "".join(l + "\n" for l in lines[:i] + lines[i + 1:]))
+        retire_sender(name, e)
     log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event", **topic_tag(e.get("topic")))
 
 
@@ -281,9 +292,50 @@ def tell_sender(name, msg, text):
     """Answer the member who sent msg (never the human or coteam; replies to replies would ping-pong)."""
     if msg["kind"] == "msg" and msg["from"] not in ("you", "coteam"):
         try:
-            send(msg["from"], text, frm=name, kind="reply", topic=msg.get("topic"))  # the sender carries on in it
-        except Err as e:
+            far = far_sender(name, msg)
+            if far:
+                reply_across(name, far, text)
+            else:  # a "name@team" with no record is no member here, so it is refused and never answered to the wrong one
+                send(msg["from"], text, frm=name, kind="reply", topic=msg.get("topic"))  # the sender carries on in it
+        except (Err, OSError, ValueError) as e:
             log(name, "coteam", f"reply not delivered: {e}", "error", **topic_tag(msg.get("topic")))
+
+
+def far_sender(name, msg):
+    """send()'s record of a message to name from another team's member, {to, team, from, topic}; else None."""
+    from .turns import run_file
+    mid = msg.get("id")
+    if not isinstance(mid, str) or not re.fullmatch("[0-9a-f]{12}", mid):  # it becomes a file name, and members write queues
+        return None
+    try:
+        with open_safe(run_file(f"{mid}.from"), "r") as f:
+            far = json.load(f)
+    except (Err, OSError, ValueError):
+        return None
+    return far if far.get("to") == name else None  # the id copied into another member's queue gets nothing
+
+
+def retire_sender(name, msg):
+    """Forget where msg came from once it is answered or removed: members can read its id and queue it again."""
+    # shortcut: a drainer killed mid-turn (shutdown) and a fired member's cleared queue leave their records; sweep them if that matters
+    from .turns import run_file
+    if far_sender(name, msg):
+        with suppress(Err, OSError):
+            unlink_safe(run_file(f"{msg['id']}.from"))
+
+
+def reply_across(name, far, text):
+    from .teams import use_team
+    here, frm = (core.TEAM, core.HOME), f"{name}@{core.TEAM}"
+    try:
+        use_team(far["team"])  # refuses a missing or archived one
+        send(far["from"], text, frm=frm, kind="reply", topic=far["topic"], start=False)
+        try:  # here, not in send(): it leaves a sandboxed team's to the end of a turn there, and none is running for this
+            kick(far["from"])
+        except (Err, OSError) as e:
+            log_quiet(far["from"], f"queued, but no drainer started: {e}")
+    finally:
+        core.TEAM, core.HOME = here
 
 
 def drain(name, kicked=None):
@@ -336,6 +388,7 @@ def drain(name, kicked=None):
                         unlink_safe(run_file(f"{name}.pid"))
                     log(name, "coteam", f"turn failed: {detail}", "error", **topic_tag(msg.get("topic")))
                     tell_sender(name, msg, f"(turn failed: {detail})")
+                retire_sender(name, msg)  # every answer of its turn has gone; a requeued one (SystemExit) keeps its record
                 for other in roster():  # messages this turn queued from a sandbox
                     if other != name and queued(other) and not busy(other):
                         kick(other)

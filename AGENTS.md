@@ -92,12 +92,13 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
 - A `claude -p` process stays alive after its first `result` while a background command runs, then answers again. Each new result is delivered when it arrives and marked in the log (`result` entry: first line, `to` = who it is for, `you` for the human; the chat never gets it, the dashboard feed's answers are the ones for `you`); the member stays busy and new messages wait until the process exits, so one session never has two processes.
 - State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
   per member, members write only their own `status/<name>.md`. No database.
-- The team with id `assistant` is the human's personal assistant: its lead gets the assistant rules in `system_prompt()` (no hiring or code) and sends to other teams with `COTEAM_MEMBER=you` (a lead's message would be answered back to itself), which also counts as the human for starting a sandboxed target. It needs the team sandbox off.
+- The team with id `assistant` is the human's personal assistant: its lead gets the assistant rules in `system_prompt()` (no hiring or code) and sends to other teams with `COTEAM_MEMBER=you` (the message is the human's and the answer stays in that team), which also counts as the human for starting a sandboxed target. It needs the team sandbox off.
 - Teams: every team lives in `teams/<id>`, the same way; the root holds only what is global (templates, `limits.json`, `config.json`, `automations.json`,
   the `shutdown` marker, the pid and stage folders in `teams/`). No default team: team-scoped endpoints answer 400 without
   `team` (global ones like `/api/config`, `/api/overview`, `/api/templates` don't need it), the CLI takes `--team`, `$COTEAM_TEAM` or the only team. Never move a team folder or worktree (claude finds
   sessions by cwd).
 - Every process gets `COTEAM_HOME` (the root) and `COTEAM_TEAM`; members stay in their team.
+- A message to another team (`coteam --team B say`, a member whose `COTEAM_TEAM` isn't B): `send` records `{to, team, from, topic}` in `teams/.run-B/<queue id>.from` (members can't write there) and queues it from `name@A`, which is no member of B; `tell_sender` routes the answer into A from `name@B` by that record only, never by the queue line, which a member could forge to reach another team. The record serves only member `to` and is removed once its turn ends or the message is dropped (queue Remove, Stop), since members can read the id and queue it again. It starts unless the sender's team is sandboxed (a sandboxed turn can't write another team anyway).
 - Names: display names (`Web team`) map to ids (`web-team`) via `to_id`. Ids are used for
   folders, branches, logs and CLI args; the UI shows display names. Validate names with
   `to_id`/`check_name` before they touch a path.
