@@ -2772,6 +2772,7 @@ const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
 const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
 const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
+const lastDraw = {members: "drawn"};
 let tplMembers = null;
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
@@ -2789,7 +2790,7 @@ const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function whisperState()", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -2848,13 +2849,23 @@ $("h-cli").value = "claude";
   // each of the two selects needs only its own half of the browser
   const shows = () => { drawAppSettings(); return ["set-voice", "set-miclang"].map(id => all($("app-form"), e => e.attrs.id === id).length); };
   const voice = synth; synth = undefined; o.halves = [shows()]; synth = voice; Recognition = undefined; o.halves.push(shows());
+  // Whisper: each field saves on its own; the line follows the answer, and the mic language is offered with it
+  cfg = conf(true); calls.length = 0; drawAppSettings();
+  const model = $("cfg-whisper-model"), state = () => text($("cfg-whisper-sum"));
+  o.whisper = [state()];
+  model.value = " /m/ggml.bin "; model.onchange({target: model}); o.whisper.push(calls[0].body);
+  calls.pop().ok({...conf(true), whisper: {bin: "", model: "/m/ggml.bin", ok: true}}); await tick();
+  o.whisper.push(state(), shows(), lastDraw.members ?? null);
+  const bin = $("cfg-whisper-bin"); bin.value = "rel/w"; bin.onkeydown({key: "Enter", target: bin}); calls.pop().no(new Error("bad bin")); await tick();  // the field of the form as last drawn
+  o.whisper.push(bin.value, state(), all($("app-form"), e => e.className === "ferr").map(text).filter(Boolean));
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found"])
+        self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
         self.assertEqual(out["voice"], [["say:Meijia", "zh-Hant-TW"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
         self.assertEqual(out["miclang"], ["Same as the voice", "Chinese (Traditional, Taiwan)", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
@@ -3481,11 +3492,16 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
             self.skipTest("node not installed")
         chat = (ROOT / "chat.js").read_text()
         part = chat[chat.index("function drawVoice("):chat.index('$("voicebtn").onclick')] + chat[chat.index("const Recognition = "):chat.index("const MIC_ERRORS")]
-        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = {synth}, hush = () => {{}}, unmic = () => {{}}, window = {window};
+        part += chat[chat.index("const whisperOn = "):chat.index("// RMS above which")]
+        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = {synth}, hush = () => {{}}, unmic = () => {{}}, window = {window}, cfg = {cfg};
+Object.defineProperty(globalThis, "navigator", {{ value: {{ mediaDevices: {{ getUserMedia() {{}} }} }} }});
 {part}
 drawVoice({{}}, false); console.log($("micbtn").hidden, $("talkbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip()
-               for window, synth in (("{}", "{}"), ("{ SpeechRecognition: class {} }", "null"), ("{ SpeechRecognition: class {} }", "{}"))]
-        self.assertEqual(out, ["true true", "false true", "false false"])  # a conversation needs both hearing and speech
+               for window, synth, cfg in (("{}", "{}", "{}"), ("{ SpeechRecognition: class {} }", "null", "{}"), ("{ SpeechRecognition: class {} }", "{}", "{}"),
+                                          ("{ MediaRecorder: class {} }", "{}", "{ whisper: { ok: true } }"), ("{ MediaRecorder: class {} }", "{}", "{ whisper: { ok: false } }"),
+                                          ("{}", "{}", "{ whisper: { ok: true } }"))]
+        self.assertEqual(out, ["true true", "false true", "false false",  # a conversation needs both hearing and speech
+                               "false false", "true true", "true true"])  # Whisper hears where it is set up and the page can record
 
     def test_page_mic_listens_for_the_picked_language_then_the_voices(self):
         import shutil
@@ -3511,6 +3527,7 @@ console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefin
         js = """const els = {}, $ = id => els[id] ||= { value: "", setAttribute() {}, replaceChildren() {}, focus() {}, classList: { contains: () => false } };
 const guard = f => f, hush = () => {}, fit = () => {}, drawShut = () => {}, topicOf = () => null, replyRef = (who, text) => ({ who, text }), brief = s => s, first = s => s, el = () => ({}), h = el;
 let sending = false, topic = "", replyTo = null, keydown, open = null;
+const cfg = {};
 const addEventListener = (type, f, capture) => { keydown = [f, !!capture]; }, document = { querySelector: () => open };
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 const recs = [], window = { SpeechRecognition: class { constructor() { recs.push(this); this.log = []; } start() { this.log.push("start"); } stop() {} abort() { this.log.push("abort"); } } };
@@ -3535,6 +3552,105 @@ const recs = [], window = { SpeechRecognition: class { constructor() { recs.push
         self.assertEqual(out["esc"], [False, True, True, True, False])
         self.assertEqual(out["reply"], [True, False, "typed", False])
         self.assertEqual(out["local"], [[True, "start"], [None, "start"], [["ru-RU"]], [None, "abort"]])  # nothing fetched for the cancelled one
+
+    def test_page_mic_records_for_whisper_when_it_is_set_up(self):
+        # the mic code under node with a fake mic, recorder and audio contexts: speech, then a pause, is posted as a 16 kHz mono WAV and
+        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        b64 = chat[chat.index("const b64 = "):chat.index('$("attach").onclick')]
+        part = chat[chat.index("const Recognition = "):chat.index("// Unsent text and files")] + b64
+        part += chat[chat.index("function readAloud("):chat.index("// Resolves once the summary is over")]
+        js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "", setAttribute() {}, scrollIntoView() {} };
+const guard = f => f, poll = f => f, hush = () => {}, fit = () => {}, on = {}, addEventListener = (type, f) => { on[type] = f; }, cfg = { whisper: { ok: true } };
+const window = { MediaRecorder: true, SpeechRecognition: class { start() {} stop() {} abort() {} } }, document = { hidden: false }, lastDraw = { members: "drawn" };
+let loads = 0, heardSeq = 1; const loadCfg = async () => { loads++; };
+const spoken = [], synth = { getVoices: () => [], speak: u => spoken.push(u.text) }, talking = new Set(), drawHush = () => {};
+class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
+let sending = false, level = 0, now = 1000, tick = null, reply, gum;
+const members = [{ name: "lead", display: "lead", voice: true }, { display: "QA Bot" }, { display: "gone", state: "fired" }], listed = m => m.state !== "fired", localStorage = { getItem: () => null };
+Date.now = () => now;
+const setInterval = f => (tick = f, 1), clearInterval = () => { tick = null; }, setTimeout = () => 0, clearTimeout = () => {};
+const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
+Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU", mediaDevices: { getUserMedia: () => gum() } } });
+const recs = [], made = [], posted = [], sent = [], notes = [];
+class AudioContext {
+  resume() {} createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+  createAnalyser() { return { fftSize: 8, getFloatTimeDomainData: a => a.fill(level) }; }
+  async decodeAudioData() { return { duration: 0.001 }; }
+}
+class OfflineAudioContext {
+  constructor(...a) { made.push(a); } createBufferSource() { return { connect() {}, start() {} }; }
+  async startRendering() { return { getChannelData: () => new Float32Array([0, 1, -1, 2]) }; }
+}
+class MediaRecorder {
+  constructor() { recs.push(this); this.mimeType = "audio/webm"; }
+  start() {} stop() { this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
+}
+class FileReader { readAsDataURL(b) { b.arrayBuffer().then(a => { this.result = "data:;base64," + Buffer.from(a).toString("base64"); this.onload(); }); } }
+const api = (url, body, t) => { posted.push({ url, body, t }); notes.push($("micnote").textContent); return reply(); };
+""" + part + """
+$("say").requestSubmit = () => { unmic("sent"); sent.push($("msg").value); $("msg").value = ""; };
+$("say").classList = { contains: () => false };
+const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead", 1);
+(async () => {
+  const out = {}, wait = () => new Promise(r => queueMicrotask(r)).then(() => new Promise(r => setImmediate(r)));
+  const run = (loudness, ms) => { level = loudness; for (let t = 0; t < ms && tick; t += 100) { now += 100; tick(); } };
+  const start = async () => { gum = async () => stream; reply = async () => ({ text: "hello" }); await $("micbtn").onclick(); };
+  const done = async () => { await recs.at(-1).done; await wait(); };
+  const end = () => [posted.splice(0).length, sent.splice(0), $("msg").value, $("micnote").textContent, mic, track.stopped > 0 && !(track.stopped = 0)];
+  $("msg").value = "typed"; await start(); out.listening = [$("micnote").textContent, !!mic];
+  run(0.2, 500); run(0, 1700); out.pause = [!!tick]; run(0, 100); out.pause.push(!!tick); await done();
+  const { url, body, t } = posted[0], wav = Buffer.from(body.audio, "base64");
+  out.post = [url, t, body.lang, body.prompt, notes.splice(0), made.splice(0)];
+  out.wav = [wav.toString("ascii", 0, 4), wav.toString("ascii", 8, 16), wav.readUInt32LE(4), wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(28),
+    wav.readUInt16LE(34), wav.readUInt32LE(40), [0, 1, 2, 3].map(i => wav.readInt16LE(44 + i * 2))];
+  out.sent = end();
+  await start(); run(0, 8000); out.silence = [!!tick]; run(0, 100); await done(); out.silence.push(end());
+  await start(); run(0.2, 60000); out.longest = [!!tick]; run(0.2, 100); await done(); out.longest.push(end()[0]);
+  const failing = async answer => { await start(); reply = answer; $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await done(); return end(); };
+  out.empty = await failing(async () => ({ text: " " }));
+  out.busy = [await failing(async () => { throw new Error("busy: another recording is being transcribed"); }), $("err").textContent];
+  // cancelled while the words are on their way: they are dropped
+  let free; await start(); reply = () => new Promise(ok => free = ok); $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await wait(); await wait();
+  out.late = [$("micnote").textContent]; unmic(); free({ text: "late" }); await done(); out.late.push(end());
+  // cancelled while the mic is asked for: it is let go at once, and nothing records
+  let give; gum = () => new Promise(ok => give = ok); const n = recs.length, asked = $("micbtn").onclick(); await $("micbtn").onclick(); give(stream); await asked; out.asked = [recs.length - n, end()];
+  gum = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; await $("micbtn").onclick(); out.denied = [$("err").textContent.slice(0, 29), end().slice(2, 5)];
+  talk = {}; await start(); run(0, 8100); await done(); out.talk = [talk, end()[0]];  // nobody speaking ends a conversation
+  // a recording that ends by anything but the meter is a failure: half a dictation isn't sent
+  const cut = async how => { await start(); $("err").textContent = ""; $("msg").value = "kept"; run(0.2, 100); how(); await wait(); await wait(); const r = [end(), $("err").textContent]; unmic(); return r; };
+  out.cut = [await cut(() => recs.at(-1).onerror?.()), await cut(() => track.onended?.()), await cut(() => recs.at(-1).stop())];
+  // an answer isn't read over the mic, but is once the recording is over, while the words are still being written
+  talk = null; await start(); answer("over the mic"); reply = () => new Promise(ok => free = ok); run(0.2, 100); run(0, 2000); await wait(); await wait();
+  answer("while transcribing"); free({ text: "" }); await done(); cfg.whisper.ok = false; await $("micbtn").onclick(); answer("over recognition"); unmic();
+  out.spoken = spoken;
+  // another window may have changed the config: read again on coming back, not while hidden
+  document.hidden = true; await on.visibilitychange?.(); document.hidden = false; const hidden = loads;
+  await on.visibilitychange?.(); await on.focus?.(); out.reload = [hidden, loads, lastDraw.members ?? null];
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        lost = [[0, [], "kept", "", None, True], "The recording broke off: nothing was sent."]
+        self.assertEqual(out["cut"], [lost, lost, lost])
+        self.assertEqual(out["spoken"], ["while transcribing"])
+        self.assertEqual(out["reload"], [0, 2, None])
+        self.assertEqual(out["listening"], ["Listening…", True])
+        self.assertEqual(out["pause"], [True, False])  # 1.7 s of quiet after speech
+        self.assertEqual(out["post"], ["/api/transcribe", None, "ru-RU", "lead, QA Bot", ["Transcribing…"], [[1, 16, 16000]]])
+        self.assertEqual(out["wav"], ["RIFF", "WAVEfmt ", 44, 1, 1, 16000, 32000, 16, 8, [0, 32767, -32767, 32767]])
+        self.assertEqual(out["sent"], [1, ["typed hello"], "", "", None, True])
+        self.assertEqual(out["silence"], [True, [0, [], "", "", None, True]])  # 8 s, and nothing is posted
+        self.assertEqual(out["longest"], [True, 1])
+        self.assertEqual(out["empty"], [1, [], "kept", "", None, True])
+        self.assertEqual(out["busy"], [[1, [], "kept", "", None, True], "busy: another recording is being transcribed"])
+        self.assertEqual(out["late"], ["Transcribing…", [1, [], "kept", "", None, True]])
+        self.assertEqual(out["asked"], [0, [0, [], "kept", "", None, True]])
+        self.assertEqual(out["denied"], ["The microphone isn't allowed:", ["kept", "", None]])
+        self.assertEqual(out["talk"], [None, 0])
 
     def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
         # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
@@ -3601,7 +3717,7 @@ URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
-let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
+let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 window.webkitSpeechRecognition = class {
   constructor() { recs.push(this); this.log = []; }
