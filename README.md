@@ -242,7 +242,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   while it wasn't open, or the page was closed, are not.
   On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
   can't see; the server renders those. A voice downloaded meanwhile shows after coteam restarts.
-- The mic button there takes speech instead of typing (only in browsers with speech recognition): it is added to what
+- The mic button there takes speech instead of typing (only in browsers with speech recognition, unless Whisper is set up): it is added to what
   you typed and sent after a short pause; click it again or press Escape to cancel. The browser does the recognising
   and asks for the microphone first. It stays on your machine where it can (Chrome after it has fetched the language,
   Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
@@ -250,9 +250,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
   aloud (it turns voice answers on for that member), and the mic starts again. Click it again, press Escape, type,
   leave the chat or say nothing to end it.
-- Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a model
-  yourself, then put their paths in `config.json` in the data folder (or `POST /api/config`):
-  `{"whisper": {"model": "/path/to/ggml-model.bin"}}`, plus `"bin"` if `whisper-cli` isn't on `PATH`. The audio stays on the Mac.
+- Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
+  yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > General > Whisper.
+  When it says on, the mic records until you pause and this Mac writes the text, so the audio goes nowhere else;
+  there are no words on screen while you speak. Without it the browser recognises, as above.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.
