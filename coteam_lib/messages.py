@@ -90,7 +90,7 @@ def page_say(name, text, files, topic=None):
             raise Err("no such topic in this chat")
         if found.get("closed"):
             raise Err("reopen the topic first")
-    return send(name, attach(name, text, files), topic=topic)
+    return send(name, attach(name, text, files), topic=topic, page=True)
 
 
 def attach(name, text, files):
@@ -133,10 +133,10 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
-    topic is the sender's; into: a topic of this team to put the message in, whoever sends it."""
+    topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page."""
     member(name)
     if not isinstance(text, str) or not text.strip():
         raise Err("empty message")
@@ -151,7 +151,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
             from .turns import run_file
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic)}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {})}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:

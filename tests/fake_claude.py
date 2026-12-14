@@ -51,6 +51,8 @@ OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tm
                    "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()), sid, "tasks", "bg1.output")
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
+# VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it
+answer = "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "")
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
     # /compact as the real CLI streams it: a status event when it starts and one when it ends (a gate holds it between), then the boundary
@@ -77,7 +79,7 @@ for event in (
     # --include-partial-messages: the text arrives in deltas (shapes as the real CLI prints them); the gate holds the turn until FAKE_GATE exists
     *([{"type": "stream_event", "event": {"type": "message_start", "message": {"role": "assistant", "content": []}}, "parent_tool_use_id": None},
        {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": None},
-       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi <voice>Sp" if "STREAMVOICE" in prompt else "Hel"}}, "parent_tool_use_id": None},
        *([{"type": "delay"},
           {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUB"}}, "parent_tool_use_id": "fg1"},  # a subagent's: not the member's
           {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}, "parent_tool_use_id": None},
@@ -116,12 +118,12 @@ for event in (
         {"content": "Fix it", "status": "in_progress", "activeForm": "Fixing it"},
         {"content": "Test it", "status": "pending", "activeForm": "Testing it"}]}}]}}, {"type": "gate"}]
       if "TODOS" in prompt and os.environ.get("CLAUDE_CODE_ENABLE_TODO_TOOLS") == "1" and os.environ.get("CLAUDE_CODE_ENABLE_TASKS") == "0" else []),
-    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "echo: " + prompt}]}}] if "STREAMERR" not in prompt else []),
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}] if "STREAMERR" not in prompt else []),
     # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
         {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
       if "NESTED" in prompt else []),
-    result("" if prompt == "/compact" else "echo: " + prompt, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
+    result("" if prompt == "/compact" else answer, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
