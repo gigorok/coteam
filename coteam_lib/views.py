@@ -806,7 +806,7 @@ def live(since=None):
         gone = bool(t.get("archived"))
         lanes, arrows = [], []
         try:
-            r = rosters[t["id"]] = roster()
+            r = roster()
             for name, m in r.items():
                 active = m["state"] == "active" and not gone
                 # a CLI on record, not just busy(): the drainer holds its lock a while after a turn ended
@@ -832,10 +832,12 @@ def live(since=None):
         except (ValueError, OSError, KeyError, TypeError, AttributeError, Err):  # as overview(): one bad team must not blank the rest
             out.append({"id": t["id"], "name": t["name"], "unreadable": True, "members": []})
             continue
+        rosters[t["id"]] = r  # only once the scan succeeded: valid JSON of the wrong shape (null) can't be looked up in
         if lanes or not gone:
             out.append({"id": t["id"], "name": t["name"], **({"archived": True} if gone else {}), "members": lanes})
             sent += arrows
-    # only real senders: log lines are member-written, so a name or team no roster has is dropped here
+    # shortcut: this drops only names no roster has. Log lines are member-written, so one can still name a real member of
+    # another team; keep the sender where members can't write if an arrow ever has to be trusted
     sent = [x for x in sent if x["from"] in rosters.get(x.get("from_team", x["team"]), ())]
     iso = lambda s: datetime.fromtimestamp(s, timezone.utc).isoformat(timespec="seconds")  # noqa: E731
     return {"since": iso(cut), "now": iso(now), "teams": out, "messages": sorted(sent, key=lambda x: when(x["t"]))}

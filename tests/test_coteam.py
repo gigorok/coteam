@@ -7718,6 +7718,9 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             for frm in ("ghost@other", "lead@nowhere", "lead@../other", "lead@", "lead@main", 5):
                 f.write(json.dumps({"ts": ts, "from": frm, "kind": "msg", "text": "x", "incoming": True}) + "\n")
         self.assertEqual(arrows(), want)
+        # a roster that is valid JSON of the wrong shape: its team's arrows go, the page still loads
+        (self.root / "teams" / "other" / "roster.json").write_text("null")
+        self.assertEqual(arrows(), [])
 
     def test_live_message_time_is_when_it_was_sent(self):
         from datetime import datetime, timedelta, timezone
