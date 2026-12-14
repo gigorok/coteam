@@ -319,6 +319,7 @@ across all teams.
   moves it (its member, or `--to`, must be in that team). `schedule add` and `ls` use the current team. A new text that starts
   with `-` and has no space needs `--text=-x`.
 - A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
+  `ls` also shows a schedule's topic and, when it can't run, why.
 
 ### More commands
 

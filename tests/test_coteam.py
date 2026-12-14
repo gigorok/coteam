@@ -5957,7 +5957,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         runs, hers = mod.save_topic(None, "Runs", "lead"), mod.save_topic(None, "Hers", "rita")
         closed = lambda: next(t for t in mod.read_topics() if t["id"] == runs)["closed"]
         for bad in (hers, "00000000", "nope"):
-            with self.assertRaisesRegex(mod.Err, "no topic"):
+            with self.assertRaisesRegex(mod.Err, "the topic isn't in"):
                 mod.schedule_add("lead", "09:00", "daily", "ping", topic=bad)
         sid = mod.schedule_add("lead", "09:00", "daily", "ping", topic=runs)
         # a due run: the queue line is in the topic, and a closed one is reopened
@@ -5986,7 +5986,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
                 mod.schedule_run(sid, "you")
             self.assertEqual(closed(), was)
             before = queue.read_text()
-            with self.assertRaisesRegex(mod.Err, "no topic"):
+            with self.assertRaisesRegex(mod.Err, "the topic isn't in"):
                 mod.post("lead", "ping", topic="00000000")
             self.assertEqual(queue.read_text(), before)
             # a topic that isn't there: kept and not sent, and the list says why
@@ -5995,12 +5995,12 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             mod.run_schedules(datetime(2030, 1, 8, 10, 0))
             sc = mod.schedules()[0]
             self.assertEqual((queue.read_text(), sc["last"], sc["next"]), (before, None, None))
-            self.assertIn("no topic 00000000", sc["error"])
+            self.assertEqual(sc["error"], "the topic isn't in lead's chat; pick another or none")
         mod.edit_schedules(lambda lst: lst[0].update(paused=True))  # the server's runner leaves it alone; run-now still sends
         self.background_api()
         status, body = self.post("/api/schedule-run", {"id": sid})
         self.assertEqual(status, 400)
-        self.assertIn("no topic 00000000", body["error"])
+        self.assertEqual(body["error"], "the topic isn't in lead's chat; pick another or none")
         add = {"to": "lead", "at": "09:00", "days": "daily", "text": "x"}
         for t in (hers, 5, 0, False, [], {}):
             self.assertEqual(self.post("/api/schedule-add", {**add, "topic": t})[0], 400, t)
@@ -6028,9 +6028,15 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.coteam("schedule", "edit", sid, "--to", "rita", ok=False)
         self.coteam("schedule", "edit", sid, "--to", "rita", "--topic", "")
         self.assertIsNone(listed()["topic"])
-        self.assertIn("no topic", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
+        self.assertIn("the topic isn't in", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
         out = self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", runs, "x").stdout
         self.assertEqual(listed(out.split()[1].rstrip(":"))["topic"], runs)
+        # ls: the topic by name, and why a broken one won't run; a gone topic or another member's shows its id
+        for bad in ("00000000", hers):
+            mod.edit_schedules(lambda lst: next(x for x in lst if x["id"] == sid).update(topic=bad, to="lead"))
+            lines = {line.split()[0]: line for line in self.coteam("--team", "main", "schedule", "ls").stdout.splitlines()}
+            self.assertTrue(lines[sid].endswith(f"[topic: {bad}]  ERROR: the topic isn't in lead's chat; pick another or none"), lines[sid])
+        self.assertTrue(lines[out.split()[1].rstrip(":")].endswith("x  [topic: Runs]"), lines)
 
     def test_schedule_next_run(self):
         from datetime import datetime

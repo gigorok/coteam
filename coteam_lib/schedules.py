@@ -159,12 +159,17 @@ def live_team(team):
     return tid, got["roster.json"]
 
 
+def no_topic(to):
+    """The page shows this verbatim, so no raw id and no CLI hint."""
+    return Err(f"the topic isn't in {to}'s chat; pick another or none")
+
+
 def target(team, to, topic=None):
     """The team's id, if it is a live team where `to` is an active member and `topic` (if any) one of that chat's; else Err."""
     tid, r = live_team(team)
     member(to, r)
     if topic and not any(t["id"] == topic and t["member"] == to for t in read_topics(strict=True, team=tid)):
-        raise Err(f"no topic {topic} in {to}'s chat (give one of theirs, or none)")
+        raise no_topic(to)
     return tid
 
 
@@ -318,7 +323,7 @@ def post(to, text, frm="you", topic=None):
         saved = read_topics(strict=True)
         t = next((t for t in saved if t["id"] == topic and t["member"] == to), None)
         if not t:
-            raise Err(f"no topic {topic} in {to}'s chat")
+            raise no_topic(to)
         was = t.get("closed")
         if was:  # before the send: a failed write here must not come after the message is queued, or it is sent again
             t["closed"] = None
