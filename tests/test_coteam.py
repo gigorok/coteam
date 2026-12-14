@@ -211,7 +211,7 @@ class CoteamTest(unittest.TestCase):
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
-        for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "CODEX_SANDBOX"):  # set when a member runs the tests
+        for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
         fakes = unittest.mock.patch.dict(os.environ, {k: self.env[k] for k in ("COTEAM_CLAUDE", "COTEAM_CODEX")})
@@ -5982,6 +5982,17 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         answer, prompt = turn("VOICEBLOCK page", page)
         self.assertIn(note, prompt)
         self.assertEqual((answer["text"], answer["voice"]), ("echo: " + prompt, "All done."))
+        # the block only in the result, after the answer was logged: its summary gets a line of its own
+        for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
+            seen = len(self.log("rita"))
+            send(text)
+            self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), text)
+            shown = entries()
+            start = max(i for i, e in enumerate(shown) if e.get("incoming"))
+            said = [(e["text"].startswith(f"echo: {text}"), e.get("voice")) for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
+            self.assertEqual(said, [(True, None), (False, "At the end.")] if send is page else [(True, None)])
+            if send is page:
+                self.assertEqual(shown[-1]["text"], "At the end.")
         # not from the page (the human's CLI, as an automation), or a slash command: not asked, and nothing to speak
         answer, prompt = turn("VOICEBLOCK cli", cli)
         self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK cli", "echo: VOICEBLOCK cli", False))
@@ -6003,6 +6014,14 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             self.assertEqual(self.get_api("/api/log/rita")["draft"]["text"], "Hi ")
             gate.touch()
             self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result" and "STREAMVOICE" in self.log("rita")[-1]["text"], "the turn's end")
+        # what the draft holds back: a tag being written and the block at the end, not words about the tag
+        load_coteam("coteam_voice")
+        held = sys.modules["coteam_lib.turns"].DRAFT_TAIL
+        for draft, seen in (("Hi <", "Hi "), ("Hi <voi", "Hi "), ("Hi\n\n<voice", "Hi\n\n"), ("Hi <voice>", "Hi "),
+                            ("Hi <voice>All do", "Hi "), ("Hi <voice>All done.</voi", "Hi "), ("Hi <voice>All done.</voice>\n", "Hi "),
+                            ("Use `<voice>` for it, then", None), ("```\n<voice>\n```\nThen", None), ("<voice>x</voice> and more", None),
+                            ("a < b, <video>, <voices>", None), ("<voice>x</voice> then <voice>y", "<voice>x</voice> then ")):
+            self.assertEqual(held.sub("", draft), draft if seen is None else seen, draft)
         # off again: not asked, but the session may still add a block: cut all the same
         self.assertEqual(self.post("/api/voice", {"name": "rita", "on": False})[0], 200)
         answer, prompt = turn("VOICEBLOCK off", page)

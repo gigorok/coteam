@@ -173,6 +173,9 @@ VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer
               "<voice>...</voice>: 1-3 short sentences in plain words, in the language of the question, with no code, paths, ids, "
               "numbers, lists or markdown.]")
 VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # only the last one, at the very end
+# What a draft holds back: a tag still being written, or the block at its end (open, or closed with nothing after)
+# shortcut: a literal <voice> in prose, with no backtick after it, holds back the rest until the answer arrives
+DRAFT_TAIL = re.compile(r"<(?:v(?:o(?:i(?:ce?)?)?)?)?\Z|<voice>(?:(?!</?voice>)[^`])*(?:</voice>\s*)?\Z")
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
 
 
@@ -284,6 +287,7 @@ def run_turn(name, msg):
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
+    heard = ""  # the spoken summary logged with `answer`
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -302,7 +306,7 @@ def run_turn(name, msg):
                     drop_draft()
                 else:
                     draft += value
-                    shown = draft.rsplit("<voice>", 1)[0] if voiced else draft  # the block being written isn't shown
+                    shown = DRAFT_TAIL.sub("", draft) if voiced else draft  # the block being written isn't shown
                     # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
                     if value and shown and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
@@ -333,7 +337,7 @@ def run_turn(name, msg):
                 drop_draft()
                 value, said = split_voice(value) if voiced else (value, "")
                 tlog(name, value, **({"voice": said} if said and asked else {}))
-                answer = value
+                answer, heard = value, said
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -357,6 +361,8 @@ def run_turn(name, msg):
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         tlog(name, value, **({"voice": said} if said and asked else {}))
+                    elif said and asked and said != heard:  # only the result has the block: a line of its own, as for a bare block
+                        tlog(name, said, voice=said)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed

@@ -53,6 +53,7 @@ TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_T
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 # VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it
 answer = "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "")
+final = answer + ("\n\n<voice>At the end.</voice>" if "VOICERESULT" in prompt else "")  # the block only in the result
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
     # /compact as the real CLI streams it: a status event when it starts and one when it ends (a gate holds it between), then the boundary
@@ -123,7 +124,7 @@ for event in (
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
         {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
       if "NESTED" in prompt else []),
-    result("" if prompt == "/compact" else answer, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
+    result("" if prompt == "/compact" else final, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
