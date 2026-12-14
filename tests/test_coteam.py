@@ -8315,6 +8315,29 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(t[a]["answered"], "t21")
         self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
 
+    def test_members_list_the_latest_answers_with_no_topic(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        a = self.new_topic("a")
+        logs = self.home / "logs"
+        logs.mkdir(exist_ok=True)
+        answers = lambda: {m["name"]: m["answers"] for m in self.get_api("/api/members")}
+        line = lambda who, kind, ts, **more: json.dumps({"ts": ts, "from": who, "kind": kind, "text": "x", **more}) + "\n"
+        result = lambda who, ts, to="you", **more: line(who, "result", ts, to=to, **more)
+        (logs / "lead.jsonl").write_text("".join(result("lead", f"t{i:02}") for i in range(22))
+                                         + result("lead", "t90", "bob") + result("lead", "t99", topic=a))
+        # whose line started the turn: only the human's count for a member, though a turn on a reply is marked "you" too
+        turns = [("you", "msg", "you", "1"), ("lead", "msg", "lead", "2"), ("lead", "reply", "you", "3"),
+                 ("coteam", "msg", "you", "4"), ("you", "msg", "you", "5")]
+        (logs / "bob.jsonl").write_text(result("bob", "u0")  # its start is unknown
+                                        + "".join(line(frm, kind, f"u{n}", incoming=True) + result("bob", f"u{n}", to) for frm, kind, to, n in turns))
+        got = answers()
+        self.assertEqual(got["lead"], ["t90"] + [f"t{i:02}" for i in range(21, 2, -1)])  # to anyone; none of a topic's
+        self.assertEqual(got["bob"], ["u5", "u1", "u0"])
+        self.assertEqual(self.lead_topics()[a]["answers"], ["t99"])
+        self.coteam("fire", "bob")
+        self.assertEqual(answers()["bob"], [])  # the badge has no fired members
+
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")

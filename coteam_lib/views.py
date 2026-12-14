@@ -418,7 +418,7 @@ def members():
     topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -430,11 +430,13 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
 
 
 MARKS = {}  # log path -> (what stat said, last, answers): an unchanged log isn't reread on each members poll
-ANSWERS = 20  # answer times kept per topic; the page shows a longer unread count as "20+"
+ANSWERS = 20  # answer times kept per topic, and with none; the page shows a longer unread count as "20+"
 
 
 def log_marks(name):
-    """({topic: time of its last log line}, {topic: times of its latest answers to the human, newest first})."""
+    """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
+    with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
+    human started (a result's `to` is "you" after a member's reply too)."""
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
@@ -444,21 +446,28 @@ def log_marks(name):
         text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
     except (OSError, Err):
         return {}, {}
-    last, answers = {}, {}
-    # shortcut: a changed log is reread whole; keep the times in the topic list if logs get big
+    last, answers, asker = {}, {}, "you"  # asker: whose line started the turn; unknown counts as the human
+    # shortcut: a changed log is reread whole, for every active member; keep the times apart if logs get big
     for line in text.splitlines():
-        if '"topic"' not in line:
+        if '"topic"' not in line and '"result"' not in line and '"incoming"' not in line:
             continue
         try:
             e = log_entry(line)
         except ValueError:
             continue
-        if is_entry(e) and topic_id(e.get("topic")):
-            last[e["topic"]] = e["ts"]
-            if e["kind"] == "result" and e.get("to") == "you":
-                times = answers.setdefault(e["topic"], [])
-                times.insert(0, e["ts"])
-                del times[ANSWERS:]
+        if not is_entry(e):
+            continue
+        if e.get("incoming"):
+            asker = e["from"]
+        topic = e.get("topic")
+        if topic_id(topic):
+            last[topic] = e["ts"]
+        elif topic is not None:
+            continue
+        if e["kind"] == "result" and (e.get("to") == "you" and (topic or asker == "you") or not topic and name == "lead"):
+            times = answers.setdefault(topic, [])
+            times.insert(0, e["ts"])
+            del times[ANSWERS:]
     MARKS[p] = key, last, answers
     return last, answers
 
