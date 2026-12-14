@@ -6031,10 +6031,11 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertIn("the topic isn't in", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
         out = self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", runs, "x").stdout
         self.assertEqual(listed(out.split()[1].rstrip(":"))["topic"], runs)
-        # ls: the topic by name, and why a broken one won't run
-        mod.edit_schedules(lambda lst: next(x for x in lst if x["id"] == sid).update(topic="00000000", to="lead"))
-        lines = {line.split()[0]: line for line in self.coteam("--team", "main", "schedule", "ls").stdout.splitlines()}
-        self.assertTrue(lines[sid].endswith("[topic: 00000000]  ERROR: the topic isn't in lead's chat; pick another or none"), lines[sid])
+        # ls: the topic by name, and why a broken one won't run; a gone topic or another member's shows its id
+        for bad in ("00000000", hers):
+            mod.edit_schedules(lambda lst: next(x for x in lst if x["id"] == sid).update(topic=bad, to="lead"))
+            lines = {line.split()[0]: line for line in self.coteam("--team", "main", "schedule", "ls").stdout.splitlines()}
+            self.assertTrue(lines[sid].endswith(f"[topic: {bad}]  ERROR: the topic isn't in lead's chat; pick another or none"), lines[sid])
         self.assertTrue(lines[out.split()[1].rstrip(":")].endswith("x  [topic: Runs]"), lines)
 
     def test_schedule_next_run(self):

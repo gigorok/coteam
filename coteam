@@ -199,7 +199,7 @@ def main():
             else:
                 topics = read_topics()
                 for x in schedules(team=core.TEAM):
-                    topic = next((t["name"] for t in topics if t["id"] == x["topic"]), x["topic"])
+                    topic = next((t["name"] for t in topics if (t["id"], t["member"]) == (x["topic"], x["to"])), x["topic"])
                     print(f"{x['id']}  {x['at']}  {x['days']:10} {x['to']:12} last {x.get('last') or '-'}  {'PAUSED  ' if x['paused'] else ''}{x['name']}"
                           + (f"  [topic: {topic}]" if topic else "") + (f"  ERROR: {x['error']}" if x["error"] else ""))
         elif a.cmd == "stop":
