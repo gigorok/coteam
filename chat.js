@@ -863,8 +863,8 @@ function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve
 function leaveChat() { heardSeq = -1; hush(); unmic(); }  // and what arrives while away stays unread
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
-  // an answer that lands while the mic listens isn't read (it would be heard): a conversation listens only after one
-  if (!tail || !synth || mic || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
+  // an answer that lands while the mic is capturing isn't read (it would be heard): a conversation listens only after one
+  if (!tail || !synth || mic?.capturing || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
   for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const u = new SpeechSynthesisUtterance(e.voice);
@@ -938,7 +938,7 @@ const MIC_ERRORS = {
   "no-speech": "Didn't hear anything.",
   network: "Speech recognition needs the network and couldn't reach it.",
 };
-let mic = null;  // {r, before}: the recognition or recording going on (r.abort() drops it), and the box as it was
+let mic = null;  // {r, before, capturing}: the recognition or recording going on (r.abort() drops it), the box as it was, and whether it still hears
 // Recognise on this machine where the browser can say so, and the audio stays here; a missing language is fetched for next time.
 // Elsewhere it is the browser's way: WebKit stays on the machine by itself where macOS can.
 async function preferLocal(r) {
@@ -982,6 +982,10 @@ const whisperOn = () => !!cfg.whisper?.ok && !!navigator.mediaDevices?.getUserMe
 // RMS above which it is speech; a pause that ends it; how long to wait for any; the longest recording.
 // shortcut: a fixed level and pauses; measure the room's noise, or make them settings, if speech is missed or a noisy room never goes quiet
 const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000;
+// Whisper may be set up or turned off in another window: the config is read again on coming back, not at click time (a wait there could lose the click).
+// shortcut: a change made while this page stays focused is seen only on the next return to it; poll the config if that matters
+const reloadCfg = async () => { if (!document.hidden) { await loadCfg(); delete lastDraw.members; } };  // the next members poll redraws the mic buttons
+addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloadCfg);
 // One AudioContext for the page, made in a click: WebKit keeps one made elsewhere silent, and a conversation reopens the mic with no click.
 let ears;
 // Listen until a pause, then ask the server for the words. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
@@ -989,19 +993,24 @@ async function record() {
   ears ||= new AudioContext(); ears.resume();
   let stream, source, timer;
   const release = () => { clearInterval(timer); source?.disconnect(); stream?.getTracks().forEach(t => t.stop()); };
-  const me = { r: { abort: release }, before: $("msg").value };
+  const me = { r: { abort: release }, before: $("msg").value, capturing: true };
+  const lost = () => { if (mic === me) micFail("The recording broke off: nothing was sent."); };
   mic = me; drawMic("Listening…");
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     if (mic !== me) return release();  // cancelled while asked
     const meter = ears.createAnalyser(), samples = new Float32Array(meter.fftSize);
     const rec = new MediaRecorder(stream), chunks = [], began = Date.now();
-    let loud = 0;  // when it was last
+    let loud = 0, wanted = false;  // when it was last; whether the meter stopped the recording: any other end would send half a dictation
+    rec.onerror = lost;
+    stream.getTracks().forEach(t => { t.onended = lost; });  // unplugged, or taken away
     source = ears.createMediaStreamSource(stream); source.connect(meter);
     rec.ondataavailable = e => chunks.push(e.data);
     rec.onstop = async () => {
       release();  // the mic is let go once it has heard
       if (mic !== me) return;
+      if (!wanted) return lost();
+      me.capturing = false;  // an answer may be read while the words are written
       if (!loud) return heard(me, "");  // silence isn't sent: whisper makes words up
       drawMic("Transcribing…");
       try {
@@ -1017,7 +1026,7 @@ async function record() {
       meter.getFloatTimeDomainData(samples);
       const now = Date.now();
       if (Math.hypot(...samples) / Math.sqrt(samples.length) > LOUD) loud = now;
-      if (loud ? now - loud > PAUSE || now - began > LONGEST : now - began > NOBODY) { clearInterval(timer); rec.stop(); }
+      if (loud ? now - loud > PAUSE || now - began > LONGEST : now - began > NOBODY) { clearInterval(timer); wanted = true; rec.stop(); }
     }, 100);
   } catch (e) {
     if (mic === me) micFail(e.name === "NotAllowedError" ? MIC_ERRORS["not-allowed"] : `The microphone failed: ${e.message}`);
@@ -1042,7 +1051,7 @@ async function listen() {
   if (sending) return;  // the box still holds what is on its way: it would go twice
   hush();  // so it doesn't hear itself
   if (whisperOn()) return record();
-  const r = new Recognition(), me = { r, before: $("msg").value };
+  const r = new Recognition(), me = { r, before: $("msg").value, capturing: true };
   let final = "", quiet;
   // WebKit need not stop by itself: stop after a pause, so it is sent
   // shortcut: fixed pauses; make them a setting if they cut people off

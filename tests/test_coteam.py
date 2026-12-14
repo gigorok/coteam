@@ -3562,10 +3562,15 @@ const recs = [], window = { SpeechRecognition: class { constructor() { recs.push
         chat = (ROOT / "chat.js").read_text()
         b64 = chat[chat.index("const b64 = "):chat.index('$("attach").onclick')]
         part = chat[chat.index("const Recognition = "):chat.index("// Unsent text and files")] + b64
+        part += chat[chat.index("function readAloud("):chat.index("// Resolves once the summary is over")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "", setAttribute() {}, scrollIntoView() {} };
-const guard = f => f, poll = f => f, hush = () => {}, fit = () => {}, addEventListener = () => {}, window = { MediaRecorder: true }, cfg = { whisper: { ok: true } };
+const guard = f => f, poll = f => f, hush = () => {}, fit = () => {}, on = {}, addEventListener = (type, f) => { on[type] = f; }, cfg = { whisper: { ok: true } };
+const window = { MediaRecorder: true, SpeechRecognition: class { start() {} stop() {} abort() {} } }, document = { hidden: false }, lastDraw = { members: "drawn" };
+let loads = 0, heardSeq = 1; const loadCfg = async () => { loads++; };
+const spoken = [], synth = { getVoices: () => [], speak: u => spoken.push(u.text) }, talking = new Set(), drawHush = () => {};
+class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 let sending = false, level = 0, now = 1000, tick = null, reply, gum;
-const members = [{ display: "lead" }, { display: "QA Bot" }, { display: "gone", state: "fired" }], listed = m => m.state !== "fired", localStorage = { getItem: () => null };
+const members = [{ name: "lead", display: "lead", voice: true }, { display: "QA Bot" }, { display: "gone", state: "fired" }], listed = m => m.state !== "fired", localStorage = { getItem: () => null };
 Date.now = () => now;
 const setInterval = f => (tick = f, 1), clearInterval = () => { tick = null; }, setTimeout = () => 0, clearTimeout = () => {};
 const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
@@ -3588,6 +3593,8 @@ class FileReader { readAsDataURL(b) { b.arrayBuffer().then(a => { this.result = 
 const api = (url, body, t) => { posted.push({ url, body, t }); notes.push($("micnote").textContent); return reply(); };
 """ + part + """
 $("say").requestSubmit = () => { unmic("sent"); sent.push($("msg").value); $("msg").value = ""; };
+$("say").classList = { contains: () => false };
+const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead", 1);
 (async () => {
   const out = {}, wait = () => new Promise(r => queueMicrotask(r)).then(() => new Promise(r => setImmediate(r)));
   const run = (loudness, ms) => { level = loudness; for (let t = 0; t < ms && tick; t += 100) { now += 100; tick(); } };
@@ -3613,10 +3620,24 @@ $("say").requestSubmit = () => { unmic("sent"); sent.push($("msg").value); $("ms
   let give; gum = () => new Promise(ok => give = ok); const n = recs.length, asked = $("micbtn").onclick(); await $("micbtn").onclick(); give(stream); await asked; out.asked = [recs.length - n, end()];
   gum = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; await $("micbtn").onclick(); out.denied = [$("err").textContent.slice(0, 29), end().slice(2, 5)];
   talk = {}; await start(); run(0, 8100); await done(); out.talk = [talk, end()[0]];  // nobody speaking ends a conversation
+  // a recording that ends by anything but the meter is a failure: half a dictation isn't sent
+  const cut = async how => { await start(); $("err").textContent = ""; $("msg").value = "kept"; run(0.2, 100); how(); await wait(); await wait(); const r = [end(), $("err").textContent]; unmic(); return r; };
+  out.cut = [await cut(() => recs.at(-1).onerror?.()), await cut(() => track.onended?.()), await cut(() => recs.at(-1).stop())];
+  // an answer isn't read over the mic, but is once the recording is over, while the words are still being written
+  talk = null; await start(); answer("over the mic"); reply = () => new Promise(ok => free = ok); run(0.2, 100); run(0, 2000); await wait(); await wait();
+  answer("while transcribing"); free({ text: "" }); await done(); cfg.whisper.ok = false; await $("micbtn").onclick(); answer("over recognition"); unmic();
+  out.spoken = spoken;
+  // another window may have changed the config: read again on coming back, not while hidden
+  document.hidden = true; await on.visibilitychange?.(); document.hidden = false; const hidden = loads;
+  await on.visibilitychange?.(); await on.focus?.(); out.reload = [hidden, loads, lastDraw.members ?? null];
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        lost = [[0, [], "kept", "", None, True], "The recording broke off: nothing was sent."]
+        self.assertEqual(out["cut"], [lost, lost, lost])
+        self.assertEqual(out["spoken"], ["while transcribing"])
+        self.assertEqual(out["reload"], [0, 2, None])
         self.assertEqual(out["listening"], ["Listening…", True])
         self.assertEqual(out["pause"], [True, False])  # 1.7 s of quiet after speech
         self.assertEqual(out["post"], ["/api/transcribe", None, "ru-RU", "lead, QA Bot", ["Transcribing…"], [[1, 16, 16000]]])
