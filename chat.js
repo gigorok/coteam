@@ -936,6 +936,16 @@ const MIC_ERRORS = {
   network: "Speech recognition needs the network and couldn't reach it.",
 };
 let mic = null;  // {r, before}: the recognition going on, and the box as it was
+// Recognise on this machine where the browser can say so, and the audio stays here; a missing language is fetched for next time.
+// Elsewhere it is the browser's way: WebKit stays on the machine by itself where macOS can.
+async function preferLocal(r) {
+  const options = { langs: [r.lang], processLocally: true };
+  try {
+    const state = await Recognition.available(options);
+    if (state === "available") r.processLocally = true;
+    else if (state === "downloadable") Recognition.install(options).catch(() => {});
+  } catch (e) {}  // it can't say: the browser's service
+}
 function drawMic() { $("micbtn").setAttribute("aria-pressed", String(!!mic)); }
 function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (typed in, or about to be sent by hand)
   if (!mic) return;
@@ -945,6 +955,7 @@ function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (ty
 }
 $("micbtn").onclick = guard(async () => {
   if (mic) return unmic();
+  if (sending) return;  // the box still holds what is on its way: it would go twice
   hush();  // so it doesn't hear itself
   const r = new Recognition(), me = { r, before: $("msg").value };
   const after = s => [me.before, s].filter(Boolean).join(/\s$/.test(me.before) ? "" : " ");
@@ -974,13 +985,16 @@ $("micbtn").onclick = guard(async () => {
     $("msg").value = after(final); fit();
     $("say").requestSubmit();  // as the Send button does: topic, files and reply go along
   };
-  r.start();
   mic = me; drawMic();
+  if (Recognition.available) await preferLocal(r);
+  if (mic !== me) return;  // cancelled meanwhile
+  try { r.start(); } catch (e) { unmic(); throw e; }
   wait(8000);  // nothing said at all
 });
-addEventListener("keydown", e => {  // capture: Escape is the mic's before any open panel's
-  if (e.key === "Escape" && mic) { e.preventDefault(); unmic(); }
-}, true);
+addEventListener("keydown", e => {  // on window, so it comes last: whatever is open takes its Escape first
+  if (e.key !== "Escape" || !mic || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
+  e.preventDefault(); unmic();
+});
 
 // Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
 // shortcut: memory only, a reload drops drafts; the reply-to quote is not kept (select clears it).
@@ -1207,6 +1221,7 @@ document.addEventListener("keydown", e => {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
+  if (who || replyTo) unmic();  // what is being heard was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
