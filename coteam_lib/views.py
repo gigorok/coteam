@@ -433,6 +433,12 @@ MARKS = {}  # log path -> (what stat said, last, answers): an unchanged log isn'
 ANSWERS = 20  # answer times kept per topic, and with none; the page shows a longer unread count as "20+"
 
 
+def starts_turn(e, name):
+    """Whether a line of name's log is what a turn answers: marked `incoming`; in logs from before the mark, a reply or
+    someone else's message."""
+    return bool(e.get("incoming")) or e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name
+
+
 def log_marks(name):
     """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
     with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
@@ -449,7 +455,7 @@ def log_marks(name):
     last, answers, asker = {}, {}, "you"  # asker: whose line started the turn; unknown counts as the human
     # shortcut: a changed log is reread whole, for every active member; keep the times apart if logs get big
     for line in text.splitlines():
-        if '"topic"' not in line and '"result"' not in line and '"incoming"' not in line:
+        if not any(word in line for word in ('"topic"', '"result"', '"incoming"', '"msg"', '"reply"')):  # tool lines are most of a log
             continue
         try:
             e = log_entry(line)
@@ -457,7 +463,7 @@ def log_marks(name):
             continue
         if not is_entry(e):
             continue
-        if e.get("incoming"):
+        if starts_turn(e, name):
             asker = e["from"]
         topic = e.get("topic")
         if topic_id(topic):
@@ -726,12 +732,11 @@ def member_view(name, m, now):
             tape[cell] = mark
     pick = lambda cond: next(({"ts": e["ts"], "text": e["text"][:400]} for e in reversed(entries) if cond(e)), None)  # noqa: E731
     older = reversed(entries)
-    answer = next(({"ts": e["ts"], "text": e["text"][:400]} for e in older if e["kind"] == "msg" and e["from"] == name), None)
+    answer = next(({"ts": e["ts"], "text": e["text"][:400]} for e in older if e["kind"] == "msg" and e["from"] == name and not e.get("incoming")), None)
     if answer:
-        # who it answered: going on back, the first incoming entry. A turn's own earlier texts are "msg" from name; a self-reply is a "reply".
+        # who it answered: going on back, the first incoming entry. A turn's own earlier texts are "msg" from name.
         # shortcut: null when that entry is older than the log tail, so the page takes it as for the human (a very long turn's peer reply gets a dot); save the asker with the turn if that happens
-        # shortcut: a `coteam say` to itself is logged like its own text and skipped (only until its self-reply is answered); mark incoming entries in the log if that matters
-        answer["to"] = next((e["from"] for e in older if e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name), None)
+        answer["to"] = next((e["from"] for e in older if starts_turn(e, name)), None)
     bg = background(name)
     return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "model_set": m.get("model"), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
@@ -758,7 +763,7 @@ def log_turns(name, entries, running):
     turns, cur = [], None
     for e in entries:
         ts, frm, kind, text = e["ts"], e["from"], e["kind"], e["text"]
-        if e.get("incoming") or kind == "reply" or kind == "msg" and frm != name:  # the last two: logs from before the mark
+        if starts_turn(e, name):
             cur = {"start": ts, "end": ts, "outcome": None, "from": frm, "text": first_line(text)[:200], "sent": e.get("sent"), "closed": False}
             turns.append(cur)
             continue
