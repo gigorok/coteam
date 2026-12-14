@@ -1207,7 +1207,7 @@ const needsOf = s => (/Needs you: (.*)/.exec(s || "") || [])[1] || "";
 const order = { folders: [], teams: [] }, ARCH = " Archived";
 const allTeams = () => [], teamName = t => t.name, unchanged = () => false, keepFocus = (box, redraw) => redraw(), openTurn = () => {};
 const h = (tag, p, ...kids) => ({ tag, p: p || {}, kids: kids.flat(Infinity) }), el = (tag, cls, text) => h(tag, { class: cls }, text);
-const document = { createElementNS: () => ({ setAttribute() {}, append() {} }), addEventListener() {} };
+const document = { createElementNS: (ns, tag) => ({ tag, a: {}, setAttribute(k, v) { this.a[k] = v; }, append(...k) { this.sub = k; } }), addEventListener() {} };
 const boxes = {}, $ = id => boxes[id] ||= { dataset: {}, clientWidth: 800, sets: 0, replaceChildren(...k) { this.kids = k; this.sets++; }, addEventListener() {}, contains: () => false, querySelectorAll: () => [] };
 const mem = (name, state, more) => ({ name, display: name, state, queued: 0, status: "", ...more });
 const over = { teams: [
@@ -1246,6 +1246,12 @@ press("blocked"); snap("cleared");
 out.options = all($("lv-team").kids[1], n => true).map(n => n.p.label || n.p.value);
 $("lv-team").onchange({ target: { value: "f:Shop" } }); snap("folder");
 over.teams[0].folder = "Old"; drawLive(); snap("moved");  // the picked folder is gone: all teams again
+// arrows, from the sender's lane in its own team (from_team); one with an end that has no lane (api's lead is folded) isn't drawn
+const msg = (from, to, team, from_team) => ({ from, to, team, ...from_team && { from_team }, t: "2026-12-13T13:30:00+00:00" });
+liveData.messages = [msg("Integration tests 2", "server", "api", "web"), msg("server", "lead", "web", "api"), msg("lead", "Integration tests 2", "web"),
+  msg("lead", "lead", "web", "gone"), msg("lead", "server", "web", "api")];
+drawLive();
+out.arrows = all(tl(), n => n.p.class === "lv-layer")[0].kids.find(k => k.tag === "svg").sub[0].sub.map(g => [g.a["data-from"], g.a["data-to"]]);
 console.log(JSON.stringify(out));
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -1270,6 +1276,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["options"], ["Folders", "f:Shop"])
         self.assertEqual((out["folder"]["axis"], out["folder"]["rows"][0]), ("4 members", "web/lead"))
         self.assertEqual(out["moved"]["axis"], "7 of 8 members")
+        self.assertEqual(out["arrows"], [["web/Integration tests 2", "api/server"], ["api/server", "web/lead"], ["web/lead", "web/Integration tests 2"]])
 
     def test_page_live_arrows_show_in_full_for_the_member_pointed_at_or_focused(self):
         import shutil
@@ -1277,7 +1284,7 @@ console.log(JSON.stringify(out));
             self.skipTest("node not installed")
         page = page_text()
         cut = lambda a, b: page[page.index(a):page.index(b, page.index(a))]
-        for part in ('"data-lane": `${t.id}/${m.name}`', 'class: "lv-arrow", "data-from": `${x.team}/${x.from}`, "data-to": `${x.team}/${x.to}`',
+        for part in ('"data-lane": `${t.id}/${m.name}`', 'class: "lv-arrow", "data-from": a, "data-to": b',
                      ".lv-arrow { opacity: .3; } .lv-arrow.on { opacity: 1; }", "\n  lvShown = null; lvMark();\n"):
             self.assertIn(part, page)
         self.assertNotIn("transition", cut("  .lv-arrow {", "  .lv-layer .lv-tick"))
