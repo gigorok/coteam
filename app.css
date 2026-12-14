@@ -736,6 +736,12 @@
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
   #runbtn[hidden] { display: none; }
+  #voicebtn { color: var(--muted); background: none; border-color: transparent; }
+  #voicebtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+  #say #voicebtn[aria-pressed="true"] { color: var(--focus); background: color-mix(in srgb, var(--focus) 16%, transparent); }
+  #voicebtn[aria-pressed="true"] .off, #voicebtn[aria-pressed="false"] .on { display: none; }
+  #hush { flex: none; white-space: nowrap; }
+  #voicebtn[hidden], #hush[hidden] { display: none; }
   #ctxring { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 50%; }
   #ctxring:hover, #ctxring[aria-expanded="true"] { background: var(--raise); }
   #runbtn:not([hidden]) ~ #ctxring { margin-left: 0; }

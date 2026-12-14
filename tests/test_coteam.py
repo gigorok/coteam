@@ -2771,6 +2771,8 @@ const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the te
 let tplMembers = null;
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
+const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
+const synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]};
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
@@ -2799,6 +2801,7 @@ $("h-cli").value = "claude";
   o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
   o.sel = all(f, e => e.tag === "select").map(e => [e.attrs.id, e.kids.map(o => o.attrs.value), e.kids.find(o => "selected" in o.attrs)?.attrs.value ?? ""]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
+  all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value: "u-ava"}}); o.voice = store["coteam.voice"];
   // two saves, the older answer last: it is ignored
   const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
@@ -2833,12 +2836,13 @@ $("h-cli").value = "claude";
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
-        self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["voice"], "u-ava")
+        self.assertEqual(out["sel"], [["set-voice", ["", "u-ava"], ""], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -3258,6 +3262,7 @@ const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: 
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
   addEventListener: listen(id), getBoundingClientRect: () => ({ right: 1000, top: 600 }), contains: () => false, querySelector: () => null, focus() {} };
 const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
+const drawVoice = () => {};
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
@@ -3505,10 +3510,14 @@ const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollH
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
-const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
+const spoke = [], voicePosts = []; let cancels = 0;
+class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
+const addEventListener = () => {}, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
+const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake };
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {} }, st = s => s, drawTopics = () => {}, urls = [];
-const api = async url => {  // the server's slicing: after, or `limit` lines before `before`
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? "u-ava" : null }, st = s => s, drawTopics = () => {}, urls = [];
+const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
+  if (url === "/api/voice") return voicePosts.push(body);
   calls++; await 0;
   if (down) throw new Error("down");
   urls.push(url);
@@ -3645,10 +3654,32 @@ const out = {};
   down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
   const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
   await loadLog(); out.read_.push(seen["t/lead/d"]);
+  // voice: what a tail poll of the open chat brings is read, once; not the first load, nor what arrived while the chat was shut
+  const voiced = (i, voice) => ({ ...entry(i), from: "lead", kind: "msg", voice }), said = () => spoke.splice(0).map(u => u.text);
+  const hushed = () => [cancels, $("hush").hidden];
+  LOGS = { qa: [] }; saved.clear(); members = [{ name: "lead", voice: true }, { name: "qa" }]; select("qa"); await wait();
+  LOG = [voiced(0, "history")]; select("lead"); await wait(); out.voice = [said()];
+  LOG.push(voiced(1, "one"), entry(2), { ...voiced(3, "not an answer"), from: "you" }, voiced(4, "two")); await loadLog(); await loadLog();
+  out.voice.push(spoke.map(u => u.voice?.voiceURI), said(), hushed());
+  $("hush").onclick(); out.voice.push(hushed());
+  LOG.push(voiced(5, "ends")); await loadLog(); spoke.splice(0)[0].onend(); out.voice.push(hushed());
+  LOG.push(voiced(6, "cut")); await loadLog(); tab = "settings"; LOG.push(voiced(7, "on settings")); await loadLog(); out.voice.push(said(), hushed());
+  tab = "chat"; await loadLog(); LOG.push(voiced(8, "back")); await loadLog(); out.voice.push(said());
+  select("qa"); await wait(); out.voice.push(hushed()); LOG.push(voiced(9, "away")); select("lead"); await wait(); out.voice.push(said());
+  members[0].voice = false; LOG.push(voiced(10, "voice off")); await loadLog(); out.voice.push(said());
+  const b = $("voicebtn"), attrs = {}; b.setAttribute = (k, v) => { attrs[k] = v; };
+  const btn = () => [b.hidden, b.disabled, attrs["aria-pressed"], b.title];
+  drawVoice(members[0], false); out.button = [btn()]; await b.onclick();
+  members[0].voice = true; drawVoice(members[0], true); out.button.push(btn()); await b.onclick();
+  drawVoice(undefined, false); out.button.push(b.hidden, voicePosts);
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["voice"], [[], ["u-ava", "u-ava"], ["one", "two"], [0, False], [1, True], [1, True],
+                                        ["cut"], [2, True], ["back"], [3, True], [], []])
+        self.assertEqual(out["button"], [[False, False, "false", "Voice answers: off"], [False, True, "true", "Voice answers: on"],
+                                         True, [{"name": "lead", "on": True}, {"name": "lead", "on": False}]])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
         self.assertEqual(out["reread"], [[], "t4", "t3"])
