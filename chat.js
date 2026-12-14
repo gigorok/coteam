@@ -414,15 +414,15 @@ function readLog() {
   const last = [...$("log").children].filter(n => n._answer).at(-1);
   if (last) markSeen(team, current, last._answer);
 }
-// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window; the ones with
-// no topic ("all") by opening All.
+// A topic's answers are read on its own tab, or in All once every unread one is inside the drawn window; so are the ones
+// with no topic ("all"), in All only.
 // known: [id, answer times] from before the log request, so what it drew holds them.
 function readTopics(known) {
   const from = !topic && oldest ? [...$("log").children].map(nodeEntry).find(Boolean)?.ts : "";  // All: what is above this isn't drawn
   // shortcut: a result is stamped after its message, so one just across the window's edge counts as drawn
   for (const [id, times] of known) {
     const fresh = unreadTimes(times, seen?.[`${team}/${current}/${id}`]);
-    if (fresh.length && !(id !== "all" && fresh.at(-1) < from)) markSeen(team, `${current}/${id}`, tpMarkAt(times));
+    if (fresh.length && !(fresh.at(-1) < from)) markSeen(team, `${current}/${id}`, tpMarkAt(times));
   }
 }
 const unreadLine = () => h("div", { class: "unread-line", role: "separator", "aria-label": "New" }, "New");
@@ -1642,11 +1642,14 @@ function unreadTimes(times = [], mark = "") {  // times newest first, as the ser
 // The server sends the last 20 times, so 20 unread means "20+".
 const tpCount = x => seen ? unreadTimes(x.answers, seen[`${team}/${current}/${x.id}`]).length : 0;
 // All's count: the member's answers with no topic, by a mark of its own (reading a newer topic answer moves the member's mark
-// past them). It starts as all read where the member has a mark; their times aren't compared, a result is stamped after its message.
-// shortcut: one unread at that start shows only by the tree's dot; needs a time the two marks share
+// past them). It starts at what the member's mark has passed. That is a message's time and a result is stamped just after its
+// message, so 1 s is allowed: times are whole seconds, and no further turn fits in it.
+// shortcut: a result stamped later than that shows as unread once; needs a time the two marks share
 function allCount(m) {
   if (!seen || !m?.answers || !m.topics?.length || readOnly(m, teamOf(team))) return 0;  // read-only: none served, and a restore brings them back
-  const key = `${team}/${m.name}/all`, mark = seen[key] ?? (seen[`${team}/${m.name}`] && m.answers.length ? tpMarkAt(m.answers) : "0");
+  const key = `${team}/${m.name}/all`, at = Date.parse(seen[`${team}/${m.name}`]);
+  const read = m.answers.filter(t => Date.parse(t) <= at + 1000);  // no member mark: NaN, nothing
+  const mark = seen[key] ?? (read.length ? tpMarkAt(read) : "0");
   markSeen(team, `${m.name}/all`, mark);
   return unreadTimes(m.answers, mark).length;
 }
