@@ -336,13 +336,18 @@ function drawAppSettings() {
     h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
       h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
+  let sayVoices = [];  // the server's `say` voices, downloaded ones included; none off macOS
   const voices = h("select", { id: "set-voice", onchange: e => { try { localStorage.setItem("coteam.voice", e.target.value); } catch (x) {} } });
   const fillVoices = () => {  // the browser may bring its list late
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    voices.replaceChildren(h("option", { value: "" }, "System default"), ...synth.getVoices().map(v => h("option", { value: v.voiceURI, selected: v.voiceURI === want }, `${v.name} (${v.lang})`)));
+    const option = (value, v) => h("option", { value, selected: value === want }, `${v.name} (${v.lang})`);
+    const own = synth.getVoices().map(v => option(v.voiceURI, v));
+    voices.replaceChildren(h("option", { value: "" }, "System default"), ...!sayVoices.length ? own : [
+      h("optgroup", { label: "Mac voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
   };
   if (synth) {
     fillVoices(); synth.onvoiceschanged = fillVoices;
+    api("/api/voices", null, null).then(v => { sayVoices = v; fillVoices(); }).catch(() => {});  // a server not restarted yet has none
     look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
   }
   const cli = (k, name) => {

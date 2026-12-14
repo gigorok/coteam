@@ -240,8 +240,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   summary. The chat shows the answer without it; the speaker button beside the model turns this on, and the page reads
   the summary aloud with a macOS (browser) voice (Settings picks which). Only the open chat is read: answers that came
   while it wasn't open, or the page was closed, are not.
-  On a Mac the server can also render speech with `say`, which has the downloaded Enhanced and Premium voices a page
-  can't see.
+  On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
+  can't see; the server renders those. A voice downloaded meanwhile shows after coteam restarts.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.
