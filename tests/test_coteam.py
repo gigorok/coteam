@@ -1046,7 +1046,9 @@ const state = () => [$("s-context").value, $("settings-form").button.disabled, $
         page = page_text()
         code = page[page.index("function autoName"):page.index("\n}\n", page.index("function openAutomation")) + 3]
         js = """
-let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [];
+let autoBox, team = null, calls = [], fail = false, drawn = 0, made = [], sent = [], topics = [];
+const topic = (id, name, closed = null) => ({id, name, closed});
+const server = {a: [{name: "rita", topics: [topic("t1", "Nightly"), topic("t2", "Old", "2026-12-01")]}, {name: "lead", topics: []}]};
 const h = (tag, a, ...kids) => {
   const n = {tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean), value: "", isConnected: true, append() {}, focus() {}, showModal() {}, close() { this.closed = true; }, replaceChildren(...k) { this.kids = k; }};
   if (tag === "select") {  // as a real one: only a listed value sticks, a refill selects the first
@@ -1059,12 +1061,14 @@ const h = (tag, a, ...kids) => {
 const el = (tag, cls, text) => h(tag, {class: cls}, text), first = s => s.split("\\n")[0], document = {body: {append() {}}}, page_ = {}, $ = () => page_;
 const T = (id, ...m) => ({id, name: id, members: m.map(name => ({name, display: name}))});
 const teams = [T("a", "lead", "rita"), T("b", "lead", "rita"), T("c", "lead", "bob")], teamOf = id => teams.find(t => t.id === id);
-const api = async (url, body, t) => { calls.push([url.slice(14), t, body.to]); if (fail) throw new Error("no"); };
+const api = async (url, body, t) => { if (!body) return structuredClone(server[t] ?? []);
+  if (url === "/api/topic") { topics.push([body.member, body.name, t]); server[t][0].topics.push(topic("t3", body.name)); return {id: "t3"}; }
+  calls.push([url.slice(14), t, body.to]); sent.push(body.topic); if (fail) throw new Error("no"); };
 const drawAutomations = async () => drawn++;
 """ + code + """
 const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
-  const [tsel, msel] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
-  return {tsel, msel, err, form, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
+  const [tsel, msel, , tps] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
+  return {tsel, msel, tps, err, form, opts: () => tps.kids.map(o => o.textContent ?? o.kids[0]), pick: v => { tps.value = v; tps.onchange(); }, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
 (async () => {
   const out = [];
   let d = open(); out.push([d.tsel.a.disabled ?? false, d.tsel.a.required, d.msel.a.required, d.picked()]);
@@ -1078,9 +1082,28 @@ const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutoma
   // the answer to a Save arrives after its dialog is gone (closed, or another one open): that one stays, the list still redraws
   d = open(); d.form.isConnected = false; await d.submit(); out.push([!!d.box.closed, drawn]);
   fail = true; d = open(); d.form.isConnected = false; await d.submit(); out.push([d.err.textContent, page_.textContent]);
-  console.log(JSON.stringify(out));
+  // the Topic field
+  const wait = () => new Promise(setImmediate), tp = [];
+  fail = false; sent = []; d = open({topic: "t1"}); tp.push([d.tps.value, d.opts()]); await d.submit(); tp.push(sent.splice(0));  // saved before the names came: kept
+  d = open({topic: "t1"}); await wait(); tp.push([d.tps.value, d.opts()]);  // a closed one isn't offered
+  d.msel.value = "lead"; d.msel.onchange(); await d.submit(); tp.push([d.opts(), sent.splice(0)]);  // another member's: none
+  d = open({topic: "t1"}); await wait(); d.pick(""); await d.submit(); tp.push(sent.splice(0));
+  d = open({topic: "t2"}); await wait(); tp.push([d.tps.value, d.opts()]);  // the kept one stays, closed or not
+  d = open({name: "Night check"}); await wait(); d.pick("new"); fail = true; await d.submit(); await wait(); fail = false; await d.submit();
+  tp.push([topics, sent.splice(0), d.tps.value]);  // the save failed: the retry uses the topic already made
+  d = open({text: " "}); await wait(); d.pick("new"); await d.submit(); tp.push([topics.length, sent, d.err.textContent]);
+  console.log(JSON.stringify([out, tp]));
 })();"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out, tp = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        early, early_sent, loaded, other, none, closed, new, empty = tp
+        self.assertEqual(early, ["t1", ["No topic", "Loading…", "New topic: go"]])
+        self.assertEqual(early_sent, ["t1"])
+        self.assertEqual(loaded, ["t1", ["No topic", "Nightly", "New topic: go"]])
+        self.assertEqual(other, [["No topic", "New topic: go"], [""]])
+        self.assertEqual(none, [""])
+        self.assertEqual(closed, ["t2", ["No topic", "Nightly", "Old (closed)", "New topic: go"]])
+        self.assertEqual(new, [[["rita", "Night check", "a"]], ["t3", "t3"], "t3"])
+        self.assertEqual(empty, [1, [], "empty message"])
         enabled, members, same, moved, failed, gone, then, fired, late, late_failed = out
         self.assertEqual((late, late_failed), ([False, 1], ["", "Automation not saved: no"]))
         self.assertEqual(enabled, [False, True, True, ["a", "rita"]])
@@ -1420,8 +1443,11 @@ let view = "automations", asked = [];
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [{ name: "lead", display: "Chief" }] }, { id: "d", name: "D", members: [] }] };
 const teamOf = id => over.teams.find(t => t.id === id);
 let fail = false;
-const sc = (id, team, error, o) => ({ id, team, to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, next: null, error, ...o });
-const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push([url, t]); if (fail) throw new Error("boom"); return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
+const sc = (id, team, error, o) => ({ id, team, to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, next: null, error, topic: tps[id] ?? null, ...o });
+let tps = {}; const inChat = { a: { id: "t1", name: "Nightly", closed: null }, c: { id: "t2", name: "Old", closed: "2026-12-01" } };
+const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push([url, t]); if (fail) throw new Error("boom");
+  if (url === "/api/members") { if (!inChat[t]) throw new Error("no team"); return [{ topics: [inChat[t]] }]; }
+  return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
 let nxt = null, now = 0; Date.now = () => now;
 """ + code + """
 (async () => {
@@ -1445,17 +1471,22 @@ let nxt = null, now = 0; Date.now = () => now;
   const runs = all(drawn, n => n.p?.["aria-label"]?.startsWith("Run now")).map(n => n.p.disabled);
   all(drawn, n => n.tag === "button" && txt(n) === "Edit")[1].p.onclick();
   const heads = all(drawn, n => n.tag === "h2").map(txt);
+  tps = { 1: "t1", 2: "t2", 3: "t3" }; const from = asked.length; await drawAutomations(); const topical = [txt(drawn), asked.slice(from + 1).sort()]; tps = {};
   fail = true; await drawAutomations();
-  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn), hired, ran]));
+  console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn), hired, ran, topical]));
 })();
 """
         js = js.replace("$(\"v-automations\").replaceChildren(", "drawn = h('div', null, ").replace("let view =", "let drawn, view =")
-        asked, text, stale, off, toasts, runs, opened, heads, failed, hired, ran = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        asked, text, stale, off, toasts, runs, opened, heads, failed, hired, ran, (topical, topic_asked) = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(stale, [False, False, True, False, True])
         self.assertEqual((off, toasts), ([False, True, False], ["Queued for lead; couldn't start them", "Sent to lead"]))
         self.assertEqual(hired, [False, True, True])
         self.assertEqual(ran, [["a", "b"], 1])  # no `team` in the answer: the row's; then the answer's, and one reload
         self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
+        self.assertIn("go|A · Lead · daily · 09:00 · in Nightly|", topical)
+        self.assertIn("C · Chief · daily · 09:00 · in Old (closed, a run reopens it)|", topical)
+        self.assertIn("gone · lead · daily · 09:00|", topical)  # a team that can't be read: no name, the list still draws
+        self.assertEqual(topic_asked, [["/api/members", "a"], ["/api/members", "c"], ["/api/members", "gone"]])
         self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
         self.assertIn("3 automations", text)
         self.assertIn("go|A · Lead · daily · 09:00|", text)
