@@ -74,7 +74,7 @@ def system_prompt(name, m):
             "MSG\n"
             "COTEAM_MEMBER=you coteam --team <id> say lead \"$msg\"\n"
             "```\n"
-            "Without COTEAM_MEMBER=you the message would come from \"lead\" and that lead would answer itself. Before sending, show the "
+            "Without COTEAM_MEMBER=you the message would go as yours, not the human's, and the lead's answer would come back here. Before sending, show the "
             "human the team and the exact text and wait for their yes. Send nothing they did not ask for. Write the message so the lead "
             "understands it without this chat.\n"
             "- Sending works only while this team's sandbox setting is off (a sandboxed turn can't write another team's queue). If a send "
