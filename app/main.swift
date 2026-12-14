@@ -225,6 +225,13 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNa
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
 
+    // The chat's mic button (speech recognition asks here too): our page needs no second prompt after macOS's own.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let ours = frame.isMainFrame && origin.protocol == base.scheme && origin.host == base.host && origin.port == base.port
+        decisionHandler(ours && type == .microphone ? .grant : .deny)
+    }
+
     // target=_blank
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {

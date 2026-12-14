@@ -2089,7 +2089,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
+const unmic = () => {}, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
@@ -2135,7 +2135,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
+const unmic = () => {}, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -3462,6 +3462,51 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertIn('if (e.kind === "tool") foldTool(log, box, e.text);', page)
         self.assertIn("details.tools > summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;", page)
 
+    def test_page_mic_button_needs_speech_recognition(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        part = chat[chat.index("function drawVoice("):chat.index('$("voicebtn").onclick')] + chat[chat.index("const Recognition = "):chat.index("const MIC_ERRORS")]
+        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = null, hush = () => {{}}, unmic = () => {{}}, window = {window};
+{part}
+drawVoice({{}}, false); console.log($("micbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip() for window in ("{}", "{ SpeechRecognition: class {} }")]
+        self.assertEqual(out, ["true", "false"])
+
+    def test_page_mic_stays_on_the_machine_and_yields_escape_and_the_reply(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        part = chat[chat.index("const Recognition = "):chat.index("// Unsent text and files")] + chat[chat.index("function setReply("):chat.index("function replyRef(")]
+        js = """const els = {}, $ = id => els[id] ||= { value: "", setAttribute() {}, replaceChildren() {}, focus() {}, classList: { contains: () => false } };
+const guard = f => f, hush = () => {}, fit = () => {}, drawShut = () => {}, topicOf = () => null, replyRef = (who, text) => ({ who, text }), brief = s => s, first = s => s, el = () => ({}), h = el;
+let sending = false, topic = "", replyTo = null, keydown, open = null;
+const addEventListener = (type, f, capture) => { keydown = [f, !!capture]; }, document = { querySelector: () => open };
+Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
+const recs = [], window = { SpeechRecognition: class { constructor() { recs.push(this); this.log = []; } start() { this.log.push("start"); } stop() {} abort() { this.log.push("abort"); } } };
+""" + part + """
+(async () => {
+  const out = {}, on = () => !!mic, click = () => $("micbtn").onclick(), last = () => [recs.at(-1).processLocally ?? null, recs.at(-1).log.join()];
+  const esc = more => { keydown[0]({ key: "Escape", preventDefault() {}, ...more }); return on(); };
+  await click(); out.esc = [keydown[1], esc({ defaultPrevented: true }), esc({ isComposing: true })];
+  open = {}; out.esc.push(esc()); open = null; out.esc.push(esc());  // an open dialog or popover closes first
+  $("msg").value = "typed"; await click(); setReply(); out.reply = [on()];  // no reply before or after: the same target
+  setReply("ann", "hi", "t1"); out.reply.push(on(), $("msg").value);
+  await click(); setReply(); out.reply.push(on());
+  const R = window.SpeechRecognition, installs = []; let state = "available";
+  R.available = async () => state; R.install = async o => { installs.push(o.langs); };
+  await click(); out.local = [last()]; await click();
+  state = "downloadable"; await click(); out.local.push(last(), installs); await click();
+  const first_ = click(), again = click(); await first_; await again; out.local.push(last());  // cancelled while asked: never starts
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out["esc"], [False, True, True, True, False])
+        self.assertEqual(out["reply"], [True, False, "typed", False])
+        self.assertEqual(out["local"], [[True, "start"], [None, "start"], [["ru-RU"], ["ru-RU"]], [None, "abort"]])
+
     def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
         # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
         # 200 before them above (in order, the message the reader had stays at the same height), the button goes at line 0, a poll appends
@@ -3506,7 +3551,7 @@ const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight
 const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
 const el = (tag, cls, text) => h(tag, { class: cls }, text);
-let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = {};
+let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = { querySelector: () => null };
 $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
 let lastTop = 0, pinned = true, lastIn = null, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
@@ -3525,12 +3570,19 @@ class Audio {
 const fetch = (url, o) => new Promise(ok => fetches.push({ url, body: JSON.parse(o.body), ok }));  // waits until the test answers it
 URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
-const addEventListener = () => {}, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
-const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake };
+const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
+const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
+let sayGate = {}; const recs = [], sentBodies = [], inRunQ = send => send(); let replyTo = null;
+Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
+window.webkitSpeechRecognition = class {
+  constructor() { recs.push(this); this.log = []; }
+  start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
+};
 const noop = () => {}, showChips = noop, setReply = noop, disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
+  if (url === "/api/say") { sentBodies.push(body); return sayGate; }
   calls++; await 0;
   if (down) throw new Error("down");
   urls.push(url);
@@ -3538,7 +3590,7 @@ const api = async (url, body) => {  // the server's slicing: after, or `limit` l
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("let sending = false")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -3712,6 +3764,37 @@ const out = {};
   await says("f", "g"); await answer(false); out.fail = [now_(), spoke[0].voice ?? null]; spoke.splice(0)[0].onend(); await wait(); out.fail.push(now_());  // the browser reads it, the next waits
   refuse = "no gesture"; await answer(); out.refused = [now_(), $("err").textContent];
   $("err").textContent = ""; await says("h"); await answer(); out.refused.push(now_(), $("err").textContent);  // said once
+  // mic: what is heard shows in the box and goes the Send button's way once the browser stops listening
+  const quiet = [], realTimeout = setTimeout;
+  globalThis.setTimeout = (f, ms) => ms === 2000 || ms === 8000 ? (quiet.push({ ms, f }), 0) : realTimeout(f, ms);  // the mic's pauses wait to be fired
+  const box_ = $("msg"), mic_ = $("micbtn"); let pressed, prevented = 0;
+  $("err").scrollIntoView = () => {};
+  mic_.setAttribute = (k, v) => { pressed = v; };
+  $("say").requestSubmit = () => $("say").onsubmit({ preventDefault() {} });
+  const rec = () => recs.at(-1), sent_ = () => sentBodies.splice(0).map(b => [b.name, b.text]);
+  const hear = (...parts) => rec().onresult({ results: parts.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal: !!isFinal })) });
+  const now2 = () => [box_.value, pressed, sent_()];
+  const click = async () => { await mic_.onclick(); }, ended = async () => { rec().onend(); await wait(); };
+  refuse = ""; await says("i"); await answer(); pauses = 0; await click(); out.micSay = [pauses, $("hush").hidden]; await click(); voiceWant = ""; quiet.splice(0); sentBodies.splice(0);  // the mic stops the `say` player too
+  drawVoice(members[1], false); out.mic = [mic_.hidden]; drawVoice(members[1], true); out.mic.push(mic_.hidden); drawVoice(members[1], false);
+  LOGS.qa.push({ ...voiced(20, "talking"), from: "qa" }); await loadLog(); spoke.splice(0); box_.value = "";
+  let was_c = cancels; await click(); out.mic.push(cancels - was_c, [rec().lang, rec().interimResults, rec().continuous, rec().log.join()], quiet.map(q => q.ms));
+  LOGS.qa.push({ ...voiced(21, "while listening"), from: "qa" }); await loadLog(); out.mic.push(spoke.length);
+  hear(["hello", false]); out.mic.push(now2(), quiet.map(q => q.ms));
+  quiet.at(-1).f(); out.mic.push(rec().log.at(-1));  // a pause: stop, which brings the final words
+  hear(["hello there", true]); await ended(); out.mic.push(now2()); await ended(); out.mic.push(now2());
+  box_.value = "see"; await click(); hear(["this", true], [" and that", true]); await ended(); out.typed = sent_();
+  box_.value = "draft"; await click(); hear(["noise", false]); await click(); out.cancel = [rec().log.join(), now2()]; await ended(); out.cancel.push(now2());
+  await click(); hear(["noise", true]); winOn.keydown({ key: "Escape", preventDefault: () => prevented++ }); await ended(); out.cancel.push(prevented, now2());
+  await click(); hear(["half", false]); rec().onerror({ error: "not-allowed" }); await ended(); out.error = [now2(), $("err").textContent.slice(0, 29)];
+  $("err").textContent = ""; await click(); rec().onerror({ error: "aborted" }); await ended(); out.error.push($("err").textContent, now2());  // stopped with nothing heard
+  box_.value = ""; await click(); hear(["no final", false]); await ended(); out.error.push(now2());  // kept, not sent
+  box_.value = ""; await click(); hear(["by hand", false]); await $("say").requestSubmit(); await wait(); await ended(); out.byHand = [rec().log.at(-1), sent_()];
+  box_.value = "qa draft"; await click(); hear(["for qa", false]); select("lead"); await wait(); out.away = [rec().log.at(-1), box_.value]; await ended(); select("qa"); await wait(); out.away.push(box_.value, sent_());
+  await click(); hear(["gone", true]); await go("#/teams/t/settings"); await ended(); out.away.push(rec().log.at(-1), box_.value, sent_());
+  select("qa"); await wait(); let release; sayGate = new Promise(ok => release = ok);
+  box_.value = "already sent"; const made = recs.length, sending_ = $("say").requestSubmit(); await click(); out.pending = [recs.length - made, pressed];
+  release({}); await sending_; sayGate = {}; await click(); hear(["new speech", true]); await ended(); out.pending.push(sent_());
   console.log(JSON.stringify(out));
 })();
 """
@@ -3727,6 +3810,15 @@ const out = {};
         self.assertEqual(out["stop"], [1, [[], ["blob:c"], [], True], ["blob:c"], [[], [], [], True], ["blob:e"]])
         self.assertEqual(out["fail"], [[[], [], ["f"], False], None, [["g"], [], [], False]])
         self.assertEqual(out["refused"], [[[], ["blob:g"], [], True], "Can't play the spoken answer: no gesture", [[], ["blob:h"], [], True], ""])
+        self.assertEqual(out["micSay"], [1, True])
+        self.assertEqual(out["mic"], [False, True, 1, ["ru-RU", True, False, "start"], [8000], 0,
+                                      ["hello", "true", []], [8000, 2000], "stop", ["", "false", [["qa", "hello there"]]], ["", "false", []]])
+        self.assertEqual(out["typed"], [["qa", "see this and that"]])
+        self.assertEqual(out["cancel"], ["start,abort", ["draft", "false", []], ["draft", "false", []], 1, ["draft", "false", []]])
+        self.assertEqual(out["error"], [["draft", "false", []], "The microphone isn't allowed:", "", ["draft", "false", []], ["no final", "false", []]])
+        self.assertEqual(out["byHand"], ["abort", [["qa", "by hand"]]])
+        self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
+        self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
         self.assertEqual(out["button"], [[False, False, "false", "Voice answers: off"], [False, True, "true", "Voice answers: on"],
                                          True, [{"name": "lead", "on": True}, {"name": "lead", "on": False}]])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
@@ -3954,7 +4046,7 @@ const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1"
 const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
 const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
 const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
-let hushes = 0; const hush = () => hushes++;  // Stop voice goes with the composer
+const unmic = () => {}; let hushes = 0; const hush = () => hushes++;  // Stop voice goes with the composer
 """ + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
 const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent, hushes]); };
 see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
@@ -10331,7 +10423,7 @@ const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cl
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
 let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
-const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined;
+const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, unmic = () => {};
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([

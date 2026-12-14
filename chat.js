@@ -859,10 +859,11 @@ const player = new Audio();  // one for all: the `say` summaries play one after 
 let sayLine = Promise.resolve(), sayBlocked = false;
 const drawHush = () => { $("hush").hidden = !talking.size; };
 function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve(); synth.cancel(); player.pause(); drawHush(); } }  // wherever Stop voice goes out of sight
-function leaveChat() { heardSeq = -1; hush(); }  // and what arrives while away stays unread
+function leaveChat() { heardSeq = -1; hush(); unmic(); }  // and what arrives while away stays unread
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
-  if (!tail || !synth || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
+  // shortcut: an answer that lands while the mic listens isn't read (it would be heard); queue it with conversation mode
+  if (!tail || !synth || mic || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
   for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const u = new SpeechSynthesisUtterance(e.voice);
@@ -907,7 +908,8 @@ async function playSay(u, voice, fallback) {
 }
 function drawVoice(m, off) {
   const b = $("voicebtn");
-  if (off) hush();  // a read-only chat has no composer
+  if (off) { hush(); unmic(); }  // a read-only chat has no composer
+  $("micbtn").hidden = !m || !Recognition || off;
   b.hidden = !m || !synth; b.disabled = off;
   b.setAttribute("aria-pressed", String(!!m?.voice));
   b.title = `Voice answers: ${m?.voice ? "on" : "off"}`;
@@ -923,12 +925,84 @@ $("voicebtn").onclick = guard(async () => {
 $("hush").onclick = hush;
 addEventListener("pagehide", hush);  // some browsers go on talking through a reload
 
+// ---------- mic ----------
+// Speak instead of typing: what the browser hears goes into the box, after what was typed, and is sent once it stops listening.
+// shortcut: one message a click; listening again after the answer (a conversation) is for later.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const MIC_ERRORS = {
+  "not-allowed": "The microphone isn't allowed: allow it for this page, or in System Settings > Privacy & Security.",
+  "service-not-allowed": "Speech recognition isn't available: on a Mac, turn on Dictation or Siri and allow Speech Recognition in System Settings > Privacy & Security.",
+  "no-speech": "Didn't hear anything.",
+  network: "Speech recognition needs the network and couldn't reach it.",
+};
+let mic = null;  // {r, before}: the recognition going on, and the box as it was
+// Recognise on this machine where the browser can say so, and the audio stays here; a missing language is fetched for next time.
+// Elsewhere it is the browser's way: WebKit stays on the machine by itself where macOS can.
+async function preferLocal(r) {
+  const options = { langs: [r.lang], processLocally: true };
+  try {
+    const state = await Recognition.available(options);
+    if (state === "available") r.processLocally = true;
+    else if (state === "downloadable") Recognition.install(options).catch(() => {});
+  } catch (e) {}  // it can't say: the browser's service
+}
+function drawMic() { $("micbtn").setAttribute("aria-pressed", String(!!mic)); }
+function unmic(keep) {  // nothing is sent; keep: leave the box as it is now (typed in, or about to be sent by hand)
+  if (!mic) return;
+  const { r, before } = mic;
+  mic = null; r.abort(); drawMic();
+  if (!keep) { $("msg").value = before; fit(); }
+}
+$("micbtn").onclick = guard(async () => {
+  if (mic) return unmic();
+  if (sending) return;  // the box still holds what is on its way: it would go twice
+  hush();  // so it doesn't hear itself
+  const r = new Recognition(), me = { r, before: $("msg").value };
+  const after = s => [me.before, s].filter(Boolean).join(/\s$/.test(me.before) ? "" : " ");
+  let final = "", quiet;
+  // WebKit need not stop by itself: stop after a pause, so it is sent
+  // shortcut: fixed pauses; make them a setting if they cut people off
+  const wait = ms => { clearTimeout(quiet); quiet = setTimeout(() => { if (mic === me) r.stop(); }, ms); };
+  r.lang = navigator.language; r.interimResults = true; r.continuous = false;
+  r.onresult = e => {
+    if (mic !== me) return;
+    const parts = [...e.results], text = list => list.map(x => x[0].transcript).join("").trim();
+    final = text(parts.filter(x => x.isFinal));
+    $("msg").value = after(text(parts)); fit();
+    wait(2000);
+  };
+  r.onerror = e => {
+    if (mic !== me || e.error === "aborted") return;  // what WebKit says when stopped with nothing heard
+    unmic();
+    $("err").textContent = MIC_ERRORS[e.error] || `Speech recognition failed: ${e.error}`;
+    $("err").scrollIntoView({ block: "nearest" });
+  };
+  r.onend = () => {
+    clearTimeout(quiet);
+    if (mic !== me) return;
+    mic = null; drawMic();
+    if (!final) return;  // what was heard stays in the box, unsent
+    $("msg").value = after(final); fit();
+    $("say").requestSubmit();  // as the Send button does: topic, files and reply go along
+  };
+  mic = me; drawMic();
+  if (Recognition.available) await preferLocal(r);
+  if (mic !== me) return;  // cancelled meanwhile
+  try { r.start(); } catch (e) { unmic(); throw e; }
+  wait(8000);  // nothing said at all
+});
+addEventListener("keydown", e => {  // on window, so it comes last: whatever is open takes its Escape first
+  if (e.key !== "Escape" || !mic || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
+  e.preventDefault(); unmic();
+});
+
 // Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
 // shortcut: memory only, a reload drops drafts; the reply-to quote is not kept (select clears it).
 const drafts = new Map();
 let draftKey = null;
 function swapDraft(key) {
   if (key === draftKey) return;
+  unmic();  // what is heard belongs to the chat it was started in
   if (draftKey) drafts.set(draftKey, { text: $("msg").value, files: pending });
   const d = drafts.get(key);
   draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
@@ -947,6 +1021,7 @@ const sendTo = (t, name, text, files = [], topic) => inRunQ(() => api("/api/say"
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
+  unmic(true);  // sent by hand while listening: once
   if (sending) return;
   sending = true;
   try { await sendMessage(); } finally { sending = false; }
@@ -1146,6 +1221,7 @@ document.addEventListener("keydown", e => {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
+  if (who || replyTo) unmic();  // what is being heard was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
@@ -1530,6 +1606,7 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 $("msg").oninput = () => {
+  unmic(true);  // typing takes the box back
   cmdPick = 0; showCmds(); fit();
   const at = `${team}/${current}`;  // a new member's list comes with its first turn; a late answer shows only where it was asked
   if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(() => { if (document.activeElement === $("msg") && at === `${team}/${current}`) showCmds(); });
@@ -1824,7 +1901,7 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", 
 function drawShut() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
   const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
-  if (shut) hush();  // Stop voice goes with the composer
+  if (shut) { hush(); unmic(); }  // Stop voice and the mic go with the composer
   $("say").classList.toggle("shut", shut);
   $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
   $("tp-shut").hidden = !shut;
