@@ -512,6 +512,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
         if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
+            # shortcut: members write their logs and queues, so one can forge `voice` here (spoken) or `page` there
+            # (asks for a summary); if that matters, keep page marks and summaries in the run folder
             if not isinstance(e.get("voice", ""), str):  # members write their logs; the page speaks it
                 del e["voice"]
             entries.append(e)
