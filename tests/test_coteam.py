@@ -8149,7 +8149,10 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual(split("Hi\n\n<voice>a</voice>\n<aside>b</aside>\n", ["voice", "aside"]), ("Hi", {"aside": "b", "voice": "a"}))
         self.assertEqual(split("Hi\n\n<aside>b</aside>\n<voice>a</voice>", ["voice", "aside"]), ("Hi", {"voice": "a", "aside": "b"}))
         self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("b", {"voice": "a", "aside": "b"}))  # the first one's words
-        self.assertEqual(split("<voice>" + "w " * 900 + "</voice>", ["voice"])[0], "w " * 500)  # shown capped as the feed's text is
+        self.assertEqual(split("<aside></aside><voice>a</voice>", ["voice", "aside"]), ("a", {"voice": "a", "aside": ""}))  # the first with words
+        self.assertEqual(split("<aside></aside><voice> </voice>", ["voice", "aside"])[0], "<aside></aside><voice> </voice>")  # none has: the text
+        shown, said = split("<voice>" + "w " * 900 + "</voice>", ["voice"])
+        self.assertEqual((shown, said["voice"]), (" ".join(["w"] * 900), " ".join(["w"] * 900)[:plugins.CUT_MAX]))  # whole on show, capped in the feed
         self.assertEqual(split("Hi <voice>a</voice> and more", ["voice"]), ("Hi <voice>a</voice> and more", {}))
         self.assertEqual(split("Hi <voice>a</voice>", ["voice", "not a tag!", None, 5]), ("Hi", {"voice": "a"}))
         self.assertEqual(plugins.hold_back("Hi <as", ["voice", "aside"]), "Hi ")

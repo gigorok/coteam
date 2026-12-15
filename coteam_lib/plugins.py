@@ -461,14 +461,16 @@ def hold_back(text, tags):
 
 def split_cuts(text, tags):
     """(the text to show, {tag: its summary}) for the blocks at the very end of text, whatever their order. A text that is only blocks
-    shows the first one's words (up to CUT_MAX characters), or the text itself if they have none."""
+    shows the whole words of the first block that has any (only each summary in the dict is capped at CUT_MAX), or the text itself if none has."""
     said, orig, first = {}, text, ""
     tags = cut_tags(tags)
     while True:
         for tag in tags:
             m = _cut_res(tag)[0].search(text)
             if m and tag not in said:
-                said[tag] = first = " ".join(m[1].split())[:CUT_MAX]  # found from the end: the last one set is the first in the text
+                words = " ".join(m[1].split())
+                said[tag] = words[:CUT_MAX]
+                first = words or first  # found from the end: the last one set is the first in the text
                 text = text[:m.start()].rstrip()
                 break
         else:
