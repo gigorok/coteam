@@ -880,7 +880,7 @@ console.log(JSON.stringify(out));
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
         load = page[page.index("async function loadCfg"):page.index("function hireClis")]
-        js2 = js.split("const out = [];")[0] + "let effortList;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
+        js2 = js.split("const out = [];")[0] + "let effortList, cfgSent = 0, cfgLoad = 0;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
 cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
 """
         before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
@@ -2791,7 +2791,7 @@ const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let voiceAsk", "\n") + part(settings, "const askVoices", "\n") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
+    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let sayVoices", "\n") + part(settings, "function loadVoices(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -2913,6 +2913,31 @@ $("h-cli").value = "claude";
   await tick();  // the first answer (no voices) comes now
   late.forEach(r => r()); await tick(); await tick(); await tick();
   o.left.push(store["coteam.voice"]);
+  // a failed "Your models" save after General was left: the page's error line
+  cfg = conf(false); drawAppSettings(); const eb = $("cfg-codex-newmodel"); eb.value = "bad id"; eb.onkeydown({key: "Enter"}); goneForm(); drawToolSettings("whisper"); $("err").textContent = "";
+  await tick(); calls.shift().ok(cfg); await tick(); calls.shift().no(new Error("bad model id")); await tick(); o.left.push($("err").textContent);
+  // a Silero save that ends after General opened: General's own voices request is older than the save's, and the newest answer does both, the cleanup and the picker
+  const xenia2 = {name: "Silero xenia", lang: "ru_RU"}, pickerNow = () => all($("app-form"), e => e.attrs.id === "set-voice")[0].kids.flatMap(k => all(k, e => e.tag === "option")).map(e => e.attrs.value);
+  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: false}}; calls.length = 0; sayList = []; store["coteam.voice"] = "say:Silero xenia";
+  drawToolSettings("silero"); const pyB = $("cfg-silero-python"); pyB.value = "/v/q"; pyB.onchange({target: pyB});
+  held = []; drawAppSettings(); const general2 = held; held = null;  // General opens: its voices request waits
+  sayList = [xenia2]; calls.shift().ok({...conf(true), silero: {python: "/v/q", model: "/m/ru.pt", ok: true}}); await tick(); await tick(); await tick();
+  o.race = [pickerNow().includes("say:Silero xenia"), store["coteam.voice"]];  // listed now; the saved choice stays
+  general2.forEach(r => r()); await tick(); await tick(); await tick();
+  o.race.push(pickerNow().includes("say:Silero xenia"));  // the older answer (none) changes nothing
+  // a late /api/config answer can't undo a newer load, nor a save sent after it
+  const finWith = (b, c) => { b.find(x => x.u === "/api/config").ok(c); b.find(x => x.u === "/api/models").ok(modelList); b.find(x => x.u === "/api/efforts").ok(effortList); };
+  const cw = (ok, model = "/m") => ({...conf(true), whisper: {bin: "", model, ok}});
+  calls.length = 0; cfgErr = "";
+  const l1 = loadCfg(), c1 = take(), l2 = loadCfg(), c2 = take();
+  finWith(c2, cw(true)); await l2; finWith(c1, cw(false)); await l1;
+  o.loads = [cfg.whisper.ok];  // the older load came last
+  const l3 = loadCfg(), c3 = take(); saveCfg("whisper", "model", "/m2", {}, el("span", "ferr", ""));
+  calls.shift().ok(cw(true, "/m2")); await tick(); finWith(c3, cw(false)); await l3;
+  o.loads.push(cfg.whisper.model, cfg.whisper.ok);  // the load was sent before the save
+  const l4 = loadCfg(), c4 = take(), l5 = loadCfg(), c5 = take();
+  c5.find(x => x.u === "/api/config").no(new Error("server down")); c5.find(x => x.u === "/api/models").ok(modelList); c5.find(x => x.u === "/api/efforts").ok(effortList); await l5;
+  finWith(c4, cw(true)); await l4; o.loads.push(cfgErr); cfgErr = "";
   // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
@@ -2933,7 +2958,9 @@ $("h-cli").value = "claude";
         self.assertEqual(out["general"], [0, 0, 0, 0])
         # [dead while loading, nothing drawn yet, Silero drawn, live again; Whisper's late answer: not drawn, still Silero, live; Templates opened meanwhile: Silero stays, no General; another page: no Whisper]
         self.assertEqual(out["late"], [True, True, True, False, False, True, False, True, False, False])
-        self.assertEqual(out["left"], [False, "", "Couldn't save the silero setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "say:Silero xenia"])
+        self.assertEqual(out["left"], [False, "", "Couldn't save the silero setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "say:Silero xenia", "Couldn't save the codex models: bad model id"])
+        self.assertEqual(out["race"], [True, "say:Silero xenia", True])
+        self.assertEqual(out["loads"], [True, "/m2", True, "server down"])
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
         dropped, kept = ["", ""], lambda v: [v, "ru-RU"]

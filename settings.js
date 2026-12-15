@@ -281,7 +281,6 @@ async function openAppSettings(sub, name) {  // on opening only: nothing here ch
   else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);
   else ++tplOpen;  // already open (its own save renamed it, or Back to it): keep it, but a load still on its way must not replace it
 }
-let cfgSent = 0, cfgDone = 0;  // save numbers: an answer older than one already applied is stale
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
   try {
@@ -289,13 +288,14 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
     if (n < cfgDone) return;
     cfgDone = n; cfg = r;
   } catch (e) {
-    if (err.isConnected) err.textContent = e.message; else $("err").textContent = `Couldn't save the ${k} setting: ${e.message}`;  // its form is gone (another tab): the page's error line
+    saveFailed(err, `the ${k} setting`, e);
     field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : (k === "terminal" ? cfg.terminal : cfg[k]?.[what]) || ""; return; }
   if (k === "terminal") return;
   if (k === "whisper") { delete lastDraw.members; return toolState(k); }  // the chat's mic buttons are drawn anew
   if (k === "silero") return toolState(k);
   cliState(k); hireClis();
 }
+function saveFailed(err, what, e) { if (err.isConnected) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its form is gone (another tab): the page's error line
 function toolState(k) { const s = $(`cfg-${k}-sum`); if (s) s.textContent = cfg[k]?.ok ? "on" : "not found"; }  // a save can end after its tab was left
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();
@@ -314,7 +314,7 @@ function ownModels(k) {
       if (n >= cfgDone) { cfgDone = n; cfg = r; }
       draw(); done();
       modelList = await api("/api/models", null, null);
-    } catch (e) { err.textContent = e.message; return; }
+    } catch (e) { saveFailed(err, `the ${k} models`, e); return; }
     const sel = $(`cfg-${k}-model`), v = sel?.value;  // none once the form is gone
     if (sel) sel.replaceChildren(h("option", { value: "" }, "CLI default"), ...modelChoices(k, v).map(([x, name]) => h("option", { value: x, selected: x === v }, name)));
     showModels();
@@ -333,8 +333,11 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
-let voiceAsk = 0;  // the newest /api/voices answer wins: an older one predates a later save
-const askVoices = () => { const n = ++voiceAsk; return api("/api/voices", null, null).then(v => n === voiceAsk ? v : Promise.reject(new Error("stale"))); };
+let sayVoices = [], voiceAsk = 0, voicesDraw = null;  // the server's voices; voicesDraw: General's picker refill while it is on screen
+function loadVoices() {  // the newest answer wins (an older one predates a later save), and does both: the cleanup and the picker
+  const n = ++voiceAsk;
+  return api("/api/voices", null, null).then(v => { if (n === voiceAsk) { sayVoices = v; dropGoneVoice(v); voicesDraw?.(); } }).catch(() => {});  // a server not restarted yet has none
+}
 const tag = lang => lang.replaceAll("_", "-");  // `say` writes zh_Hant_TW
 const keepVoice = (want, v) => { try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {} };
 function dropGoneVoice(v) {  // v: the server's voices
@@ -345,6 +348,7 @@ function dropGoneVoice(v) {  // v: the server's voices
 }
 // Whisper and Silero, each on a tab of its own: the paths, each saved on its own, and whether the server finds the tool
 function drawToolSettings(k) {
+  voicesDraw = null;
   if (cfgErr) return $("app-form").replaceChildren(el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`));
   const err = el("span", "ferr", ""), [about, fields] = {
     whisper: ["The mic can use whisper.cpp instead of the browser's recognition: install it and download a ggml model yourself. The audio stays on this Mac.",
@@ -353,7 +357,7 @@ function drawToolSettings(k) {
       [["python", "Python", "Full path to the python of a venv with torch.", "/path/to/venv/bin/python"],
         ["model", "Model", "Full path to a Russian model file. It runs as code, so keep it where members can't write.", "/path/to/v5_6_ru.pt"]]],
   }[k];
-  const saved = () => k === "silero" && askVoices().then(dropGoneVoice).catch(() => {});  // a Silero voice saved in General may be gone now
+  const saved = () => k === "silero" && loadVoices();  // a Silero voice saved in General may be gone now
   $("app-form").replaceChildren(h("div", { class: "grp" }, h("div", { class: "body" },
     h("div", null, el("b", "", "Status "), h("span", { class: "muted", id: `cfg-${k}-sum` })), el("div", "muted", about), ...fields.map(([what, name, note, placeholder]) => {
       const save = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.[what] || "")) saveCfg(k, what, e.target.value, e.target, err).then(saved); };
@@ -376,7 +380,6 @@ function drawAppSettings() {
     h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
       h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
-  let sayVoices = [];  // the server's `say` voices, downloaded ones included; none off macOS
   const voices = h("select", { id: "set-voice", onchange: e => {  // its language goes along, for the mic
     const want = e.target.value;
     keepVoice(want, want.startsWith("say:") ? sayVoices.find(v => `say:${v.name}` === want) : synth.getVoices().find(v => v.voiceURI === want));
@@ -396,17 +399,12 @@ function drawAppSettings() {
     micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
   };
-  const loadVoices = () => askVoices().then(v => {
-    sayVoices = v;
-    dropGoneVoice(v);
-    fillVoices();
-  }).catch(() => {});  // a server not restarted yet has none
   if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
   const hears = Recognition || cfg.whisper?.ok;  // the browser's recognition, or Whisper
   if (hears) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
   if (synth || hears) {
     fillVoices(); if (synth) synth.onvoiceschanged = fillVoices;
-    loadVoices();
+    voicesDraw = fillVoices; loadVoices();
   }
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
