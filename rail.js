@@ -12,6 +12,7 @@ async function loadOverview() {
     for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
+  if (document.hidden) poll(voiceTick)();  // Coteam.app asks for this every 10 s while hidden, when page timers may be slowed: the feed goes on
   if (view === "team" && tab === "chat" && logKey) readLog();  // back on a page that was hidden; logKey is null while the chat switches
   toastLeads();
   drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show
@@ -536,7 +537,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
-  if (view !== "team" || tab !== "chat") leaveChat();  // at once: Stop voice is out of sight
+  if (view !== "team" || tab !== "chat") leaveChat();  // at once: the mic and a conversation end (what is being read goes on)
   if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
   $("main").classList.toggle("chat", view === "team" && tab === "chat");
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)
@@ -584,7 +585,7 @@ function drawPanel() {
 }
 
 function switchTeam(t) {
-  hush(); stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
+  stash(); swapDraft(null); team = t; $("hire").reset();  // a half-filled hire form is not the next team's
   $("queue").hidden = true; delete $("queue").dataset.k;  // the old team's queue must not stay clickable
   members = []; current = null; topic = ""; next = 0; wantMember = null; setReply();
   $("log").replaceChildren(); pin(true);  // pin() hides the ↓ button

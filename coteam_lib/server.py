@@ -140,6 +140,11 @@ def serve(port):
                     return self.reply(200, app_config())
                 if u.path == "/api/voices":  # this Mac's, for any team
                     return self.aside(lambda: (voices(), "application/json"))
+                if u.path == "/api/spoken":  # every team's spoken summaries after a cursor, from one file
+                    after = parse_qs(u.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
+                    if after is not None and not after.isdigit():
+                        raise Err("after takes the next of an earlier answer")
+                    return self.reply(200, spoken(int(after) if after is not None else None))
                 if u.path == "/api/schedules":  # every team's automations, or ?team=X's
                     return self.reply(200, schedules(team=q.get("team") or None))
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
@@ -280,7 +285,7 @@ def serve(port):
                     return self.reply(200, {"ok": True, "notes": archive()})
                 if self.path == "/api/say":  # the reply carries the turn's id: the page follows it if it is filed elsewhere
                     turn = uuid.uuid4().hex[:12]
-                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("lang")), "turn": turn})
+                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("lang"), b.get("voice")), "turn": turn})
                 actions = {
                     "/api/move": lambda: move(to_id(s("name")), s("turn"), b.get("topic") or None, "you"),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
@@ -294,7 +299,6 @@ def serve(port):
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
                     "/api/model": lambda: set_model(to_id(s("name")), need("model")),
                     "/api/effort": lambda: set_effort(to_id(s("name")), need("effort")),
-                    "/api/voice": lambda: set_voice(to_id(s("name")), b.get("on")),
                     "/api/cli": lambda: set_cli(to_id(s("name")), need("cli"), b.get("session")),
                 }
                 if self.path not in actions:

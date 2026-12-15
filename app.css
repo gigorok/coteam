@@ -752,15 +752,12 @@
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
   #runbtn[hidden] { display: none; }
-  #voicebtn, #micbtn, #talkbtn { color: var(--muted); background: none; border-color: transparent; }
-  #voicebtn:hover:not(:disabled), #micbtn:hover, #talkbtn:hover { color: var(--text); background: var(--raise); }
+  #micbtn, #talkbtn { color: var(--muted); background: none; border-color: transparent; }
+  #micbtn:hover, #talkbtn:hover { color: var(--text); background: var(--raise); }
   #say #micbtn[aria-pressed="true"], #say #talkbtn[aria-pressed="true"] { color: #fff; background: var(--block); }  /* listening, or in a conversation */
-  #say #voicebtn[aria-pressed="true"] { color: var(--focus); background: color-mix(in srgb, var(--focus) 16%, transparent); }
-  #voicebtn[aria-pressed="true"] .off, #voicebtn[aria-pressed="false"] .on { display: none; }
-  #hush { flex: none; white-space: nowrap; }
   #micnote { flex: none; font-size: 12px; white-space: nowrap; color: var(--muted); }
   #micnote:empty { margin-right: -8px; }  /* takes no gap; not display:none, or its first word isn't announced */
-  #voicebtn[hidden], #micbtn[hidden], #talkbtn[hidden], #hush[hidden] { display: none; }
+  #micbtn[hidden], #talkbtn[hidden] { display: none; }
   #ctxring { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 50%; }
   #ctxring:hover, #ctxring[aria-expanded="true"] { background: var(--raise); }
   #runbtn:not([hidden]) ~ #ctxring { margin-left: 0; }
@@ -941,7 +938,7 @@
   #lims { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 5px 14px; font-size: 12px; background: var(--panel); border-top: 1px solid var(--line); }
   .limrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
   /* a column of its own beside the limits, so a narrow bar scrolling sideways never goes under it */
-  #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 22px; }
+  #lims:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 22px; }
   .limwork { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
   .limwork:hover, .limwork[aria-expanded=true] > span:last-child { text-decoration: underline; }
   .limwork.muted { color: var(--muted); }
@@ -962,6 +959,7 @@
   .limawake.muted { color: var(--muted); }
   .limawake.active { color: var(--done); font-weight: 600; }
   .limawake:disabled { opacity: .55; cursor: default; }
+  .limvoice { display: inline-flex; align-items: center; gap: 14px; }
   /* over the page, not in the bar's flow: the bar keeps its height, so --limh doesn't change and a long chat isn't laid out again on every click; they open upward */
   .limnote { position: absolute; left: 8px; width: max-content; max-width: calc(100% - 16px); bottom: calc(100% + 4px); z-index: 5; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--bg); border-radius: 4px; border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .15); }
   /* who is working, and keep awake; limPlace (app.js) sets left and max-height for these and the note */

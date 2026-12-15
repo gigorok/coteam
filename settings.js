@@ -399,7 +399,7 @@ function drawAppSettings() {
     micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
       .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
   };
-  if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud in chats with voice answers on."), voices));
+  if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud while Voice in the bottom bar is on."), voices));
   const hears = Recognition || cfg.whisper?.ok;  // the browser's recognition, or Whisper
   if (hears) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
   if (synth || hears) {

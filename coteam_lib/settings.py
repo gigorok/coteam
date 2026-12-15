@@ -176,7 +176,8 @@ def sandbox_locked(git):
     locked = [h / "team.json", h / "roster.json", h / "team.json.tmp", h / "roster.json.tmp", h / "usage.jsonl", core.SELF.parent / "skills",
               *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES),
               r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-              r / "automations.json", r / "automations.json.tmp", r / "automations.json.lock", *others]
+              r / "automations.json", r / "automations.json.tmp", r / "automations.json.lock",
+              r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock", *others]
     if git:
         locked += [git[1] / "hooks", git[1] / "config", *(git[1] / "worktrees" / "*" / f for f in ("gitdir", "commondir", "config.worktree"))]
     return locked

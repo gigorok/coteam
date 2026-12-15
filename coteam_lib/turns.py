@@ -168,7 +168,7 @@ def team_links():
 
 DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 
-# Added to the prompt of a page message while the member's voice is on; the chat shows only what the human typed
+# Added to the prompt of a page message sent with the page's voice switch on; the chat shows only what the human typed
 VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
               "<voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, "
               "numbers, lists or markdown.]")
@@ -178,6 +178,77 @@ VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # 
 # shortcut: a literal <voice> in prose, with no backtick after it, holds back the rest until the answer arrives
 DRAFT_TAIL = re.compile(r"<(?:v(?:o(?:i(?:ce?)?)?)?)?\Z|<voice>(?:(?!</?voice>)[^`])*(?:</voice>\s*)?\Z")
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
+
+
+SPOKEN_MAX = 128 * 1024  # bytes of the feed: the newest half stays when it grows past this
+SPOKEN_PAGE = 50  # items a read gives at most
+SPOKEN_WAIT = 1.0  # seconds a turn waits for the feed's lock before it gives its summary up
+
+
+def spoken_text(p):
+    """The feed's text: "" for a file that isn't there. Anything else that fails (open_safe's Err: a cut racing the read, or a
+    file that isn't plain) is retried once, then raised: it is not an empty feed, so a cursor must not take it for one."""
+    for i in range(2):
+        try:
+            with open_safe(p, "r") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+        except Err:
+            if i:
+                raise
+            time.sleep(0.05)
+
+
+def spoken_items(text):
+    """The feed's items (ids rising), shape-checked: the file is coteam's own, but a damaged line is skipped like a log's."""
+    out = []
+    for line in text.splitlines():
+        try:
+            e = log_entry(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and type(e.get("id")) is int and isinstance(e.get("text"), str) and (not out or e["id"] > out[-1]["id"]):
+            out.append({k: e.get(k) if isinstance(e.get(k), str) else None for k in ("ts", "team", "team_name", "member", "display", "topic", "turn")}
+                       | {"id": e["id"], "text": e["text"]})
+    return out
+
+
+def add_spoken(name, m, said, msg):
+    """Append one spoken summary to ROOT/spoken.jsonl, the feed of every team's answers to the human's page messages (`GET
+    /api/spoken`). Turns run in processes of their own, so it is a file: one lock, ids rising by one, the newest half kept when
+    it grows. Best effort: a failure here never fails the turn, and a lock held for SPOKEN_WAIT gives the summary up rather than
+    stall the turn's events. It keeps the names as of now, so a renamed, fired or archived one is no lookup later. The topic is
+    the turn's now (a filing counts); the lines are plain json.dumps (ASCII escapes), so a lone surrogate or U+2028 in a text or
+    name can't fail the write or split a line; a last line a crash left without its newline is ended first, so it can't swallow this one.
+    shortcut: a deleted file restarts the ids at 1; a page holding a higher cursor is told the new end and skips what came since."""
+    p = core.ROOT / "spoken.jsonl"
+    with contextlib.suppress(Err, OSError, ValueError):  # a ValueError (a bad character) never fails the turn either
+        with locked(None, block=False, wait=SPOKEN_WAIT, at=core.ROOT / "spoken.jsonl.lock") as got:
+            if not got:
+                return
+            text = spoken_text(p)
+            items = spoken_items(text)
+            item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM),
+                    "member": name, "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn"), "text": said}
+            line = json.dumps(item) + "\n"
+            with open_safe(p, "a") as f:
+                f.write(("\n" if text and not text.endswith("\n") else "") + line)
+            if p.stat().st_size > SPOKEN_MAX:
+                keep = items[len(items) // 2:] + [item]
+                replace_safe(p, "".join(json.dumps(i) + "\n" for i in keep))
+
+
+def spoken(after=None):
+    """{next, items}: the summaries after the cursor `after` (the `next` of an earlier answer), SPOKEN_PAGE at most. Without a
+    cursor only `next`, so history is never read; a cursor past the end (the file was replaced) gets the end back. A feed that
+    can't be read is an error (Err), never an empty feed, so a cursor never goes back for it."""
+    items = spoken_items(spoken_text(core.ROOT / "spoken.jsonl"))
+    end = items[-1]["id"] if items else 0
+    if after is None:
+        return {"next": end}
+    new = [i for i in items if i["id"] > after][:SPOKEN_PAGE]
+    return {"next": new[-1]["id"] if new else min(after, end), "items": new}
 
 
 def split_voice(text):
@@ -221,13 +292,16 @@ def run_turn(name, msg):
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
+    # the page's switch travels with the message (`voice: true`). The roster's `voice` is the mark that the member was ever asked,
+    # so its session may go on adding blocks (a later message from the lead, the switch off): cut them too.
+    asked = msg.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
+    voiced = asked or "voice" in m
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
+        if asked:
+            r[name].setdefault("voice", False)  # no migration: an old flag, true or false, already marks the member
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
-    asked = m.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
-    # once it was on, the session may go on adding blocks (a later message from the lead, voice switched off): cut them too
-    voiced = "voice" in m
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
     offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
@@ -337,6 +411,7 @@ def run_turn(name, msg):
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
     heard = ""  # the spoken summary logged with `answer`
+    pending = ""  # the last summary a text event had since the last result: what a result with none of its own gives the feed
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -395,6 +470,7 @@ def run_turn(name, msg):
                 value, said = split_voice(value) if voiced else (value, "")
                 tlog(name, value, **({"voice": said} if said and asked else {}))
                 answer, heard = value, said
+                pending = said or pending
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -416,12 +492,17 @@ def run_turn(name, msg):
                     value = file_turn(value)
                 value, said = split_voice(value) if voiced else (value, "")
                 text = value or answer
+                feed, pending = said or pending, ""  # whatever becomes of this result, its summary is not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         tlog(name, value, **({"voice": said} if said and asked else {}))
                     elif said and asked and said != heard:  # only the result has the block: a line of its own, as for a bare block
                         tlog(name, said, voice=said)
+                    # The feed gets a summary only here, once per result that is delivered: a turn that fails or is stopped
+                    # before one says nothing, and a summary said on the way and repeated by the result isn't twice
+                    if asked and feed:
+                        add_spoken(name, m, feed, msg)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
@@ -432,6 +513,7 @@ def run_turn(name, msg):
             elif kind == "error":
                 draft = ""
                 drop_draft()
+                pending = ""
                 if done:  # a later result failing must not lose the report already written
                     tlog("coteam", f"a later result failed: {value}", "error")
                 else:
