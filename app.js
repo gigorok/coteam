@@ -15,23 +15,60 @@ function h(tag, props, ...kids) {
 const el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
 
 // Image viewer: a plain click on an image link opens it here; Cmd/Ctrl/Shift/middle click keep the link's own behaviour.
-let lightbox, lightFrom;
+// The set to flip through is read from the DOM at that moment: the image links shown in the message the link is in (a chat entry or
+// a queued message), one per URL, in the order shown; no wrap-around. shortcut: a log redrawn while it is open doesn't change the set,
+// and closing then puts the focus on the same URL in the message if it is still there, else on the message box.
+let lightbox, lightFrom, lightBox;
+const imgName = a => (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
 function viewImage(e) {
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  const a = e.currentTarget, name = (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
+  const a = e.currentTarget, box = a.closest(".entry, #queue li");
+  const all = box ? [...box.querySelectorAll("a:has(> img)")].filter(x => x.getClientRects().length) : [];  // not the hidden card or original
+  const set = all.filter((x, i) => all.findIndex(y => y.href === x.href) === i);
+  let at = set.findIndex(x => x.href === a.href);
+  if (at < 0) { set.splice(0, set.length, a); at = 0; }
+  lightFrom = a; lightBox = box;
   if (!lightbox) {
     lightbox = h("dialog", { id: "lightbox", "aria-label": "Image" });
     // a click on the backdrop closes: not one on the image or the bar
     lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "stage") lightbox.close(); };
-    lightbox.onclose = () => { lightbox.replaceChildren(); if (lightFrom && lightFrom.isConnected) lightFrom.focus({ preventScroll: true }); };
+    lightbox.onclose = () => {
+      lightbox.replaceChildren();
+      const same = lightBox?.isConnected && [...lightBox.querySelectorAll("a:has(> img)")].find(x => x.href === lightFrom.href);
+      const from = lightFrom.isConnected ? lightFrom : same || $("msg");
+      from.focus({ preventScroll: true });
+      let p = from.parentElement;
+      while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+      const r = from.getBoundingClientRect(), c = p ? p.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      if (r.bottom < c.top || r.top > c.bottom) from.scrollIntoView({ block: "nearest" });  // only if it is out of sight
+    };
     document.body.append(lightbox);
   }
-  const img = h("img", { src: a.href, alt: name });
   const close = h("button", { type: "button", "aria-label": "Close", onclick: () => lightbox.close() }, "×");
-  img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));
-  lightFrom = a;
-  lightbox.replaceChildren(h("div", { class: "bar" }, h("span", { title: name }, name), close), h("div", { class: "stage" }, img));
+  const count = el("span", "of"), stage = el("div", "stage");
+  // aria-disabled, not disabled: the button the focus is on may become the dead end and must keep it (and the arrow keys with it)
+  const nav = (d, label, mark) => h("button", { type: "button", class: `nav ${d < 0 ? "prev" : "next"}`, "aria-label": label, onclick: () => step(d) }, mark);
+  const prev = nav(-1, "Previous image", "‹"), nextB = nav(1, "Next image", "›");
+  function show() {
+    const cur = set[at], name = imgName(cur), img = h("img", { src: cur.href, alt: name });
+    img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));  // a late answer of an earlier image lands on a node that is gone
+    lightFrom = cur.href === a.href ? a : cur;  // closing goes back to the link clicked unless the viewer moved on
+    bar.firstChild.textContent = name; bar.firstChild.title = name;
+    count.textContent = `${at + 1} / ${set.length}`;
+    prev.setAttribute("aria-disabled", at === 0); nextB.setAttribute("aria-disabled", at === set.length - 1);
+    stage.firstChild.replaceWith(img);  // the buttons stay, so the focus on one of them does too
+  }
+  function step(d) { if (at + d >= 0 && at + d < set.length) { at += d; show(); } }
+  const bar = h("div", { class: "bar" }, el("span"), set.length > 1 && count, close);
+  lightbox.onkeydown = ev => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    ev.preventDefault(); ev.stopPropagation();  // the page behind (the Live lanes' keys) doesn't hear them
+    step(ev.key === "ArrowLeft" ? -1 : 1);
+  };
+  stage.append(el("span"), ...set.length > 1 ? [prev, nextB] : []);
+  lightbox.replaceChildren(bar, stage);
+  show();
   lightbox.showModal();
   close.focus();
 }

@@ -4779,6 +4779,117 @@ console.log(JSON.stringify(out));
         self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Artifacts preview
         self.assertIn("onclick: img ? viewImage : null", page)  # Artifacts' Open button, images only
 
+    def test_page_image_viewer_flips_through_the_images_of_one_message(self):
+        # app.js's viewer under node with a tiny fake DOM; the look (buttons that stay put, readable over white) is checked in headless Chrome
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        js = r"""
+class N {
+  constructor(tag) { this.tag = tag; this.kids = []; this.parentElement = null; this.className = ""; this.attrs = {}; this.focused = 0; }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get firstChild() { return this.kids[0]; }
+  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  set textContent(v) { this.kids = [v]; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === "href") { this.href = "http://x" + v; const u = new URL(this.href); this.pathname = u.pathname; } }
+  contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
+  lose() { if (focused && this.contains(focused)) focused = null; }  // a node taken out of the page, or moved, loses the focus
+  append(...ns) { for (const n of ns) { if (typeof n !== "string") { n.lose(); n.parentElement?.kids.splice(n.parentElement.kids.indexOf(n), 1); n.parentElement = this; } this.kids.push(n); } }
+  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") { k.lose(); k.parentElement = null; } this.kids = []; this.append(...ns); }
+  replaceWith(n) { const p = this.parentElement; if (!p) return; this.lose(); p.kids.splice(p.kids.indexOf(this), 1, n); n.parentElement = p; this.parentElement = null; }
+  get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === document.body; }
+  closest(sel) {  // ".entry, #queue li": a class, or an li inside #queue
+    const is = (n, s) => s === "#queue li" ? n.tag === "li" && n.closest("#queue") : s[0] === "#" ? n.attrs.id === s.slice(1) : n.className.split(" ").includes(s.slice(1));
+    for (let n = this; n; n = n.parentElement) if (sel.split(", ").some(s => is(n, s))) return n;
+    return null;
+  }
+  getClientRects() { for (let n = this; n; n = n.parentElement) if (n.hidden) return []; return [1]; }  // display: none somewhere above
+  querySelectorAll() { const out = []; const walk = n => n.children.forEach(k => { if (k.tag === "a" && k.children.some(c => c.tag === "img")) out.push(k); walk(k); }); walk(this); return out; }
+  focus() { focused = this; }
+  getBoundingClientRect() { return this.rect || { top: 0, bottom: 10 }; }
+  scrollIntoView() { scrolled.push(this); }
+  showModal() { this.open = true; } close() { this.open = false; this.onclose?.(); }
+}
+let focused = null; const scrolled = [];
+const document = { body: new N("body"), createElement: tag => new N(tag) };
+const msgBox = new N("textarea"), $ = id => msgBox; document.body.append(msgBox);
+const active = () => focused && focused.isConnected ? focused : document.body;  // a node that leaves the page loses the focus, as in a browser
+const drop = n => { n.parentElement.kids.splice(n.parentElement.kids.indexOf(n), 1); n.parentElement = null; };
+const getComputedStyle = () => ({ overflowY: "visible" }), innerHeight = 100;
+""" + app[app.index("function h("):app.index("// Image viewer")] + app[app.index("// Image viewer"):app.index('let view = "dash"')] + r"""
+const link = (path, cls) => { const a = h("a", { href: "/api/file?path=" + path, class: cls || "", onclick: viewImage }, h("img")); return a; };
+const click = a => a.onclick({ currentTarget: a, button: 0, preventDefault() {} });
+const box = (cls, ...kids) => { const b = h("div", { class: cls }, ...kids); document.body.append(b); return b; };
+const bar = () => lightbox.children[0], stage = () => lightbox.children[1];
+const state = () => { const k = n => stage().children.find(c => c.className.includes(n)); return [bar().textContent, stage().children[0].tag + ":" + (stage().children[0].alt || stage().children[0].textContent), k("prev")?.attrs["aria-disabled"], k("next")?.attrs["aria-disabled"]]; };
+const key = k => { const r = [false, false]; lightbox.onkeydown({ key: k, preventDefault() { r[0] = true; }, stopPropagation() { r[1] = true; } }); return r; };
+const out = {};
+// three images of one message in the order shown, then a report card's two shots under the same entry
+const a1 = link("/t/a.png"), a2 = link("/t/b.png"), a3 = link("/t/c.png"), s1 = link("/t/d.png"), s2 = link("/t/e.png");
+const msg = box("entry msg", h("div", { class: "thumbs" }, a1, a2, a3), h("div", { class: "rc-shots" }, s1, s2));
+click(a2); out.open = state(); out.count = bar().children.map(c => c.className || c.attrs["aria-label"]);
+out.keys = [key("ArrowRight")[0], state(), key("ArrowRight")[0], state(), key("ArrowRight")[0], state()];  // 3rd of 5: right to the end, no wrap
+out.end = [key("ArrowRight")[0], state()];
+const next = stage().children.find(c => c.className.includes("next")), prev = stage().children.find(c => c.className.includes("prev"));
+key("ArrowLeft"); next.focus(); next.onclick(); out.focus = [active() === next, state()[3]];  // a clicked button that becomes the dead end keeps the focus ...
+prev.focus(); prev.onclick(); out.focus.push(active() === prev, key("ArrowLeft")[0]);  // ... and the arrow keys go on working
+prev.onclick(); prev.onclick(); prev.onclick(); prev.onclick(); out.back = state();
+out.keysBack = [key("ArrowLeft")[0], state()[1]]; out.startEdge = state()[2];
+lightbox.onclick({ target: lightbox }); out.closed = [lightbox.open, active() === a1];
+// an image that fails to load shows the text and flips on; a late failure of an earlier one changes nothing
+click(a1); const first = stage().children[0]; key("ArrowRight"); first.onerror(); out.late = state();
+const cur = stage().children[0]; cur.onerror(); out.broken = state(); key("ArrowRight"); out.afterBroken = state()[1]; lightbox.close();
+// a queued message: the text and the thumbs are siblings inside the li, and its three images flip too
+const q1 = link("/t/q1.png"), q2 = link("/t/q2.png"), q3 = link("/t/q3.png"), other = link("/t/o.png");
+const queue = box(""); queue.setAttribute("id", "queue");
+const li = h("li", null, h("div", { class: "qt" }, "words"), h("div", { class: "thumbs" }, q1, q2, q3)), li2 = h("li", null, h("div", { class: "thumbs" }, other));
+queue.append(li, li2);
+click(q2); out.queue = [state()[0], key("ArrowRight")[0], state()[0]]; lightbox.close();
+click(other); out.queue2 = [bar().children.length, stage().children.length]; lightbox.close();  // the next queued message is not in the set
+// a report card whose screenshot the body names again: shown once; opened from the second copy it starts at its URL, and closing returns to that copy
+const c1 = link("/t/c1.png"), c2 = link("/t/c2.png"), dup = link("/t/c1.png");
+const rc = h("div", { class: "rc" }, c1, c2), original = h("div", { class: "original" }, "as written");
+const card = box("entry", rc, h("div", { class: "body" }, dup), original); original.hidden = true;
+click(dup); out.dup = [state()[0]]; lightbox.close(); out.dup.push(active() === dup);
+click(c1); key("ArrowRight"); key("ArrowLeft"); lightbox.close(); out.dup.push(active() === c1);  // flipped back to the same URL: the clicked link
+click(c2); key("ArrowLeft"); lightbox.close(); out.dup.push(active() === c1);  // moved on: the link of the image shown
+// switched to Original: the card is hidden and only the visible copy counts
+rc.hidden = true; original.hidden = false; click(dup); out.orig = [bar().children.length, stage().children.length]; lightbox.close();
+// a lone image has no buttons, counter or arrow flipping (the keys are still kept from the page behind)
+const own = link("/t/own.png"); box("entry", own);
+click(own); out.own = [bar().children.length, stage().children.length, key("ArrowRight"), state()[0]]; lightbox.close();
+const lone = link("/t/lone.png"); box("", lone); click(lone); out.lone = [bar().children.length, stage().children.length]; lightbox.close();
+// the log redrawn while the viewer is open: the same URL in the message if it is still there, else the message box
+const old = link("/t/r.png"), r2 = link("/t/r2.png"), fresh = link("/t/r.png");
+const redrawn = box("entry", old, r2); click(old); old.parentElement.kids.splice(0, 1, fresh); fresh.parentElement = redrawn; old.parentElement = null; lightbox.close();
+out.redraw = [active() === fresh];
+const gone = link("/t/g.png"), g2 = link("/t/g2.png"), goneBox = box("entry", gone, g2); click(gone); drop(goneBox); lightbox.close(); out.redraw.push(active() === msgBox);
+// focus goes back to the thumbnail shown last; scrolled into view only when it is out of sight
+click(a1); key("ArrowRight"); key("ArrowRight"); a3.rect = { top: 500, bottom: 560 }; lightbox.close(); out.back_ = [active() === a3, scrolled.length];
+a2.rect = { top: 10, bottom: 50 }; click(a1); key("ArrowRight"); lightbox.close(); out.visible = [active() === a2, scrolled.length];
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        S = lambda name, n, what="img:", prev="false", nxt="false": [f"{name}{n} / 5\u00d7", what, prev, nxt]  # the bar's text: name, count, the close button
+        self.assertEqual(out["open"], S("b.png", 2))
+        self.assertEqual(out["count"], [None, "of", "Close"])
+        self.assertEqual(out["keys"], [True, S("c.png", 3), True, S("d.png", 4), True, S("e.png", 5, nxt="true")])  # the report card's shots follow the thumbnails
+        self.assertEqual(out["end"], [True, S("e.png", 5, nxt="true")])  # no wrap-around
+        self.assertEqual(out["focus"], [True, "true", True, True])  # the focus stays on the buttons clicked, even the one that became the dead end
+        self.assertEqual((out["back"], out["keysBack"], out["startEdge"]), (S("a.png", 1, prev="true"), [True, "img:"], "true"))
+        self.assertEqual(out["closed"], [False, True])  # the focus is back on the thumbnail shown last
+        self.assertEqual(out["late"], S("b.png", 2))  # an earlier image failing late changes nothing
+        self.assertEqual((out["broken"], out["afterBroken"]), (S("b.png", 2, "p:Could not load b.png."), "img:"))  # flipped past
+        self.assertEqual(out["queue"], ["q2.png2 / 3\u00d7", True, "q3.png3 / 3\u00d7"])  # a queued message's images flip, though the text sits beside them
+        self.assertEqual(out["queue2"], [2, 1])  # another queued message is not in the set
+        self.assertEqual(out["dup"], ["c1.png1 / 2\u00d7", True, True, True])  # one per URL; closing goes back to the link clicked unless the viewer moved on
+        self.assertEqual(out["orig"], [2, 1])  # the hidden card's pictures are not in the set
+        self.assertEqual(out["own"], [2, 1, [True, True], "own.png\u00d7"])  # one image: no counter or buttons, no flipping, the key doesn't reach the page
+        self.assertEqual(out["lone"], [2, 1])
+        self.assertEqual(out["redraw"], [True, True])  # after a redraw: the same URL in the message, else the message box
+        self.assertEqual((out["back_"], out["visible"]), ([True, 1], [True, 1]))  # scrolled into view only when out of sight
+
     def test_page_at_mentions_reuse_the_command_list(self):
         # checked in headless Chrome: @ at the start or after whitespace lists members (not me@example.com), a pick replaces
         # only the typed @part, keeps the text after the cursor and adds no second space; the / list works as before

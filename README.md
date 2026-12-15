@@ -283,7 +283,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.
-- A click on an image link or thumbnail opens it in a viewer; its × button, Escape or a click outside it closes it.
+- A click on an image link or thumbnail opens it in a viewer; its × button, Escape or a click outside it closes it. A message with several images (a chat one, or one waiting in the queue) flips through its shown images with ‹ ›, or the Left and Right keys; no wrap-around.
 - Artifacts lists only team results: documents and media the team made (PDFs, images, HTML and Markdown, office
   files, video, zip, csv; not source code) and work links (pull/merge requests, issues, commits, CI runs, releases,
   Jira, Confluence, Sentry, Google Docs, Figma, Notion, Linear). Artifacts and Activity show the newest 50 with a
