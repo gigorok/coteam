@@ -879,7 +879,7 @@ console.log(JSON.stringify(out));
         for o in out[2:]:  # codex on, both off or claude not installed (creation refused), config not loaded: no mark
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
-        load = page[page.index("async function loadCfg"):page.index("function hireClis")]
+        load = page[page.index("let cfgLast"):page.index("function hireClis")]
         js2 = js.split("const out = [];")[0] + "let effortList, cfgSent = 0, cfgLoad = 0;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
 cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
 """
@@ -2789,7 +2789,7 @@ const api = (u, body, t) => u === "/api/voices" ? new Promise(ok => { const v = 
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
-""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
     + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let sayVoices", "\n") + part(settings, "function loadVoices(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
@@ -2938,6 +2938,13 @@ $("h-cli").value = "claude";
   const l4 = loadCfg(), c4 = take(), l5 = loadCfg(), c5 = take();
   c5.find(x => x.u === "/api/config").no(new Error("server down")); c5.find(x => x.u === "/api/models").ok(modelList); c5.find(x => x.u === "/api/efforts").ok(effortList); await l5;
   finWith(c4, cw(true)); await l4; o.loads.push(cfgErr); cfgErr = "";
+  // a settings load overtaken by a focus load: nothing is drawn until the newer one is in, then the form shows its values
+  cfg = {}; cfgErr = ""; calls.length = 0;
+  const so = openAppSettings("whisper"), sb = take(), fo = loadCfg(), fb = take();
+  finWith(sb, cw(true, "/old")); await tick(); await tick();  // the older answer first: it is dropped, and waits
+  o.focus = [$("app-form").inert, cfg.whisper?.model ?? null];
+  finWith(fb, cw(true, "/new")); await so; await fo;
+  o.focus.push($("app-form").inert, $("cfg-whisper-model")?.attrs.value ?? null);
   // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
@@ -2960,6 +2967,7 @@ $("h-cli").value = "claude";
         self.assertEqual(out["late"], [True, True, True, False, False, True, False, True, False, False])
         self.assertEqual(out["left"], [False, "", "Couldn't save the silero setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "say:Silero xenia", "Couldn't save the codex models: bad model id"])
         self.assertEqual(out["race"], [True, "say:Silero xenia", True])
+        self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], [True, "/m2", True, "server down"])
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading

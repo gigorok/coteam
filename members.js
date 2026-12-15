@@ -84,10 +84,12 @@ let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
 let cfgSent = 0, cfgDone = 0, cfgLoad = 0;  // save numbers (settings.js): an answer older than one already applied is stale; load numbers: the same
-async function loadCfg() {  // each on its own: a failed config keeps the model and effort lists
-  const n = ++cfgLoad, sent = cfgSent;
+let cfgLast = null;  // the newest load's promise
+function loadCfg() { return cfgLast = loadCfgNow(++cfgLoad, cfgSent); }
+async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps the model and effort lists
   const [c, m, e] = await Promise.allSettled(["/api/config", "/api/models", "/api/efforts"].map(u => api(u, null, null)));
-  if (n !== cfgLoad || sent !== cfgSent) return;  // a newer load, or a save sent after this one: its answer is older than what cfg holds or will hold
+  if (n !== cfgLoad) return cfgLast;  // a newer load: its caller waits for that one, so it draws from fresh data
+  if (sent !== cfgSent) return;  // a save was sent after this load: its answer may predate what cfg holds or will hold
   if (m.status === "fulfilled") modelList = m.value;
   if (e.status === "fulfilled") effortList = e.value;
   cfgErr = c.status === "fulfilled" ? "" : c.reason.message;
