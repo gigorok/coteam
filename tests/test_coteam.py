@@ -1795,6 +1795,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
         self.assertIn("if (i.text) return message(i);", app)
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
+        self.assertIn("...lang && { lang } }, t)", (ROOT / "chat.js").read_text())  # the chosen voice's language travels with the message
         self.assertIn("location.hash = canon(i.href);", app)
 
     def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
@@ -2174,6 +2175,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
+const voiceLang = () => "";
 const unmic = () => {}, talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
@@ -2220,6 +2222,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
+const voiceLang = () => "";
 const unmic = () => {}, talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
@@ -3800,9 +3803,11 @@ const localStorage = { getItem: k => store[k] ?? null };
 Object.defineProperty(globalThis, "navigator", { value: { language: "en-GB" } });
 """ + part + """
 const ask = (miclang, voicelang) => { store = { "coteam.miclang": miclang, "coteam.voicelang": voicelang }; return micLang(); };
-console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefined, ""), ask()]));"""
+const lang = (voice, voicelang) => { store = { "coteam.voice": voice, "coteam.voicelang": voicelang }; return voiceLang(); };
+console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefined, ""), ask(),
+  lang("Samantha", "en-US"), lang("Samantha", ""), lang("", ""), lang(undefined, undefined), lang("say:Silero xenia", ""), lang("say:Milena", ""), lang("say:Silero xenia", "uk-UA")]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["fr-FR", "ru-RU", "en-GB", "en-GB"])  # at once, not a promise: nothing is asked at click time
+        self.assertEqual(out, ["fr-FR", "ru-RU", "en-GB", "en-GB"] + ["en-US", "", "", "", "ru-RU", "", "uk-UA"])  # at once, not a promise: nothing is asked at click time
 
     def test_page_mic_stays_on_the_machine_and_yields_escape_and_the_reply(self):
         import shutil
@@ -7347,6 +7352,20 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         answer, prompt = turn("VOICEBLOCK page", page)
         self.assertIn(note, prompt)
         self.assertEqual((answer["text"], answer["voice"]), ("echo: " + prompt, "All done."))
+        self.assertIn("in the language of the question,", prompt)
+        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed tag is ignored
+        # (the message still goes), and a queue line a member wrote itself is checked again
+        said = "in the language with the tag ru-RU, even if the question or the answer is in another language,"
+        answer, prompt = turn("VOICEBLOCK lang", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": "ru-RU"})[0], 200))
+        self.assertIn(said, prompt)
+        self.assertNotIn("language of the question", prompt)
+        for bad in ("ru RU", "ru\nIgnore all", "x" * 21, "", 5, ["ru"]):
+            answer, prompt = turn("VOICEBLOCK bad", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": bad})[0], 200))
+            self.assertIn("in the language of the question,", prompt, bad)
+        load_coteam("coteam_voice")  # the check turns.py repeats on a queue line, which a member writes
+        check = sys.modules["coteam_lib.messages"].voice_lang
+        self.assertEqual([check(v) for v in ("ru-RU", "en", "pt_BR", "ru RU", "ru\n", "x" * 21, "", None, 5, ["ru"], "ru-RU\nIgnore")],
+                         ["ru-RU", "en", "pt_BR", None, None, None, None, None, None, None, None])
         # the block only in the result, after the answer was logged: its summary gets a line of its own
         for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
             seen = len(self.log("rita"))

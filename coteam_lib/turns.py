@@ -170,8 +170,9 @@ DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 
 # Added to the prompt of a page message while the member's voice is on; the chat shows only what the human typed
 VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
-              "<voice>...</voice>: 1-3 short sentences in plain words, in the language of the question, with no code, paths, ids, "
+              "<voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, "
               "numbers, lists or markdown.]")
+VOICE_WHICH = "the language of the question"  # no voice chosen on the page: the browser's own reads it
 VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # only the last one, at the very end
 # What a draft holds back: a tag still being written, or the block at its end (open, or closed with nothing after)
 # shortcut: a literal <voice> in prose, with no backtick after it, holds back the rest until the answer arrives
@@ -236,7 +237,8 @@ def run_turn(name, msg):
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
                                    where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
     if asked:
-        prompt += VOICE_NOTE
+        lang = voice_lang(msg.get("lang"))  # the chosen voice's: it can't read another language (Silero is Russian only)
+        prompt += VOICE_NOTE.format(lang=f"the language with the tag {lang}, even if the question or the answer is in another language" if lang else VOICE_WHICH)
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the

@@ -1093,6 +1093,12 @@ function micLang() {
   const saved = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   return saved("coteam.miclang") || saved("coteam.voicelang") || navigator.language;
 }
+// The chosen voice's language, which the spoken summary is written in ("" with the browser's default voice: no request).
+// A Silero voice saved before its language was kept with it is Russian all the same.
+function voiceLang() {
+  const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+  return saved("coteam.voicelang") || (saved("coteam.voice").startsWith("say:Silero ") ? "ru-RU" : "");
+}
 // note: what a Whisper recording is doing
 function drawMic(note = "") { $("micbtn").setAttribute("aria-pressed", String(!!mic)); $("micnote").textContent = note; }
 // What is heard, into the box after what was typed.
@@ -1309,10 +1315,11 @@ const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsW
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
 async function sendTo(t, name, text, files = [], topic, fixed) {
+  const lang = voiceLang();
   const mine = t === team && name === current && talk, send = {};
   if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
   let r;
-  try { r = await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true } }, t)); }
+  try { r = await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang } }, t)); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
   if (r?.turn && !fixed && members.find(m => m.name === name)?.voice && topicsOf(name).some(x => !x.closed)) watchTurn(r.turn, t, name);  // it may be filed elsewhere

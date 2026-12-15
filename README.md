@@ -245,7 +245,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
 - With voice on for a member (off by default), each message you send them from the page (slash commands aside) also
   asks for a short spoken summary. The chat shows the answer without it; the speaker button beside the model turns this on, and the page reads
-  the summary aloud with the browser's voice (Voice in Settings > General picks another); Stop voice cuts it off. Only
+  the summary aloud with the browser's voice (Voice in Settings > General picks another, and the summary is then written in that
+  voice's language, whatever the one you wrote in); Stop voice cuts it off. Only
   the open chat is read (on a topic's tab, that topic's answers): answers that came while it wasn't open, the page was
   closed or the mic was listening are not.
   On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
