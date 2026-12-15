@@ -8,6 +8,7 @@ import socket
 import stat
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -277,8 +278,11 @@ def serve(port):
                     return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
                 if self.path == "/api/archive":
                     return self.reply(200, {"ok": True, "notes": archive()})
+                if self.path == "/api/say":  # the reply carries the turn's id: the page follows it if it is filed elsewhere
+                    turn = uuid.uuid4().hex[:12]
+                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn), "turn": turn})
                 actions = {
-                    "/api/say": lambda: page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic")),
+                    "/api/move": lambda: move(to_id(s("name")), s("turn"), b.get("topic") or None, "you"),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
                                               split_groups(s("groups")),
                                               s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),

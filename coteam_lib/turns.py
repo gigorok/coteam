@@ -188,11 +188,30 @@ def split_voice(text):
     return text[:m.start()].rstrip() or said or text, said[:1000]
 
 
+# Added to the prompt of a page message sent into a chat that has open topics: the member files it, in its answer's first words
+TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics}\nThis message was sent {where}. Before anything else, "
+              "before any tool call, if it clearly belongs to another of these topics, begin your answer with <topic>ID</topic> "
+              "(the 8-character id) and go on as usual. If it fits where it was sent, or none, write no tag. Never invent an id.]")
+TOPIC_TAG = re.compile(r"\s*<topic>\s*([0-9a-f]{8})\s*</topic>\s*")  # only at the start of an answer
+
+
+def split_topic(text):
+    """(the text without a leading <topic>id</topic>, that id or None)."""
+    m = TOPIC_TAG.match(text)
+    return (text[m.end():], m[1]) if m else (text, None)
+
+
+def tag_pending(draft):
+    """Whether a draft is, so far, only (the start of) a topic tag: shown, it would flash the tag."""
+    s = draft.lstrip()
+    return "<topic>".startswith(s) or s.startswith("<topic>") and len(s) < 23 and "</topic>" not in s
+
+
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
     topic = topic_id(msg.get("topic"))
-    tlog = functools.partial(log, name, **topic_tag(topic))  # every line of this turn carries its topic
+    tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
@@ -201,6 +220,14 @@ def run_turn(name, msg):
     asked = m.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
     # once it was on, the session may go on adding blocks (a later message from the lead, voice switched off): cut them too
     voiced = "voice" in m
+    # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
+    topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
+    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
+    picked, dtopic = False, topic  # picked: the filing is settled; dtopic: the topic the draft is shown in
+    if offered:
+        here = next((t for t in topics if t["id"] == topic), None)
+        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
+                                   where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
     if asked:
         prompt += VOICE_NOTE
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
@@ -280,6 +307,23 @@ def run_turn(name, msg):
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
 
+    def file_turn(text):
+        """The leading tag of an answer, if the turn is being filed: its text without it. The first valid one moves the turn."""
+        nonlocal picked, dtopic
+        text, pick = split_topic(text)
+        if pick and not picked:
+            try:
+                if pick != topic:
+                    move(name, msg["id"], pick, "auto")  # False: the human moved it already, which is final
+                    got = read_moves().get(msg["id"])
+                    dtopic = (got["topic"] or None) if got else dtopic
+                    with locked(f"{name}.queue"):  # Stop and the page's "running" follow the topic it is in now
+                        write_safe(run_file(f"{name}.topic"), dtopic or "")
+                picked = True
+            except (Err, OSError):  # no such open topic: it stays where it was sent
+                pass
+        return text
+
     reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
@@ -306,12 +350,16 @@ def run_turn(name, msg):
                     drop_draft()
                 else:
                     draft += value
+                    if offered and not picked:  # the tag is whole: file the turn now, so the draft shows in its topic
+                        file_turn(draft)
                     shown = DRAFT_TAIL.sub("", draft) if voiced else draft  # the block being written isn't shown
+                    if offered:  # nor is the tag
+                        shown = "" if tag_pending(shown) else split_topic(shown)[0]
                     # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
                     if value and shown and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(topic)}))
+                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(dtopic)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -335,6 +383,10 @@ def run_turn(name, msg):
             elif kind == "text" and value.strip():
                 draft = ""
                 drop_draft()
+                if offered:
+                    value = file_turn(value)
+                    if not value.strip():  # only the tag
+                        continue
                 value, said = split_voice(value) if voiced else (value, "")
                 tlog(name, value, **({"voice": said} if said and asked else {}))
                 answer, heard = value, said
@@ -355,6 +407,8 @@ def run_turn(name, msg):
                 # Each result goes out at once: the CLI stays alive until its background commands end, then answers again.
                 # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
                 done = True
+                if offered:
+                    value = file_turn(value)
                 value, said = split_voice(value) if voiced else (value, "")
                 text = value or answer
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
@@ -722,6 +776,21 @@ def turn_topic(name):
             return topic_id(f.read(9))
     except (Err, OSError):
         return None
+
+
+def say_topic():
+    """The topic a member's `say` stays in: its running turn's, which the run folder has (the member's filing of the turn counts), else
+    the environment's. COTEAM_MEMBER=you (the assistant, another team) leaves it behind."""
+    env = topic_id(os.environ.get("COTEAM_TOPIC"))
+    if who() == "you":
+        return None
+    if core.TEAM != os.environ.get("COTEAM_TEAM"):  # --team: that team's run folder has no turn of the sender's
+        return env
+    try:
+        with open_safe(run_file(f"{who()}.topic"), "r") as f:
+            return topic_id(f.read(9))
+    except (Err, OSError):  # can't read it (a sandbox may not let it): what the turn started with
+        return env
 
 
 def log_quietly(name, text, kind="event", **extra):
