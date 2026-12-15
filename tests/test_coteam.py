@@ -8074,6 +8074,204 @@ console.log(JSON.stringify(out));
          'reads': [1, 0, 1, 0, 2, 0, 3, 0, False, 3, 0, 3, 1, True, True, 3, 1],
          'alone': [['alone'], False, True]})
 
+    PAIR_HEAD = r"""
+import assert from "node:assert/strict";
+// The page's own loader (app.js, from "// ---------- plugins:" on) with the two real page.mjs files, and the browser faked around them.
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+class N {
+  constructor(tag, props) { this.tag = tag; this.props = {}; this.kids = []; this.parent = null; this.hidden = false; this.value = ""; this.textContent = "";
+    for (const [k, v] of Object.entries(props || {})) { if (k.startsWith("on")) this[k] = v; else if (k === "hidden") this.hidden = !!v; else if (v != null && v !== false) this.props[k] = v === true ? "" : v; } }
+  setAttribute(k, v) { this.props[k] = String(v); }
+  append(...k) { for (const n of k.flat()) if (n != null && n !== false) { if (typeof n === "object") n.parent = this; this.kids.push(typeof n === "object" ? n : String(n)); } }
+  replaceChildren(...k) { this.kids = []; this.append(...k); }
+  remove() { if (this.parent) { this.parent.kids = this.parent.kids.filter(x => x !== this); this.parent = null; } }
+  find(f) { if (f(this)) return this; for (const k of this.kids) if (typeof k === "object") { const r = k.find(f); if (r) return r; } return null; }
+  contains(n) { return !!this.find(x => x === n); }
+  focus() { document.activeElement = this; }
+  querySelector(sel) { const m = /\[data-voice="(\w+)"\]/.exec(sel); return this.find(n => n.props["data-voice"] === m[1]); }
+  text() { return this.kids.map(k => typeof k === "object" ? k.text() : k).join(""); }
+  click() { return (this.onclick || this.props.onclick)(); }
+}
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; }, el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
+let now, tid, timers, store, listeners, locks, players, synth, els;
+globalThis.window = globalThis;
+globalThis.document = { hidden: false, activeElement: null, head: new N("head"), createElementNS: (ns, tag) => new N(tag), createElement: tag => new N(tag), querySelector: () => null };
+globalThis.setTimeout = (f, ms) => { timers.set(++tid, { f, at: now + ms }); return tid; };
+globalThis.setInterval = (f, ms) => { timers.set(++tid, { f, at: now + ms, every: ms }); return tid; };
+globalThis.clearTimeout = globalThis.clearInterval = id => timers.delete(id);
+Date.now = () => now;
+async function adv(ms) {
+  const end = now + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of timers) if (t.at <= end && (!next || t.at < next[1].at)) next = [id, t];
+    if (!next) break;
+    now = next[1].at; if (next[1].every) next[1].at += next[1].every; else timers.delete(next[0]);
+    next[1].f(); await flush();
+  }
+  now = end; await flush();
+}
+globalThis.localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
+globalThis.addEventListener = (t, f) => (listeners[t] ||= new Set()).add(f);
+globalThis.removeEventListener = (t, f) => listeners[t]?.delete(f);
+const keydown = e => [...listeners.keydown || []].forEach(f => f(e));
+globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+globalThis.Audio = class { constructor() { this.paused = true; players.push(this); } play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } };
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "en-US", languages: ["en-US"], mediaDevices: undefined, locks: { request(name, o, cb) {
+  return new Promise((res, rej) => {
+    const grant = () => { const me = locks.holder = { rej }; Promise.resolve(cb()).then(r => { if (locks.holder === me) { locks.holder = null; locks.waiting.shift()?.(); } res(r); }); };
+    if (o.steal) { const old = locks.holder; locks.holder = null; old?.rej(new Error("stolen")); grant(); return; }
+    if (!locks.holder) return grant();
+    const w = () => grant(); locks.waiting.push(w);
+    o.signal?.addEventListener("abort", () => { locks.waiting = locks.waiting.filter(x => x !== w); rej(new DOMException("aborted", "AbortError")); });
+  });
+} } } });
+// the page's globals the loader and its `coteam` object read
+const $ = id => els[id] ||= Object.assign(new N("div"), id === "say" ? { requestSubmit: () => formSubmit() } : {});
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memSeq = 0, memAt = 0, members = [];
+const listed = () => true, fit = () => {}, errs = [];
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { errs.push(e.message); } }, poll = f => async () => { try { await f(); } catch (e) { errs.push(e.message); } };
+const location = { search: "", pathname: "/", hash: "" };
+// the server: the plugins list, the feed, what /api/say got
+const SRV = { list: [], feed: [], says: [], sayFail: false, feedFail: 0, feedReads: [], requests: [] };
+const api = async (url, body) => {
+  SRV.requests.push(url);
+  if (url === "/api/plugins") return { plugins: SRV.list.map(p => ({ ...p })), error: null };
+  if (url === "/api/plugin") { const p = SRV.list.find(x => x.id === body.id); if ("on" in body) p.on = body.on; return { plugins: SRV.list.map(p => ({ ...p })), error: null }; }
+  if (url === "/api/say") { if (SRV.sayFail) throw new Error("no say"); SRV.says.push(body); return { ok: true }; }
+  if (url.startsWith("/api/plugin-feed")) {
+    const m = /after=(\d+)/.exec(url), last = SRV.feed.length ? SRV.feed.at(-1).id : 0; SRV.feedReads.push(m ? +m[1] : null);
+    if (SRV.feedFail > 0) { SRV.feedFail--; throw new Error("no feed"); }
+    return m ? { next: last, items: SRV.feed.filter(i => i.id > +m[1]) } : { next: last };
+  }
+  throw new Error("unexpected " + url);
+};
+const fetch = async (url, o) => {  // page.mjs is there, page.css is not; a plugin call answers with an empty list
+  SRV.requests.push(url);
+  if (url === "/api/plugin-call") return { ok: true, headers: { get: () => "application/json" }, json: async () => [] };
+  return /page\.mjs$/.test(url) ? { status: 200, ok: true } : { status: 404, ok: false };
+};
+const inRunQ = f => f();
+"""
+
+    PAIR_SCENARIO = r"""
+const SS = "spoken-summaries", VI = "voice-input";
+const MODS = { [SS]: await import(process.env.SS), [VI]: await import(process.env.VI) };
+const slow = {};  // id -> a promise its import waits for
+plug.imp = url => { const id = url.split("/")[2]; return (slow[id] || Promise.resolve()).then(() => MODS[id]); };
+const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
+Rec.all = [];
+const sent = [];
+let formSubmit = () => { const text = $("msg").value; $("msg").value = ""; sent.push(text); return postSay("form", { name: current, text, files: [] }, team).catch(() => {}); };
+async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = true, hold } = {}) {
+  now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; locks = { holder: null, waiting: [] }; els = {};
+  for (const k of ["SpeechRecognition", "speechSynthesis"]) delete globalThis[k];
+  Rec.all = []; sent.length = 0; if (recog) globalThis.SpeechRecognition = Rec;
+  synth = speech ? { spoken: [], cancelled: 0, speaking: false, getVoices: () => [], speak(u) { this.spoken.push(u); this.speaking = true; }, cancel() { this.cancelled++; this.speaking = false; }, addEventListener() {} } : undefined;
+  if (synth) globalThis.speechSynthesis = synth;
+  plug.run.clear(); plug.list = []; plug.shown.clear(); plug.bar = el("span", "limplug"); plug.q = Promise.resolve(); document.head.kids = [];
+  for (const k of Object.keys(slow)) delete slow[k]; if (hold) slow[hold] = new Promise(r => { slow.release = r; });
+  Object.assign(SRV, { list: order.map(id => ({ id, name: id, about: "", path: "/p/" + id, parts: ["page"], on: on.includes(id),
+    settings: id === VI ? [{ key: "bin", value: "", found: false }, { key: "model", value: "", found: false }] : [] })),
+    feed: [], says: [], sayFail: false, feedFail: 0, feedReads: [], requests: [] });
+  members = [{ name: "lead", display: "Lead", busy: false, queued: 0 }]; current = "lead"; memSeq = memAt = 1; errs.length = 0;
+  await plugLoad(); await flush();
+}
+const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn"), talk = () => byId("talkbtn");
+const pressed = n => n?.props["aria-pressed"] === "true", micOn = () => pressed(mic()), talking = () => pressed(talk());
+const barBtn = k => plug.bar.querySelector(`[data-voice="${k}"]`);
+const shown = () => [mic() ? !mic().hidden : null, talk() ? !talk().hidden : null, barBtn("switch")?.text() ?? null, !!barBtn("hush")];
+const turn = async (m = {}) => { Object.assign(members[0], m); memAt = ++memSeq; plugEmit("members"); await flush(); };  // a members list, asked for after everything before
+const tick = async () => { plugEmit("tick"); await flush(); };
+const summary = (text, more = {}) => SRV.feed.push({ id: SRV.feed.length + 1, ts: "t", kind: "cut", team: "t", team_name: "Web", member: "lead", display: "Lead", topic: "", turn: null, text, ...more });
+const heard = async text => { const r = Rec.all.at(-1); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await flush(); };
+const spoken = () => synth.spoken.map(u => u.text);
+const out = {};
+// which buttons show, both load orders, all four combinations, and a browser without recognition or speech
+out.matrix = {};
+for (const order of [[SS, VI], [VI, SS]]) for (const on of [[], [SS], [VI], [SS, VI]]) {
+  await fresh({ order, on }); out.matrix[order[0] + ":" + on.join("+")] = [...shown(), SRV.requests.filter(u => u !== "/api/plugins").length];
+}
+await fresh({ recog: false }); out.noRecognition = shown();
+await fresh({ speech: false }); out.noSpeech = shown();
+await fresh({ hold: SS }); out.slowSS = [shown()]; slow.release(); await flush(); out.slowSS.push(shown());  // spoken summaries starts after voice input: Conversation appears with it
+// the whole conversation, either load order: click, words heard, sent, turn ends, read() true, the summary read, then the mic once
+const conv = async order => {
+  await fresh({ order }); const o = {};
+  await talk().click(); await flush();
+  o.start = [talking(), micOn(), Rec.all.length, barBtn("switch").text()];
+  await heard("hello there");
+  o.sent = [[...sent], SRV.says.map(s => s.plugins), micOn(), talking(), Rec.all.length];  // the send carries what spoken summaries asks for
+  await turn({ busy: true }); summary("All done."); await turn({ busy: true }); o.working = [Rec.all.length, spoken()];
+  await turn({ busy: false }); o.over = [spoken(), Rec.all.length, micOn(), !!barBtn("hush")];  // read() true brought it: it is being read, the mic waits
+  await tick(); o.reading = [spoken(), Rec.all.length];
+  synth.spoken[0].onend(); await flush(); o.read = [Rec.all.length, micOn(), talking(), !!barBtn("hush"), Rec.all.at(-1).log];
+  await tick(); await turn(); o.once = [Rec.all.length, spoken().length];
+  return o;
+};
+out.conv = [await conv([SS, VI]), await conv([VI, SS])];
+const begin = async more => { await fresh(more); await talk().click(); await flush(); };
+// read() false first (a failed feed read), then true on a later tick, not on a members list
+{
+  await begin(); await heard("go"); await turn({ busy: true }); summary("Late one."); SRV.feedFail = 1;
+  const o = [];
+  await turn({ busy: false }); o.push([spoken(), Rec.all.length, micOn(), errs.length]);
+  await turn(); o.push([spoken(), Rec.all.length]);
+  await tick(); o.push([spoken(), Rec.all.length]);
+  synth.spoken[0].onend(); await flush(); o.push([Rec.all.length, micOn(), talking()]);
+  out.readFalse = o;
+}
+// each way of ending it, with the mic open (0), the answer awaited (1), the summary read (2); then the turn ends and no mic opens again
+const ends = { stopVoice: () => barBtn("hush").click(), readAloudOff: () => barBtn("switch").click(), settingsOff: () => plugSwitch(SS, false) };
+out.ends = {};
+for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
+  if (name === "stopVoice" && at < 2) continue;  // the button shows only while something is read
+  await begin();
+  if (at > 0) { await heard("go"); await turn({ busy: true }); }
+  if (at > 1) { summary("Hear me."); await turn({ busy: false }); await tick(); }
+  const before = [Rec.all.length, spoken().length];
+  await end(); await flush();
+  const o = [talking(), micOn(), shown()];
+  summary("Next."); await turn({ busy: true }); await turn({ busy: false }); await tick(); await tick(); synth.spoken.at(-1)?.onend?.(); await flush();
+  out.ends[name + at] = [...o, Rec.all.length - before[0], spoken().length - before[1], talking(), micOn()];
+}
+// a recording holds a summary that arrives, and it is read once the words are in
+{
+  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush();
+  summary("While you talk."); await tick(); await turn();
+  const o = [micOn(), spoken()];
+  await heard("one more thing"); o.push(micOn(), [...sent], spoken());
+  out.holds = o;
+}
+console.log(JSON.stringify(out));
+"""
+
+    def test_voice_plugins_together(self):
+        # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (chat.js), in either
+        # load order, with the browser faked around them: which buttons show for each of the four on/off combinations, a whole conversation (click, words
+        # heard, sent with the summary's fields, the turn ends, read() true, the summary is read, the mic opens once and only after it was read), read()
+        # false before true, each way of ending a conversation (Stop voice, Read aloud off, spoken summaries turned off in Settings), a recording
+        # holding a summary that arrives
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, chat = (ROOT / "app.js").read_text(), (ROOT / "chat.js").read_text()
+        loader = app[app.index("// ---------- plugins:"):]
+        post = chat[chat.index("async function postSay"):]
+        post = post[:post.index("\n}\n") + 3]
+        js = self.PAIR_HEAD + loader + post + self.PAIR_SCENARIO
+        res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, env={**os.environ,
+            "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        self.assertEqual(json.loads(res.stdout), {"matrix": {"spoken-summaries:": [None, None, None, False, 0], "spoken-summaries:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "spoken-summaries:voice-input": [True, False, None, False, 2], "spoken-summaries:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5], "voice-input:": [None, None, None, False, 0], "voice-input:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "voice-input:voice-input": [True, False, None, False, 2], "voice-input:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5]},
+            "noRecognition": [False, False, "♪Read aloud: Off", False],
+            "noSpeech": [True, False, None, False],
+            "slowSS": [[True, False, None, False], [True, True, "♪Read aloud: Off", False]],
+            "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
+            "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
+            "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, True, [True, True, "♪Read aloud: Off", False], 0, 0, False, True], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, True, [True, False, None, False], 0, 0, False, True], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]]})
+
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
         m = json.loads((ROOT / "plugins" / "voice-input" / "plugin.json").read_text())
