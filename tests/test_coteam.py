@@ -8148,11 +8148,70 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         split = plugins.split_cuts
         self.assertEqual(split("Hi\n\n<voice>a</voice>\n<aside>b</aside>\n", ["voice", "aside"]), ("Hi", {"aside": "b", "voice": "a"}))
         self.assertEqual(split("Hi\n\n<aside>b</aside>\n<voice>a</voice>", ["voice", "aside"]), ("Hi", {"voice": "a", "aside": "b"}))
-        self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("a", {"voice": "a", "aside": "b"}))
+        self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("b", {"voice": "a", "aside": "b"}))  # the first one's words
+        self.assertEqual(split("<voice>" + "w " * 900 + "</voice>", ["voice"])[0], "w " * 500)  # shown capped as the feed's text is
         self.assertEqual(split("Hi <voice>a</voice> and more", ["voice"]), ("Hi <voice>a</voice> and more", {}))
         self.assertEqual(split("Hi <voice>a</voice>", ["voice", "not a tag!", None, 5]), ("Hi", {"voice": "a"}))
         self.assertEqual(plugins.hold_back("Hi <as", ["voice", "aside"]), "Hi ")
         self.assertEqual(plugins.hold_back("Hi <voice>a</voice><aside>b", ["voice", "aside"]), "Hi ")
+
+    def test_a_note_is_filled_in_one_pass_and_bounded(self):
+        from coteam_lib import plugins
+        t = {"note": "{a}{b}{c}", "fields": {f: {"": "{a}{b}{c}" * 200} for f in "abc"}}
+        out = plugins.turn_note(t, {})
+        self.assertEqual(out, "")  # 3 * 1800 characters: no note
+        t["fields"] = {f: {"": "{a}{b}{c}"} for f in "abc"}
+        self.assertEqual(plugins.turn_note(t, {}), "\n\n" + "{a}{b}{c}" * 3)  # what is put in is not looked at again
+        t = {"note": "x {a} {b}", "fields": {"a": {"*": "[{value}]"}, "b": {"": "{a}"}}}
+        self.assertEqual(plugins.turn_note(t, {"a": "w-1"}), "\n\nx [w-1] {a}")
+
+    def test_hold_back_strips_each_tag_once(self):
+        from coteam_lib import plugins
+        self.assertEqual(plugins.hold_back("x" + "<voice>a</voice>" * 800, ["voice"]), "x" + "<voice>a</voice>" * 799)  # the last block only
+        self.assertEqual(plugins.hold_back("x<voice>a</voice><aside>b</aside>" * 3, ["voice", "aside"]), "x<voice>a</voice><aside>b</aside>" * 2 + "x")
+
+    def test_feed_waits_share_one_deadline(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root):
+            held, free = threading.Event(), threading.Event()
+            ids = ("plug-a", "plug-b")
+
+            def hold(pid):
+                with plugins.locked(None, at=plugins.feed_path(pid).with_name(f"{pid}.jsonl.lock")):
+                    held.set()
+                    free.wait(5)
+            os.makedirs(self.root / "feeds", exist_ok=True)
+            threads = [threading.Thread(target=hold, args=(i,)) for i in ids]
+            for th in threads:
+                th.start()
+                held.wait()
+                held.clear()
+            begun = time.monotonic()
+            until = begun + 0.5
+            for i in ids:
+                plugins.feed_add(i, self.feed_fields(), "late", until=until)
+            took = time.monotonic() - begun
+            free.set()
+            for th in threads:
+                th.join()
+            self.assertLess(took, 0.9)  # not 2 * 0.5 + more
+            self.assertGreaterEqual(took, 0.45)
+
+    def test_only_the_pages_own_message_asks_a_plugin(self):
+        """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        q = self.home / "queue" / "rita.jsonl"
+        for n, (frm, kind) in enumerate((("lead", "msg"), ("lead", "reply"), ("you", "reply"))):
+            seen = len(self.log("rita"))
+            q.write_text(json.dumps({"id": f"{n}" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": frm, "kind": kind, "text": f"VOICEBLOCK mine {n}", "page": True, "plugins": self.ASK}) + "\n")
+            self.coteam("resume")
+            self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), f"{frm} {kind}")
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertEqual(len(prompts), 3)
+        self.assertTrue(all("[coteam: the human also hears" not in p for p in prompts))
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"], [])
 
     def test_a_broken_plugin_does_not_stop_a_turn(self):
         self.voice_plugin()

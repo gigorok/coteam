@@ -395,6 +395,7 @@ FEED_PAGE = 50  # items a read gives at most
 FEED_WAIT = 1.0  # seconds a turn waits for a feed's lock before it gives its item up
 FEED_KEYS = ("ts", "team", "team_name", "member", "display", "topic", "turn")
 CUT_MAX = 1000  # characters of a cut block that go on
+NOTE_MAX = 4000  # characters of a finished note; a longer one is no note
 
 
 def turn_plugins():
@@ -419,13 +420,14 @@ def asked_plugins(raw, parts):
 
 def turn_note(t, given):
     """The manifest's note after "\n\n" ("" when it has none), each {field} replaced by the text listed for the word given (`*`: any other word, {value} its
-    word; the `""` text when there is no word or it isn't listed and there is no `*`). Only manifest text and one checked word get in."""
-    note = t["note"]
-    for f, texts in t["fields"].items():
-        w = given.get(f)
-        text = texts.get(w) if w in texts else texts["*"].replace("{value}", w) if w and "*" in texts else texts.get("", "")
-        note = note.replace("{" + f + "}", text)
-    return "\n\n" + note if note else ""
+    word; the `""` text when there is no word or it isn't listed and there is no `*`). Only manifest text and one checked word get in, and
+    only the note's own placeholders are replaced, in one pass (a text put in for one field can't bring in another's). Too long: no note."""
+    def fill(m):
+        texts = t["fields"][m[1]]
+        w = given.get(m[1])
+        return texts.get(w) if w in texts else texts["*"].replace("{value}", w) if w and "*" in texts else texts.get("", "")
+    note = re.sub("{(" + "|".join(map(re.escape, t["fields"])) + ")}", fill, t["note"]) if t["fields"] else t["note"]
+    return "\n\n" + note if note and len(note) <= NOTE_MAX else ""
 
 
 def cut_tags(tags):
@@ -444,30 +446,33 @@ def _cut_res(tag):
 
 
 def hold_back(text, tags):
-    """A draft without a cut tag being written or a block at its end."""
-    tags = cut_tags(tags)
+    """A draft without a cut tag being written or a block at its end: each tag's once (the last block), as split_cuts does."""
+    left = cut_tags(tags)
     while True:  # one tag's tail may sit behind another's
-        before = text
-        for tag in tags:
-            text = _cut_res(tag)[1].sub("", text)
-        if text == before:
+        for tag in left:
+            new = _cut_res(tag)[1].sub("", text)
+            if new != text:
+                text = new
+                left.remove(tag)
+                break
+        else:
             return text
 
 
 def split_cuts(text, tags):
     """(the text to show, {tag: its summary}) for the blocks at the very end of text, whatever their order. A text that is only blocks
-    shows the first one's words."""
-    said, orig = {}, text
+    shows the first one's words (up to CUT_MAX characters), or the text itself if they have none."""
+    said, orig, first = {}, text, ""
     tags = cut_tags(tags)
     while True:
         for tag in tags:
             m = _cut_res(tag)[0].search(text)
             if m and tag not in said:
-                said[tag] = " ".join(m[1].split())[:CUT_MAX]
+                said[tag] = first = " ".join(m[1].split())[:CUT_MAX]  # found from the end: the last one set is the first in the text
                 text = text[:m.start()].rstrip()
                 break
         else:
-            return text or next((v for v in said.values() if v), "") or orig, said
+            return text or first or orig, said
 
 
 def feed_path(pid):
@@ -504,17 +509,17 @@ def feed_items(text):
     return out
 
 
-def feed_add(pid, fields, text, kind="cut"):
+def feed_add(pid, fields, text, kind="cut", until=None):
     """Append one item to a plugin's feed, feeds/<id>.jsonl in the root (`GET /api/plugin-feed`). Turns run in processes of their own,
     so it is a file: one lock, ids rising by one, the newest half kept when it grows. `fields` are FEED_KEYS' values, as of now (a renamed,
     fired or archived member is no lookup later). Best effort: a failure here never fails the turn, and a lock held for FEED_WAIT gives
-    the item up rather than stall the turn's events. The lines are plain json.dumps (ASCII escapes), so a lone surrogate or U+2028 in a
+    the item up rather than stall the turn's events (`until`, a time.monotonic() value, is one deadline for several writes of a result). The lines are plain json.dumps (ASCII escapes), so a lone surrogate or U+2028 in a
     text or name can't fail the write or split a line; a last line a crash left without its newline is ended first, so it can't swallow this one.
     shortcut: a deleted file restarts the ids at 1; a page holding a higher cursor is told the new end and skips what came since."""
     with contextlib.suppress(Err, OSError, ValueError):  # a ValueError (a bad character) never fails the turn either
         p = feed_path(pid)
         os.close(dir_fd(p.parent, make=True))
-        with locked(None, block=False, wait=FEED_WAIT, at=p.with_name(p.name + ".lock")) as got:
+        with locked(None, block=False, wait=FEED_WAIT if until is None else max(0, until - time.monotonic()), at=p.with_name(p.name + ".lock")) as got:
             if not got:
                 return
             old = feed_text(p)

@@ -172,11 +172,11 @@ DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
 
 
-def feed_cut(pid, name, m, msg, text):
+def feed_cut(pid, name, m, msg, text, until=None):
     """One block's text to the plugin's feed, with the names as of this turn. The topic is the turn's now (a filing counts)."""
     with contextlib.suppress(Err, OSError, ValueError):  # best effort: a feed never fails the turn
         feed_add(pid, {"team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM), "member": name,
-                       "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn")}, text)
+                       "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn")}, text, until=until)
 
 
 # Added to the prompt of a page message sent into a chat that has open topics: the member files it, in its answer's first words
@@ -215,7 +215,7 @@ def run_turn(name, msg):
     # its note, and the tags the member was ever asked for (`cuts`) stay cut from every answer, as its session may go on writing
     # them (a later message from the lead, the plugin turned off or gone).
     parts, asked = {}, {}
-    if msg.get("page") is True and not SLASH.match(msg["text"]):
+    if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg" and not SLASH.match(msg["text"]):  # only what page_say writes
         try:
             parts = turn_plugins()
             asked = asked_plugins(msg.get("plugins"), parts)
@@ -425,9 +425,10 @@ def run_turn(name, msg):
                         tlog(name, value)
                     # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
                     # before one says nothing, and a block said on the way and repeated by the result isn't twice
+                    until = time.monotonic() + FEED_WAIT  # one wait for all of this result's writes
                     for pid in asked:
                         if feed.get(parts[pid].get("cut")):
-                            feed_cut(pid, name, m, msg, feed[parts[pid]["cut"]])
+                            feed_cut(pid, name, m, msg, feed[parts[pid]["cut"]], until)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed

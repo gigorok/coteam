@@ -174,7 +174,7 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
 One file per plugin, so a busy one can't push out another's items. Each item has a `kind`, in stage 1 always `"cut"`; readers skip kinds they don't know.
-Any error in all this (a bad manifest, no `plugins.json`) means no note, and a quiet line in the log. The turn goes on.
+Any error in all this (a bad manifest, no `plugins.json`) means no note. The turn goes on; Settings lists a broken plugin with its reason.
 
 ### Page side
 
