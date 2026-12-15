@@ -113,7 +113,7 @@ def read_moves(strict=False):
 
 def eff_topic(e, moves):
     """The topic a log entry is in now: its turn's move, else the one it was written with. None: none."""
-    mv = moves.get(e.get("turn"))
+    mv = moves.get(turn_id(e.get("turn")))  # members write their logs: `turn` may be anything
     return (mv["topic"] or None) if mv else topic_id(e.get("topic"))
 
 

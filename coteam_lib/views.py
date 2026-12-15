@@ -695,6 +695,9 @@ def starts_turn(e, name):
     return bool(e.get("incoming")) or e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name
 
 
+TURN_IN_LINE = re.compile(r'"turn": "([0-9a-f]{12})"')  # as log() writes it
+
+
 def log_marks(name):
     """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
     with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
@@ -702,10 +705,10 @@ def log_marks(name):
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
-        moves = read_moves()  # a turn moved to another topic counts there
-        key = (st.st_ino, st.st_size, st.st_mtime_ns, json.dumps(moves, sort_keys=True))
+        key = (st.st_ino, st.st_size, st.st_mtime_ns, moves_gen())  # a turn moved to another topic counts there
         if p in MARKS and MARKS[p][0] == key:
             return MARKS[p][1:]
+        moves = read_moves()
         text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
     except (OSError, Err):
         return {}, {}
@@ -722,7 +725,7 @@ def log_marks(name):
             continue
         if starts_turn(e, name):
             asker = e["from"]
-        if e.get("topic") is not None and not topic_id(e["topic"]) and e.get("turn") not in moves:
+        if e.get("topic") is not None and not topic_id(e["topic"]) and turn_id(e.get("turn")) not in moves:
             continue
         topic = eff_topic(e, moves)
         if topic:
@@ -761,9 +764,10 @@ def read_log(name, after, limit=0, before=None, topic=None):
     end = len(lines) if before is None else max(0, min(before, len(lines)))
     start = after if limit <= 0 else 0 if topic else max(0, end - limit)
     entries, at = [], []
-    moves = read_moves()  # shortcut: a topic's read looks at every line of a moved turn too; index them if moves get many
+    moves = read_moves()
+    into = {t for t, m in moves.items() if m["topic"] == topic} if topic else ()  # the turns moved into this topic
     for i, line in enumerate(lines[start:end], start):
-        if topic and topic not in line and not any(t in line for t in moves):  # not worth parsing
+        if topic and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
             continue
         try:
             e = log_entry(line)
@@ -771,7 +775,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
             continue
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
-        mv, was = moves.get(e.get("turn")), topic_id(e.get("topic"))
+        mv, was = moves.get(turn_id(e.get("turn"))), topic_id(e.get("topic"))
         now_in = eff_topic(e, moves)
         if mv:  # the turn was moved: where it is now; the incoming line also says by whom and from where
             e.pop("topic", None)

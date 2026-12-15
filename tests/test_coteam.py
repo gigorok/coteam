@@ -9487,6 +9487,23 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         gate.touch()
         self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result", "the turn's end")
 
+    def test_forged_turn_ids_and_many_moves(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        turn = self.say("hello", a)
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b})[0], 200)
+        # members write their logs: a `turn` that isn't an id must break neither the members list nor a chat
+        forged = "".join(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "msg", "text": f"f{i}", "topic": a, "turn": t, "incoming": True}) + "\n"
+                         for i, t in enumerate(([], {}, 5, None, "xyz", [turn], {"a": 1})))
+        with open(self.home / "logs" / "lead.jsonl", "a") as f:
+            f.write(forged)
+        self.assertTrue(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"])
+        for q in ("", f"?topic={a}", f"?topic={b}"):
+            self.assertGreaterEqual(len(self.get_api("/api/log/lead" + q)["entries"]), 1, q)
+        # a turn moved into a topic shows there, and the other turns' lines are skipped unparsed
+        self.assertEqual([e["turn"] for e in self.entries(b) if e.get("incoming")], [turn])
+        self.assertEqual(len([e for e in self.entries(a) if isinstance(e.get("turn"), str) and e.get("incoming")]), 2)  # the stub and the forged "xyz"
+
     def test_topic_tag_pieces(self):
         load_coteam("coteam_tagpieces")
         turns = sys.modules["coteam_lib.turns"]
