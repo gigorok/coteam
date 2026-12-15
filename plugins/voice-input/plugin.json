@@ -1,0 +1,26 @@
+{
+  "api": 1,
+  "name": "Voice input",
+  "about": "A mic button in the message box: speak instead of typing, with your browser's speech recognition or, once set up, Whisper on this computer. With Spoken summaries on too, a Conversation button talks, hears the answer, and talks again.",
+  "settings": [
+    {
+      "key": "bin",
+      "label": "Whisper program",
+      "type": "program",
+      "default": "whisper-cli",
+      "hint": "Only for Whisper. Empty: whisper-cli from the PATH, or a full path (whisper.cpp)."
+    },
+    {
+      "key": "model",
+      "label": "Whisper model",
+      "type": "file",
+      "hint": "Only for Whisper. Full path to a ggml model file (ggml-*.bin). Without it the browser's recognition is used."
+    }
+  ],
+  "calls": {
+    "transcribe": {
+      "timeout": 60,
+      "wait": 0
+    }
+  }
+}
