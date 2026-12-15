@@ -1392,7 +1392,7 @@ async function entryOf(match, watch = () => () => true) {
 function showEntry(b) {  // scrolls the log to it and flashes it
   const l = $("log");
   l.scrollTop = b.offsetTop - l.offsetTop - 6;
-  lastTop = l.scrollTop; pin(false);
+  lastTop = l.scrollTop; pin(l.scrollHeight - l.scrollTop - l.clientHeight < 1);  // a log that fits is still at its bottom: no ↓
   b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
 }
 async function jumpPin(p) {

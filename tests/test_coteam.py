@@ -2808,6 +2808,24 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [[True, False], [False, True], [False, True], [True, False], [False, True], [True, False], [False, True], [False, True],
                                [True, False], [False, True], [True, False], [False, True], [True, False], [True, False, 1000], [False, True, 900]])
 
+    def test_page_jump_to_an_entry_keeps_a_log_that_fits_pinned(self):
+        # showEntry (pins, search hits, a moved message's stub link) unpinned even when the log can't scroll, so a short chat got the ↓
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        i = chat.index("function showEntry")
+        js = """let pinned = true, lastTop = 0; const pin = v => { pinned = v; }, out = [];
+""" + chat[i:chat.index("\n}\n", i) + 3] + """
+const log = { offsetTop: 0, scrollTop: 0, scrollHeight: 400, clientHeight: 500 }, $ = () => log, box = { offsetTop: 100, classList: { add() {}, remove() {} } };
+showEntry(box); out.push(pinned);  // fits: the message is in view at the bottom
+Object.assign(log, { scrollHeight: 1500 }); Object.defineProperty(log, "scrollTop", { get() { return 94; }, set() {} });
+showEntry(box); out.push(pinned);  // a taller log, jumped to the middle
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [True, False])
+
     def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
         page = page_text()
         self.assertIn("if (l.scrollTop !== lastTop) {", page)  # a scroll with no movement never unpins
