@@ -4799,21 +4799,26 @@ class N {
   replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") { k.lose(); k.parentElement = null; } this.kids = []; this.append(...ns); }
   replaceWith(n) { const p = this.parentElement; if (!p) return; this.lose(); p.kids.splice(p.kids.indexOf(this), 1, n); n.parentElement = p; this.parentElement = null; }
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === document.body; }
-  closest(sel) {  // ".entry, #queue li": a class, or an li inside #queue
-    const is = (n, s) => s === "#queue li" ? n.tag === "li" && n.closest("#queue") : s[0] === "#" ? n.attrs.id === s.slice(1) : n.className.split(" ").includes(s.slice(1));
-    for (let n = this; n; n = n.parentElement) if (sel.split(", ").some(s => is(n, s))) return n;
-    return null;
+  get id() { return this.attrs.id || ""; }
+  matches(s) {  // a class, an id, an li inside #queue, optionally with :not(.class)
+    const m = /^(.*?)(?::not\((\.[\w-]+)\))?$/.exec(s), has = c => this.className.split(" ").includes(c.slice(1));
+    if (m[2] && has(m[2])) return false;
+    return m[1] === "#queue li" ? this.tag === "li" && !!this.closest("#queue") : m[1][0] === "#" ? this.id === m[1].slice(1) : has(m[1]);
   }
+  closest(sel) { for (let n = this; n; n = n.parentElement) if (sel.split(", ").some(s => n.matches(s))) return n; return null; }
   getClientRects() { for (let n = this; n; n = n.parentElement) if (n.hidden) return []; return [1]; }  // display: none somewhere above
-  querySelectorAll() { const out = []; const walk = n => n.children.forEach(k => { if (k.tag === "a" && k.children.some(c => c.tag === "img")) out.push(k); walk(k); }); walk(this); return out; }
+  querySelectorAll(sel) {  // the image links, every link ("a"), or the boxes (a list of selectors)
+    const out = [], ok = k => sel === "a" ? k.tag === "a" : sel.includes("a:has") ? k.tag === "a" && k.children.some(c => c.tag === "img") : sel.split(", ").some(x => k.matches(x));
+    const walk = n => n.children.forEach(k => { if (ok(k)) out.push(k); walk(k); }); walk(this); return out;
+  }
   focus() { focused = this; }
   getBoundingClientRect() { return this.rect || { top: 0, bottom: 10 }; }
   scrollIntoView() { scrolled.push(this); }
   showModal() { this.open = true; } close() { this.open = false; this.onclose?.(); }
 }
 let focused = null; const scrolled = [];
-const document = { body: new N("body"), createElement: tag => new N(tag) };
-const msgBox = new N("textarea"), $ = id => msgBox; document.body.append(msgBox);
+const document = { body: new N("body"), createElement: tag => new N(tag), querySelectorAll: sel => document.body.querySelectorAll(sel) };
+const msgBox = new N("textarea"), sortBtn = new N("button"), $ = id => id === "msg" ? msgBox : sortBtn; document.body.append(msgBox, sortBtn);
 const active = () => focused && focused.isConnected ? focused : document.body;  // a node that leaves the page loses the focus, as in a browser
 const drop = n => { n.parentElement.kids.splice(n.parentElement.kids.indexOf(n), 1); n.parentElement = null; };
 const getComputedStyle = () => ({ overflowY: "visible" }), innerHeight = 100;
@@ -4864,7 +4869,26 @@ const lone = link("/t/lone.png"); box("", lone); click(lone); out.lone = [bar().
 const old = link("/t/r.png"), r2 = link("/t/r2.png"), fresh = link("/t/r.png");
 const redrawn = box("entry", old, r2); click(old); old.parentElement.kids.splice(0, 1, fresh); fresh.parentElement = redrawn; old.parentElement = null; lightbox.close();
 out.redraw = [active() === fresh];
+const swap = (n, m) => { n.replaceWith(m); };
 const gone = link("/t/g.png"), g2 = link("/t/g2.png"), goneBox = box("entry", gone, g2); click(gone); drop(goneBox); lightbox.close(); out.redraw.push(active() === msgBox);
+// the whole message replaced by a redraw: the same URL in the new copy of the same message (told by its key), not in another message showing it too
+const mk = (key, ...paths) => { const links = paths.map(p => link(p)), b = h("div", { class: "entry" }, ...links); b._key = key; return [b, links]; };
+const [m1, [m1a, m1b]] = mk("k1", "/t/m1.png", "/t/m2.png"), [m2] = mk("k2", "/t/m2.png");
+document.body.append(m1, m2); click(m1a); key("ArrowRight");  // the second image, which another message has too
+const [m1n, [, m1nb]] = mk("k1", "/t/m1.png", "/t/m2.png"); swap(m1, m1n); lightbox.close(); out.entry = [active() === m1nb, active().parentElement === m1n];
+// a queued message replaced: told by its text from another queued one with the same image
+const ql = (words, ...paths) => h("li", null, h("div", { class: "qt" }, words), h("div", { class: "thumbs" }, ...paths.map(p => link(p))));
+const qu = box(""); qu.setAttribute("id", "queue"); const qa = ql("first", "/t/n1.png", "/t/n2.png"), qb = ql("second", "/t/n2.png"); qu.append(qb, qa);
+click(qa.querySelectorAll("a:has(> img)")[1]); const qa2 = ql("first", "/t/n1.png", "/t/n2.png"); swap(qa, qa2); lightbox.close(); out.queued = [active() === qa2.querySelectorAll("a:has(> img)")[1]];
+// the message is gone: the one shown link to that file (a queued message that was sent is a log entry now), else, when two show it, the message box
+const [sent] = mk("k3", "/t/sent.png"); swap(qa2, sent); click(sent.children[0]);
+const [now] = mk("k4", "/t/sent.png"); swap(sent, now); lightbox.close(); out.sent = [active() === now.children[0]];
+const [twin] = mk("k5", "/t/sent.png"); document.body.append(twin); click(now.children[0]); swap(now, mk("k6", "/t/sent.png")[0]); lightbox.close(); out.twins = [active() === msgBox];
+// the Artifacts preview: the panel stays, its children are replaced; Open (or the picture) is found again in it; with the file gone the sort button, as the message box is hidden there
+const fprev = box(""); fprev.setAttribute("id", "f-prev");
+const open = () => h("a", { class: "btn", href: "/api/file?path=/t/art.png", onclick: viewImage }, "Open"), doc = () => h("div", { class: "entry doc" }, link("/t/art.png"));
+const o1 = open(); fprev.append(o1, doc()); click(o1); const o2 = open(); fprev.replaceChildren(o2, doc()); lightbox.close(); out.art = [active() === o2];
+msgBox.hidden = true; const o3 = open(); fprev.replaceChildren(o3, doc()); click(o3); fprev.replaceChildren(); lightbox.close(); out.artGone = [active() === sortBtn]; msgBox.hidden = false;
 // focus goes back to the thumbnail shown last; scrolled into view only when it is out of sight
 click(a1); key("ArrowRight"); key("ArrowRight"); a3.rect = { top: 500, bottom: 560 }; lightbox.close(); out.back_ = [active() === a3, scrolled.length];
 a2.rect = { top: 10, bottom: 50 }; click(a1); key("ArrowRight"); lightbox.close(); out.visible = [active() === a2, scrolled.length];
@@ -4887,6 +4911,10 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["orig"], [2, 1])  # the hidden card's pictures are not in the set
         self.assertEqual(out["own"], [2, 1, [True, True], "own.png\u00d7"])  # one image: no counter or buttons, no flipping, the key doesn't reach the page
         self.assertEqual(out["lone"], [2, 1])
+        self.assertEqual(out["entry"], [True, True])  # a replaced message: its copy of the same image, not the other message's
+        self.assertEqual(out["queued"], [True])  # likewise a replaced queued message
+        self.assertEqual((out["sent"], out["twins"]), ([True], [True]))  # the one link to the file after the message is gone; two of them: the message box
+        self.assertEqual((out["art"], out["artGone"]), ([True], [True]))  # Artifacts: Open again in the redrawn panel; with the file gone, a shown element
         self.assertEqual(out["redraw"], [True, True])  # after a redraw: the same URL in the message, else the message box
         self.assertEqual((out["back_"], out["visible"]), ([True, 1], [True, 1]))  # scrolled into view only when out of sight
 
