@@ -279,7 +279,12 @@ function drawLimits() {
   if (sig === limSig) return;
   limSig = sig;
   const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
-  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []), plug.bar, ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
+  // plug.bar stays where it is (a redraw would take the focus out of a plugin's control): the rest goes in around it
+  const lims = $("lims");
+  for (const c of [...lims.children]) if (c !== plug.bar) c.remove();
+  if (plug.bar.parentNode !== lims) lims.append(plug.bar);
+  plug.bar.before(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []));
+  plug.bar.after(...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   row.onscroll = limPlace;
   limPlace();
@@ -605,6 +610,7 @@ const needsOf = s => {
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
 // Nothing here knows voice, Whisper or Silero. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
 const plug = { list: [], error: null, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
+  seq: 0, got: 0,  // requests sent, and the newest whose reply was taken: an older reply is dropped
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
 const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
@@ -617,15 +623,17 @@ function plugBad(rec, e, what) {
   plugRedraw();
 }
 // Tells every started plugin (or only `only`) what happened; one that throws, or whose async handler rejects, never stops the rest.
+const plugCall = (rec, ev, arg) => { for (const fn of [...rec.on[ev] || []]) try { Promise.resolve(fn(arg)).catch(e => plugBad(rec, e, ev)); } catch (e) { plugBad(rec, e, ev); } };
 function plugEmit(ev, arg, only) {
-  for (const rec of [...plug.run.values()]) if (rec.state === "started" && (!only || rec === only))
-    for (const fn of [...rec.on[ev] || []]) try { Promise.resolve(fn(arg)).catch(e => plugBad(rec, e, ev)); } catch (e) { plugBad(rec, e, ev); }
+  for (const rec of [...plug.run.values()]) if (rec.state === "started" && (!only || rec === only)) plugCall(rec, ev, arg);
 }
 // What `send` handlers return, per plugin: {plugins: {id: {...}}} for /api/say, or {} when none gave anything. Only a plain JSON object counts.
 function plugFields(info) {
   const out = {};
   for (const rec of [...plug.run.values()]) if (rec.state === "started") for (const fn of [...rec.on.send || []]) try {
-    const v = fn(info), f = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : null;
+    const v = fn(info);
+    if (typeof v?.then === "function") { Promise.resolve(v).catch(e => plugBad(rec, e, "send")); continue; }  // a promise is junk, but its failure is shown
+    const f = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : null;
     if (f && typeof f === "object" && !Array.isArray(f) && Object.keys(f).length) out[rec.id] = { ...out[rec.id], ...f };
   } catch (e) { plugBad(rec, e, "send"); }
   return Object.keys(out).length ? { plugins: out } : {};
@@ -696,10 +704,13 @@ async function plugStart(p) {
   };
   try {
     const [css, js] = await Promise.all([get("page.css").then(r => r && r.text()), get("page.mjs")]);
+    if (rec.state !== "starting") return;  // switched off while its files came: it started nothing
     if (css) { rec.style = h("style", { "data-plugin": p.id }, css); document.head.append(rec.style); }
     if (js) {
       const mod = await plug.imp(`/plugins/${p.id}/page.mjs`);
+      if (rec.state !== "starting") return plugClean(rec);  // switched off while it was imported: its function never runs
       if (typeof mod.default !== "function") throw new Error("page.mjs has no default function");
+      rec.began = true;  // from here a switch off gives it `off`
       const made = await mod.default(plugApi(rec));
       if (rec.state === "starting") rec.mod = made;
     }
@@ -714,19 +725,24 @@ async function plugStart(p) {
 const plugBack = e => { e.preventDefault(); location.href = location.pathname + location.hash; };  // this page again, without ?plugins=off
 async function plugLoad() {  // when the page's scripts are done
   if (plug.off) return void plug.bar.append(h("a", { class: "limawake muted", href: "/", onclick: plugBack, title: "Opened with ?plugins=off: no plugin is loaded. Click to open this page with them" }, "Plugins off"));
-  plugList(await api("/api/plugins", null, null));
-  plug.list.filter(p => p.on && p.parts.includes("page")).forEach(p => plugStart(p));  // all at once; a slow one holds up nobody
+  await plugRead();  // then from the newest list, which a switch made meanwhile may have changed
+  plug.list.filter(p => p.on && p.parts.includes("page") && !plug.run.has(p.id)).forEach(p => plugStart(p));  // all at once; a slow one holds up nobody
 }
-// The Plugins tab's calls: a read, a switch and a save. All answer with the whole list, which the page follows.
-const plugRead = async () => plugList(await api("/api/plugins", null, null));
+// The Plugins tab's calls: a read, a switch and a save. All answer with the whole list, which the page follows; a reply older than one already
+// taken is dropped (the server answers in the order it got them, so the newer reply has the newer state).
+async function plugAsk(url, body) {
+  const n = ++plug.seq, d = await api(url, body, null);
+  if (n > plug.got) { plug.got = n; plugList(d); }
+}
+const plugRead = () => plugAsk("/api/plugins", null);
 async function plugSwitch(id, on) {
-  try { plugList(await api("/api/plugin", { id, on }, null)); }
+  try { await plugAsk("/api/plugin", { id, on }); }
   catch (e) { await plugRead().catch(() => {}); throw e; }  // the switch goes back to what the server says
   const p = plug.list.find(x => x.id === id), rec = plug.run.get(id);
   if (!on && (rec?.state === "started" || rec?.state === "starting")) {
-    if (rec.state === "started") plugEmit("off", undefined, rec);  // its last event; then its controls go
+    if (rec.began) plugCall(rec, "off");  // its last event (the handlers it has so far); then its controls go
     rec.state = "off"; plugClean(rec); plugEmit("plugins");
   } else if (on && p?.on && p.parts.includes("page") && !rec && !plug.off) plugStart(p);  // a module starts once per page load: a second time needs a reload
   plugRedraw();
 }
-const plugSave = async (id, settings) => plugList(await api("/api/plugin", { id, settings }, null));  // "" clears a setting
+const plugSave = (id, settings) => plugAsk("/api/plugin", { id, settings });  // "" clears a setting

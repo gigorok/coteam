@@ -393,14 +393,15 @@ function plugCard(p) {
         const v = e.target.value = e.target.value.trim();
         if (v === was) return;
         err.textContent = "";
-        try { await plugSave(p.id, { [s.key]: v }); } catch (x) { err.textContent = x.message; e.target.value = was; return; }  // back to what the server has
+        try { await plugSave(p.id, { [s.key]: v }); } catch (x) { err.textContent = x.message; if (e.target.value === v) e.target.value = was; return; }  // back to what the server has
         const now = plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
-        was = e.target.value = now.value; mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
+        if (e.target.value === v) e.target.value = now.value;  // not over what was typed meanwhile
+        was = now.value; mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
       } });
     return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
-  return h("details", { class: "grp plug", open: true }, h("summary", null, el("b", "", p.name), h("span", { class: "muted" }, p.error ? "can't be used" : p.on ? "on" : "off")),
+  return h("details", { class: "grp plug", open: true }, h("summary", null, el("b", "", p.name), h("span", { class: "muted", id: `plug-sum-${p.id}` }, p.error ? "can't be used" : p.on ? "on" : "off")),
     h("div", { class: "body" },
       p.about && el("div", "", p.about),
       el("div", "muted plug-path", `${p.shipped ? "Shipped with coteam: " : ""}${p.path}`),
@@ -408,7 +409,12 @@ function plugCard(p) {
       h("div", { class: "plug-switch" },
         h("label", { class: "check" }, h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, onchange: guard(async e => {
           e.target.disabled = true;
-          try { await plugSwitch(p.id, e.target.checked); } finally { drawPlugins(); $(`plug-on-${p.id}`)?.focus(); }  // drawn from the list: a failed save shows what the server says
+          try { await plugSwitch(p.id, e.target.checked); }
+          finally {  // in place from the list (a failed save shows what the server says): the form is not drawn again, so a field being typed in stays
+            const q = plug.list.find(x => x.id === p.id), box = e.target;
+            box.checked = !!q?.on; box.disabled = !!q?.error; $(`plug-sum-${p.id}`)?.replaceChildren(q?.error ? "can't be used" : q?.on ? "on" : "off");
+            if (document.activeElement === document.body) box.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
+          }
         }) }), h("span", null, "On")),
         el("small", "plug-trust", PLUG_TRUST)),
       h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
@@ -426,7 +432,8 @@ function plugPaint() {  // a plugin started, failed or went off, or hit an error
   for (const p of plug.list) {
     $(`plug-state-${p.id}`)?.replaceChildren(...plugStateNodes(p).flat().filter(Boolean));
     const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
-    if (slot) slot.replaceChildren(...r && r.state !== "off" && r.state !== "failed" ? [r.host] : []);
+    const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
+    if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
   }
 }
 function drawAppSettings() {

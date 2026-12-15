@@ -212,7 +212,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 |---|---|
 | `send` | before a message is posted; the returned object goes along as this plugin's fields (`/api/say` gets `plugins: {<id>: {...}}`, nothing when none returned any). The handler is synchronous (a promise is junk), and what it returns passes a JSON round trip and must be a plain object. It gets `{by, team, member, topic, fixed, text}`; `by` is `form`, `choice`, `palette` or `compact` |
 | `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed, and `at`: the members list number as of the moment the post ended, so `chat().at > sent.at` means a list asked for after it (one already in flight when it ended doesn't count) |
-| `leave` | another chat, topic, reply target or page; the composer closed (fires beside each of those `unmic()` calls: the draft swap, `setReply`, `drawShut` and leaving the chat page) |
+| `leave` | another chat, topic, reply target or page; the composer closed (fires beside the `unmic()` calls of the draft swap, `setReply` and leaving the chat page, and once when the composer goes from open to closed: a closed topic or a fired member, not on each redraw) |
 | `typed`, `members` | the human typed in the box; a new members list was drawn (no argument: ask `chat()`) |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |
 | `plugins`, `off` | the set of running plugins changed (above); this plugin was turned off: stop what plays or records |
@@ -227,7 +227,7 @@ and two callbacks (it went quiet, it was stopped).
 **Browser storage.** The keys `coteam.voiceon`, `coteam.voice`, `coteam.voicelang` and `coteam.miclang` keep their names: the lines that use them move
 as they are, so it costs nothing. The guess for a voice saved before its language was kept (`chat.js:1104`) goes. New plugins use `plugin.<id>.…`.
 
-**On and off.** Turning on loads the plugin at once. Turning off sends it `off` as its last event, then core takes out its controls; the server
+**On and off.** Turning on loads the plugin at once. Turning off sends it `off` as its last event (for the handlers it has so far, if its function had begun; one still being fetched or imported never runs), then core takes out its controls; the server
 refuses its calls and leaves out its note. A module can't be unloaded, so a plugin starts once per page load: turning it on again
 shows a Reload button. Never an automatic reload: unsent drafts are in memory only. Another open window notices at its next reload.
 

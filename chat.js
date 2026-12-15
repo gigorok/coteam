@@ -282,7 +282,7 @@ function render() {
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
   // the composer's model button implies the CLI and names the model; where the composer is hidden (app.css: read-only), the badge does
   const noComposer = readOnly(m, ot);
-  lockChoices();
+  lockChoices(); composerCheck();
   const pet = m?.name === "lead" && isAssistant(ot) ? pipState(over.teams) : null;
   $("conv-head").classList.toggle("asst", !!pet);  // its name stands alone, with no team before it (app.css)
   $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
@@ -959,7 +959,16 @@ const voiceOn = () => { try { return !!synth && localStorage.getItem(VOICE_ON) =
 const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or waits: Stop voice shows
 // Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
 function hush() { if (reading) { reading = null; synth.cancel(); player.pause(); } drawLimits(); }
-function leaveChat() { unmic(); plugEmit("leave"); }  // the mic is the chat's; what is read goes on
+// `leave` tells the plugins the composer is no longer the human's for what they were doing. Besides the places that call it, it fires once when the
+// composer goes from open to closed (a closed topic, a fired member), not on each redraw after.
+let composerWas = false;
+function plugLeave() { composerWas = false; plugEmit("leave"); }
+function composerCheck() {
+  const m = members.find(x => x.name === current), open = !!m && !readOnly(m, teamOf(team)) && !topicOf(topic || replyTo?.topic)?.closed;
+  if (composerWas && !open) plugEmit("leave");
+  composerWas = open;
+}
+function leaveChat() { unmic(); plugLeave(); }  // the mic is the chat's; what is read goes on
 // Stop voice: this one and everything that waits, and what a read in flight brings. That is `discard`: kept until a read succeeds and moves
 // the cursor, so a read that times out and is asked again from the old cursor doesn't bring it back (a summary that came between the click and that read is dropped too).
 function stopVoice() { if (feeding) discard = true; voiceQ = []; hush(); }
@@ -1310,7 +1319,7 @@ let draftKey = null;
 function swapDraft(key) {
   if (key === draftKey) return;
   unmic();  // what is heard belongs to the chat it was started in
-  plugEmit("leave");
+  plugLeave();
   if (draftKey) drafts.set(draftKey, { text: $("msg").value, files: pending });
   const d = drafts.get(key);
   draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
@@ -1548,7 +1557,7 @@ document.addEventListener("keydown", e => {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
-  if (who || replyTo) { unmic(); plugEmit("leave"); }  // what is being heard was meant for the old target
+  if (who || replyTo) { unmic(); plugLeave(); }  // what is being heard was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
@@ -2229,7 +2238,8 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", 
 function drawShut() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
   const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
-  if (shut) { unmic(); plugEmit("leave"); }  // the mic goes with the composer
+  if (shut) unmic();  // the mic goes with the composer
+  composerCheck();
   $("say").classList.toggle("shut", shut);
   $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
   $("tp-shut").hidden = !shut;
