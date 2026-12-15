@@ -2765,7 +2765,7 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
         dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; }, closest: () => null,
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
@@ -2780,6 +2780,7 @@ const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v
 let synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]}, Recognition = class {};
 Object.defineProperty(globalThis, "navigator", {value: {languages: ["en-US", "uk-UA"]}});
 let sayList = [];  // what `say` has
+const realTimeout = setTimeout; setTimeout = (f, ms) => realTimeout(f, ms === 5000 ? 40 : ms);  // loadCfg's 5 s limit, shortened
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
@@ -2964,6 +2965,17 @@ $("h-cli").value = "claude";
   const bad = openAppSettings("whisper"); await tick(); o.fail = [getsOut()];
   calls.shift().no(new Error("nope")); await tick(); o.fail.push(getsOut());
   finWith(take(), cw(true, "/m/old")); await bad; o.fail.push($("cfg-whisper-model").attrs.value);
+  // a save that never answers holds a load for the limit only, then its GET goes
+  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/hung", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const hung = loadCfg(); await tick(); o.hung = [getsOut()];
+  await new Promise(r => realTimeout(r, 80)); o.hung.push(getsOut());
+  calls.shift(); finWith(take(), cw(true, "/m/old")); await hung; o.hung.push(cfg.whisper.model);
+  calls.length = 0; cfgSaving.clear();
+  // a failed save's error: into the form while it is in use, onto the page's line when the form is inert
+  const inertErr = {isConnected: true, closest: () => ({}), textContent: ""}, liveErr = {isConnected: true, closest: () => null, textContent: ""};
+  $("err").textContent = ""; saveFailed(inertErr, "the whisper setting", new Error("x")); saveFailed(liveErr, "the whisper setting", new Error("y"));
+  o.errs = [inertErr.textContent, liveErr.textContent, $("err").textContent];
   // "Your models" queues its own saves: a load waits for them too
   cfg = conf(true); calls.length = 0; drawAppSettings();
   { const nb = $("cfg-codex-newmodel"); nb.value = "gpt-q"; nb.onkeydown({key: "Enter"}); }
@@ -2997,6 +3009,8 @@ $("h-cli").value = "claude";
         self.assertEqual(out["pending"], [0, 1, False])  # the GET waits for the save, and so can't bring the old config back
         self.assertEqual(out["back"], [True, 0, False, "/m/new"])  # the form draws the saved path
         self.assertEqual(out["fail"], [0, 1, "/m/old"])  # a failed save doesn't hold the load
+        self.assertEqual(out["hung"], [0, 1, "/m/old"])  # a save with no answer holds a load only for the limit
+        self.assertEqual(out["errs"], ["", "y", "Couldn't save the whisper setting: x"])
         self.assertEqual(out["ownload"], [1, 1, ["gpt-q"]])  # "Your models" saves too
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading

@@ -295,7 +295,7 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
   if (k === "silero") return toolState(k);
   cliState(k); hireClis();
 }
-function saveFailed(err, what, e) { if (err.isConnected) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its form is gone (another tab): the page's error line
+function saveFailed(err, what, e) { if (err.isConnected && !err.closest("[inert]")) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its form is gone or inert (another tab's load is under way): the page's error line
 function toolState(k) { const s = $(`cfg-${k}-sum`); if (s) s.textContent = cfg[k]?.ok ? "on" : "not found"; }  // a save can end after its tab was left
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();

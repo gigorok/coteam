@@ -89,7 +89,12 @@ const cfgSaving = new Set();  // saves on their way (settings.js): a load's GET 
 const cfgSave = p => { const q = p.finally(() => cfgSaving.delete(q)); cfgSaving.add(q); return q; };  // a save never waits for a load, so no deadlock
 async function loadCfg() {
   const n = ++cfgLoad;
-  return cfgLast = (async () => { while (cfgSaving.size) await Promise.allSettled([...cfgSaving]); return loadCfgNow(n, cfgSent); })();
+  return cfgLast = (async () => {
+    let late = false, t;  // a save that never answers can't lock the forms: after 5 s in all, the GET goes anyway
+    const stop = new Promise(r => t = setTimeout(r, 5000)); stop.then(() => late = true);
+    while (!late && cfgSaving.size) await Promise.race([Promise.allSettled([...cfgSaving]), stop]);
+    clearTimeout(t); return loadCfgNow(n, cfgSent);
+  })();
 }
 async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps the model and effort lists
   const [c, m, e] = await Promise.allSettled(["/api/config", "/api/models", "/api/efforts"].map(u => api(u, null, null)));
