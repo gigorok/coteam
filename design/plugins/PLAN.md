@@ -144,7 +144,8 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 `POST /api/plugin-call {id, call, args}` runs
 `<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as one line of JSON on stdin. Its stdout is
 the reply; a non-zero exit is an error, with the last line of stderr as the text. It runs from `aside` (a thread),
-through `run_group` (own process group, killed at the timeout), one call at a time per plugin and call name.
+through `run_group` (own process group, killed at the timeout, and when the program ends, so a worker it left goes too), one call at a time per plugin and call name.
+Each call gets a temp folder of its own as `TMPDIR`, which core removes when the call is over however it ended (done, error, timeout, switched off), after the group is killed and before the call's lock is released; a program needs no timeout or SIGTERM handler for its files.
 
 | | Program per call (chosen) | Python inside the server |
 |---|---|---|
@@ -406,8 +407,8 @@ voice, but nothing asks for it.
     `[{name, lang: "ru_RU"}]`, `[]` while not set up (an extra call: the page's voice list comes from it, as `/api/voices` did).
   - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
     `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
-  - Both programs end their own child at 55 s, under the manifest's 60, so their temp folder is cleaned; keep the manifest timeout above 55.
-    Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock). The old `whisper` and `silero`
+  - Neither program has a timeout or signal handler of its own: core's timeout kills the group and removes the call's `TMPDIR`.
+    Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock; a timeout is core's `<call> took over N s and was stopped`). The old `whisper` and `silero`
     keys in `config.json` are ignored and the first save drops them. The page still calls the old routes until step 3.
 
 **Step 6. Plugin: spoken summaries.** `plugin.json` (the note from step 4's test plugin, which then uses this file), `page.mjs`, `page.css`, and a

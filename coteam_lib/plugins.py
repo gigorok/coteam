@@ -547,7 +547,7 @@ def plugin_feed(pid, after=None):
 
 def _capture(p, timeout, limit):
     """run_group's capture mode: stdout up to `limit` bytes and stderr's tail, read from threads. Kills the whole group at the timeout,
-    over the limit, or when a child still holds the pipes after the program ended. Returns stdout; raises TimeoutExpired, Err (too
+    over the limit, and when the program has ended (its leftovers go). Returns stdout; raises TimeoutExpired, Err (too
     long) or CalledProcessError (with stderr's tail)."""
     out, tail, over = bytearray(), bytearray(), []
 
@@ -586,6 +586,7 @@ def _capture(p, timeout, limit):
         kill()
         raise
     finally:
+        kill()  # whatever the program started and left (a worker with its output redirected holds no pipe) goes with it
         end = time.monotonic() + 1
         for t in ts:
             t.join(max(0, end - time.monotonic()))
@@ -696,8 +697,12 @@ def plugin_call(pid, call, args):
                 raise Err("the call's arguments are not JSON")
             if len(line) > CALL_IN_MAX:
                 raise Err("the call's arguments are too big")
-            out = run_group([sys.executable, "-I", str(it["dir"] / pid / "server.py"), call], spec["timeout"], line.encode(),
-                            limit=CALL_OUT_MAX[kind], on_start=_call_start(c), env={**os.environ, "PATH": turn_path()})
+            tmp = tempfile.mkdtemp(prefix="coteam-call-")  # the program's TMPDIR: whatever it leaves goes with the call, killed or not
+            try:
+                out = run_group([sys.executable, "-I", str(it["dir"] / pid / "server.py"), call], spec["timeout"], line.encode(),
+                                limit=CALL_OUT_MAX[kind], on_start=_call_start(c), env={**os.environ, "PATH": turn_path(), "TMPDIR": tmp})
+            finally:  # the group is dead by now (run_group), so nothing writes here any more
+                shutil.rmtree(tmp, ignore_errors=True)
         except subprocess.TimeoutExpired:
             raise Err(f"{call} took over {spec['timeout']:g} s and was stopped")
         except subprocess.CalledProcessError as x:

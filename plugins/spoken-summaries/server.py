@@ -6,7 +6,6 @@ text; a WAV on stdout), which renders the text with Silero's model in the settin
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -16,9 +15,6 @@ PREFIX = "Silero "  # what its voices are named with
 # the speakers every listed v5_*_ru model has; shortcut: eugene (not in v5_4_ru) is left out, ask the model if it is missed
 VOICES = ("xenia", "baya", "aidar", "kseniya")
 SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
-# a run takes about 2 s, the first after a reboot more. The manifest's timeout (60) is over this, so the run is ended here, with its
-# folder cleaned; core's kill at the manifest's timeout can't be caught
-TIMEOUT = 55
 CHUNK = 500  # characters a call: the model refuses somewhere past 1000
 # shortcut: each call loads the model (about 2 s, 1 GB); a process kept loaded if that is felt (a later stage's long-running program)
 
@@ -98,6 +94,8 @@ def fail(why):
 def found(settings):
     """(python, model) for the voices, None unless both are there."""
     python, model = settings.get("python", ""), settings.get("model", "")
+    if not isinstance(python, str) or not isinstance(model, str):
+        fail("settings python and model must be paths")
     return (python, model) if os.path.isfile(python) and os.access(python, os.X_OK) and os.path.isfile(model) else None
 
 
@@ -115,16 +113,14 @@ def speak(settings, args):
     if not chunks:
         fail("nothing to say")
     python, model = found(settings)
-    with tempfile.TemporaryDirectory() as d:  # a TERM raises SystemExit (main), so this goes too
+    with tempfile.TemporaryDirectory() as d:  # in the call's TMPDIR, which coteam removes however the call ends
         out = os.path.join(d, "a.wav")
-        # no session of its own: a call that is ended takes the Python with it, in core's process group
+        # no session of its own: a call that is ended (its timeout, a switch-off) takes the Python with it, in core's process group
         try:
             subprocess.run([python, "-I", "-c", SILERO_PY, model, voice[len(PREFIX):], out], input="\n".join(chunks).encode("utf-8", "replace"),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TIMEOUT, check=True)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             with open(out, "rb") as f:
                 audio = f.read()
-        except subprocess.TimeoutExpired:
-            fail(f"silero took over {TIMEOUT} s")  # shortcut: only the Python is killed here; what it started is left to core's group kill
         except (OSError, subprocess.SubprocessError) as e:
             fail(f"silero failed: {type(e).__name__}")
     if len(audio) <= 44:  # nothing, or the header `wave` writes with no frames: it would play as silence, with no fallback
@@ -133,21 +129,23 @@ def speak(settings, args):
 
 
 def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     call = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         req = json.loads(sys.stdin.readline())
         settings, args = req["settings"], req["args"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: JSON nested too deep
         fail("no JSON on stdin: {settings, args}")
     if not isinstance(settings, dict) or not isinstance(args, dict):
         fail("settings and args must be objects")
-    if call == "voices":
-        sys.stdout.write(json.dumps(voices(settings)))
-    elif call == "speak":
-        sys.stdout.buffer.write(speak(settings, args))
-    else:
+    if call not in ("voices", "speak"):
         fail(f"no call {call[:40]!r}")
+    try:
+        if call == "voices":
+            sys.stdout.write(json.dumps(voices(settings)))
+        else:
+            sys.stdout.buffer.write(speak(settings, args))
+    except (UnicodeError, RecursionError) as e:  # text that can't be encoded, args too deep to read
+        fail(f"{call} failed: {type(e).__name__}")
 
 
 if __name__ == "__main__":

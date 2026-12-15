@@ -9,13 +9,10 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 
-# the manifest's timeout (60) is over this, so the run is ended here, with its folder cleaned; core's kill at the manifest's timeout can't be caught
-TIMEOUT = 55
 PROMPT_MAX = 500
 # shortcut: each call loads the model (gigabytes, a second or so); whisper-server if that is felt. One run at a time and no queue is
 # the manifest's `wait: 0`: core refuses a second call at once, before its recording is read.
@@ -30,8 +27,10 @@ def fail(why):
 
 
 def transcribe(settings, args):
-    exe = shutil.which(settings.get("bin") or "whisper-cli")  # coteam gives the turns' PATH
-    model = settings.get("model", "")
+    exe, model = settings.get("bin") or "whisper-cli", settings.get("model", "")
+    if not isinstance(exe, str) or not isinstance(model, str):
+        fail("settings bin and model must be paths")
+    exe = shutil.which(exe)  # coteam gives the turns' PATH
     if not (exe and os.path.isfile(model)):
         fail("whisper is not set up: see Settings")
     audio, lang, prompt = args.get("audio"), args.get("lang"), args.get("prompt")
@@ -47,34 +46,34 @@ def transcribe(settings, args):
         fail("audio must be base64")
     if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
         fail("audio must be a WAV file")
-    with tempfile.TemporaryDirectory() as d:  # a TERM raises SystemExit (main), so this goes too
+    with tempfile.TemporaryDirectory() as d:  # in the call's TMPDIR, which coteam removes however the call ends
         f = os.path.join(d, "a.wav")
         try:
             with open(f, "wb") as w:
                 w.write(wav)
-            # no session of its own: a call that is ended takes whisper with it, in core's process group
+            # no session of its own: a call that is ended (its timeout, a switch-off) takes whisper with it, in core's process group
             out = subprocess.run([exe, "-m", model, "-l", lang.split("-")[0].lower(), "-nt", "-np", *(["--prompt", prompt] if prompt else []), "-f", f],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT, check=True).stdout
-        except subprocess.TimeoutExpired:
-            fail(f"whisper took over {TIMEOUT} s")  # shortcut: only whisper is killed here; what it started is left to core's group kill
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
         except (OSError, subprocess.SubprocessError) as e:
             fail(f"whisper failed: {type(e).__name__}")
     return {"text": " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())}
 
 
 def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     call = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         req = json.loads(sys.stdin.readline())
         settings, args = req["settings"], req["args"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):  # RecursionError: JSON nested too deep
         fail("no JSON on stdin: {settings, args}")
     if not isinstance(settings, dict) or not isinstance(args, dict):
         fail("settings and args must be objects")
     if call != "transcribe":
         fail(f"no call {call[:40]!r}")
-    sys.stdout.write(json.dumps(transcribe(settings, args)))
+    try:
+        sys.stdout.write(json.dumps(transcribe(settings, args)))
+    except (UnicodeError, RecursionError) as e:  # a prompt with a lone surrogate can't be an argument
+        fail(f"transcribe failed: {type(e).__name__}")
 
 
 if __name__ == "__main__":

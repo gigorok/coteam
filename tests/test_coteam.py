@@ -7465,16 +7465,14 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         spec.loader.exec_module(mod)
         return mod
 
-    def wrapper_that_hangs(self):
-        """A program that starts a child and waits: (path, the child's pid file)."""
-        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
-        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
+    def wrapper(self, hang=True):
+        """A fake program (a Python or a Whisper) that starts a worker with its output redirected, notes its pid, its TMPDIR and its
+        last argument (the recording or the output file), and then waits or ends: (path, child pid file, TMPDIR file, file argument file)."""
+        child, tmpd, last, wrapper = (self.tmp / (n + str(hang)) for n in ("child", "tmpd", "last", "wrapper"))
+        wrapper.write_text(f'#!/bin/sh\nsleep 60 >/dev/null 2>&1 &\necho $! > "{child}"\necho "$TMPDIR" > "{tmpd}"\nfor a; do :; done\n'
+                           f'echo "$a" > "{last}"\n' + ("wait\n" if hang else "echo ok\n"))
         wrapper.chmod(0o755)
-        return wrapper, child
-
-    def leftover(self, pidfile):
-        """The program's own timeout kills only its direct child (a shortcut in it; core's group kill does the rest): this ends what is left."""
-        self.addCleanup(lambda: self.gone(pidfile)() or os.kill(int(pidfile.read_text()), signal.SIGKILL))
+        return wrapper, child, tmpd, last
 
     def gone(self, pidfile):
         def check():
@@ -7484,6 +7482,13 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
                 return True
             return False
         return check
+
+    def call_ended_clean(self, wrapper_files, why):
+        """After a call that was ended: no worker, and no folder of the call's, nor the file the program had put in it."""
+        _, child, tmpd, last = wrapper_files
+        self.wait_for(self.gone(child), f"the worker to die ({why})")
+        self.assertFalse(os.path.exists(tmpd.read_text().strip()), why)
+        self.assertFalse(os.path.exists(last.read_text().strip()), why)
 
     SILERO = {"speak": {"timeout": 60, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
 
@@ -7557,50 +7562,6 @@ open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RI
         t.join(10)
         self.assertEqual((held, speak("Silero xenia", "да")[0]), ([200], 200))  # and the lock was let go
 
-    def test_silero_program_that_hangs_is_killed_with_what_it_started(self):
-        wrapper, child = self.wrapper_that_hangs()
-        model = self.tmp / "ru.pt"
-        model.write_bytes(b"m")
-        self.program("silero", "spoken-summaries", {"speak": {"timeout": 2, "reply": "audio/wav"}}, {"python": str(wrapper), "model": str(model)})
-        t = time.monotonic()
-        code, _, body = self.call("speak", {"voice": "Silero xenia", "text": "да"}, "silero")  # the manifest's timeout ends it: its group goes
-        self.assertEqual((code, json.loads(body)["error"]), (400, "speak took over 2 s and was stopped"))
-        self.assertLess(time.monotonic() - t, 15)
-        self.wait_for(self.gone(child), "the wrapper's child to be killed")
-        # the program's own timeout (under the manifest's) ends it first, with its folder cleaned
-        mod = self.program_module("spoken-summaries")
-        made = []
-        real = tempfile.TemporaryDirectory
-        with unittest.mock.patch.object(mod, "TIMEOUT", 1), unittest.mock.patch.object(mod.tempfile, "TemporaryDirectory", lambda: made.append(real()) or made[-1]):
-            with self.assertRaisesRegex(SystemExit, "silero took over 1 s"):
-                mod.speak({"python": str(wrapper), "model": str(model)}, {"voice": "Silero xenia", "text": "да"})
-        self.assertFalse(os.path.exists(made[0].name))
-        self.leftover(child)
-
-    def test_a_term_to_the_program_cleans_its_temp_folder(self):
-        model, held = self.tmp / "ru.pt", self.tmp / "held"
-        model.write_bytes(b"m")
-        python = self.tmp / "python"
-        python.write_text(f'#!/bin/sh\necho "$6" > "{held}"\nexec sleep 30\n')  # argv: -I -c code model speaker out
-        python.chmod(0o755)
-        proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "plugins" / "spoken-summaries" / "server.py"), "speak"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        try:
-            proc.stdin.write(json.dumps({"settings": {"python": str(python), "model": str(model)}, "args": {"voice": "Silero xenia", "text": "да"}}).encode() + b"\n")
-            proc.stdin.flush()
-            self.wait_for(lambda: held.exists() and held.read_text().strip(), "the render to start")
-            out = os.path.dirname(held.read_text().strip())
-            self.assertTrue(os.path.isdir(out))
-            proc.terminate()
-            self.assertEqual(proc.wait(10), 1)
-            self.assertEqual(proc.stderr.read().decode().strip(), "stopped")
-            self.assertFalse(os.path.exists(out))
-        finally:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                pipe.close()
-
     def test_silero_text(self):
         mod = self.program_module("spoken-summaries")
         for digits, words in [("0", "ноль"), ("7", "семь"), ("12", "двенадцать"), ("40", "сорок"), ("101", "сто один"), ("380", "триста восемьдесят"),
@@ -7657,6 +7618,10 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
 ''')
         fake.chmod(0o755)
         model.write_bytes(b"m")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "whisper-cli").symlink_to(fake)
+        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")  # before the server starts
         self.program("whisper", "voice-input", self.WHISPER, {"bin": str(fake)})  # no model yet
         wav = b"RIFF\x04\0\0\0WAVEdata"
         b64 = lambda data: base64.b64encode(data).decode()
@@ -7698,13 +7663,9 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.web("/api/plugin", {"id": "whisper", "on": True, "settings": settings})
             self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}), settings)
         self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
-        # no bin: whisper-cli from the PATH coteam gives the program
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "whisper-cli").symlink_to(fake)
-        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"model": str(model)}})
-        with unittest.mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
-            self.assertEqual(ask(prompt="SAY:from PATH"), (200, {"text": "from PATH"}))
+        # no bin: whisper-cli from the PATH coteam gives the program (the server started with it)
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": "", "model": str(model)}})
+        self.assertEqual(ask(prompt="SAY:from PATH"), (200, {"text": "from PATH"}))
         self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
         # over the request limit: refused unread
         conn = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=5)
@@ -7731,25 +7692,57 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         held.join(10)
         self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
 
-    def test_whisper_program_that_hangs_is_killed_with_what_it_started(self):
-        wrapper, child = self.wrapper_that_hangs()
+    def test_the_programs_answer_odd_input_with_one_line(self):
         model = self.tmp / "ggml.bin"
         model.write_bytes(b"m")
-        self.program("whisper", "voice-input", {"transcribe": {"timeout": 2}}, {"bin": str(wrapper), "model": str(model)})
         audio = base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode()
-        t = time.monotonic()
-        code, _, body = self.call("transcribe", {"audio": audio, "lang": "ru-RU"}, "whisper")
-        self.assertEqual((code, json.loads(body)["error"]), (400, "transcribe took over 2 s and was stopped"))
-        self.assertLess(time.monotonic() - t, 15)
-        self.wait_for(self.gone(child), "whisper's child to be killed")
-        mod = self.program_module("voice-input")
-        made = []
-        real = tempfile.TemporaryDirectory
-        with unittest.mock.patch.object(mod, "TIMEOUT", 1), unittest.mock.patch.object(mod.tempfile, "TemporaryDirectory", lambda: made.append(real()) or made[-1]):
-            with self.assertRaisesRegex(SystemExit, "whisper took over 1 s"):
-                mod.transcribe({"bin": str(wrapper), "model": str(model)}, {"audio": audio, "lang": "ru-RU"})
-        self.assertFalse(os.path.exists(made[0].name))
-        self.leftover(child)
+        run = lambda prog, call, text: subprocess.run([sys.executable, "-I", str(ROOT / "plugins" / prog / "server.py"), call], input=text.encode("utf-8", "surrogatepass"),
+                                                      capture_output=True, timeout=30)
+        for prog, call, settings, args in (("spoken-summaries", "speak", {"python": ["x"], "model": str(model)}, {"voice": "Silero xenia", "text": "да"}),
+                                           ("spoken-summaries", "voices", {"python": 5}, {}), ("voice-input", "transcribe", {"bin": ["x"], "model": str(model)}, {}),
+                                           ("voice-input", "transcribe", {"model": 5}, {}),
+                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": audio, "lang": "ru-RU", "prompt": "a\ud800b"}),
+                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": [[[]]], "lang": "ru-RU"}),
+                                           (None, None, None, None)):
+            if prog is None:  # JSON nested deeper than the parser reads
+                prog, call, text = "voice-input", "transcribe", '{"settings": {}, "args": ' + "[" * 100000 + "]" * 100000 + "}"
+            else:
+                text = json.dumps({"settings": settings, "args": args})
+            r = run(prog, call, text + "\n")
+            lines = r.stderr.decode().strip().splitlines()
+            self.assertEqual((r.returncode, len(lines)), (1, 1), (prog, call, r.stderr[-300:]))
+            self.assertNotIn("Traceback", r.stderr.decode())
+
+    def test_a_call_that_is_ended_leaves_no_folder_file_or_worker(self):
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        audio = base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode()
+        hang, ends = self.wrapper(), self.wrapper(hang=False)
+        self.program("whisper", "voice-input", {"transcribe": {"timeout": 2}}, {"bin": str(hang[0]), "model": str(model)})
+        ask = lambda: self.call("transcribe", {"audio": audio, "lang": "ru-RU"}, "whisper")
+        # the timeout: core's, and its text
+        code, _, body = ask()
+        self.assertEqual((code, json.loads(body)), (400, {"error": "transcribe took over 2 s and was stopped"}))
+        self.call_ended_clean(hang, "timeout")
+        self.assertTrue(hang[3].read_text().strip().startswith(hang[2].read_text().strip()))  # the recording was in the call's folder
+        # switched off while the program runs
+        for f in hang[1:]:
+            f.unlink()
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(hang[0]), "model": str(model)}})
+        self.plugin("whisper", {"api": 1, "settings": [{"key": "bin", "type": "program"}, {"key": "model", "type": "file"}], "calls": {"transcribe": {"timeout": 30}}},
+                    server_py=(ROOT / "plugins" / "voice-input" / "server.py").read_text())
+        got = []
+        t = threading.Thread(target=lambda: got.append(ask()))
+        t.start()
+        self.wait_for(lambda: hang[3].exists() and hang[3].read_text().strip(), "the program to run")
+        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": False})[0], 200)
+        t.join(15)
+        self.assertEqual((got[0][0], json.loads(got[0][2])["error"]), (400, "whisper was turned off"))
+        self.call_ended_clean(hang, "switched off")
+        # a program that ends well but leaves a worker: the worker goes, and so does the folder
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(ends[0]), "model": str(model)}})
+        self.assertEqual(ask()[0::2], (200, b'{"text": "ok"}'))
+        self.call_ended_clean(ends, "ended")
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
@@ -11098,6 +11091,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.background_api()
         a = self.new_topic("a")
         run = self.root / "teams" / ".run-main"
+        queued = 0
         for junk in ("not a topic\n", f"{a}\nnot a turn", "\n\nmore"):
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
             self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
@@ -11106,7 +11100,9 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued, no topic"})[0], 200)
             self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, junk)
             self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-            self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("queued, no topic"), "the queued message to run")
+            # the queued message of an earlier round is also the last call: wait for this round's own run
+            self.wait_for(lambda: len([c for c in self.calls_list() if c["prompt"].startswith("queued, no topic")]) > queued, "the queued message to run")
+            queued += 1
             self.wait_idle("lead")
             self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], junk)
 
