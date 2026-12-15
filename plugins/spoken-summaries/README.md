@@ -58,7 +58,7 @@ listed under Voice there.
   `voiceURI`, or `say:Silero <name>`) and `coteam.voicelang`. The default export returns what other plugins get from
   `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `hush()` (stop what is
   read; the next waits for `hold(false)`), `hold(bool)` (true while a microphone records: nothing starts), `read()` (a promise, never rejected: true when a feed read that began
-  after the call succeeded here and what it brought is queued; false otherwise: the read failed or timed out (the error shows), or nothing was asked: off, another window holds the lock), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
+  after the call succeeded here and what it brought is queued; false otherwise: the read failed or timed out (the error shows like a poll's, and goes at the next good read), or nothing was asked: off, another window holds the lock), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
   `onStopped(fn)` (Stop voice, Read aloud turned off, another window took the lock, or the plugin turned off). Without the speech API in the
   browser it has no switch and `on()` is false.
 - Test: `test_spoken_summaries_page` (a fake `coteam` object and faked speech, audio, Web Locks and clock), and the server tests for the feed and the note.

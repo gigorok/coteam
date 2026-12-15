@@ -4858,9 +4858,9 @@ function setup({ on = true, voice = "", lang = "", speech = true, voices = voice
   synth = speech ? { voices: [], speaking: false, pending: false, spoken: [], cancelled: 0, ev: [], getVoices() { return this.voices; }, speak(u) { this.spoken.push(u); this.speaking = true; },
     cancel() { this.cancelled++; this.speaking = false; }, addEventListener(t, f) { this.ev.push(f); }, onvoiceschanged: null } : undefined;
   globalThis.speechSynthesis = synth;
-  const t = { errs: [], feeds: [], calls: [], handlers: {}, added: [], status: h("span"), settings: [], chat: { shown: false, team: "t", member: "lead", ...chat },
+  const perr = new Map(), t = { errs: [], guarded: 0, err: "", feeds: [], calls: [], handlers: {}, added: [], status: h("span"), settings: [], chat: { shown: false, team: "t", member: "lead", ...chat },
     feedFn: async () => ({ next: 1, items: [] }), callFn: async name => name === "voices" ? voices : "WAV" };
-  const coteam = { h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); } }, poll: fn => async () => { try { await fn(); } catch (e) { t.errs.push(e.message); } },
+  const coteam = { h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); t.guarded++; } }, poll: fn => async () => { try { await fn(); if (perr.get(fn) === t.err) t.err = ""; perr.delete(fn); } catch (e) { t.errs.push(e.message); t.err = e.message; perr.set(fn, e.message); } },  // as app.js's poll: its text clears at its next success
     add(place, node) { t.added.push([place, node]); if (place === "status") t.status.append(node); else t.settings.push(node); return node; },
     on(ev, fn) { (t.handlers[ev] ||= []).push(fn); },
     call: (name, args, signal) => { t.calls.push([name, args]); return t.callFn(name, args, signal); },
@@ -5039,6 +5039,10 @@ const out = {};
   assert.equal(await api.read(), true); assert.equal(synth.spoken[0].text, "Web, Lead. Yes.");  // what it brought is on its way to being read
   t.feedFn = async () => { throw new Error("feed down"); };
   assert.equal(await api.read(), false); assert.deepEqual(t.errs, ["feed down"]);  // the failure shows as before
+  assert.equal(t.err, "feed down"); assert.equal(t.guarded, 0);  // shown as a poll's error (no guard: it would stay and scroll)
+  t.feedFn = feedOf([]); assert.equal(await api.read(), true); assert.equal(t.err, "");  // the next good read clears it
+  await t.fire("tick"); await flush(); assert.equal(t.err, "");
+  t.feedFn = async () => { throw new Error("feed down"); }; await t.fire("tick"); await flush(); assert.equal(t.err, "feed down"); t.feedFn = feedOf([]); await t.fire("tick"); await flush(); assert.equal(t.err, "");  // the tick's own failure clears the same way
   t.errs.length = 0; t.feedFn = () => new Promise(() => {});
   const hung = api.read(); await adv(13000); assert.equal(await hung, false); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);  // the timeout too
 }
