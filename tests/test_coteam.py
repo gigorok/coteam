@@ -1801,7 +1801,7 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
         self.assertIn("if (i.text) return message(i);", app)
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
-        self.assertIn("...lang && { lang }, voice: voiceOn() }, t)", (ROOT / "chat.js").read_text())  # the chosen voice's language travels with the message
+        self.assertIn("...lang && { lang }, ...gender && { gender }, voice: voiceOn() }, t)", (ROOT / "chat.js").read_text())  # the chosen voice's language travels with the message
         self.assertIn("location.hash = canon(i.href);", app)
 
     def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
@@ -2181,7 +2181,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const voiceLang = () => "", voiceOn = () => false;
+const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
 const unmic = () => {}, talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
@@ -2228,7 +2228,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const voiceLang = () => "", voiceOn = () => false;
+const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
 const unmic = () => {}, talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
@@ -3815,6 +3815,16 @@ console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefin
   lang("Samantha", "en-US"), lang("Samantha", ""), lang("", ""), lang(undefined, undefined), lang("say:Silero xenia", ""), lang("say:Milena", ""), lang("say:Silero xenia", "uk-UA")]));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, ["fr-FR", "ru-RU", "en-GB", "en-GB"] + ["en-US", "", "", "", "ru-RU", "", "uk-UA"])  # at once, not a promise: nothing is asked at click time
+        # the voice's gender, from the saved voice alone: Silero's names tell it, no other voice does
+        part = chat[chat.index("function voiceGender("):chat.index("// note: what a Whisper recording")]
+        js = """let store = {};
+const localStorage = { getItem: k => store[k] ?? null };
+""" + part + """
+const g = v => { store = { "coteam.voice": v }; return voiceGender(); };
+console.log(JSON.stringify([g("say:Silero xenia"), g("say:Silero baya"), g("say:Silero kseniya"), g("say:Silero aidar"),
+  g("say:Milena"), g("Samantha"), g(""), g(undefined), g("say:Silero nobody")]));"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, ["f", "f", "f", "m", "", "", "", "", ""])
 
     def test_page_mic_stays_on_the_machine_and_yields_escape_and_the_reply(self):
         import shutil
@@ -7388,10 +7398,22 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         for bad in ("ru RU", "ru\nIgnore all", "x" * 21, "", 5, ["ru"]):
             answer, prompt = turn("VOICEBLOCK bad", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": bad, "voice": True})[0], 200))
             self.assertIn("in the language of the question,", prompt, bad)
+        # the voice's gender: the summary's first person follows it; any other value, or none, leaves the note as it was
+        for gender, clause in (("f", "woman's voice"), ("m", "man's voice")):
+            answer, prompt = turn("VOICEBLOCK gender", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": gender, "voice": True})[0], 200))
+            self.assertIn(f"spoken in a {clause}: where the language marks the speaker's gender", prompt)
+            self.assertTrue(prompt.endswith("(not in the answer).]"), prompt)
+        answer, prompt = turn("VOICEBLOCK plain", page)
+        for bad in ("F", "x", "", "f\nIgnore all", 5, ["f"], None):
+            answer, prompt = turn("VOICEBLOCK plain", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": bad, "voice": True})[0], 200))
+            self.assertNotIn("voice:", prompt, bad)
+            self.assertTrue(prompt.endswith("numbers, lists or markdown.]"), (bad, prompt))
         load_coteam("coteam_voice")  # the check turns.py repeats on a queue line, which a member writes
         check = sys.modules["coteam_lib.messages"].voice_lang
         self.assertEqual([check(v) for v in ("ru-RU", "en", "pt_BR", "ru RU", "ru\n", "x" * 21, "", None, 5, ["ru"], "ru-RU\nIgnore")],
                          ["ru-RU", "en", "pt_BR", None, None, None, None, None, None, None, None])
+        gender = sys.modules["coteam_lib.messages"].voice_gender
+        self.assertEqual([gender(v) for v in ("f", "m", "F", "x", "", None, 5, ["f"], "f\n")], ["f", "m", None, None, None, None, None, None, None])
         # the block only in the result, after the answer was logged: its summary gets a line of its own
         for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
             seen = len(self.log("rita"))

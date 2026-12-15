@@ -37,6 +37,11 @@ def voice_lang(v):
     return v if isinstance(v, str) and VOICE_LANG.fullmatch(v) else None
 
 
+def voice_gender(v):
+    """"f" or "m", else None: the chosen voice's gender, which ends up in a prompt, and queue lines are member-writable."""
+    return v if v in ("f", "m") else None
+
+
 def topic_tag(v):
     """The extra key of a queue or log line in a topic; no topic, no key."""
     return {"topic": v} if topic_id(v) else {}
@@ -175,18 +180,19 @@ def turn_lines(name, turn):
     return out
 
 
-def page_say(name, text, files, topic=None, fixed=False, mid=None, lang=None, voice=None):
+def page_say(name, text, files, topic=None, fixed=False, mid=None, lang=None, voice=None, gender=None):
     """The human's message from the page, optionally inside one of this chat's topics. fixed: it stays in that topic (a Reply
     or a choice's answer), so the member isn't asked to file it. mid: its queue id. lang: the chosen voice's language, which the
     spoken summary is written in; a malformed one is ignored (the message is worth more than the summary's language). voice: the
-    page's switch, a bool: true asks for a spoken summary of the answer."""
+    page's switch, a bool: true asks for a spoken summary of the answer. gender: "f" or "m", the voice's, which
+    the summary's first person follows; anything else is left out."""
     if topic is not None:  # both checks before attach() saves anything
         found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
         if not found:
             raise Err("no such topic in this chat")
         if found.get("closed"):
             raise Err("reopen the topic first")
-    return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, lang=voice_lang(lang), voice=voice if type(voice) is bool else None)
+    return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, lang=voice_lang(lang), voice=voice if type(voice) is bool else None, gender=voice_gender(gender))
 
 
 def attach(name, text, files):
@@ -229,7 +235,7 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, fixed=False, mid=None, lang=None, voice=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, fixed=False, mid=None, lang=None, voice=None, gender=None):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
     topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page."""
@@ -247,7 +253,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
             from .turns import run_file
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"lang": lang} if lang else {}), **({"voice": voice} if voice is not None else {})}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"lang": lang} if lang else {}), **({"voice": voice} if voice is not None else {}), **({"gender": gender} if gender else {})}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:

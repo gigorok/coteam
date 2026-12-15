@@ -171,7 +171,9 @@ DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 # Added to the prompt of a page message sent with the page's voice switch on; the chat shows only what the human typed
 VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
               "<voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, "
-              "numbers, lists or markdown.]")
+              "numbers, lists or markdown.{gender}]")
+VOICE_GENDER = {"f": " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer).",
+                "m": " It is spoken in a man's voice: where the language marks the speaker's gender, use masculine forms for yourself in the summary (not in the answer)."}
 VOICE_WHICH = "the language of the question"  # no voice chosen on the page: the browser's own reads it
 VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # only the last one, at the very end
 # What a draft holds back: a tag still being written, or the block at its end (open, or closed with nothing after)
@@ -312,7 +314,8 @@ def run_turn(name, msg):
                                    where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
     if asked:
         lang = voice_lang(msg.get("lang"))  # the chosen voice's: it can't read another language (Silero is Russian only)
-        prompt += VOICE_NOTE.format(lang=f"the language with the tag {lang}, even if the question or the answer is in another language" if lang else VOICE_WHICH)
+        prompt += VOICE_NOTE.format(lang=f"the language with the tag {lang}, even if the question or the answer is in another language" if lang else VOICE_WHICH,
+                                  gender=VOICE_GENDER.get(voice_gender(msg.get("gender")), ""))
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the

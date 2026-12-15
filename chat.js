@@ -1103,6 +1103,12 @@ function voiceLang() {
   const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
   return saved("coteam.voicelang") || (saved("coteam.voice").startsWith("say:Silero ") ? "ru-RU" : "");
 }
+// The chosen voice's gender, "f" or "m" ("" for none), which the summary's first person follows. Only Silero's names tell it.
+// shortcut: macOS and browser voices don't give their gender, so they send none; a list of names if that is felt
+function voiceGender() {
+  let v = ""; try { v = localStorage.getItem("coteam.voice") || ""; } catch (e) {}
+  return { "say:Silero xenia": "f", "say:Silero baya": "f", "say:Silero kseniya": "f", "say:Silero aidar": "m" }[v] || "";
+}
 // note: what a Whisper recording is doing
 function drawMic(note = "") { $("micbtn").setAttribute("aria-pressed", String(!!mic)); $("micnote").textContent = note; }
 // What is heard, into the box after what was typed.
@@ -1318,10 +1324,10 @@ const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsW
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
 async function sendTo(t, name, text, files = [], topic, fixed) {
-  const lang = voiceLang();
+  const lang = voiceLang(), gender = voiceGender();
   const mine = t === team && name === current && talk, send = {};
   if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
-  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang }, voice: voiceOn() }, t)); }
+  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang }, ...gender && { gender }, voice: voiceOn() }, t)); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
 }
