@@ -711,6 +711,403 @@ class CoteamTest(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
             self.assertIsNone(r.headers["Content-Security-Policy"])  # only the document carries it
 
+    def plugin(self, pid, manifest=None, **files):
+        """A plugin in the scratch home's plugins folder: plugin.json (a dict, or text as given) and the other files (page_mjs=...)."""
+        d = self.root / "plugins" / pid
+        d.mkdir(parents=True, exist_ok=True)
+        m = {"api": 1} if manifest is None else manifest
+        (d / "plugin.json").write_text(m if isinstance(m, str) else json.dumps(m))
+        for name, text in files.items():
+            (d / name.replace("_", ".")).write_text(text)
+        return d
+
+    def web(self, path, body=None, headers=None):
+        """(status, headers, body bytes) from the test server; a dict body is a JSON POST."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}{path}", None if body is None else json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def plugins_api(self):
+        status, _, body = self.web("/api/plugins")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        return {p["id"]: p for p in data["plugins"]}, data["error"]
+
+    def test_plugins_are_found_checked_and_listed(self):
+        good = {"api": 1, "name": "Good", "about": "does it", "settings": [
+            {"key": "model", "label": "Model", "type": "file", "hint": "the file"},
+            {"key": "bin", "label": "Program", "type": "program", "default": "python3"}],
+            "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y"}}, "cut": "voice"}}
+        self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
+        self.plugin("css-only", {"api": 1}, page_css="a{}")
+        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "theme": {"bg": "#fff"}, "strings": {}},
+               "newer-type": {"api": 1, "settings": [{"key": "k", "type": "secret"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
+               "run-call": {"api": 1, "calls": {"run": {}}}, "bool-timeout": {"api": 1, "calls": {"a": {"timeout": True}}},
+               "long-timeout": {"api": 1, "calls": {"a": {"timeout": 121}}}, "html-reply": {"api": 1, "calls": {"a": {"reply": "text/html"}}},
+               "rel-path": {"api": 1, "settings": [{"key": "k", "type": "file", "default": "rel/x"}]},
+               "dup-key": {"api": 1, "settings": [{"key": "k", "type": "file"}, {"key": "k", "type": "file"}]},
+               "cut-topic": {"api": 1, "turn": {"cut": "topic"}}, "turn-list": {"api": 1, "turn": []}, "no-server": {"api": 1, "calls": {"a": {}}},
+               "bad-value": {"api": 1, "turn": {"fields": {"f": {"a b": "x"}}}}, "nan": '{"api": 1, "calls": {"a": {"timeout": NaN}}}',
+               "not-json": "{", "list": "[]", "deep": "[" * 50000, "huge": json.dumps({"api": 1, "about": "x" * 70000}), "latin": b"\xff"}
+        for pid, m in bad.items():
+            if isinstance(m, bytes):
+                self.plugin(pid, "")
+                (self.root / "plugins" / pid / "plugin.json").write_bytes(m)
+            else:
+                self.plugin(pid, m)
+        self.plugin("Not_An_Id", {"api": 1})  # the folder's name is no id
+        (self.root / "plugins" / "empty").mkdir()
+        (self.root / "plugins" / "linked").symlink_to(self.root / "plugins" / "good")  # a folder that is a link
+        linkfile = self.plugin("linkfile", {"api": 1})
+        (linkfile / "page.mjs").symlink_to(self.root / "plugins" / "good" / "page.mjs")
+        hard = self.plugin("hardlink", {"api": 1})
+        (self.tmp / "h.css").write_text("a{}")
+        os.link(self.tmp / "h.css", hard / "page.css")
+        fifo = self.plugin("fifo", {"api": 1})
+        os.mkfifo(fifo / "server.py")
+        (self.root / "plugins" / "afile").write_text("x")  # not a folder at all
+        self.background_api()
+        by, why = self.plugins_api()
+        self.assertIsNone(why)
+        self.assertEqual(sorted(p for p, x in by.items() if x["error"] is None), ["css-only", "good"])
+        self.assertTrue(all(not x["on"] for x in by.values()))  # off until the human switches it on
+        self.assertEqual((by["good"]["name"], by["good"]["about"], by["good"]["parts"], by["good"]["shipped"]), ("Good", "does it", ["page", "turn", "program"], False))
+        self.assertEqual(by["good"]["path"], str(self.root.resolve() / "plugins" / "good"))
+        self.assertEqual(by["css-only"]["parts"], ["page"])
+        self.assertEqual([(s["key"], s["type"], s["value"], s["found"]) for s in by["good"]["settings"]], [("model", "file", "", False), ("bin", "program", "python3", True)])
+        errors = {p: x["error"] for p, x in by.items()}
+        for pid, text in {"bad-api": "made for another coteam (api 2", "bool-api": "api must be a number", "no-api": "api must be a number",
+                          "newer": "needs a newer coteam: `strings`, `theme`", "newer-type": "needs a newer coteam: `type secret`",
+                          "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
+                          "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
+                          "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
+                          "bad-value": "not a short word", "nan": "not valid JSON", "not-json": "not valid JSON", "list": "must be a JSON object",
+                          "deep": "not valid JSON", "huge": "over 64 KB", "latin": "not valid JSON", "Not_An_Id": "not a plugin id", "empty": "no plugin.json",
+                          "linked": "not a plain folder", "linkfile": "page.mjs is not a plain file", "hardlink": "page.css is not a plain file",
+                          "fifo": "server.py is not a plain file", "afile": "not a plain folder"}.items():
+            self.assertIn(text, errors[pid] or "", pid)
+        self.assertNotIn("css-only", errors["good"] or "")
+        for pid in ("bad-api", "newer", "linkfile", "Not_An_Id"):  # nothing invalid can be switched on, and nothing is written for it
+            code, _, body = self.web("/api/plugin", {"id": pid, "on": True})
+            self.assertEqual((code, errors[pid] in json.loads(body)["error"]), (400, True), pid)
+        self.assertFalse((self.root / "plugins.json").exists())
+        self.assertEqual(self.web("/api/plugin", {"id": "nope", "on": True})[0], 400)
+
+    def test_plugins_are_switched_and_their_settings_saved(self):
+        manifest = {"api": 1, "settings": [{"key": "model", "type": "file"}, {"key": "bin", "type": "program", "default": "python3"}],
+                    "turn": {"note": "n", "cut": "voice"}}
+        self.plugin("one", manifest, page_mjs="export const x = 1", page_css="a{}")
+        self.plugin("two", {"api": 1, "turn": {"cut": "voice"}})
+        self.background_api()
+        state = self.root / "plugins.json"
+        # the file may hold entries and keys this version doesn't know (a later one, or a plugin that is gone): a save keeps them
+        state.write_text(json.dumps({"future": {"on": True, "x": [1]}, "one": {"on": False, "later": {"a": 1}, "settings": {"zzz": "/z"}}}))
+        for f in ("page.mjs", "page.css"):  # off: nothing is served
+            self.assertEqual(self.web(f"/plugins/one/{f}")[0], 404)
+        by, _ = self.plugins_api()
+        self.assertFalse(by["one"]["on"])
+        code, _, body = self.web("/api/plugin", {"id": "one", "on": "yes"})
+        self.assertEqual(code, 400)
+        code, _, body = self.web("/api/plugin", {"id": "one", "on": True, "settings": {"model": str(self.tmp / "m.pt"), "bin": "nothing-here"}})
+        self.assertEqual(code, 200)
+        one = {p["id"]: p for p in json.loads(body)["plugins"]}["one"]  # the reply is the whole list
+        self.assertEqual((one["on"], [(s["key"], s["value"], s["found"]) for s in one["settings"]]),
+                         (True, [("model", str(self.tmp / "m.pt"), False), ("bin", "nothing-here", False)]))
+        (self.tmp / "m.pt").write_text("x")
+        self.assertTrue(next(s for s in self.plugins_api()[0]["one"]["settings"] if s["key"] == "model")["found"])
+        saved = json.loads(state.read_text())
+        self.assertEqual(saved["future"], {"on": True, "x": [1]})
+        self.assertEqual(saved["one"], {"on": True, "later": {"a": 1}, "settings": {"zzz": "/z", "model": str(self.tmp / "m.pt"), "bin": "nothing-here"}})
+        self.assertFalse((self.root / "plugins.json.tmp").exists())
+        # on: its files are served, and only those two, as scripts and styles
+        code, headers, body = self.web("/plugins/one/page.mjs")
+        self.assertEqual((code, headers["Content-Type"], headers["X-Content-Type-Options"], body), (200, "text/javascript; charset=utf-8", "nosniff", b"export const x = 1"))
+        self.assertEqual(self.web("/plugins/one/page.css")[1]["Content-Type"], "text/css; charset=utf-8")
+        for f in ("server.py", "plugin.json", "..%2fone%2fpage.css", "page.css/x"):
+            self.assertEqual(self.web(f"/plugins/one/{f}")[0], 404, f)
+        self.assertEqual(self.web("/plugins/%2e%2e/page.css")[0], 404)
+        # an empty value clears a setting (the default shows again); a wrong one is refused and changes nothing
+        for bad in ({"model": "relative/m.pt"}, {"nokey": "/x"}, {"model": 5}, {"model": ["/x"]}, {"bin": "a/b"}):
+            self.assertEqual(self.web("/api/plugin", {"id": "one", "settings": bad})[0], 400, bad)
+        self.assertEqual(json.loads(state.read_text())["one"]["settings"]["bin"], "nothing-here")
+        self.assertEqual(self.web("/api/plugin", {"id": "one", "settings": {"bin": ""}})[0], 200)
+        self.assertEqual(json.loads(state.read_text())["one"]["settings"], {"zzz": "/z", "model": str(self.tmp / "m.pt")})
+        self.assertEqual(self.plugins_api()[0]["one"]["settings"][1]["value"], "python3")
+        # two plugins that are on can't share a tag
+        code, _, body = self.web("/api/plugin", {"id": "two", "on": True})
+        self.assertEqual((code, "<voice> is already used by one" in json.loads(body)["error"]), (400, True))
+        self.assertTrue(json.loads(state.read_text())["one"]["on"])
+        self.assertNotIn("two", json.loads(state.read_text()))
+        # off again: the files stop, the entry stays with its settings
+        self.assertEqual(self.web("/api/plugin", {"id": "one", "on": False})[0], 200)
+        self.assertEqual(self.web("/plugins/one/page.mjs")[0], 404)
+        self.assertEqual(json.loads(state.read_text())["one"]["settings"]["model"], str(self.tmp / "m.pt"))
+        self.assertEqual(self.web("/api/plugin", {"id": "two", "on": True})[0], 200)  # now the tag is free
+        # a file that went wrong after the switch: not served, and the plugin is no longer on
+        (self.root / "plugins" / "two" / "plugin.json").write_text("{")
+        by, _ = self.plugins_api()
+        self.assertEqual((by["two"]["on"], by["two"]["error"]), (False, "plugin.json is not valid JSON"))
+
+    def test_a_damaged_plugins_file_turns_everything_off_and_is_never_overwritten(self):
+        self.plugin("one", {"api": 1}, page_css="a{}")
+        self.background_api()
+        state = self.root / "plugins.json"
+        self.assertEqual(self.web("/api/plugin", {"id": "one", "on": True})[0], 200)
+        self.assertEqual(self.web("/plugins/one/page.css")[0], 200)
+        for damaged in (b"{not json", b"[]", b'{"one": {"on": true}} x', b"\xff\xfe", b"[" * 50000, b'{"one": NaN}', b" " * (2**20 + 1)):
+            state.write_bytes(damaged)
+            by, why = self.plugins_api()
+            self.assertIn("plugins.json", why or "", damaged[:20])
+            self.assertFalse(by["one"]["on"])
+            self.assertEqual(self.web("/plugins/one/page.css")[0], 404)
+            code, _, body = self.web("/api/plugin", {"id": "one", "on": True})
+            self.assertEqual(code, 400)
+            self.assertIn("nothing was saved", json.loads(body)["error"])
+            self.assertEqual(state.read_bytes(), damaged)  # the human's file stays as it was, for them to fix
+            self.assertEqual(self.web("/api/plugin-call", {"id": "one", "call": "x"})[0], 400)
+        state.unlink()  # fixed by deleting it: nothing is on, and a save works again
+        self.assertFalse(self.plugins_api()[0]["one"]["on"])
+        self.assertEqual(self.web("/api/plugin", {"id": "one", "on": True})[0], 200)
+        state.unlink()
+        state.symlink_to(self.tmp / "elsewhere.json")  # a link in its place: read as damaged, never followed or written through
+        self.assertIn("plugins.json", self.plugins_api()[1])
+        self.assertEqual(self.web("/api/plugin", {"id": "one", "on": True})[0], 400)
+        self.assertFalse((self.tmp / "elsewhere.json").exists())
+
+    def test_plugin_routes_keep_the_host_origin_and_json_rules(self):
+        self.plugin("one", {"api": 1})
+        self.background_api()
+        for path, body in (("/api/plugins", None), ("/api/plugin", {"id": "one", "on": True}), ("/api/plugin-call", {"id": "one", "call": "x"})):
+            self.assertEqual(self.web(path, body, {"Origin": "http://evil.example"})[0], 403, path)
+            self.assertEqual(self.web(path, body, {"Host": "evil.example"})[0], 403, path)
+        req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/plugin", b'{"id": "one", "on": true}', {"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        self.assertEqual(e.exception.code, 415)
+        self.assertFalse((self.root / "plugins.json").exists())
+
+    CALLS_PY = """\
+import json, os, subprocess, sys, time
+call, req = sys.argv[1], json.loads(sys.stdin.readline()) if sys.argv[1] not in ("nostdin", "detached") else None
+if call == "echo":
+    print(json.dumps({"call": call, "req": req, "argv": sys.argv[1:]}))
+elif call == "crash":
+    sys.stderr.buffer.write(b"first\\nbad \\xff\\x1b[31m boom\\n")
+    sys.exit(3)
+elif call == "silent":
+    sys.exit(2)
+elif call == "slow":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    open(req["args"]["pidfile"], "w").write(str(child.pid))
+    time.sleep(60)
+elif call == "leaves":  # ends normally with a child that still holds its output
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    open(req["args"]["pidfile"], "w").write(str(child.pid))
+    print("{}")
+elif call in ("hold", "wait"):
+    open(req["args"]["flag"], "w").write("1")
+    time.sleep(req["args"]["secs"])
+    print(json.dumps(req["args"]["secs"]))
+elif call == "flood":
+    while True:
+        sys.stdout.buffer.write(b"x" * 65536)
+        sys.stdout.buffer.flush()
+elif call == "stderr-flood":
+    sys.stderr.write("x" * 3000000 + "\\nlast words\\n")
+    sys.exit(1)
+elif call == "nostdin":
+    print("{}")
+elif call == "html":
+    print("<script>alert(1)</script>")
+elif call == "nan":
+    print("[NaN]")
+elif call == "inf":
+    print("[1e999]")
+elif call == "detached":  # ends at once, leaving a child of its own session that keeps its stdin and nothing else
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=sys.stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(json.dumps(child.pid))
+elif call == "latin":
+    sys.stdout.buffer.write('["é"]'.encode("latin-1"))
+elif call == "deep":
+    print("[" * 100000)
+elif call == "none":
+    pass
+elif call == "audio":
+    sys.stdout.buffer.write(b"RIFF....WAVE" + bytes(range(256)))
+"""
+    CALLS = {name: {"timeout": 20} for name in ("echo", "crash", "silent", "flood", "stderr-flood", "nostdin", "html", "nan", "inf", "latin", "deep", "none", "detached")} | {
+        "slow": {"timeout": 1}, "leaves": {"timeout": 20}, "hold": {"timeout": 20, "wait": 0}, "wait": {"timeout": 20, "wait": 20}, "audio": {"reply": "audio/wav"}}
+
+    def calling_plugin(self):
+        self.plugin("prog", {"api": 1, "settings": [{"key": "model", "type": "file"}, {"key": "bin", "type": "program", "default": "python3"}], "calls": self.CALLS}, server_py=self.CALLS_PY)
+        self.background_api()
+        self.assertEqual(self.web("/api/plugin", {"id": "prog", "on": True, "settings": {"model": "/m.pt"}})[0], 200)
+
+    def call(self, name, args=None, plugin="prog"):
+        code, headers, body = self.web("/api/plugin-call", {"id": plugin, "call": name, "args": args})
+        return code, headers["Content-Type"], body
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def test_a_plugin_call_runs_the_program_with_its_settings_and_args_on_stdin(self):
+        self.calling_plugin()
+        code, ctype, body = self.call("echo", {"text": "héllo ' \" $(x)"})
+        self.assertEqual((code, ctype), (200, "application/json"))
+        got = json.loads(body)
+        self.assertEqual(got["req"], {"settings": {"model": "/m.pt", "bin": "python3"}, "args": {"text": "héllo ' \" $(x)"}})
+        self.assertEqual(got["argv"], ["echo"])  # agent text is on stdin, never in the arguments
+        code, ctype, body = self.call("audio")
+        self.assertEqual((code, ctype, body[:12]), (200, "audio/wav", b"RIFF....WAVE"))
+        self.assertEqual(len(body), 12 + 256)
+        # a program that ends without reading its stdin, handed more than a pipe holds
+        self.assertEqual(self.call("nostdin", "x" * 3_000_000)[0], 200)
+
+    def test_a_plugin_call_that_fails_says_why(self):
+        self.calling_plugin()
+        code, _, body = self.call("crash")
+        self.assertEqual(code, 400)
+        self.assertEqual(json.loads(body)["error"], "bad \ufffd[31m boom")  # the last line of stderr, which isn't UTF-8 and has an escape in it
+        code, _, body = self.call("stderr-flood")
+        self.assertEqual((code, json.loads(body)["error"]), (400, "last words"))  # three MB of it: only the end is kept
+        code, _, body = self.call("silent")
+        self.assertEqual((code, json.loads(body)["error"]), (400, "silent failed (exit 2)"))
+        for name, text in (("html", "did not answer with JSON"), ("nan", "did not answer with JSON"), ("inf", "did not answer with JSON"), ("latin", "did not answer with JSON"),
+                           ("deep", "did not answer with JSON"), ("none", "did not answer with JSON"), ("flood", "output is over 1024 KB")):
+            code, _, body = self.call(name)
+            self.assertEqual(code, 400, name)
+            self.assertIn(text, json.loads(body)["error"], name)
+        for who, name in (("prog", "nope"), ("prog", "run"), ("prog", None), ("nope", "echo"), (5, "echo")):
+            code, _, body = self.web("/api/plugin-call", {"id": who, "call": name})
+            self.assertEqual(code, 400, (who, name))
+        self.assertEqual(self.web("/api/plugin-call", {"id": "prog", "call": "echo", "args": "x" * 9_000_000})[0], 400)
+
+    def test_a_plugin_call_that_runs_too_long_is_killed_with_its_children(self):
+        self.calling_plugin()
+        pidfile = self.tmp / "child.pid"
+        t = time.monotonic()
+        code, _, body = self.call("slow", {"pidfile": str(pidfile)})
+        self.assertEqual((code, json.loads(body)["error"]), (400, "slow took over 1 s and was stopped"))
+        self.assertLess(time.monotonic() - t, 10)
+        child = int(pidfile.read_text())
+        self.wait_for(lambda: not self.alive(child), "the child to be killed")
+        # a program that ends well but leaves a child holding its output: the answer comes at once, the child goes
+        pidfile.unlink()
+        t = time.monotonic()
+        self.assertEqual(self.call("leaves", {"pidfile": str(pidfile)})[0], 200)
+        self.assertLess(time.monotonic() - t, 10)
+        child = int(pidfile.read_text())
+        self.wait_for(lambda: not self.alive(child), "the leftover child to be killed")
+
+    def test_plugin_calls_one_at_a_time_and_none_after_it_is_off(self):
+        self.calling_plugin()
+        flag = self.tmp / "flag"
+
+        def background(name, secs):
+            res = []
+            t = threading.Thread(target=lambda: res.append(self.call(name, {"flag": str(flag), "secs": secs})))
+            t.start()
+            return t, res
+        t, res = background("hold", 2)
+        self.wait_for(flag.exists, "the first call")
+        code, _, body = self.call("hold", {"flag": str(flag), "secs": 0})  # wait is 0: refused at once, the first one unharmed
+        self.assertEqual((code, json.loads(body)["error"]), (400, "busy: another hold call is running"))
+        t.join()
+        self.assertEqual(res[0][0], 200)
+        self.assertEqual(self.call("hold", {"flag": str(flag), "secs": 0})[0], 200)  # free again
+        flag.unlink()
+        t, res = background("wait", 1)  # this one waits for the one before it
+        self.wait_for(flag.exists, "the call")
+        t2, res2 = background("wait", 0)
+        t.join()
+        t2.join()
+        self.assertEqual((res[0][0], res2[0][0]), (200, 200))
+        # turned off while a call runs: it is stopped, and a new one is refused
+        flag.unlink()
+        t, res = background("hold", 15)
+        self.wait_for(flag.exists, "the call")
+        self.assertEqual(self.web("/api/plugin", {"id": "prog", "on": False})[0], 200)
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((res[0][0], json.loads(res[0][2])["error"]), (400, "prog was turned off"))
+        code, _, body = self.call("echo")
+        self.assertEqual((code, json.loads(body)["error"]), (400, "plugin 'prog' is off"))
+        # a program has to be a plain file: a link or a fifo in server.py's place is not run
+        d = self.root / "plugins" / "prog"
+        (d / "server.py").unlink()
+        (d / "server.py").symlink_to(self.root / "plugins" / "prog" / "plugin.json")
+        self.assertIn("server.py is not a plain file", self.plugins_api()[0]["prog"]["error"])
+        self.assertEqual(self.web("/api/plugin", {"id": "prog", "on": True})[0], 400)
+
+    def test_one_bad_manifest_never_hides_the_other_plugins(self):
+        self.plugin("good", {"api": 1})
+        self.plugin("huge-int", '{"api": 1, "calls": {"a": {"timeout": 1%s}}}' % ("0" * 400))
+        self.plugin("huge-wait", '{"api": 1, "calls": {"a": {"wait": -1%s}}}' % ("0" * 400))
+        self.plugin("inf", '{"api": 1, "calls": {"a": {"timeout": 1e999}}}')
+        self.plugin("inf-name", '{"api": 1, "turn": {"fields": {"f": {"": 1e999}}}}')
+        self.background_api()
+        got, why = self.plugins_api()
+        self.assertIsNone(why)
+        self.assertIsNone(got["good"]["error"])
+        for pid in ("huge-int", "huge-wait", "inf", "inf-name"):
+            self.assertTrue(got[pid]["error"], pid)
+            self.assertEqual(self.web("/api/plugin", {"id": pid, "on": True})[0], 400)
+
+    def test_a_save_that_the_next_read_would_refuse_is_not_written(self):
+        self.plugin("good", {"api": 1})
+        self.background_api()
+        path = self.root / "plugins.json"
+        # a number a browser can't read back is damage, as before: nothing is saved over it
+        path.write_text('{"other": {"v": 1e999}}')
+        self.assertIn("damaged", self.plugins_api()[1])
+        self.assertEqual(self.web("/api/plugin", {"id": "good", "on": True})[0], 400)
+        self.assertEqual(path.read_text(), '{"other": {"v": 1e999}}')
+        # a file just under 1 MiB that a save would push over
+        text = json.dumps({"other": "x" * (1024 * 1024 - 20)})
+        path.write_text(text)
+        self.assertIsNone(self.plugins_api()[1])
+        code, _, body = self.web("/api/plugin", {"id": "good", "on": True})
+        self.assertEqual(code, 400)
+        self.assertIn("nothing was saved", json.loads(body)["error"])
+        self.assertEqual(path.read_text(), text)
+        self.assertFalse(self.plugins_api()[0]["good"]["on"])
+
+    def test_a_detached_child_holding_stdin_does_not_hold_the_call(self):
+        self.calling_plugin()
+        t = time.monotonic()
+        code, _, body = self.call("detached", "x" * 3_000_000)  # more than a pipe holds
+        child = json.loads(body)
+        try:
+            self.assertEqual(code, 200)
+            self.assertLess(time.monotonic() - t, 2.5)
+        finally:
+            os.kill(child, 9)
+
+    def test_a_call_waiting_for_the_lock_sees_a_switch_made_by_another_server(self):
+        self.calling_plugin()
+        flag = self.tmp / "flag"
+        res = []
+        first = threading.Thread(target=lambda: res.append(self.call("wait", {"flag": str(flag), "secs": 2})))
+        first.start()
+        self.wait_for(flag.exists, "the first call")
+        second = threading.Thread(target=lambda: res.append(self.call("wait", {"flag": str(flag), "secs": 0})))
+        second.start()  # waits for the first
+        time.sleep(0.3)
+        (self.root / "plugins.json").write_text(json.dumps({"prog": {"on": False}}))  # what another server on this root does
+        first.join(10)
+        second.join(10)
+        codes = sorted(r[0] for r in res)
+        self.assertEqual(codes, [200, 400])  # the one already running finishes; the one waiting never starts
+        self.assertEqual(json.loads([r for r in res if r[0] == 400][0][2])["error"], "prog was turned off")
+
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -11695,7 +12092,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
         locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-                  r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock"]
+                  r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock",
+                  ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))

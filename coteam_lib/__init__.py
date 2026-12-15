@@ -2,6 +2,7 @@ from .core import *
 from .settings import *
 from .roster import *
 from .messages import *
+from .plugins import *
 from .clis import *
 from .turns import *
 from .schedules import *

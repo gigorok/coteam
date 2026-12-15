@@ -135,6 +135,9 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 - `calls`: what the page may ask `server.py` for. `wait` is how long a call waits for the one before it; 0 means
   refuse at once with `busy:` (Whisper). `reply` is JSON (the default) or an `audio/…` type. At most 120 s. The name `run` is refused: it is kept
   for long-running programs.
+- As built in step 1: `GET /api/plugins` answers `{plugins: [...], error}` (`error` = why `plugins.json` is damaged, else null; each plugin has
+  `id, name, about, shipped, path, parts, on, error, settings`); `name`, `about` and a setting's `default` are optional; a call's `timeout`
+  is optional (default 30, at most 120) and `wait` too (default 0); a setting is `{key, label, type, hint, value, found, default?}`.
 
 ### Server side: a separate program per call
 
