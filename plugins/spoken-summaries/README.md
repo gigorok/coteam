@@ -9,15 +9,15 @@ Only turn on code you trust. This one ships with coteam.
 
 ## How it works
 
-- With Read aloud on, every message you send from the page asks the member for a spoken summary: the prompt gets a note (not shown in the
+- With Read aloud on, a message you send from the page asks the member for a spoken summary (not a slash command such as `/compact`): the prompt gets a note (not shown in the
   chat) asking the answer to end with a `<voice>…</voice>` block of one to three plain sentences in the chosen voice's language. That
   block is cut from the chat and goes, with the team and member, into this plugin's feed. Only messages sent from the page ask; a member's
   own messages to another member and automations don't.
 - The page follows the feed from the moment the window starts reading and reads each summary in turn, wherever you are. The member's name
   comes first (`Web team, Lead. …`) unless that chat is open and in view.
 - The voice is the one picked in this plugin's card (Settings > Plugins): the browser's own voices, or Silero's (below). A voice that fails
-  (Silero not set up, a render that takes too long) falls back to the browser's. If the browser refuses to play sound before you click the
-  page, that is said once.
+  (Silero not set up, a render that takes too long) falls back to the browser's. If the browser refuses to play Silero's sound before you click the
+  page, that is said once. A browser voice that is refused the same way (`not-allowed`) ends without a word and without a message; click in the page, then it reads.
 - Two windows with Read aloud on read one at a time (a Web Lock named `coteam-voice`): the other waits and takes over from "now" when the
   first closes or is switched off. The app and a browser keep their own storage, so each reads what it is asked for.
 - Turning the plugin off, or Read aloud, stops the sound at once and drops what waited.
@@ -57,8 +57,8 @@ listed under Voice there.
 - `page.mjs` uses only the `coteam` object. Browser storage keeps the old names: `coteam.voiceon` (`1`/`0`), `coteam.voice` (a browser voice's
   `voiceURI`, or `say:Silero <name>`) and `coteam.voicelang`. The default export returns what other plugins get from
   `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `hush()` (stop what is
-  read; the next waits for `hold(false)`), `hold(bool)` (true while a microphone records: nothing starts), `read()` (a feed read that began
-  after the call, done: promise), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
+  read; the next waits for `hold(false)`), `hold(bool)` (true while a microphone records: nothing starts), `read()` (a promise, never rejected: true when a feed read that began
+  after the call succeeded here and what it brought is queued; false otherwise: the read failed or timed out (the error shows), or nothing was asked: off, another window holds the lock), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
   `onStopped(fn)` (Stop voice, Read aloud turned off, another window took the lock, or the plugin turned off). Without the speech API in the
   browser it has no switch and `on()` is false.
 - Test: `test_spoken_summaries_page` (a fake `coteam` object and faked speech, audio, Web Locks and clock), and the server tests for the feed and the note.

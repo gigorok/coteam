@@ -5021,6 +5021,34 @@ const out = {};
   let done = false; const r = api.read().then(() => { done = true; }); await flush();
   assert.equal(done, false); go({ next: 2, items: [] }); await r; assert.equal(done, true); assert.equal(n, 2); assert.equal(synth.spoken[0].text, "Web, Lead. New.");
 }
+// read() says whether the answer is known: true only when a read that began after the call succeeded here; false (never a rejection) otherwise
+{
+  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Yes.")]);
+  assert.equal(await api.read(), true); assert.equal(synth.spoken[0].text, "Web, Lead. Yes.");  // what it brought is on its way to being read
+  t.feedFn = async () => { throw new Error("feed down"); };
+  assert.equal(await api.read(), false); assert.deepEqual(t.errs, ["feed down"]);  // the failure shows as before
+  t.errs.length = 0; t.feedFn = () => new Promise(() => {});
+  const hung = api.read(); await adv(13000); assert.equal(await hung, false); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);  // the timeout too
+}
+{
+  const t = setup({ on: false }); const api = await t.start();  // off: nothing asked
+  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []);
+  const s = setup({ speech: false }); assert.equal(await (await s.start()).read(), false);  // nothing can be read here
+}
+{
+  const t = setup({}); const api = await t.start(); t.feeds.length = 0;
+  let release; const other = navigator.locks.request("coteam-voice", { steal: true }, () => new Promise(r => { release = r; })); await flush();
+  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []); release(); await other;  // another window holds the lock: this one reads nothing
+}
+{
+  // a read in flight when it is switched off: false, and its failure (a timeout too) shows nothing
+  const t = setup({}); const api = await t.start(); t.feedFn = () => new Promise(() => {});
+  const r = api.read(); await flush(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
+  await adv(13000); assert.equal(await r, false); assert.deepEqual(t.errs, []);
+  const u = setup({}); const apiU = await u.start(); u.feedFn = async () => { await flush(); throw new Error("late"); };
+  const r2 = apiU.read(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
+  assert.equal(await r2, false); assert.deepEqual(u.errs, []);  // an error that comes after Off
+}
 // another window turns it off: the same as here
 {
   const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));

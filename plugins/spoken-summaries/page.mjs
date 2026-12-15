@@ -18,7 +18,7 @@ export default function (coteam) {
   const { h, el, guard, poll } = coteam, synth = window.speechSynthesis, bar = h("span", { class: "limvoice" });
   if (!synth) {  // nothing can be read here: no switch, no ask
     coteam.add("settings", el("p", "muted", "This browser can't speak, so nothing can be read aloud here."));
-    return { on: () => false, start() {}, busy: () => false, hush() {}, hold() {}, read: async () => {}, lang: () => "", gender: () => "", onQuiet() {}, onStopped() {} };
+    return { on: () => false, start() {}, busy: () => false, hush() {}, hold() {}, read: async () => false, lang: () => "", gender: () => "", onQuiet() {}, onStopped() {} };
   }
   synth.getVoices();  // WebKit has no list until it was first asked: ask now, so the first summary gets the chosen voice
   const player = new Audio();  // one for all
@@ -75,7 +75,8 @@ export default function (coteam) {
       if (on()) lock();
     });
   }
-  // New summaries into the queue, then read. A failed read keeps the cursor: the next one asks again.
+  // New summaries into the queue, then read; resolves true when a read succeeded (here, in this generation), false when nothing was asked (off, no lock,
+  // a read already on) or the generation changed. A failed read keeps the cursor: the next one asks again, and it rejects, unless the generation changed (nobody wants it).
   function tick() {
     if (!on() || !held || feeding) return;
     const me = feeding = {}, g = gen;
@@ -84,16 +85,24 @@ export default function (coteam) {
       try {
         // a read that never answers is given up (the race has settled: its late answer is nobody's), and the next tick asks again from the same cursor
         const d = await Promise.race([coteam.feed(at), new Promise((_, no) => { timer = setTimeout(() => no(new Error("The spoken answers didn't come.")), FEED_WAIT); })]);
-        if (g !== gen) return;  // switched off, or on again, meanwhile
+        if (g !== gen) return false;  // switched off, or on again, meanwhile
         at = d.next;
         if (discard) discard = false; else queue.push(...d.items || []);  // Stop voice since the last good read: the cursor moves on, what it brought isn't read
         pump(); quietNow();
+        return true;
+      } catch (e) {
+        if (g !== gen) return false;  // an error that comes after Off (or a change of window or switch) is nobody's
+        throw e;
       } finally { clearTimeout(timer); if (feeding === me) feeding = null; }
     })();
   }
   const tickP = poll(tick);
-  // A read that began after this call, with what it brought on its way to being read (voice-input waits for it after its turn ended)
-  const readP = poll(async () => { while (feeding) await feeding.p.catch(() => {}); await tick(); });
+  // A read that began after this call, with what it brought on its way to being read (voice-input waits for it after its turn ended): true if it succeeded,
+  // false in every other case (failed or timed out, which shows as a poll's error does; nothing asked: off, no lock; the generation changed). Never rejects.
+  async function read() {
+    try { while (feeding) await feeding.p.catch(() => {}); return (await tick()) === true; }
+    catch (e) { guard(async () => { throw e; })(); return false; }
+  }
   // The one being read ends (or fails), the mic stops, a summary comes: read the next, unless a mic is recording (it would be heard).
   function pump() {
     if (reading || holding || !on() || !held || !queue.length) return;
@@ -198,7 +207,7 @@ export default function (coteam) {
     busy,
     hush,  // this one only: what waits goes on after hold(false), or at once without a hold
     hold(v) { holding = !!v; if (!v) pump(); },  // true while a mic records: nothing starts then
-    read: readP,  // a feed read that began after this call, done
+    read,  // true: a feed read that began after this call succeeded in this window (what it brought is queued); false: any other case
     lang, gender,
     onQuiet: fn => { quiet.push(fn); },  // nothing is read or waits (after an item, or a feed read)
     onStopped: fn => { stopped.push(fn); },  // Stop voice, Read aloud turned off, another window took over, or this plugin turned off
