@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 import re
+import signal
 import socket
 import stat
 import threading
@@ -329,6 +330,15 @@ def serve(port):
     except OSError as e:  # a plain message, not a traceback
         raise Err(f"can't listen on 127.0.0.1:{port}: {e}; is another `coteam ui` running?") from None
     resume()  # messages queued before a reboot
+
+    def term(*_):  # the Mac app quits the server with SIGTERM: end as Ctrl+C does, through the finally below
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the cleanup short
+        raise KeyboardInterrupt
+
+    try:
+        signal.signal(signal.SIGTERM, term)
+    except ValueError:  # not the main thread (a test running serve in one)
+        pass
     print(f"coteam UI: http://127.0.0.1:{port}  (teams in {core.ROOT})", flush=True)
     checked, awoke = 0, float("-inf")  # keep-awake at once: monotonic() can start near 0 (macOS, Python 3.9)
     try:
@@ -347,5 +357,6 @@ def serve(port):
                     print(f"schedules: {type(e).__name__}: {e}", flush=True)
     except KeyboardInterrupt:  # Ctrl+C: quit quietly
         print()
-    finally:  # SIGTERM (the Mac app) skips this: the child's -w / tail --pid watcher releases it
-        stop_awake()
+    finally:  # Ctrl+C and SIGTERM end here; members' turns are drainers of their own and go on. A SIGKILL or a crash skips this:
+        quit_calls()  # plugin calls in flight die with their folders (see there for what a SIGKILL leaves)
+        stop_awake()  # (after a SIGKILL the child's -w / tail --pid watcher releases it)

@@ -408,6 +408,7 @@ voice, but nothing asks for it.
   - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
     `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
   - Neither program has a timeout or signal handler of its own: core's timeout kills the group and removes the call's `TMPDIR`.
+    Quitting: `coteam ui` ends on SIGTERM (the Mac app) as on Ctrl+C, and kills every call in flight (`quit_calls`) and removes its folder before it exits; no call starts after that. A SIGKILL or a crash of the server can't, so its calls and folders stay.
     Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock; a timeout is core's `<call> took over N s and was stopped`). The old `whisper` and `silero`
     keys in `config.json` are ignored and the first save drops them. The page still calls the old routes until step 3.
 

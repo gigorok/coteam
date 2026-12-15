@@ -552,6 +552,8 @@ def _capture(p, timeout, limit):
     out, tail, over = bytearray(), bytearray(), []
 
     def kill():
+        # shortcut: p.pid may be reused once the program is reaped (the finally's kill, after wait); the window is microseconds, and Python 3.9
+        # on macOS can't wait without reaping (waitid has no WNOWAIT there); upgrade if a group id ever hits something else
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):  # gone (macOS: a group of zombies is EPERM)
@@ -648,6 +650,24 @@ def _kill_call(c):
             pass
 
 
+QUITTING = []  # non-empty once the server is ending: no call starts any more
+
+
+def quit_calls(wait=2):
+    """The server is ending (SIGTERM, Ctrl+C): kills every call in flight, whole group, and waits up to `wait` s for each to have removed its
+    temp folder. shortcut: a SIGKILL or a crash of the server can't run this, so its calls end at their own timeouts (a hung program
+    has none left but core's, which died with the server) and their folders stay in the temp folder; upgrade with a supervisor process."""
+    with CALLS_LOCK:
+        QUITTING.append(1)
+        for cs in PLUGIN_CALLS.values():
+            for c in cs:
+                c.dead = True
+                _kill_call(c)
+    end = time.monotonic() + wait
+    while PLUGIN_CALLS and time.monotonic() < end:
+        time.sleep(0.02)
+
+
 def stop_calls(pid):
     with CALLS_LOCK:
         for c in PLUGIN_CALLS.get(pid, ()):
@@ -673,7 +693,10 @@ def plugin_call(pid, call, args):
     c = _Call()
     with CALLS_LOCK:  # registered before the switch is read, so a plugin turned off from here on kills this call
         PLUGIN_CALLS.setdefault(pid, set()).add(c)
+        c.dead = bool(QUITTING)
     try:
+        if QUITTING:
+            raise Err("coteam is quitting")
         items, _, _ = plugin_scan()
         it = next((i for i in items if i["id"] == pid), None)
         if it is None or not it["on"]:

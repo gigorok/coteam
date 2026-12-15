@@ -7744,6 +7744,33 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual(ask()[0::2], (200, b'{"text": "ok"}'))
         self.call_ended_clean(ends, "ended")
 
+    def test_a_server_ended_by_sigterm_ends_its_plugin_calls(self):
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        hang = self.wrapper()
+        self.program("whisper", "voice-input", {"transcribe": {"timeout": 60}}, {"bin": str(hang[0]), "model": str(model)})
+
+        def ask():
+            try:
+                self.call("transcribe", {"audio": base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode(), "lang": "ru-RU"}, "whisper")
+            except OSError:  # the server went away under it
+                pass
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        self.wait_for(lambda: hang[3].exists() and hang[3].read_text().strip(), "the program to run")
+        started = time.monotonic()
+        self.api_server.terminate()  # the Mac app's way
+        self.assertEqual(self.api_server.wait(10), 0)
+        self.assertLess(time.monotonic() - started, 4)  # the app waits 5 s
+        self.call_ended_clean(hang, "the server was quit")
+
+    def test_no_plugin_call_starts_once_the_server_is_quitting(self):
+        mod, _ = self.in_process()
+        with unittest.mock.patch.object(mod.plugins, "QUITTING", [1]):
+            with self.assertRaisesRegex(mod.Err, "quitting"):
+                mod.plugin_call("anything", "speak", {})
+        self.assertEqual(mod.plugins.PLUGIN_CALLS, {})
+
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
         self.voice_plugin()
