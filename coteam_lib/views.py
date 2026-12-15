@@ -538,7 +538,8 @@ def draft(name, topic=None):
             raw = f.read(DRAFT_MAX + 1)
         d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
         ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or d.get("topic") == topic) else None  # the file's own topic: the next turn may have started
+        # the file's own topic and turn id: the next turn may have started, and a move since the draft began puts it elsewhere
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or eff_topic(d, read_moves(name)) == topic) else None
     except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
         return None
 
@@ -660,10 +661,10 @@ def last_worked(name, entries):
     return next((e["ts"] for e in reversed(entries) if e["from"] == name and e["kind"] in ("msg", "tool", "result") and not e.get("incoming")), None)
 
 
-def moves_gen():
-    """Changes whenever a turn is moved to another topic (the team's, not a chat's), so the open chat knows to read its log again."""
+def moves_gen(name):
+    """Changes whenever a turn of this member's chat is moved to another topic, so the open chat knows to read its log again."""
     try:
-        return os.lstat(run_file("moves.json")).st_mtime_ns
+        return os.lstat(run_file(f"{name}.moves.json")).st_mtime_ns
     except OSError:
         return 0
 
@@ -671,10 +672,10 @@ def moves_gen():
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
-    topics, gen = read_topics(), moves_gen()
+    topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")), "voice": m.get("voice") is True,
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": gen, "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -705,10 +706,10 @@ def log_marks(name):
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
-        key = (st.st_ino, st.st_size, st.st_mtime_ns, moves_gen())  # a turn moved to another topic counts there
+        key = (st.st_ino, st.st_size, st.st_mtime_ns, moves_gen(name))  # a turn moved to another topic counts there
         if p in MARKS and MARKS[p][0] == key:
             return MARKS[p][1:]
-        moves = read_moves()
+        moves = read_moves(name)
         text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
     except (OSError, Err):
         return {}, {}
@@ -764,7 +765,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
     end = len(lines) if before is None else max(0, min(before, len(lines)))
     start = after if limit <= 0 else 0 if topic else max(0, end - limit)
     entries, at = [], []
-    moves = read_moves()
+    moves = read_moves(name)
     into = {t for t, m in moves.items() if m["topic"] == topic} if topic else ()  # the turns moved into this topic
     for i, line in enumerate(lines[start:end], start):
         if topic and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing

@@ -201,10 +201,17 @@ def split_topic(text):
     return (text[m.end():], m[1]) if m else (text, None)
 
 
+def _upto(word, tail=""):  # a regex for any start of word, and with all of it, tail
+    return "(?:" + re.escape(word[0]) + (_upto(word[1:], tail) if len(word) > 1 else tail) + ")?"
+
+
+# what a draft that may still become a tag looks like so far: TOPIC_TAG's own pieces, each possibly cut short
+TAG_START = re.compile(r"\s*" + _upto("<topic>", r"\s*(?:[0-9a-f]{8}\s*" + _upto("</topic>") + "|[0-9a-f]{0,7})") + r"\Z")
+
+
 def tag_pending(draft):
     """Whether a draft is, so far, only (the start of) a topic tag: shown, it would flash the tag."""
-    s = draft.lstrip()
-    return "<topic>".startswith(s) or s.startswith("<topic>") and len(s) < 23 and "</topic>" not in s
+    return bool(TAG_START.match(draft)) and not TOPIC_TAG.match(draft)  # a whole tag is cut by split_topic
 
 
 def run_turn(name, msg):
@@ -223,7 +230,7 @@ def run_turn(name, msg):
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
     offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
-    picked, dtopic = False, topic  # picked: the filing is settled; dtopic: the topic the draft is shown in
+    picked = False  # the filing is settled
     if offered:
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
@@ -299,26 +306,22 @@ def run_turn(name, msg):
         with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
             rewrite(name, json.dumps(msg) + "\n" + read("queue", f"{name}.jsonl", strip=False, strict=True))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
-        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(topic))
+        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(topic), **turn_tag(msg))
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
     with locked(f"{name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
-        write_safe(run_file(f"{name}.topic"), topic or "")  # turn_topic(): what Stop drops and the page marks
+        write_safe(run_file(f"{name}.topic"), f"{topic or ''}\n{turn_tag(msg).get('turn', '')}")  # turn_state(): what Stop drops and the page marks
         write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
 
     def file_turn(text):
         """The leading tag of an answer, if the turn is being filed: its text without it. The first valid one moves the turn."""
-        nonlocal picked, dtopic
+        nonlocal picked
         text, pick = split_topic(text)
         if pick and not picked:
             try:
                 if pick != topic:
                     move(name, msg["id"], pick, "auto")  # False: the human moved it already, which is final
-                    got = read_moves().get(msg["id"])
-                    dtopic = (got["topic"] or None) if got else dtopic
-                    with locked(f"{name}.queue"):  # Stop and the page's "running" follow the topic it is in now
-                        write_safe(run_file(f"{name}.topic"), dtopic or "")
                 picked = True
             except (Err, OSError):  # no such open topic: it stays where it was sent
                 pass
@@ -359,7 +362,7 @@ def run_turn(name, msg):
                     if value and shown and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
                         drafted = time.monotonic()
                         with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(dtopic)}))
+                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(topic), **turn_tag(msg)}))
             elif kind == "tokens":
                 what, n = value
                 if what == "start":
@@ -541,7 +544,7 @@ def stop(name, turn=None):
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
         # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
-        topic, unread, lines = turn_topic(name), None, []
+        (topic, tid), unread, lines = turn_state(name), None, []
         try:
             lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
             keep = "".join(l for l in lines if line_topic(l) != topic)  # other topics' messages keep waiting
@@ -561,7 +564,7 @@ def stop(name, turn=None):
             if line_topic(l) == topic:  # dropped just now
                 with contextlib.suppress(ValueError, AttributeError, RecursionError):
                     retire_sender(name, json.loads(l))
-        log_quietly(name, f"stopped by {who()}", **topic_tag(topic))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        log_quietly(name, f"stopped by {who()}", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
         if unread:
             raise unread
 
@@ -738,10 +741,10 @@ def stop_task(name, task_id):
         if not sent:
             raise Err("that task's process is gone; it may have just ended")
         threading.Thread(target=kill_rest, daemon=True).start()  # first, as in stop_turn: a failed notice can't skip the KILL
-        topic = turn_topic(name)
+        topic, turn = turn_state(name)
         send(name, f"The human stopped your background task '{desc}' (it shows as failed). Don't restart it; if waiting is still needed, hand it to a member.",
              frm="coteam", first=True, held=True, topic=topic)
-    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event", **topic_tag(topic))
+    log(name, "coteam", f"background task stopped by {who()}: {desc}", "event", **topic_tag(topic), **turn_mark(turn))
 
 
 def run_file(name):
@@ -769,13 +772,28 @@ def read_turn(p):
     return (pid, start.strip() or None) if pid > 1 else (None, None)  # killpg(0) or (-1) would hit us or everything
 
 
-def turn_topic(name):
-    """The topic of the member's running (or last) turn, as run_turn recorded it; None: none."""
+def turn_state(name, strict=False):
+    """(the topic the member's running (or last) turn is in now, its id): the run folder has the topic it started in and its id,
+    and a move since (the member's own filing, or the human's) is in moves, so nothing is rewritten at a move. Topic None: none;
+    id None: not a turn the human started. strict: raise the read's error instead of (None, None)."""
     try:
         with open_safe(run_file(f"{name}.topic"), "r") as f:
-            return topic_id(f.read(9))
+            first, _, turn = f.read(40).partition("\n")
     except (Err, OSError):
-        return None
+        if strict:
+            raise
+        return None, None
+    turn = turn_id(turn.strip())
+    mv = read_moves(name).get(turn)
+    return ((mv["topic"] or None) if mv else topic_id(first)), turn
+
+
+def turn_topic(name):
+    return turn_state(name)[0]
+
+
+def turn_mark(turn):
+    return {"turn": turn} if turn else {}
 
 
 def say_topic():
@@ -787,8 +805,7 @@ def say_topic():
     if core.TEAM != os.environ.get("COTEAM_TEAM"):  # --team: that team's run folder has no turn of the sender's
         return env
     try:
-        with open_safe(run_file(f"{who()}.topic"), "r") as f:
-            return topic_id(f.read(9))
+        return turn_state(who(), strict=True)[0]
     except (Err, OSError):  # can't read it (a sandbox may not let it): what the turn started with
         return env
 
@@ -839,7 +856,8 @@ def halt(name):
             signal_group(pid, signal.SIGTERM)
             return None
         if res:
-            log_quietly(name, "stopped: app closed", **topic_tag(turn_topic(name)))  # still locked, as in stop()
+            topic, turn = turn_state(name)
+            log_quietly(name, "stopped: app closed", **topic_tag(topic), **turn_mark(turn))  # still locked, as in stop()
     return res
 
 

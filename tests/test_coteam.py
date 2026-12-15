@@ -8851,10 +8851,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         turns = sys.modules["coteam_lib.turns"]
         real, seen = turns.log_quietly, []
 
-        def spy(name, text, kind="event"):
+        def spy(name, text, kind="event", **extra):
             with mod.locked(f"{name}.queue", block=False) as got:  # the next turn's pop needs it
                 seen.append((text.split()[0], not got))
-            real(name, text, kind)
+            real(name, text, kind, **extra)
         for end in (turns.stop, turns.halt):
             self.slow_turn(self.home)
             with unittest.mock.patch.object(turns, "log_quietly", spy):
@@ -9006,8 +9006,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         tasks = self.tmp / "tasks.json"
         tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "since": "t", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
-        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt", "turn_topic")}
-        fakes.update(busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
+        fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
+        fakes.update(turn_state=lambda n: (None, None), busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
                      kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
                      path=lambda *a: tasks, read=lambda *a, **k: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
@@ -9151,6 +9151,19 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual(q.read_text(), before)
         self.assertFalse(any(c["prompt"].endswith("first") for c in self.calls_list()))
         self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
+
+    def test_the_requeue_note_carries_the_turn_id(self):
+        mod, turns = self.in_process()
+        self.coteam("say", "lead", "mine", CODEX_SANDBOX="1")  # the human's: it has a turn id
+        q = self.home / "queue" / "lead.jsonl"
+        mid = json.loads(q.read_text().splitlines()[0])["id"]
+
+        def no_fork(cmd, kw):
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, no_fork), self.assertRaises(SystemExit):
+            mod.drain("lead")
+        last = self.log("lead")[-1]
+        self.assertEqual(("back in the queue" in last["text"], last.get("turn")), (True, mid))
 
     def test_a_ps_timeout_with_a_broken_log_still_puts_the_message_back(self):
         mod, turns = self.in_process()
@@ -9360,7 +9373,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         # All shows the whole turn, in its new topic
         self.assertEqual({e["topic"] for e in self.entries() if e.get("turn") == turn}, {b})
         self.assertEqual(next(e for e in self.log("lead") if e.get("turn") == turn and e.get("incoming"))["topic"], a)  # the log keeps where it was sent
-        self.assertEqual((self.root / "teams" / ".run-main" / "lead.topic").read_text(), b)  # Stop and "running" follow
+        self.assertEqual((self.root / "teams" / ".run-main" / "lead.topic").read_text(), f"{a}\n{turn}")  # where it started and its id; the move is in moves
         # from All: filed into a topic the same way; the tag only in the result counts too
         turn = self.say(f"PICKR {a} again")
         self.assertEqual([e["text"] for e in self.entries(a) if e.get("turn") == turn][:1], [f"PICKR {a} again"])
@@ -9429,7 +9442,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             f.write(json.dumps(forged) + "\n")
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": "1" * 12, "topic": a})[0], 400)
         # a damaged list isn't saved over (it would lose the human's choices), and reads as no moves
-        store = self.root / "teams" / ".run-main" / "moves.json"
+        store = self.root / "teams" / ".run-main" / "lead.moves.json"
         store.write_text("{not json")
         self.assertEqual(move(turn, a)[0], 400)
         self.assertEqual(store.read_text(), "{not json")
@@ -9445,7 +9458,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.wait_for(lambda: self.get_api(f"/api/log/lead?topic={b}")["draft"], "the draft in the topic it is filed in")
             self.assertEqual(self.get_api(f"/api/log/lead?topic={b}")["draft"]["text"], "Hel")
             self.assertIsNone(self.get_api(f"/api/log/lead?topic={a}")["draft"])
-            self.assertEqual((self.root / "teams" / ".run-main" / "lead.topic").read_text(), b)
+            self.assertEqual((self.lead_topics()[a]["running"], self.lead_topics()[b]["running"]), (False, True))  # "running" (and Stop) follow the pick
             gate.touch()
             self.wait_for(lambda: self.log("lead")[-1]["kind"] == "result", "the turn's end")
             self.assertEqual(self.entries(b)[0]["filed"]["by"], "auto")
@@ -9459,10 +9472,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertEqual([e["text"] for e in self.entries(b) if e.get("turn") == turn], [])
         shown = [e for e in self.entries() if e.get("turn") == turn]
         self.assertEqual((shown[0]["filed"], "topic" in shown[-1], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": a, "to": None}, False, True))
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "moves.json").read_text())[turn], {"topic": "", "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you"})
         # a move back to where it was sent is a choice too: a later tag doesn't change it
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "moves.json").read_text())[turn], {"topic": a, "by": "you"})
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you"})
         self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries(a) if e.get("turn") == turn))
 
     def test_topic_tag_with_voice(self):
@@ -9516,8 +9529,57 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         for text in ("Hi <topic>0a1b2c3d</topic>", "<topic>0A1B2C3D</topic>", "<topic>0a1b2c3</topic>", "`<topic>0a1b2c3d</topic>`", "x"):
             self.assertEqual(turns.split_topic(text), (text, None), text)
         for part, pending in (("", True), ("<", True), ("<top", True), ("<topic>", True), ("<topic>0a1b", True), ("<topic>0a1b2c3d</topi", True),
-                              ("<topic>0a1b2c3d</topic>", False), ("Hi", False), ("<b>", False), ("<topic>zz long enough to be words about it", False)):
+                              ("<topic> 0a1b2c3d </topi", True), ("  <topic>\n0a1b2c3d  ", True), ("<topic>0a1b2c3d1", False), ("<topic>0a1</topic>", False),
+                              ("<topic>0a1b2c3d</topic>", False), ("<topic> 0a1b2c3d </topic> ", False), ("Hi", False), ("<b>", False), ("<topic>zz long enough to be words about it", False)):
             self.assertEqual(turns.tag_pending(part), pending, part)
+    def test_stop_after_a_move_follows_the_topic_the_turn_is_in_now(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        run = self.root / "teams" / ".run-main"
+        status, out = self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})
+        turn = out["turn"]
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+        cli = int((run / "lead.pid").read_text().split()[0])
+        for text, t in (("SLOW qa", a), ("SLOW qb", b)):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": text, "topic": t})[0], 200)
+        # the human moves the running turn from a to b: it is in b for Stop, "running" and the draft
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b})[0], 200)
+        topics = self.lead_topics()
+        self.assertEqual((topics[a]["running"], topics[b]["running"]), (False, True))
+        (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", "topic": a, "turn": turn}))
+        self.assertEqual([bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]) for t in (a, b)], [False, True])
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("SLOW qa"), "a's message to run")  # b's was dropped
+        self.assertEqual(self.get_api("/api/queue/lead"), [])
+        self.assertFalse(any(c["prompt"].startswith("SLOW qb") for c in self.calls_list()))
+        stopped = [e for e in self.log("lead") if e["text"].startswith("stopped by")][-1]
+        self.assertEqual((stopped.get("topic"), stopped.get("turn")), (b, turn))
+        # the notice follows the turn when it is moved on again
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
+        self.assertIn("stopped by you", [e["text"] for e in self.entries(a) if e.get("turn") == turn])
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+        self.coteam("stop", "lead")
+        self.wait_idle("lead")
+
+    def test_moves_are_per_member(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.background_api()
+        a, c = self.new_topic("a"), self.new_topic("c", "bob")
+        turn = self.say("hello", a)
+        # the same turn id in another member's log (queue ids are unique per queue only)
+        line = {"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "hi", "turn": turn, "incoming": True, "topic": c}
+        (self.home / "logs" / "bob.jsonl").write_text(json.dumps(line) + "\n")
+        gens = lambda: {m["name"]: m["moves"] for m in self.get_api("/api/members")}  # noqa: E731
+        before = gens()
+        b = self.new_topic("b")
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b})[0], 200)
+        self.assertEqual([e["topic"] for e in self.entries(name="bob") if e.get("turn") == turn], [c])  # bob's line stays
+        after = gens()
+        self.assertEqual((after["bob"], after["lead"] != before["lead"]), (before["bob"], True))
+        self.assertEqual(self.post("/api/move", {"name": "bob", "turn": turn, "topic": None})[0], 200)
+        self.assertEqual(([e.get("topic") for e in self.entries(name="bob") if e.get("turn") == turn], {e["topic"] for e in self.entries() if e.get("turn") == turn}), ([None], {b}))
+
     def test_say_stays_in_the_topic_it_is_filed_in(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
@@ -9581,10 +9643,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.wait_idle("lead")
             self.assertEqual(self.get_api("/api/queue/lead"), [])
         # shutdown's note is the running turn's too
-        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": b})[0], 200)
+        turn = self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": b})[1]["turn"]
         self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
         self.coteam("shutdown")
-        self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic")), ("stopped: app closed", b))
+        self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic"), self.log("lead")[-1].get("turn")), ("stopped: app closed", b, turn))
 
     def test_stop_with_a_damaged_queue(self):
         self.background_api()

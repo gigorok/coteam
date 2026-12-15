@@ -94,12 +94,13 @@ def turn_tag(msg):
     return {"turn": msg["id"]} if msg.get("from") == "you" and turn_id(msg.get("id")) else {}
 
 
-def read_moves(strict=False):
-    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's was moved to, from the member's
-    own pick or the human's. In the run folder, which members can't write."""
+def read_moves(name, strict=False):
+    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
+    to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
+    are only unique within one queue)."""
     from .turns import run_file
     try:
-        with open_safe(run_file("moves.json"), "r") as f:
+        with open_safe(run_file(f"{name}.moves.json"), "r") as f:
             got = json.load(f)
         return {k: v for k, v in got.items() if turn_id(k) and isinstance(v, dict) and v.get("by") in ("auto", "you")
                 and (v.get("topic") == "" or topic_id(v.get("topic")))}
@@ -133,12 +134,12 @@ def move(name, turn, topic, by):
                 raise Err("reopen the topic first")
         if by == "you" and not any(e.get("turn") == turn and e.get("incoming") and e.get("from") == "you" for e in turn_lines(name, turn)):
             raise Err("no such message in this chat")
-        with locked("moves", at=run_file("moves.lock")):
-            moves = read_moves(strict=True)
+        with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
+            moves = read_moves(name, strict=True)
             if by == "auto" and turn in moves:
                 return False
             moves[turn] = {"topic": topic or "", "by": by}
-            write_json(run_file("moves.json"), moves)
+            write_json(run_file(f"{name}.moves.json"), moves)
     return True
 
 
