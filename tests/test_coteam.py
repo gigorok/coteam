@@ -2586,6 +2586,32 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         scroll = lambda k: ["scroll", k, "nearest"]  # noqa: E731
         self.assertEqual(done, [[["order", "c", "b"]], True, [], scroll("s:b"), scroll("c:a"), scroll("s:b")])
 
+    def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
+        # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("async function sendMessage()"):src.index("// Pins: kept on the server")]
+        js = """const box = { value: "  hello " }, $ = () => box, key = "t/lead";
+let pending = [], current = "lead", team = "t", draftKey = key, replyTo = null, unreadable = false, posted = [];
+const memSeq = 7, topicOf = () => null, quoted = (r, t) => t, drafts = new Map(), showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+const b64 = async () => { if (unreadable) throw new Error("unreadable"); return "x"; }, sendTo = async (...a) => { posted.push(a); }, emitted = [], plugEmit = (ev, info) => emitted.push([ev, info]);
+""" + part + """
+(async () => {
+  const out = [];
+  for (const [files, bad] of [[[{ name: "big", size: 26 * 2 ** 20 }], false], [[{ name: "a", size: 1 }], true], [[{ name: "a", size: 1 }], false]]) {
+    pending = files; unreadable = bad;
+    try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
+  }
+  console.log(JSON.stringify([out, emitted, posted.length]));
+})();"""
+        out, emitted, posted = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False, "at": 7}
+        self.assertEqual(out, ["files are over 25 MB", "unreadable", "ok"])
+        self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
+        self.assertEqual(posted, 1)
+
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
         if not shutil.which("node"):
@@ -7358,7 +7384,8 @@ globalThis.setInterval = f => (tick = f, 1); globalThis.clearInterval = () => { 
 globalThis.setTimeout = (f, ms) => (timers.set(++timerId, [f, ms]), timerId); globalThis.clearTimeout = id => timers.delete(id);  // fired by hand
 const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
 const recs = [], made = [];
-globalThis.AudioContext = class { resume() {} createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+const closed = { n: 0, throws: false };
+globalThis.AudioContext = class { resume() {} close() { closed.n++; if (closed.throws) throw new Error("close"); return Promise.resolve(); } createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
   createAnalyser() { return { fftSize: 8, getFloatTimeDomainData: a => a.fill(level) }; }
   async decodeAudioData() { return { duration: 0.001 }; } };
 globalThis.OfflineAudioContext = class { constructor(...a) { made.push(a); } createBufferSource() { return { connect() {}, start() {} }; }
@@ -7497,7 +7524,7 @@ const start = async () => { gum = async () => stream; reply = async () => ({ tex
 const done = async () => { await recs.at(-1).done; await wait(); };
 const end = () => [calls.length + calls.splice(0).length - calls.length, submits.splice(0), box, noteText(), mic(), track.stopped > 0 && !(track.stopped = 0)];
 const leave = () => emit("leave");
-const cleanup = () => { sentLog.splice(0); emit("sent", { ok: true, at: 1 }); };  // a send that was answered
+const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: true, at: 1 }); };  // a send that was answered
 let notes = [];
 reply = async () => ({ text: "hello" });
 box = "typed"; await start(); out.listening = [noteText(), mic()];
@@ -7643,6 +7670,29 @@ out.reads = [reads, Rec.all.length - m]; emit("members"); emit("members"); await
 emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = true; emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m, micOn());
 emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.reads.push(reads, Rec.all.length - m, micOn(), talking());
 emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m);
+// a Cmd+K message to another member is none of this conversation's: it goes on, and the mic reopens; the same failing; the same while the mic dictates
+const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", fixed: false, text: "to dev", ...more });
+s = await pair(); await talk(); await say("seven"); sentOk(); emit("send", other()); await over({ busy: true }); const n7 = Rec.all.length; out.cmdk = [talking(), micOn()];
+emit("sent", { ...other(), ok: true, at: chat.at }); await over(); out.cmdk.push(talking(), s.log.includes("read"), Rec.all.length - n7, micOn());
+s = await pair(); await talk(); await say("eight"); sentOk(); emit("send", other()); emit("sent", { ...other(), ok: false, at: chat.at }); await over(); out.cmdkFail = [talking(), s.log.includes("read"), micOn()];
+s = await pair(); await talk(); emit("send", other()); out.cmdkMic = [talking(), micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false, at: chat.at }); out.cmdkMic.push(talking(), micOn());
+await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); emit("send", other()); out.cmdkMic.push(micOn()); emit("sent", { ...other(), ok: true, at: 1 }); out.cmdkMic.push(micOn());
+// a form send of this chat stops the mic and holds it off until its `sent`, even when the human has gone to another chat meanwhile
+await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
+await node("micbtn").onclick(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await node("micbtn").onclick(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await node("micbtn").onclick();
+// two sends on their way: each `sent` stamps only its own, the answer waited for is the last one's
+s = await pair(); await talk(); await say("nine"); const A = { ...sentLog[0] }; emit("send", other({ member: "lead", text: "b" })); const B = other({ member: "lead", text: "b" });
+emit("sent", { ...B, ok: true, at: 5 }); emit("sent", { ...A, ok: true, at: 2 }); chat.busy = false; chat.at = 3; emit("members"); await settle(); out.overlap = [s.log.includes("read")];
+chat.at = 6; emit("members"); await settle(); out.overlap.push(s.log.includes("read"), talking());
+// a send that fails before it is posted (files over 25 MB): no `send` came, `sent` ends the conversation
+s = await pair(); await talk(); await say("ten"); sentOk(false, 0); s = await pair(); await talk(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB", at: 1 }); out.early = [talking(), micOn()];
+// Spoken summaries that comes while the mic records is told to hold; Escape or the button with the mic off tells it to stop holding
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await node("micbtn").onclick(); s = mods["spoken-summaries"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
+s = await pair(); await talk(); await say("eleven"); sentOk(); holds.length = 0; keydown({ key: "Escape", preventDefault() {} }); out.escHold = [talking(), micOn(), s.log.at(-1), holds.slice()];
+s = await pair(); await talk(); await say("twelve"); sentOk(); holds.length = 0; await talk(); out.buttonHold = [talking(), s.log.at(-1), holds.slice()];
+// off: the audio context is closed, and a close that throws is no matter
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; emit("off"); out.closed = [closed.n];
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; closed.throws = true; emit("off"); out.closed.push(closed.n); closed.throws = false;
 // the mic alone: nothing of the other is needed, and a stale handler of an old page does nothing
 await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); await say("alone"); out.alone = [submits.slice(), talking(), node("talkbtn").hidden];
 console.log(JSON.stringify(out));
@@ -7666,9 +7716,19 @@ console.log(JSON.stringify(out));
          'failBusy': [False, False],
          'failHold': [True, False],
          'gone': [False, True, True],
-         'stopped': [False, True, 1, 1],
+         'stopped': [False, False, 1, 1],
          'off': [False, False, [False], '', True],
          'reads': [1, 0, 1, 0, 2, 0, 3, 0, False, 3, 0, 3, 1, True, True, 3, 1],
+         'cmdk': [True, False, True, True, 1, True],
+         'cmdkFail': [True, True, True],
+         'cmdkMic': [True, True, ['start'], True, True, True, True],
+         'posting': [0, False, 1, True],
+         'overlap': [False, True, True],
+         'early': [False, False],
+         'hold': [True],
+         'escHold': [False, False, 'hush', [False]],
+         'buttonHold': [False, 'hush', [False]],
+         'closed': [1, 1],
          'alone': [['alone'], False, True]})
 
     def test_voice_input_manifest(self):

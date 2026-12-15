@@ -54,7 +54,8 @@ export default function (coteam) {
     micbtn.hidden = !hears;
     const there = hears && !!window.speechSynthesis && !!other();
     talkbtn.hidden = !there;
-    if (there) via(s => { if (wired !== s) { wired = s; s.onQuiet(again); s.onStopped(() => endTalk()); } });
+    // stopped (Stop voice, Read aloud off, another window): the mic and the conversation end; one that came while recording is told to hold
+    if (there) via(s => { if (wired !== s) { wired = s; s.onQuiet(again); s.onStopped(() => unmic()); s.hold(!!mic?.capturing); } });
     else if (talk) endTalk();  // spoken summaries went away
   }
   function drawMic(text = "") {
@@ -228,9 +229,11 @@ export default function (coteam) {
   }
   micbtn.onclick = guard(() => mic ? unmic() : listen());
   // on window, so it comes last: whatever is open takes its Escape first
+  // the one being read first, then the mic, then what waits goes on (a mic that was off has told nothing to hold)
+  const stopVoice = () => { via(s => s.hush()); unmic(); via(s => s.hold(false)); };
   const onKey = e => {
     if (e.key !== "Escape" || !mic && !talk || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
-    e.preventDefault(); via(s => s.hush()); unmic();  // the one being read first, then the mic: what waits goes on
+    e.preventDefault(); stopVoice();
   };
   addEventListener("keydown", onKey);
 
@@ -241,7 +244,7 @@ export default function (coteam) {
   // shortcut: busy stays true while background tasks run, so the mic waits for them too
   function turnOver(send) {
     const c = coteam.chat();
-    return c.member === send.member && c.at > send.at && !c.busy && !c.queued;
+    return c.team === send.info.team && c.member === send.info.member && c.at > send.at && !c.busy && !c.queued;
   }
   // Listen again once the turn has ended, its summary is queued (read) and nothing is read or waits (onQuiet comes back here).
   function again() {
@@ -259,7 +262,7 @@ export default function (coteam) {
     poll(listen)();
   }
   talkbtn.onclick = guard(async () => {
-    if (talk) { via(s => s.hush()); return unmic(); }
+    if (talk) return stopVoice();
     if (sending()) return;
     const mine = talk = {}; drawTalk();
     try {
@@ -285,14 +288,25 @@ export default function (coteam) {
   if (window.speechSynthesis) window.speechSynthesis.addEventListener?.("voiceschanged", fillLangs);
 
   // ---------- what the page tells ----------
+  // The sends of this chat that are on their way, each with its own `at`: a Cmd+K message to another member is none of this chat's, and two overlapping
+  // ones (the form and the palette) each stamp only themselves. Only the form's submit stops the mic and holds it off a second one (it can't overlap itself).
+  const here = info => { const c = coteam.chat(); return info.team === c.team && info.member === c.member; };
+  const same = (a, b) => a.by === b.by && a.team === b.team && a.member === b.member && a.topic === b.topic && a.text === b.text;
+  let sends = [];
   coteam.on("send", info => {
-    posting = Date.now();
-    if (mic) unmic("sent");  // sent by hand while listening: the box goes as it is, the mic stops, a conversation goes on
-    if (talk) talk.send = { member: info.member };
+    if (info.by === "form") posting = Date.now();
+    if (!here(info)) return;
+    const s = { info };
+    sends.push(s);
+    if (info.by === "form" && mic) unmic("sent");  // sent by hand while listening: the box goes as it is, the mic stops, a conversation goes on
+    if (talk) talk.send = s;
   });
   coteam.on("sent", info => {
-    posting = 0;
-    if (talk?.send) { if (info.ok) talk.send.at = info.at; else endTalk(); }  // a send that failed ends it
+    if (info.by === "form") posting = 0;  // whichever chat is open now
+    const i = sends.findIndex(s => same(s.info, info)), s = sends[i];
+    if (i < 0) { if (info.by === "form" && !info.ok && here(info)) { unmic("sent"); endTalk(); } return; }  // failed before it was posted (a file too big): as a send, the mic stops, and no answer will come
+    sends.splice(i, 1);
+    if (info.ok) s.at = info.at; else if (talk?.send === s) endTalk();  // a send that failed ends it
   });
   coteam.on("leave", () => unmic());  // another chat or topic, a reply, a closed composer: nothing recorded is sent there
   coteam.on("typed", () => unmic(true));  // typing in the box takes over: the words are kept
@@ -302,6 +316,7 @@ export default function (coteam) {
   coteam.on("tick", () => { if (talk?.send?.asking === "tick") talk.send.asking = false; again(); });  // one read a tick at most
   coteam.on("off", () => {  // turned off: the mic is let go at once and nothing unsent is written
     dead = true; unmic(); removeEventListener("keydown", onKey);
+    try { ears?.close()?.catch?.(() => {}); } catch (e) {}
     if (window.speechSynthesis) window.speechSynthesis.removeEventListener?.("voiceschanged", fillLangs);
   });
   draw();
