@@ -103,7 +103,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
   folders, branches, logs and CLI args; the UI shows display names. Validate names with
   `to_id`/`check_name` before they touch a path.
 - The HTTP server is single-threaded on purpose: each request switches the global team
-  (`use_team`). Keep every request fast; long work belongs in drainers (`say`, Silero and whisper answer from a thread, `aside`). Anything that waits on an
+  (`use_team`). Keep every request fast; long work belongs in drainers (Silero and whisper answer from a thread, `aside`). Anything that waits on an
   external process needs a timeout.
 - Settings live in each team's `team.json` (context in `shared.md`) and are read on every turn,
   so changes reach existing members from their next turn.
