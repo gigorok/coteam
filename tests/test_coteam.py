@@ -2773,6 +2773,41 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("newmsg: unseen", page)  # a chat we come back to keeps its 'new' state
         self.assertNotIn('$("newmsg").hidden', page)
 
+    def test_page_log_pins_again_when_a_shrink_leaves_the_reader_at_the_bottom(self):
+        # the scroll handler under node: a reader who went up a little is not pulled down, but when the content under them goes (a
+        # draft) the browser clamps scrollTop to the new bottom, which is a scroll "up": the log is at the bottom, so the round ↓ goes
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        js = """const els = {}, $ = id => els[id] ||= { hidden: true, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} };
+let pinned = true, lastTop = 1000, tab = "chat", logKey = null, lineWait = null; const markSoon = () => {}, catchUp = () => {};
+""" + chat[chat.index("function restoreScroll"):chat.index("const unreadLine")].split("// The one place")[0] + chat[chat.index("let unseen = false;"):chat.index("// A pinned log stays at the bottom")] + """
+const log = $("log"), out = [];
+const scroll = (top, height) => { Object.assign(log, { scrollTop: top, scrollHeight: height, clientHeight: 500 }); log.onscroll({ target: log }); out.push([pinned, !$("newmsg").hidden]); };
+scroll(1000, 1500);  // at the bottom
+scroll(995, 1500);   // up 5 px during a streaming answer: unpinned, the button is there
+scroll(970, 1500);   // up some more
+scroll(900, 1400);   // the content below went: clamped to the new bottom
+scroll(895, 1400);   // up 5 again: a reader again
+scroll(898, 1400);   // down to 2 px from the bottom: pinned
+scroll(850, 1400);   // up
+scroll(850, 1350);   // the same scrollTop: not a movement, no change
+// a real one-screen-pixel move up after a jump left the log unpinned at the bottom (interface size 16: 0.625 px): stays unpinned
+scroll(1000, 1500); pin(false); scroll(999.375, 1500);
+// size 15: the clamp lands at 998.4 where the maximum reads 1000: still the bottom
+scroll(1100, 1600); scroll(1060, 1600); scroll(998.4, 1500);
+// leaving an unpinned chat above a draft and reopening it: the saved place is past the new maximum
+let top = 0, max = 1000;
+Object.defineProperty(log, "scrollTop", { get: () => top, set: v => { top = Math.min(v, max); } });
+Object.assign(log, { offsetParent: {}, scrollHeight: 1500, clientHeight: 500 }); pin(false); lastTop = 1060; restoreScroll(); out.push([pinned, !$("newmsg").hidden, lastTop]);
+pin(false); lastTop = 900; restoreScroll(); out.push([pinned, !$("newmsg").hidden, lastTop]);  // a place that still exists is kept
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[True, False], [False, True], [False, True], [True, False], [False, True], [True, False], [False, True], [False, True],
+                               [True, False], [False, True], [True, False], [False, True], [True, False], [True, False, 1000], [False, True, 900]])
+
     def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
         page = page_text()
         self.assertIn("if (l.scrollTop !== lastTop) {", page)  # a scroll with no movement never unpins
