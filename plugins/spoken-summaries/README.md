@@ -67,5 +67,5 @@ listed under Voice there.
 
 - An answer that came before the first read of the feed's end (a turn ending within that one request) isn't heard.
 - Browser voices give no gender, so a summary asked with one has no gender clause.
-- The list of Silero voices is asked at the page's start and when this plugin's settings are saved.
+- The list of Silero voices is asked at the page's start and when this plugin's settings are saved. A saved Silero voice stays while Silero is not set up (the picker says "not set up", the browser's voice reads); it is dropped only when the list has voices and not that one.
 - A window that loses the lock stops at once; nothing is passed between windows, so what waited in it is lost.

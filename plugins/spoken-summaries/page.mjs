@@ -156,10 +156,12 @@ export default function (coteam) {
   function fill() {  // the browser may bring its list late
     const want = voice(), option = (value, v) => h("option", { value, selected: value === want }, `${v.name} (${v.lang})`);
     const own = synth.getVoices().map(v => option(v.voiceURI, v));
-    picker.replaceChildren(h("option", { value: "" }, "System default"), ...!sayVoices.length ? own : [
+    const unlisted = want.startsWith("say:") && !sayVoices.some(v => `say:${v.name}` === want);  // saved, but Silero isn't set up yet: kept, shown as such
+    picker.replaceChildren(h("option", { value: "" }, "System default"), ...unlisted ? [h("option", { value: want, selected: true }, `${want.slice(4)} (not set up)`)] : [], ...!sayVoices.length ? own : [
       h("optgroup", { label: "Silero voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
   }
-  // The program's voices ([] while Silero isn't set up); the newest answer wins. A saved Silero voice that is gone is dropped, as by picking System default.
+  // The program's voices ([] while Silero isn't set up); the newest answer wins. A saved Silero voice is dropped, as by picking System default,
+  // only when the program lists voices and not that one: while it isn't set up the choice stays (reading uses the browser's voice meanwhile).
   // shortcut: asked at start and when this plugin's settings are saved, not when its card opens: a change of the files by hand shows after a reload
   async function loadVoices() {
     const n = ++voiceAsk;
@@ -167,7 +169,7 @@ export default function (coteam) {
       const v = await coteam.call("voices", {});
       if (n !== voiceAsk || dead || !Array.isArray(v)) return;
       sayVoices = v;
-      if (voice().startsWith("say:") && !v.some(x => `say:${x.name}` === voice())) keep("");
+      if (v.length && voice().startsWith("say:") && !v.some(x => `say:${x.name}` === voice())) keep("");
       fill();
     } catch (e) {}  // not set up, or the call failed: the browser's voices
   }

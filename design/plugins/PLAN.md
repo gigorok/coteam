@@ -419,6 +419,9 @@ voice, but nothing asks for it.
 - **Files:** the plugin's folder, tests, `.github/workflows` (`node --check` for `.mjs`). A change to core here means the contract was wrong: say so.
 - **Check:** the old page tests, from git, against the module: window lock, hung feed read, Stop voice during a read, decode error, fallback voice.
   Off: no switch, no request, no `page.mjs`. Turned off while reading: silence. The human listens once, as members don't play sound.
+- **Built:** `plugins/spoken-summaries/` (`plugin.json`, `page.mjs`, `page.css`, `README.md`); it uses only the `coteam` object, core is unchanged. Its object
+  for step 7: `{on, start, busy, hush, hold, read, lang, gender, onQuiet, onStopped}`. A saved Silero voice is kept while Silero isn't set up (the picker shows
+  "(not set up)") and dropped only when the program lists voices without it. A `send` handler that returns `{lang: "", gender: ""}` still asks (an empty object wouldn't be sent).
 
 **Step 7. Plugin: voice input.** The same, from the old `chat.js:1065-1303` and the Mic language setting, with Conversation.
 - **Files:** the plugin's folder, tests. **Check:** the four mic tests, from git. All four combinations of the two plugins,

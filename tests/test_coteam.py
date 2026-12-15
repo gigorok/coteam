@@ -5066,6 +5066,26 @@ const out = {};
   assert.equal(t.calls.filter(c => c[0] === "voices").length, 2);
   t.callFn = async () => { throw new Error("nope"); }; await t.fire("settings"); assert.equal(t.errs.length, 0);  // a failed list changes nothing
 }
+// a saved Silero voice and Silero not set up yet (the python and model get pasted one after the other): kept and shown as not set up; dropped only
+// once the program lists voices without it; selected once it lists it
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] });
+  synth.voices = [{ voiceURI: "u1", name: "Anna", lang: "de_DE" }]; await t.start(); await flush();
+  const sel = t.picker(), opts = () => sel.kids.map(o => o.text()), chosen = () => sel.kids.filter(o => o.props.selected).map(o => o.text());
+  assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.equal(localStorage.getItem("coteam.voicelang"), "ru-RU");
+  assert.deepEqual(opts(), ["System default", "Silero xenia (not set up)", "Anna (de_DE)"]); assert.deepEqual(chosen(), ["Silero xenia (not set up)"]);
+  t.callFn = async () => []; await t.fire("settings"); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");  // still not set up: kept
+  t.callFn = async () => [{ name: "Silero baya", lang: "ru_RU" }]; await t.fire("settings");  // set up, without it
+  assert.equal(localStorage.getItem("coteam.voice"), ""); assert.equal(localStorage.getItem("coteam.voicelang"), "");
+  assert.equal(JSON.stringify(sel.kids.flatMap(k => k.tag === "optgroup" ? k.kids.map(o => o.text()) : [k.text()]).filter(x => x.includes("not set up"))), "[]");
+}
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] });
+  await t.start(); await flush(); t.callFn = async () => [{ name: "Silero xenia", lang: "ru_RU" }]; await t.fire("settings");  // set up, with it
+  const sel = t.picker(), all = sel.find(n => n.tag === "optgroup").kids;
+  assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.deepEqual(all.filter(o => o.props.selected).map(o => o.text()), ["Silero xenia (ru_RU)"]);
+  assert.equal(sel.kids.some(o => o.text?.().includes("not set up")), false);
+}
 // focus stays on the switch when Stop voice goes
 {
   const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("F.")]); await t.fire("tick");
