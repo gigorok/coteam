@@ -250,8 +250,6 @@ On Linux and WSL2, see also [Platforms](#platforms).
   who it is ("Web team, Lead.") unless that chat is the one open; Stop voice, by the switch, cuts it all off, as does turning it off.
   Only what comes after you turn it on is read, not what was said before; while the mic records, reading waits until you
   stop. With two windows open, one reads.
-  On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
-  can't see; the server renders those. A voice downloaded meanwhile shows after coteam restarts.
 - The mic button there takes speech instead of typing (only in browsers with speech recognition, unless Whisper is set up): it is added to what
   you typed and sent after a short pause; click it again or press Escape to cancel, or type to keep
   what is in the box and finish by hand. The browser does the recognising

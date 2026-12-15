@@ -941,7 +941,7 @@ async function loadLog() {
 // One switch for the whole page (Voice in the status bar, localStorage coteam.voiceon, off at first). Its state goes with every message
 // (sendTo), so the server asks for a spoken summary of the answer, and every team's summaries come from one feed, GET /api/spoken,
 // read here one after another wherever the human is: another chat, team or page changes nothing. What is read is the browser's voice
-// (Settings, coteam.voice) or, for a `say:<name>` voice, one the server renders (/api/speak) and one Audio element plays.
+// (Settings, coteam.voice) or, for a `say:Silero <name>` voice, one the server renders (/api/speak) and one Audio element plays.
 // The feed is followed from the moment the switch is on (spokenAt: its cursor, null until that first read), nothing older.
 // shortcut: an answer that came before the very first read of the cursor (a turn ending within that one request) isn't heard.
 // shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends;
@@ -1017,7 +1017,7 @@ function pump() {
   let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
   const over = () => { if (reading !== u) return; reading = null; drawLimits(); pump(); listenAgain(); };
   u.onend = u.onerror = over;
-  const say = want?.startsWith("say:") && want.slice(4);
+  const silero = want?.startsWith("say:") && want.slice(4);
   const speak = () => {
     if (reading !== u) return;  // hushed while waiting for the list
     const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
@@ -1030,12 +1030,12 @@ function pump() {
     }, 1000);
   };
   reading = u; drawLimits();
-  if (say) playSay(u, say, speak, over);
+  if (silero) playSilero(u, silero, speak, over);
   else if (!want || synth.getVoices().length) speak();
   else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
 }
-// The server's voice: fetched, then played; fallback (the browser's own voice) when it can't render, over when it has played.
-async function playSay(u, voice, fallback, over) {
+// Silero's voice: fetched, then played; fallback (the browser's own voice) when it can't render, over when it has played.
+async function playSilero(u, voice, fallback, over) {
   let url;
   const ctl = new AbortController(), cut = setTimeout(() => ctl.abort(), SPEAK_WAIT);  // the server gives up after 70 s at most; then the browser's voice
   try {
@@ -1104,7 +1104,7 @@ function voiceLang() {
   return saved("coteam.voicelang") || (saved("coteam.voice").startsWith("say:Silero ") ? "ru-RU" : "");
 }
 // The chosen voice's gender, "f" or "m" ("" for none), which the summary's first person follows. Only Silero's names tell it.
-// shortcut: macOS and browser voices don't give their gender, so they send none; a list of names if that is felt
+// shortcut: browser voices don't give their gender, so they send none; a list of names if that is felt
 function voiceGender() {
   let v = ""; try { v = localStorage.getItem("coteam.voice") || ""; } catch (e) {}
   return { "say:Silero xenia": "f", "say:Silero baya": "f", "say:Silero kseniya": "f", "say:Silero aidar": "m" }[v] || "";

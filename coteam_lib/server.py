@@ -138,7 +138,7 @@ def serve(port):
                     return self.reply(200, EFFORTS)
                 if u.path == "/api/config":  # app-wide, so before the team switch
                     return self.reply(200, app_config())
-                if u.path == "/api/voices":  # this Mac's, for any team
+                if u.path == "/api/voices":  # Silero's, for any team
                     return self.aside(lambda: (voices(), "application/json"))
                 if u.path == "/api/spoken":  # every team's spoken summaries after a cursor, from one file
                     after = parse_qs(u.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
@@ -236,7 +236,7 @@ def serve(port):
                 if self.path == "/api/teams":
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
-                if self.path == "/api/speak":  # this Mac's voices, for any team
+                if self.path == "/api/speak":  # renders a Silero voice, for any team
                     return self.aside(lambda: speak(b.get("voice"), b.get("text")))
                 if self.path == "/api/transcribe":
                     return self.aside(lambda: ({"text": transcribe(b.get("audio"), b.get("lang"), b.get("prompt"))}, "application/json"))
