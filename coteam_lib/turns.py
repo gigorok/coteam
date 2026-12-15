@@ -790,7 +790,9 @@ def turn_state(name, strict=False):
         if strict:
             raise
         return None, None
-    turn = turn_id(turn.strip())
+    raw, turn = turn.strip(), turn_id(turn.strip())
+    if strict and (first and not topic_id(first) or raw and not turn):  # not what run_turn writes: it can't say where the turn is
+        raise Err("can't read the turn's topic: the file is damaged")
     mv = read_moves(name, strict).get(turn)
     return ((mv["topic"] or None) if mv else topic_id(first)), turn
 

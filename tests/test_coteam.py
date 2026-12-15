@@ -9620,6 +9620,35 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], damage)
             moves.rmdir() if moves.is_dir() else moves.unlink()
 
+    def test_a_pick_after_a_stop_does_not_move_the_turn(self):
+        mod, _ = self.in_process()
+        b = mod.save_topic(of="lead", name="b")
+        run = self.root / "teams" / ".run-main"
+        turn = "0123456789ab"
+        (run / "lead.stopped").write_text("")  # Stop's mark: it has dropped the queue of the topic the turn was in
+        self.assertFalse(mod.move("lead", turn, b, "auto"))
+        self.assertEqual(mod.read_moves("lead"), {})
+        line = {"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "hi", "turn": turn, "incoming": True}
+        (self.home / "logs" / "lead.jsonl").write_text(json.dumps(line) + "\n")
+        self.assertTrue(mod.move("lead", turn, b, "you"))  # the human's own move still goes
+        self.assertEqual(mod.read_moves("lead")[turn]["topic"], b)
+
+    def test_stop_leaves_the_queue_alone_for_a_malformed_topic_file(self):
+        self.background_api()
+        a = self.new_topic("a")
+        run = self.root / "teams" / ".run-main"
+        for junk in ("not a topic\n", f"{a}\nnot a turn", "\n\nmore"):
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+            cli = int((run / "lead.pid").read_text().split()[0])
+            (run / "lead.topic").write_text(junk)
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued, no topic"})[0], 200)
+            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, junk)
+            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+            self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("queued, no topic"), "the queued message to run")
+            self.wait_idle("lead")
+            self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], junk)
+
     def test_a_damaged_moves_record_is_not_saved_over(self):
         mod, _ = self.in_process()
         b = mod.save_topic(of="lead", name="b")

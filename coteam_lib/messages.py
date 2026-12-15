@@ -142,6 +142,8 @@ def move(name, turn, topic, by):
                 raise Err("reopen the topic first")
         if by == "you" and not any(e.get("turn") == turn and e.get("incoming") and e.get("from") == "you" for e in turn_lines(name, turn)):
             raise Err("no such message in this chat")
+        if by == "auto" and run_file(f"{name}.stopped").exists():  # the pick waited out a Stop, which has dropped the queue it knew: the turn stays
+            return False
         with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
             moves = read_moves(name, strict=True)
             if by == "auto" and turn in moves:
