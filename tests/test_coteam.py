@@ -2703,7 +2703,7 @@ const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : [
 let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
-const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, leaveChat = noop;
+const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, leaveChat = noop, composerCheck = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -2887,7 +2887,7 @@ const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = 
 const md = text => [el("md", "", text)];
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
-const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, leaveChat = noop;
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, leaveChat = noop, composerCheck = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).concat(n.textContent || []).join(" ");
@@ -3935,7 +3935,7 @@ console.log(JSON.stringify([...out, lost]));"""
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
         js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
-const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, leaveChat = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
+const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, leaveChat = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };
 function select(name) { if (name === current) return; current = name;
 """ + named + """ }
@@ -5200,6 +5200,7 @@ const fetch = async url => /page\.mjs$/.test(url) ? { status: 200, ok: true, tex
 let asked = 0;
 const api = async (url, body, t, signal) => {  // the server: a held request reaches it late, then it applies and answers with the list as it is then
   asked++; const g = hold; hold = null;
+  if (body?.id === "lost" && "on" in body) { LIST.find(x => x.id === "lost").on = body.on; return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))); }  // carried out, never answered
   if (body?.id === "hang") return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
   if (g) await g.p;
   if (url === "/api/plugin") { const p = LIST.find(x => x.id === body.id); if ("on" in body) p.on = body.on; if (body.settings) p.settings = [{ key: "k", value: body.settings.k, found: true }]; }
@@ -5238,6 +5239,12 @@ const out = {}, keep = setInterval(() => {}, 1000);  // node doesn't hold the pr
   // a request that never answers fails after PLUG_WAIT and doesn't hold up the next
   reset(); mk("g"); let hung = ""; await plugAsk("/api/plugin", { id: "hang" }).catch(e => hung = e.name); await plugRead();
   out.hung = [hung, plug.list.length];
+  // an Off the server carried out but whose reply never came: the list says off, so the plugin stops here and nothing is reported;
+  // one the server did not carry out: the error, and the plugin goes on
+  reset(); mk("lost"); mk("hang"); LIST.forEach(x => x.on = true); imp = async () => ({ default: c => { c.on("off", () => LOG.push("off")); } });
+  await plugLoad(); await tick(); let e1 = "", e2 = "";
+  await plugSwitch("lost", false).catch(e => e1 = e.name); await plugSwitch("hang", false).catch(e => e2 = e.name);
+  out.lostOff = [e1, plug.run.get("lost").state, plug.list.find(x => x.id === "lost").on, e2, plug.run.get("hang").state, LOG.slice()];
   // a send handler that rejects: no unhandled rejection, the error is shown, nothing is added
   reset(); mk("f"); LIST[0].on = true; imp = async () => ({ default: c => c.on("send", () => Promise.reject(new Error("rejected"))) });
   await plugLoad(); await tick(); const f = plugFields({ by: "form", text: "x" }); await tick();
@@ -5254,6 +5261,7 @@ const out = {}, keep = setInterval(() => {}, 1000);  // node doesn't hold the pr
         self.assertEqual(out["saves"], ["2", 1])  # only the first save had gone out while it was held
         self.assertEqual(out["delayedOff"], [0, False])
         self.assertEqual(out["hung"], ["TimeoutError", 1])
+        self.assertEqual(out["lostOff"], ["", "off", False, "TimeoutError", "started", ["off"]])
         self.assertEqual(out["reject"], [{}, "Plugin “f” send: rejected", 0])
 
     def test_page_plugin_setting_sends_what_was_typed_after_a_send(self):
@@ -5274,8 +5282,8 @@ const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 let srv = "/tmp/a", held = null, fail = false; const posts = [];
 const gate = () => { let go; const p = new Promise(r => go = r); return { p, go }; };
 const api = async (url, body) => {
-  if (body?.settings) { posts.push(body.settings.k); const g = held; held = null; if (g) await g.p; if (fail) { fail = false; throw new Error("refused"); } srv = body.settings.k; }
-  return { plugins: [{ id: "p", name: "p", parts: ["page"], on: true, settings: [{ key: "k", label: "K", value: srv, found: true }] }], error: null };
+  if (body?.settings) { posts.push(body.settings.k); const g = held; held = null; if (g) await g.p; if (fail === "lost") { fail = false; srv = body.settings.k; throw new Error("timed out"); } if (fail) { fail = false; throw new Error("refused"); } srv = body.settings.k; }
+  return { plugins: [{ id: "p", name: "p", parts: ["page"], on: true, settings: [{ key: "k", label: "K", value: srv, found: srv.startsWith("/tmp/f") }] }], error: null };
 };
 """ + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index("function drawPlugins")] + r"""
 (async () => {
@@ -5288,13 +5296,41 @@ const api = async (url, body) => {
   const out = { sent: posts.slice(), server: srv, field: input.value };
   fail = true; await typ("/tmp/c"); const afterFail = input.value;
   await typ("/tmp/c");  // the same value again after the failure
-  out.retry = [posts.slice(2), srv, afterFail, input.value];
+  const label = input.parent, txt = n => n.textContent ?? n.kids.join(""), errs = () => txt(label.kids[label.kids.length - 1]), mark = () => txt(label.kids[0].kids[2]);
+  out.retry = [posts.slice(2), srv, afterFail, input.value, errs()];
+  fail = "lost"; await typ("/tmp/found");  // landed, but the answer timed out: no error, the label follows the server
+  out.lost = [srv, input.value, errs(), mark()];
   console.log(JSON.stringify(out));
 })();
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c"]})
+        self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c", ""], "lost": ["/tmp/found", "/tmp/found", "", "found"]})
+
+    def test_page_leave_fires_when_the_chat_is_shown_again_by_the_route(self):
+        # Settings -> Chat and away again before any members poll draws: the real route() must leave the composer open for `leave`, or the
+        # second trip away says nothing (a microphone plugin would go on recording)
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat, rail = (ROOT / "chat.js").read_text(), (ROOT / "rail.js").read_text()
+        js = chat[chat.index("let composerWas"):chat.index("function leaveChat")] + "function leaveChat() { unmic(); plugLeave(); }\n" + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route);')] + r"""
+let view = "dash", tab = "chat", team = "t", current = "lead", topic = "", replyTo = null, left = 0, flash = "", over = null, wantMember = null, journalTeam = "", liveWait = 0, artTeam = "";
+const members = [{ name: "lead", state: "active" }], readOnly = () => false, teamOf = () => null, topicOf = () => undefined, plugEmit = () => left++, unmic = () => {};
+const node = () => ({ hidden: false, textContent: "", classList: { toggle() {}, contains: () => false }, close() {} }), $ = () => node();
+const location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
+const setTitle = () => {}, switchTeam = () => {}, select = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"], openAppSettings = () => {}, drawNewTeam = () => {}, poll = f => f, loadLive = () => {};
+const go = h => { location.hash = h; route(); }, out = [];
+go("#/teams/t/chat/lead"); out.push(left);          // the chat opens: nothing left yet
+go("#/teams/t/settings"); out.push(left);           // the gear: left once
+go("#/teams/t/chat/lead"); go("#/teams/t/settings"); out.push(left);  // back to the chat and away again, no draw between: left again
+go("#/teams/t/chat/lead"); go("#/settings"); out.push(left);          // and to another page
+go("#/automations"); out.push(left);                // nothing open: nothing left
+console.log(JSON.stringify(out));
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [0, 1, 2, 3, 3])
 
     def test_page_leave_fires_once_when_the_composer_closes(self):
         # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them

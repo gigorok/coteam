@@ -538,6 +538,7 @@ function route() {
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view !== "team" || tab !== "chat") leaveChat();  // at once: the mic and a conversation end (what is being read goes on)
+  else composerCheck();  // the chat is shown again (from Settings, Hire or another page, or another team): its composer is open with no draw to say so
   if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
   $("main").classList.toggle("chat", view === "team" && tab === "chat");
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)

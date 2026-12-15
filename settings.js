@@ -395,10 +395,8 @@ function plugCard(p) {
         err.textContent = ""; sent = v;
         const have = () => plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
         try { await plugSave(p.id, { [s.key]: v }); } catch (x) {
-          err.textContent = x.message; await plugRead().catch(() => {});  // back to what the server has (a save that timed out may have landed)
-          if (sent === v) sent = have().value;
-          if (e.target.value === v) e.target.value = have().value;
-          return;
+          await plugRead().catch(() => {});  // back to what the server has: a save that timed out may have landed, which is then no error
+          if (have().value !== v) err.textContent = x.message;
         }
         const now = have();
         if (e.target.value === v) e.target.value = now.value;  // not over what was typed meanwhile

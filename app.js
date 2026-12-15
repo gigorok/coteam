@@ -739,13 +739,16 @@ function plugAsk(url, body) {
 }
 const plugRead = () => plugAsk("/api/plugins", null);
 async function plugSwitch(id, on) {
+  let err = null;
   try { await plugAsk("/api/plugin", { id, on }); }
-  catch (e) { await plugRead().catch(() => {}); throw e; }  // the switch goes back to what the server says
+  catch (e) { try { await plugRead(); } catch (x) { throw e; } err = e; }  // the switch goes back to what the server says (a call that timed out may have landed); no list, no change here
   const p = plug.list.find(x => x.id === id), rec = plug.run.get(id);
-  if (!on && (rec?.state === "started" || rec?.state === "starting")) {
+  const now = err ? !!p?.on : on;  // after a failed call, what the list says
+  if (!now && (rec?.state === "started" || rec?.state === "starting")) {
     if (rec.began) plugCall(rec, "off");  // its last event (the handlers it has so far); then its controls go
     rec.state = "off"; plugClean(rec); plugEmit("plugins");
-  } else if (on && p?.on && p.parts.includes("page") && !rec && !plug.off) plugStart(p);  // a module starts once per page load: a second time needs a reload
+  } else if (now && p?.on && p.parts.includes("page") && !rec && !plug.off) plugStart(p);  // a module starts once per page load: a second time needs a reload
   plugRedraw();
+  if (err && now !== on) throw err;  // the list shows what was asked for: nothing to report
 }
 const plugSave = (id, settings) => plugAsk("/api/plugin", { id, settings });  // "" clears a setting
