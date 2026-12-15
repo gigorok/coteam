@@ -7415,6 +7415,122 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "rita", "kind": "msg", "text": "forged", "voice": 5}) + "\n")
         self.assertNotIn("voice", entries()[-1])
 
+    def test_voice_all_chats(self):
+        """The page's switch travels with the message; the answers of every team go to one feed."""
+        note = "[coteam: the human also hears a spoken summary"
+        self.coteam("new-team", "other")
+        self.coteam("--team", "main", "hire", "rita", "--role", "r")
+        self.background_api()
+        feed = lambda q="": self.get_api("/api/spoken" + q)
+        say = lambda text, team="main", name="lead", **extra: self.post("/api/say", {"team": team, "name": name, "text": text, **extra})
+        prompt = lambda text: next(c["prompt"] for c in reversed(self.calls_list()) if c["prompt"].startswith(text))
+        logs = lambda team, name: [json.loads(l) for l in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
+        done = lambda team, name, token: self.wait_for(lambda: any(e["kind"] == "result" and token in e["text"] for e in logs(team, name)), f"{team}/{name}: {token}")
+        # no cursor: only where the feed is now, never history
+        self.assertEqual(feed(), {"next": 0})
+        # the note only with voice true on a page message; the roster's flag no longer decides when the page says
+        status, body = say("VOICEBLOCK one", voice=True)
+        self.assertEqual(status, 200)
+        done("main", "lead", "VOICEBLOCK one")
+        self.assertIn(note, prompt("VOICEBLOCK one"))
+        for n, extra in enumerate(({"voice": False}, {"voice": "yes"}, {"voice": 1}), 2):
+            say(f"VOICEBLOCK plain {n}", **extra)
+            done("main", "lead", f"VOICEBLOCK plain {n}")
+            self.assertEqual(prompt(f"VOICEBLOCK plain {n}"), f"VOICEBLOCK plain {n}")
+        self.assertEqual(self.post("/api/voice", {"team": "main", "name": "lead", "on": True})[0], 200)  # the old page's button
+        say("VOICEBLOCK off", voice=False)
+        done("main", "lead", "VOICEBLOCK off")
+        self.assertEqual(prompt("VOICEBLOCK off"), "VOICEBLOCK off")  # an explicit false wins over the flag
+        say("VOICEBLOCK old")  # a page that knows nothing of the switch: the flag
+        done("main", "lead", "VOICEBLOCK old")
+        self.assertIn(note, prompt("VOICEBLOCK old"))
+        say("/compact", voice=True)  # a slash command is never asked
+        self.wait_for(lambda: any(c["prompt"] == "/compact" for c in self.calls_list()), "the slash command as typed")
+        # two teams' answers in one feed, each once, with names as of the turn
+        say("VOICEBLOCK two", team="other", voice=True)
+        done("other", "lead", "VOICEBLOCK two")
+        items = feed("?after=0")["items"]
+        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"]) for i in items],
+                         [("main", "main", "lead", "lead", "All done.")] * 2 + [("other", "other", "lead", "lead", "All done.")])
+        self.assertEqual([i["id"] for i in items], [1, 2, 3])
+        self.assertEqual(items[0]["turn"], body["turn"])
+        self.assertIsNone(items[0]["topic"])
+        self.assertEqual(feed("?after=3"), {"next": 3, "items": []})
+        self.assertEqual(feed("?after=1")["items"], items[1:])
+        for bad in ("?after=x", "?after=-1", "?after=1.5"):
+            with self.assertRaises(urllib.error.HTTPError, msg=bad):
+                feed(bad)
+        # the block only in the result, or in both: one item each, and in the topic the turn is in
+        status, tbody = self.post("/api/topic", {"team": "main", "member": "lead", "name": "T"})
+        say("VOICERESULT three", voice=True, topic=tbody["id"])
+        done("main", "lead", "VOICERESULT three")
+        say("VOICEBLOCK four", voice=True)
+        done("main", "lead", "VOICEBLOCK four")
+        last = feed("?after=3")["items"]
+        self.assertEqual([(i["text"], i["topic"]) for i in last], [("At the end.", tbody["id"]), ("All done.", None)])
+        # once voiced, always cut; not asked now: nothing in the feed, and the text has no block
+        with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "lead"}):
+            self.coteam("--team", "main", "say", "lead", "VOICEBLOCK from the lead")  # a member's own message is never asked
+        done("main", "lead", "echo: [from lead]")
+        shown = [e for e in self.log("lead") if e["kind"] == "msg" and e["from"] == "lead" and "from the lead" in e["text"]]
+        self.assertTrue(shown and all("<voice>" not in e["text"] and "voice" not in e for e in shown))
+        self.assertEqual(len(feed("?after=0")["items"]), 5)
+        # a member never asked keeps its text as written
+        say("VOICEBLOCK never", name="rita")
+        done("main", "rita", "VOICEBLOCK never")
+        entry = next(e for e in self.log("rita") if e["kind"] == "msg" and e["from"] == "rita")
+        self.assertIn("<voice>All\ndone.</voice>", entry["text"])
+        self.assertNotIn("voice", entry)
+        self.assertEqual(len(feed("?after=0")["items"]), 5)
+        # old rosters: the key was true, false or missing; none needs a migration
+        roster = json.loads((self.home / "roster.json").read_text())
+        self.assertIs(roster["lead"]["voice"], True)  # the old flag stays as it was
+        self.assertNotIn("voice", roster["rita"])
+        say("VOICEBLOCK rita now", name="rita", voice=True)
+        done("main", "rita", "VOICEBLOCK rita now")
+        self.assertIs(json.loads((self.home / "roster.json").read_text())["rita"]["voice"], False)  # marked, not switched on
+        self.assertEqual(feed("?after=5")["items"][0]["member"], "rita")
+
+    def test_spoken_feed_is_cut_and_safe_with_several_writers(self):
+        from coteam_lib import core, turns
+        mem = {"display": "Rita"}
+        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 4000):
+            errors = []
+
+            def writer(n):
+                try:
+                    for i in range(40):
+                        turns.add_spoken("rita", mem, f"w{n} item {i} " + "x" * 40, {"id": "a" * 12, "from": "you"})
+                except Exception as e:
+                    errors.append(repr(e))
+            threads = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            items = turns.spoken(0)["items"]
+            ids = [i["id"] for i in turns.spoken_items(self.root / "spoken.jsonl")]
+            self.assertLessEqual((self.root / "spoken.jsonl").stat().st_size, 4000 + 400)  # cut near the bound
+            self.assertEqual(ids, sorted(set(ids)))  # ids rise, none twice
+            self.assertEqual(ids[-1], 240)  # none lost: every append took the next id, over the cuts
+            self.assertEqual(ids, list(range(ids[0], 241)))
+            # a cursor from before the cut gets what is left; a current one only what is new; the end is cut-proof
+            self.assertEqual(turns.spoken(0)["items"][0]["id"], ids[0])
+            self.assertEqual(turns.spoken(ids[-1]), {"next": ids[-1], "items": []})
+            turns.add_spoken("rita", mem, "after", {"id": "a" * 12, "from": "you"})
+            self.assertEqual([i["text"] for i in turns.spoken(ids[-1])["items"]], ["after"])
+            self.assertEqual(turns.spoken(10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
+            self.assertEqual(turns.spoken(), {"next": 241})
+            # at most a page at a time; the next goes on from there
+            first = turns.spoken(ids[0] - 1)
+            self.assertEqual(len(first["items"]), min(50, len(ids) + 1))
+            # a damaged or forged line is skipped (a nested value too), a wrong-typed field is none
+            with open(self.root / "spoken.jsonl", "a") as f:
+                f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7}\n')
+            last = turns.spoken(241)["items"]
+            self.assertEqual([(i["id"], i["text"], i["team"], i["topic"]) for i in last], [(301, "ok", None, None)])
+
     def test_schedule_topic(self):
         from datetime import datetime
         mod = load_coteam("coteam_stopic")

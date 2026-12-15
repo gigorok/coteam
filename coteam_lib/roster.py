@@ -287,7 +287,8 @@ def set_effort(name, effort):
 
 
 def set_voice(name, on):
-    """Turn spoken summaries on or off for a member's chat; it applies from their next turn."""
+    """Turn spoken summaries on or off for a member's chat; it applies from their next turn.
+    TRANSITIONAL: the old page's per-member button; the page's switch travels with each message now. Remove with it."""
     if type(on) is not bool:
         raise Err("on must be true or false")
     with edit_roster() as r:
