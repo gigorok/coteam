@@ -438,7 +438,7 @@ def cut_tags(tags):
 def _cut_res(tag):
     t = re.escape(tag)
     head = ""
-    for ch in reversed(tag):  # "<" and the tag's name begun: "<", "<v", "<vo" ... "<voice"
+    for ch in reversed(tag):  # "<" and the tag's name begun: "<", "<a", "<as" ... "<aside"
         head = f"(?:{re.escape(ch)}{head})?"
     # shortcut: a literal <tag> in prose, with no backtick after it, holds back the rest of a draft until the answer arrives
     return (re.compile(rf"<{t}>((?:(?!</?{t}>).)*)</{t}>\s*\Z", re.S),  # only the last one, at the very end

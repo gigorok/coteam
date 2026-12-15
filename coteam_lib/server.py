@@ -85,7 +85,7 @@ def serve(port):
             self.wfile.write(data)
 
         def aside(self, job):
-            """Answer from a thread: `say`, Silero or whisper takes seconds, and this loop is also Stop's, the automations' and every page's.
+            """Answer from a thread: `say` or a plugin's program takes seconds, and this loop is also Stop's, the automations' and every page's.
             job() gives the body and its content type."""
             conn = socket.socket(fileno=self.connection.detach())  # detached, so the server's close leaves it open
             conn.settimeout(10)
@@ -151,8 +151,6 @@ def serve(port):
                     if data is None:
                         return self.reply(404, {"error": "not found"})
                     return self.reply(200, data, PAGE_TYPES[name], [("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")])
-                if u.path == "/api/voices":  # Silero's, for any team
-                    return self.aside(lambda: (voices(), "application/json"))
                 if u.path == "/api/plugin-feed":  # what one plugin's turns gave it, after a cursor, from one file
                     after = parse_qs(u.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
                     if after is not None and not after.isdigit():
@@ -249,10 +247,6 @@ def serve(port):
                 if self.path == "/api/teams":
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
-                if self.path == "/api/speak":  # renders a Silero voice, for any team
-                    return self.aside(lambda: speak(b.get("voice"), b.get("text")))
-                if self.path == "/api/transcribe":
-                    return self.aside(lambda: ({"text": transcribe(b.get("audio"), b.get("lang"), b.get("prompt"))}, "application/json"))
                 if self.path == "/api/plugin":  # only what changes: `on`, `settings`; answers with the whole list
                     return self.reply(200, plugin_set(b.get("id"), b.get("on"), b.get("settings")))
                 if self.path == "/api/plugin-call":

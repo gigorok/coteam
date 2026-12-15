@@ -400,6 +400,15 @@ voice, but nothing asks for it.
 - **Files:** the two programs, `views.py`, `core.py`, `server.py`.
 - **Check:** the Silero and Whisper tests, now against the programs, with the fake Python and fake Whisper; never the real tools.
   `rg -i 'voice|whisper|silero'` over `coteam_lib` finds nothing.
+- **Done (branch back-plugin-programs). What steps 6 and 7 put in the manifests:**
+  - spoken-summaries: settings `python` (`file`) and `model` (`file`). Calls: `speak` `{timeout: 60, wait: 10, reply: "audio/wav"}`, args
+    `{voice: "Silero xenia", text}` (text 1 to 1000 characters) -> WAV bytes; `voices` `{timeout: 5}` (wait 0, JSON), args `{}` ->
+    `[{name, lang: "ru_RU"}]`, `[]` while not set up (an extra call: the page's voice list comes from it, as `/api/voices` did).
+  - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
+    `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
+  - Both programs end their own child at 55 s, under the manifest's 60, so their temp folder is cleaned; keep the manifest timeout above 55.
+    Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock). The old `whisper` and `silero`
+    keys in `config.json` are ignored and the first save drops them. The page still calls the old routes until step 3.
 
 **Step 6. Plugin: spoken summaries.** `plugin.json` (the note from step 4's test plugin, which then uses this file), `page.mjs`, `page.css`, and a
 `README.md` with what `AGENTS.md` said about it. From the old `chat.js:940-1064`, `app.js:235-242` and the Voice setting.
