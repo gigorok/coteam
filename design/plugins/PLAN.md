@@ -1,6 +1,7 @@
 # Plugins for coteam: the plan
 
 Nothing here is built yet. Line numbers are those of main at f46a2a3, after the macOS voices were removed.
+Voice was never released (v0.4.0 has none), so nothing here keeps old voice settings or old voice data working.
 
 **In short.** A plugin is a folder with a `plugin.json`, at most one page script and at most one program.
 The page script runs in the page. The program runs once per call, in a process of its own. What a plugin
@@ -59,8 +60,6 @@ and `spoken-summaries`. With both off, the page has no microphone, no voice swit
 
 ## 2. The contract
 
-### Files
-
 ```
 plugins/spoken-summaries/      shipped, in the repo
 $COTEAM_HOME/plugins/<id>/     installed: the human copied the folder there
@@ -76,8 +75,9 @@ $COTEAM_HOME/feeds/<id>.jsonl  what the plugin's turns gave it
 `<id>` is the folder name (checked with `to_id`). A shipped plugin wins over an installed one with the same id.
 File names are fixed, so no path ever comes from a manifest.
 
-`plugins.json` is a file of its own, not a key in `config.json`: `config()` keeps only keys it knows and a
-save writes back what it kept, so an older coteam would silently wipe a `plugins` key on the next save.
+`plugins.json` is a file of its own, not a key in `config.json`, because v0.4.0 is out and its users have a `config.json`.
+Its `config()` keeps only the keys it knows, and a save writes back what it kept. So someone who tries the new version, goes back
+and changes any app setting would lose every plugin's switch and paths. The cost is one more file with its lock.
 
 ### plugin.json
 
@@ -129,7 +129,7 @@ Silero takes about 2 s a call (its note in `views.py`), so 0.05 s does not matte
 ### Turns: data only
 
 The page sends `plugins: {"spoken-summaries": {"lang": "ru-RU", "gender": "f"}}` with a message. Being present
-means "asked". The old `voice`, `lang` and `gender` keys go.
+means "asked". It replaces the `voice`, `lang` and `gender` keys.
 
 1. `page_say` puts on the queue line only plugins that are on and have a `turn`, and only fields named in it.
    A value must be a short word (`[A-Za-z0-9_-]{1,40}`). Anything else is dropped, not refused: the message matters more.
@@ -139,11 +139,12 @@ means "asked". The old `voice`, `lang` and `gender` keys go.
 3. `cut` names a tag. Its block at the very end of the answer is cut from the log, the reply and the draft, and the
    text goes to the plugin's feed, with the fields `add_spoken` writes today, when a result is delivered.
 4. The roster remembers the tags a member was ever asked for (`cuts`), since its session may go on writing them,
-   also after the plugin is off or gone. An old roster's `voice` key counts as `cuts: ["voice"]`.
+   also after the plugin is off or gone.
 5. Two plugins that are on can't share a tag: the second is refused when turned on.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
-One file per plugin, so a busy one can't push out another's items. Any error in all this (a bad manifest, no `plugins.json`) means no note, and a quiet line in the log. The turn goes on.
+One file per plugin, so a busy one can't push out another's items.
+Any error in all this (a bad manifest, no `plugins.json`) means no note, and a quiet line in the log. The turn goes on.
 
 ### Page side
 
@@ -151,6 +152,18 @@ One file per plugin, so a busy one can't push out another's items. Any error in 
 and has a page part, the page runs `import("/plugins/<id>/page.mjs")` and calls its default export with a `coteam`
 object. A module has its own scope, so a plugin's `h` can't clash with the page's, and `import()` reports both
 a syntax error and an error at start (checked in Chrome and in WebKit). What the function returns is what other plugins may use.
+
+**Load order: none is promised.** When the page's own scripts are done, core asks for the list, imports all plugins that are on at the same time,
+and starts each as soon as its file is there. So a slow or stuck one holds up nobody. The rules that follow:
+
+- `coteam.get(id)` is **not** safe while a plugin starts: the other one may come later, or never. Call it in handlers, each time anew, and don't
+  keep the result. It gives undefined for a plugin that is off, not loaded yet, or failed to start.
+- Event `plugins` tells every started plugin that the set changed: one started (at load or turned on later), failed to start, or went off.
+  A plugin gets it after its own start too. So `voice-input` needs one handler: look up `spoken-summaries`, show or hide Conversation,
+  and end a running conversation if it is gone.
+- A plugin that fails at start has what it added taken out, and `get` gives undefined. A reload tries again.
+- A plugin whose handler throws later stays on, and `get` still returns its object. If a call into it throws, the caller treats that
+  as "not there"; `voice-input` ends the conversation.
 
 | `coteam.` | Why voice needs it |
 |---|---|
@@ -161,7 +174,7 @@ a syntax error and an error at start (checked in Chrome and in WebKit). What the
 | `settings`, `found` | saved values, and which files are there |
 | `chat()`, `members()` | the open chat: team, member, topic, in view, busy or queued, as of which members list; names, a hint for Whisper |
 | `text()`, `text(v)`, `submit()` | the message box and the form's own submit |
-| `get(id)` | what another plugin returned, or undefined when it is off |
+| `get(id)` | what another plugin returned, or undefined (rules above) |
 
 | Event | When |
 |---|---|
@@ -170,20 +183,21 @@ a syntax error and an error at start (checked in Chrome and in WebKit). What the
 | `leave` | another chat, topic, reply target or page; the composer closed |
 | `typed`, `members` | the human typed in the box; a new members list was drawn |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |
+| `plugins`, `off` | the set of running plugins changed (above); this plugin was turned off: stop what plays or records |
 
 Every handler runs in try/catch: the error shows once with the plugin's name and the page goes on.
 
 **Two plugins, one conversation.** Conversation belongs to `voice-input` and shows only when
 `coteam.get("spoken-summaries")` is there. Each plugin works alone. `spoken-summaries` returns a small object: is it on,
 turn it on and read in this window, is it busy, hush, hold while the mic records, read the feed now, the chosen voice's language,
-and two callbacks (it went quiet, it was stopped). That is today's `hush`, `pump`, `voiceBusy`, `setVoice`,
-`voiceLock` and `sent.read`, with names.
+and two callbacks (it went quiet, it was stopped).
 
-**Browser storage.** Same origin, so the keys `coteam.voiceon`, `coteam.voice`, `coteam.voicelang` and `coteam.miclang`
-stay as they are, and nobody has to choose a voice again. New plugins use `plugin.<id>.…`.
+**Browser storage.** The keys `coteam.voiceon`, `coteam.voice`, `coteam.voicelang` and `coteam.miclang` keep their names: the lines that use them move
+as they are, so it costs nothing. The guess for a voice saved before its language was kept (`chat.js:1104`) goes. New plugins use `plugin.<id>.…`.
 
-**On and off.** Turning on loads the plugin at once. Turning off stops its calls and notes at once; the page
-offers a Reload button, as a module can't be unloaded and a forced reload would lose unsent drafts (they are in memory only).
+**On and off.** Turning on loads the plugin at once. Turning off sends it `off` as its last event, then core takes out its controls; the server
+refuses its calls and leaves out its note. A module can't be unloaded, so a plugin starts once per page load: turning it on again
+shows a Reload button. Never an automatic reload: unsent drafts are in memory only. Another open window notices at its next reload.
 
 ### The browser's own voice and recognition go into the plugins
 
@@ -192,23 +206,18 @@ They are the built-in engine of each plugin; Silero and Whisper are the better o
   state, the queue, the window lock and the conversation: about 360 lines of `chat.js`, all but the two engines.
 - The browser's recognition may send audio to its maker's service. Off until turned on is the better default.
 
-The cost: someone who uses only the browser's engines must turn the two plugins on once after the update.
+The cost: nobody sees a mic or a voice switch until they find the plugins in Settings. No released version had them, so nobody loses anything.
 
-### Left out, because neither voice plugin needs it
+**Left out, because neither voice plugin needs it:** a `secret` setting type; long-running programs; a plugin posting messages; hooks on tool
+calls, hires, schedules or Stop; plugin pages in the side bar; plugin commands in the CLI; installing from a URL; updates; a data folder per
+plugin; per-team switches; text in other languages; dependencies (one plugin can use another if it is there, but can't require it).
 
-A `secret` setting type; long-running programs; a plugin posting messages; hooks on tool calls, hires, schedules or
-Stop; plugin pages in the side bar; plugin commands in the CLI; installing from a URL; updates; dependencies between plugins; a data
-folder per plugin; per-team switches; text in other languages.
-
-### Two ideas tried on paper
-
+**Two ideas tried on paper:**
 - **A cloud voice (ElevenLabs).** Fits almost whole: `server.py` calls the service, replies `audio/mpeg`, and the page part
   adds its voices to `spoken-summaries` through `get()`. It needs one addition, the `secret` type: shown only as "set", never
-  sent back to the page. Honest limit: members can *read* most of the disk, sandboxed or not, so a key in `plugins.json` is not secret
-  from them unless the sandbox also denies reading that file.
+  sent back to the page. But members can *read* most of the disk, sandboxed or not, so the sandbox must then also deny reading `plugins.json`.
 - **A Telegram bridge.** Doesn't fit. It needs a program that always runs, every answer without asking for a tag, and a way to write as
-  the human. That is three new hooks and the riskiest ones. Today it can be a separate program using the local API, with no plugin
-  system at all. Decide when someone builds it.
+  the human: the three riskiest hooks. Today it can be a separate program using the local API, with no plugin system at all.
 
 ## 3. Safety
 
@@ -216,10 +225,7 @@ folder per plugin; per-team switches; text in other languages.
 that starts agents. The program runs as the human's user. Turning a plugin on is the same trust as installing any
 program, and Settings says so, with the folder's path, next to the switch. There is no cheap way around this (see section 6).
 
-**Installing** is copying a folder by hand. **Turning on** is a click in Settings. There is no CLI command for either, so there is
-no ready-made one for an agent to run.
-
-**Agents.**
+**Installing** is copying a folder by hand. **Turning on** is a click in Settings. Neither has a CLI command an agent could just run.
 
 | | Sandboxed team | Sandbox off (the default) |
 |---|---|---|
@@ -231,16 +237,14 @@ So "agents must not install, enable or alter a plugin" holds for sandboxed teams
 user and can already edit coteam itself; no check inside coteam can stop that. A saved hash of the files
 would not help either, as the same agent can rewrite the hash. The README will say so plainly.
 
-**One broken plugin.**
-
-| What breaks | What happens |
+| What breaks in a plugin | What happens |
 |---|---|
 | Bad `plugin.json`, wrong `api` | listed with the reason, can't be on; the others work |
 | `server.py` crashes or hangs | that call fails, at the latest at its timeout |
 | Page script fails to load or at start | caught; shown in Settings and once on the page |
 | A handler throws | caught, named, skipped |
-| A page script loops forever | **not caught**: the page freezes. `/?plugins=off` opens it without plugins; in the Mac app, set `"on": false` in `plugins.json` |
 | A bad turn part | no note; the turn runs |
+| A page script loops forever | **not caught**: the page freezes. `/?plugins=off` opens it without plugins; in the Mac app, set `"on": false` in `plugins.json` |
 
 **Agent text and innerHTML.** Let the browser enforce it, with one header on the page:
 
@@ -253,12 +257,9 @@ I tried it with a copy of coteam, in headless Chrome and in an off-screen WebKit
 policy can be made to get around it. `import()` still works. `fetch` to another site is refused, which also
 keeps "no requests outside this machine" true: a cloud plugin must go through its program. This guards against mistakes, not
 against a hostile plugin. An old browser without Trusted Types ignores that part.
-
 Program output is limited to JSON and `audio/…`, never HTML. Agent text goes to programs on stdin, never in the arguments.
 
 ## 4. Clean-up
-
-### Needed for plugins
 
 | What | Why |
 |---|---|
@@ -272,120 +273,124 @@ Program output is limited to JSON and `audio/…`, never HTML. Agent text goes t
 | `voice` on log entries goes | the page reads only the feed; no script reads this field any more |
 | Voice parts leave `AGENTS.md` | five entries are 22% of the file (15.9 of 71.8 thousand characters), which every member loads. They go to the plugins' READMEs |
 
-### Nice to have, not planned
-
-- `run_turn` is 315 lines. Splitting it helps readers, but plugins change only about ten lines of it.
-- `views.py` would still mix several jobs, and `test_coteam.py` is 12,811 lines in one file.
+**Nice to have, not planned:** splitting `run_turn` (315 lines, of which plugins change about ten), `views.py`, and `test_coteam.py` (12,811 lines).
 
 ## 5. Steps
 
-Each branch can be merged alone, in this order, and leaves main working. After a merge that touches Python, restart coteam: turns use the new code at
-once, the server only after a restart. Every step runs `/usr/bin/python3 tests/par.py`. Page steps also need headless Chrome and
-a screenshot in light and dark mode.
+### How voice moves: three ways
 
-Order: **0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8**. After step 1, the page (4) can go on beside 2 and 3.
+| | Throwaway code | Human without voice |
+|---|---|---|
+| (a) Swap each part for its plugin in one go | little: between the two swaps, the mic in core has to talk to a plugin | never |
+| **(b) Remove voice, then build the plugins on clean code** | **none** | steps 3 to 5 for summaries, 3 to 6 for the mic |
+| (c) Old and new side by side (the first version of this plan) | a bridge for `voice: true`, a second feed route, two copies of Silero and Whisper, a clean-up step | never |
 
-### Step 0. The page header
-- **Goal:** the header from section 3, useful with or without plugins.
-- **Files:** `server.py`, a test, one line in `AGENTS.md`. **Who:** back. **Size:** S. **Depends on:** nothing.
-- **Check:** a test for the header. Every page opened in Chrome on a home with real-looking data (reports, images, pins, live) with no
-  violation in the console. The human tries the mic once in the Mac app.
+**Recommended: (b).** (a) sounds best, but page and server would have to change in one shared branch, or main has a Voice switch that does nothing. In (b) page and server stay apart, and the code comes back from git (`git show f46a2a3:chat.js`).
 
-### Step 1. Plugin core on the server
-- **Goal:** find and check plugins, switch and settings, program calls, page files. Nothing ships yet.
+The gap is kept short: both plugin cores come first, beside today's voice. Steps 3 and 4-5 touch different code files (page and
+server), so they can be written at the same time and merged one after another. Then only the work on 6 and 7 is spent without voice.
+For no gap at all, hold the merge of step 3 until 4 to 7 are ready; the price is stacked branches.
+
+### What the human does by hand
+
+1. **Before merging step 3:** write down the two Silero paths and the two Whisper paths (Settings > Silero, Settings > Whisper). Those tabs go in
+   step 3. The paths also stay in `config.json` until the first app setting saved after step 5.
+2. **After step 6:** Settings > Plugins > Spoken summaries: paste Python and Model, then turn it on. The browser still knows the chosen voice.
+3. **After step 7:** Settings > Plugins > Voice input: paste Program (empty means `whisper-cli` from PATH) and Model, turn it on.
+4. Any time after step 4, if wanted: delete `spoken.jsonl` and `spoken.jsonl.lock` in the data folder. Nothing reads them any more.
+
+### The steps
+
+Each step leaves main working. After a merge that touches Python, restart coteam: turns use the new code at once, the server only then. Every step runs
+`/usr/bin/python3 tests/par.py` and updates its lines in `AGENTS.md`. Page steps also need headless Chrome and screenshots, light and dark.
+
+| Step | What | Who | Size | After |
+|---|---|---|---|---|
+| 0 | Page header | back | S | - |
+| 1 | Plugin core on the server | back | M | 0 |
+| 2 | Plugin core on the page | front | M | 1 |
+| 3 | Voice leaves the page | front | M, deletion | 2 |
+| 4 | Voice in turns becomes the general note, cut and feed | back | M | 3 |
+| 5 | Silero and Whisper leave the server, as programs | back | M | 4 |
+| 6 | Plugin: spoken summaries | front | L | 2, 4, 5 |
+| 7 | Plugin: voice input | front | L | 6 |
+| 8 | README | docs | S | 7 |
+
+**Step 0. Page header.** The header from section 3, useful with or without plugins. Alone, so it can be reverted alone.
+- **Files:** `server.py`, a test. **Check:** every page opened in Chrome on a home with real-looking data (reports, images, pins, live), no violation
+  in the console. The human tries the mic once in the Mac app.
+
+**Step 1. Plugin core on the server.** Find and check plugins, switch and settings, program calls, page files. No plugin ships yet.
 - **Files:** new `plugins.py`; `server.py` (`GET /api/plugins`, `POST /api/plugin`, `POST /api/plugin-call`,
-  `GET /plugins/<id>/page.mjs|page.css`); `settings.py:169-180` (locked paths: the shipped folder too); `run_group` moved. **Who:** back. **Size:** M. **Depends on:** 0.
+  `GET /plugins/<id>/page.mjs|page.css`); `settings.py:169-180` (locked paths, the shipped folder too); `run_group` moves.
 - **Check:** tests with a small plugin written into the scratch home: off by default; on and settings saved; bad manifest, wrong
-  `api` and bad id listed with a reason; call works, crashes, times out (children killed), `busy:`; no files served while off;
+  `api` and bad id listed with a reason; a call works, crashes, times out (children killed), is `busy:`; no files served while off;
   a symlinked file refused; the locked paths in both CLIs' sandbox settings.
 
-### Step 2. Note, cut and feed made general
-- **Goal:** turns follow a manifest's `turn` part. Today's voice runs through the same code: a message with `voice: true` is read as a
-  built-in `spoken-summaries` turn part until step 7, and `/api/spoken` serves that feed. One code path, so nothing is cut twice.
-- **Files:** `plugins.py`, `turns.py`, `messages.py`, `server.py:288`, the roster's `cuts`. **Who:** back. **Size:** M. **Depends on:** 1.
-- **Check:** today's voice and feed tests (`test_voice`, `test_voice_all_chats`, `test_spoken_*`, `test_topic_tag_with_voice`) pass with
-  the same prompts. New ones: forged fields on a queue line, a plugin off or gone still has its block cut, two plugins at once,
-  a broken manifest doesn't stop the turn.
+**Step 2. Plugin core on the page.** The loader, the `coteam` object, the three places, the events, Settings > Plugins (switch, fields,
+errors, the trust note). Today's voice stays and doesn't use any of it.
+- **Files:** `app.js`, `chat.js` (events at the places in section 1), `rail.js`, `settings.js`, `index.html`, `app.css`.
+- **Check:** node tests: each event fires once where it should; a handler that throws doesn't stop a send; two plugins in either load order,
+  one that never loads, one that fails at start, one turned on and off later: `get` and `plugins` as in section 2. In Chrome with a sample
+  plugin: button, field, switch, `/?plugins=off`. With no plugin, the page looks as before.
 
-### Step 3. The two programs, and moving the settings
-- **Goal:** `plugins/spoken-summaries/server.py` (`speak`) and `plugins/voice-input/server.py` (`transcribe`), from `views.py`. No
-  `plugin.json` yet, so nothing is listed. The old routes still work from the old code.
-- **Moving over:** when the server starts and a shipped plugin below has no entry in `plugins.json`, coteam copies its old values from
-  `config.json` and turns it on if they were set:
+**Step 3. Voice leaves the page.** All "Page" rows of section 1 go, with their tests and the README's voice part. The server can still do
+voice, but nothing asks for it.
+- **Files:** `chat.js`, `app.js`, `rail.js`, `settings.js`, `index.html`, `app.css`, `README.md`, tests.
+- **Check:** `rg -i 'voice|whisper|silero|unmic'` over core's page files finds nothing; sending, replying, choices, `/compact` and topics still work.
 
-  | Old | New |
-  |---|---|
-  | `silero: {python, model}`, both set | `spoken-summaries`: on, same two settings |
-  | `whisper: {bin, model}`, model set | `voice-input`: on, same two settings |
+**Step 4. General note, cut and feed.** `turns.py` and `messages.py` follow a manifest's `turn` part instead of the `voice` keys, in place.
+`feeds/<id>.jsonl` replaces `spoken.jsonl`, the roster's `cuts` replaces `voice`, `GET /api/plugin-feed` replaces `/api/spoken`.
+- **Files:** `plugins.py`, `turns.py`, `messages.py`, `server.py`, `settings.py:180`, `views.py:753`.
+- **Check:** today's voice and feed tests (`test_voice`, `test_voice_all_chats`, `test_spoken_*`, `test_topic_tag_with_voice`), now with a test plugin
+  that has the real note: same prompts, same cuts. New: forged fields on a queue line, a plugin off or gone still has its block cut,
+  two plugins at once, a broken manifest doesn't stop the turn.
+- **Known effect:** a member asked for summaries before this step may now and then still write a `<voice>` block without being asked. It shows as text
+  until the first message sent with the plugin on.
 
-  It is a copy, so going back to an older coteam finds its own settings. It happens when the plugin's manifest arrives (steps 5 and 6),
-  so a path changed before that isn't missed. The human's present setup moves with no click.
-- **Files:** two `server.py`, `plugins.py`. **Who:** back. **Size:** M. **Depends on:** 2 (same file).
-- **Check:** the Silero and Whisper tests run against the programs with the fake Python and fake Whisper; a migration test for both tools
-  set, one, none, a damaged config, and a second start that changes nothing. Never the real tools.
+**Step 5. The two programs.** `plugins/spoken-summaries/server.py` (`speak`) and `plugins/voice-input/server.py` (`transcribe`) take over the code from
+`views.py`. The old routes, `TOOL_PATHS` and the `whisper` and `silero` settings go. No `plugin.json` yet, so nothing is listed.
+- **Files:** the two programs, `views.py`, `core.py`, `server.py`.
+- **Check:** the Silero and Whisper tests, now against the programs, with the fake Python and fake Whisper; never the real tools.
+  `rg -i 'voice|whisper|silero'` over `coteam_lib` finds nothing.
 
-### Step 4. Plugin core on the page
-- **Goal:** load what is on, the `coteam` object, the three places, the events, and Settings > Plugins (switch, fields, errors, the
-  trust note, Reload). Voice stays where it is.
-- **Files:** `app.js` (loader and object), `chat.js` (events at the places in section 1), `rail.js`, `settings.js`, `index.html`,
-  `app.css`. **Who:** front. **Size:** M. **Depends on:** 1.
-- **Check:** node tests: each event fires once where it should; a handler that throws doesn't stop a send; a module that fails is
-  reported. In Chrome with a sample plugin: button, field, switch, `/?plugins=off`. With no plugin, the page looks as before.
+**Step 6. Plugin: spoken summaries.** `plugin.json` (the note from step 4's test plugin, which then uses this file), `page.mjs`, `page.css`, and a
+`README.md` with what `AGENTS.md` said about it. From the old `chat.js:940-1064`, `app.js:235-242` and the Voice setting.
+- **Files:** the plugin's folder, tests, `.github/workflows` (`node --check` for `.mjs`). A change to core here means the contract was wrong: say so.
+- **Check:** the old page tests, from git, against the module: window lock, hung feed read, Stop voice during a read, decode error, fallback voice.
+  Off: no switch, no request, no `page.mjs`. Turned off while reading: silence. The human listens once, as members don't play sound.
 
-### Step 5. Spoken summaries becomes a plugin
-- **Goal:** `plugin.json`, `page.mjs` and `page.css` from `chat.js:940-1064`, `app.js:235-242` and the Voice setting. The mic, still in core,
-  asks `get("spoken-summaries")` exactly as it will in step 6. The Silero tab and the Voice setting leave General.
-- **Files:** the plugin folder, `chat.js`, `app.js`, `settings.js`, `index.html`, `app.css`. **Who:** front. **Size:** L. **Depends on:** 2, 3, 4.
-- **Check:** the page's voice tests moved to the module, with the same cases: window lock, hung feed read, Stop voice during a read, decode
-  error, fallback voice. Plugin off: no switch, no request, no `page.mjs` loaded. The human listens once, as members don't play sound.
+**Step 7. Plugin: voice input.** The same, from the old `chat.js:1065-1303` and the Mic language setting, with Conversation.
+- **Files:** the plugin's folder, tests. **Check:** the four mic tests, from git. All four combinations of the two plugins,
+  both load orders, and spoken summaries turned on, turned off and failing while voice input runs. The human has one conversation in the Mac app and one in a browser.
 
-### Step 6. Voice input becomes a plugin
-- **Goal:** the same for `chat.js:1065-1303` and Mic language; the Whisper tab goes. After this, core has no voice code on the page.
-- **Files:** the plugin folder, the same page files. **Who:** front. **Size:** L. **Depends on:** 5 (same lines).
-- **Check:** the four mic tests, moved. All four combinations of the two plugins: Conversation only with both. `rg -i 'voice|whisper|silero|unmic'`
-  over core's page files finds nothing. The human does one conversation in the Mac app and one in a browser.
-
-### Step 7. Remove the old server code
-- **Goal:** delete the old routes, Silero, Whisper, `TOOL_PATHS`, the `voice`/`lang`/`gender` keys and the step 2 bridge.
-  `spoken.jsonl` is no longer used (it can be deleted by hand; only new items are ever read).
-- **Files:** `core.py`, `messages.py`, `turns.py`, `views.py`, `server.py`, `settings.py`, tests. **Who:** back. **Size:** M, nearly all deletion. **Depends on:** 6.
-- **Check:** the tests; the same `rg` over `coteam_lib` finds only the migration and the old roster key.
-
-### Step 8. Documents
-- **Goal:** README: plugins, the trust note, how to install one, "voice is now two plugins, turn them on". A README in each plugin, with what
-  `AGENTS.md` says now. `AGENTS.md`: the contract in a few lines, with a pointer here. **Who:** docs. **Size:** S. **Depends on:** 7.
-- **Check:** someone follows the README to write a plugin with one button, in a scratch home.
-
-Steps 1 to 4 must carry their own short `AGENTS.md` lines, so a member working in between isn't misled.
+**Step 8. README.** What plugins are, the trust note, the two shipped ones, how to install and how to write one. **Check:** someone follows it
+to write a plugin with one button, in a scratch home.
 
 ## 6. Risks, costs and decisions
 
-### Where a general system costs a lot
-
-1. **The page contract is the expensive part.** Fifteen names and seven events are a promise: every later change to the composer, the
+**Where a general system costs a lot:**
+1. **The page contract is the expensive part.** Fifteen names and nine events are a promise: every later change to the composer, the
    status bar or sending has to keep them. It is this wide only because the mic and the conversation are tied into the composer.
 2. **Trust can't be limited cheaply.** Running page parts in a separate frame, with messages in between, would limit them. It would also rule
    out today's mic and composer behaviour as written, and cost more than everything above.
-3. **Steps 5 and 6 rewrite tests.** Many page tests cut pieces out of `chat.js` by text and have to change with the move.
+3. **Steps 6 and 7 rewrite tests.** Many page tests cut pieces out of `chat.js` by text.
 
 **The cheapest honest version** is this plan with a weak promise: `api: 1` may change in any release, and a plugin made for
 another number is switched off with a clear message instead of half working. Shipped plugins change in the same commit. A stable promise can
-wait for a third plugin. Stopping after step 4 makes no sense: it would be a system that nobody uses.
+wait for a third plugin. Stopping before step 7 makes no sense: voice would be gone, and the system would have no user.
 
-### Risks
-
-| Risk | What we do |
+| Risk | What we do about it |
 |---|---|
-| The conversation breaks subtly: the mic hears the voice, or never reopens | steps 5 and 6 move code and don't improve it; same test cases; the human tries it |
-| Voice is gone after the update for people with only the browser engines | README and release notes; one click each |
-| Old page, new server (or the reverse) between a merge and a reload | at worst no summary until restart and reload; messages always go through |
-| The header blocks something I didn't see | step 0 is alone, so it can be reverted alone |
+| The conversation breaks subtly: the mic hears the voice, or never reopens | steps 6 and 7 move code and don't improve it; same test cases; the human tries it |
+| Removed code comes back with something missing | the old tests come back first, then the code; the review compares with f46a2a3 |
+| Steps 6 and 7 take longer than thought, and the human has no voice meanwhile | 3 to 5 are merged only when 6 can start at once |
 
 ### Decisions for the human
 
 1. **Do the browser's own voice and recognition go into the plugins?**
-   Yes: no voice code without plugins, but browser-only users click twice after the update. No: the mic and the voice switch stay for
-   everyone, and so does most of the code. *Recommended: yes.*
+   Yes: no voice code without plugins; people have to find the plugins in Settings, but nobody loses anything, as voice was never released. No: the
+   mic and the voice switch are there for everyone, and so is most of the code. *Recommended: yes.*
 2. **Where may plugins come from in the first version?**
    Shipped ones plus folders copied by hand; shipped only; or also install from a web address. *Recommended: shipped plus copied by hand. It costs almost
    nothing more than shipped only, and an installer needs updates and checks of its own.*
