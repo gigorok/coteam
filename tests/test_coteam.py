@@ -879,8 +879,8 @@ console.log(JSON.stringify(out));
         for o in out[2:]:  # codex on, both off or claude not installed (creation refused), config not loaded: no mark
             self.assertNotIn("→", "".join(o))
         # a config arriving after the template pick redraws the members; opening New team reloads it
-        load = page[page.index("async function loadCfg"):page.index("function hireClis")]
-        js2 = js.split("const out = [];")[0] + "let effortList;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
+        load = page[page.index("let cfgLast"):page.index("function hireClis")]
+        js2 = js.split("const out = [];")[0] + "let effortList, cfgSent = 0, cfgLoad = 0;\nconst api = u => Promise.resolve(u === \"/api/config\" ? { codex: { on: false } } : {});\n" + load + """
 cfg = {}; drawTplMembers(); const before = box.kids.join(""); loadCfg().then(() => console.log(JSON.stringify([before, box.kids.join("")])));
 """
         before, after = json.loads(subprocess.run(["node", "-e", js2], capture_output=True, text=True, check=True).stdout)
@@ -2799,33 +2799,35 @@ console.log(JSON.stringify(out));
             self.skipTest("node not installed")
         app, members, settings, html = ((ROOT / f).read_text() for f in ("app.js", "members.js", "settings.js", "index.html"))
         part = lambda src, a, b="\n}\n": src[src.index(a):src.index(b, src.index(a)) + len(b)]
-        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
-  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; },
+        dom = r"""const mk = tag => ({tag, attrs: {}, kids: [], value: "", isConnected: true, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); },
+  replaceChildren(...k) { this.kids = k; this.value = k[0]?.attrs?.value ?? ""; }, focus() {}, querySelectorAll() { return []; }, closest: () => null,
   get textContent() { return text(this); }, set textContent(v) { this.kids = [v]; }});
 const document = {createElement: mk, activeElement: null, documentElement: {dataset: {pref: "dark"}}};
 const text = e => typeof e === "string" ? e : e.kids.map(text).join(" ");
 const all = (e, f, out = []) => { if (e && typeof e !== "string") { if (f(e)) out.push(e); e.kids.forEach(k => all(k, f, out)); } return out; };
-const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (els[id] = mk(id));
+const els = {}, $ = id => els[id] || all(els["app-form"], e => e.attrs.id === id)[0] || (/^cfg-/.test(id) ? null : els[id] = mk(id));  // a field of a form that is gone isn't there
 const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the templates list loads on its own
 const lastDraw = {members: "drawn"};
-let tplMembers = null;
+let tplMembers = null, view = "settings";
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
 let synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]}, Recognition = class {};
 Object.defineProperty(globalThis, "navigator", {value: {languages: ["en-US", "uk-UA"]}});
 let sayList = [];  // what `say` has
+const realTimeout = setTimeout; setTimeout = (f, ms) => realTimeout(f, ms === 5000 ? 40 : ms);  // loadCfg's 5 s limit, shortened
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
-const api = (u, body, t) => u === "/api/voices" ? Promise.resolve(sayList) : new Promise((ok, no) => calls.push({u, body, t, ok, no}));
+let held = null;  // a list of releases: /api/voices answers wait for them
+const api = (u, body, t) => u === "/api/voices" ? new Promise(ok => { const v = sayList; held ? held.push(() => ok(v)) : ok(v); }) : new Promise((ok, no) => calls.push({u, body, t, ok, no}));
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
-""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
-    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") + part(members, "async function loadCfgNow(") \
+    + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
+    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let sayVoices", "\n") + part(settings, "function loadVoices(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -2840,7 +2842,7 @@ $("h-cli").value = "claude";
   cfg.claude.on = false; hireClis();
   sayList = [{name: "Milena (Enhanced)", lang: "ru_RU"}, {name: "Ava (Premium)", lang: "en_US"}, {name: "Meijia", lang: "zh_Hant_TW"}]; store["coteam.voice"] = "say:Milena (Enhanced)";
   store["coteam.miclang"] = "de-DE";  // picked before, and no voice has it now
-  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open;
+  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open; await tick();  // the voices list follows
   const f = $("app-form"), form = f.kids;
   o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
   o.sel = all(f, e => e.tag === "select").map(e => { const opts = all(e, o => o.tag === "option"); return [e.attrs.id, opts.map(o => o.attrs.value), opts.find(o => "selected" in o.attrs)?.attrs.value ?? ""]; });
@@ -2886,21 +2888,135 @@ $("h-cli").value = "claude";
   const voice = synth; synth = undefined; o.halves = [shows()]; synth = voice; Recognition = undefined; o.halves.push(shows());
   // Whisper: each field saves on its own; the line follows the answer, and the mic language is offered with it
   cfg = conf(true); calls.length = 0; drawAppSettings();
+  o.general = ["cfg-whisper-model", "cfg-silero-python", "cfg-whisper-sum", "cfg-silero-sum"].map(id => all($("app-form"), e => e.attrs.id === id).length);  // not on General any more
+  drawToolSettings("whisper"); o.tool = [$("app-form").kids.length, text($("app-form")).includes("(optional)")];
   const model = $("cfg-whisper-model"), state = () => text($("cfg-whisper-sum"));
   o.whisper = [state()];
   model.value = " /m/ggml.bin "; model.onchange({target: model}); o.whisper.push(calls[0].body);
   calls.pop().ok({...conf(true), whisper: {bin: "", model: "/m/ggml.bin", ok: true}}); await tick();
   o.whisper.push(state(), shows(), lastDraw.members ?? null);
+  drawToolSettings("whisper");  // shows() drew General; the tab again
   const bin = $("cfg-whisper-bin"); bin.value = "rel/w"; bin.onkeydown({key: "Enter", target: bin}); calls.pop().no(new Error("bad bin")); await tick();  // the field of the form as last drawn
   o.whisper.push(bin.value, state(), all($("app-form"), e => e.className === "ferr").map(text).filter(Boolean));
   // Silero's group saves the same way, and its line follows the answer
-  calls.length = 0;
+  calls.length = 0; drawToolSettings("silero");
   const py = $("cfg-silero-python"), line = () => text($("cfg-silero-sum"));
   o.silero = [line()];
   sayList = [{name: "Silero xenia", lang: "ru_RU"}];  // the server has it once both fields are set
   py.value = " /v/bin/python "; py.onchange({target: py}); o.silero.push(calls[0].body);
   calls.shift().ok({...conf(true), silero: {python: "/v/bin/python", model: "/m/ru.pt", ok: true}}); await tick();
-  o.silero.push(line(), all($("app-form"), e => e.tag === "optgroup")[0].kids.map(text));
+  store["coteam.voice"] = "say:Silero xenia"; sayList = [];  // the voice the page had chosen is gone from the server
+  o.silero.push(line()); py.value = "/v/other"; py.onchange({target: py}); calls.shift().ok({...conf(true), silero: {python: "/v/other", ok: false}}); await tick(); await tick();
+  o.silero.push(line(), store["coteam.voice"]);
+  // a config that did not load: the tab says so instead of showing paths
+  cfgErr = "server down"; drawToolSettings("silero"); o.silero.push(text($("app-form"))); cfgErr = "";
+  // a slow load of one tab answers after another opened (or the page was left): it draws nothing, and until the newer one draws the old form is dead
+  const take = () => calls.splice(0, 3), fin = b => { b.find(c => c.u === "/api/config").ok(cfg); b.find(c => c.u === "/api/models").ok(modelList); b.find(c => c.u === "/api/efforts").ok(effortList); };
+  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; calls.length = 0; drawAppSettings(); const general = $("app-form").kids;
+  const w = openAppSettings("whisper"), sl = openAppSettings("silero"), bw = take(), bs = take();
+  o.late = [$("app-form").inert, $("app-form").kids === general];
+  fin(bs); await sl; o.late.push(!!$("cfg-silero-python"), $("app-form").inert);
+  fin(bw); await w; o.late.push(!!$("cfg-whisper-model"), !!$("cfg-silero-python"), $("app-form").inert);  // Whisper's answer came last: the tab is Silero's
+  const g = openAppSettings(), bg = take(); const t = openAppSettings("templates"); fin(bg); await g; await t;
+  o.late.push(!!$("cfg-silero-python"), !!$("cfg-terminal"));  // Templates opened meanwhile: General draws nothing
+  const x = openAppSettings("whisper"), bx = take(); view = "dash"; fin(bx); await x; view = "settings";  // another page
+  o.late.push(!!$("cfg-whisper-model"));
+  // a save that ends after its tab was left still updates cfg and runs what follows; a failed one says so on the page's error line
+  calls.length = 0; cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; drawToolSettings("silero");
+  const goneForm = () => all({kids: $("app-form").kids}, () => true).forEach(e => { e.isConnected = false; });
+  const mdl = $("cfg-silero-model"); mdl.value = ""; mdl.onchange({target: mdl});
+  goneForm(); drawToolSettings("whisper");
+  store["coteam.voice"] = "say:Silero xenia"; sayList = [];
+  calls.shift().ok({...conf(true), silero: {python: "/v/p", ok: false}}); await tick(); await tick();
+  o.left = [cfg.silero.ok, store["coteam.voice"]];  // cfg follows; the voice is dropped
+  drawToolSettings("silero"); const py2 = $("cfg-silero-python"); py2.value = "rel/p"; py2.onchange({target: py2});
+  goneForm(); drawToolSettings("whisper"); $("err").textContent = "";
+  calls.shift().no(new Error("a path must be absolute")); await tick();
+  o.left.push($("err").textContent);
+  cfg = conf(false); drawAppSettings(); const cx = $("cfg-codex-on"); cx.checked = true; cx.onchange({target: cx});
+  goneForm(); drawToolSettings("whisper"); hireClis();
+  calls.pop().ok(conf(true)); await tick(); o.left.push(cfg.codex.on, hireNow()[0]);  // cliState finds no form, hireClis still runs
+  drawAppSettings(); const zb = $("cfg-codex-newmodel"); zb.value = "gpt-z"; zb.onkeydown({key: "Enter"}); goneForm(); drawToolSettings("whisper");
+  await tick(); calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-z"]}}); await tick(); await reloaded(["gpt-z"]); await ownQ;
+  o.left.push($("h-model").kids.map(k => k.attrs.value));  // Hire's model list follows although General is gone
+  // /api/voices answers: a slow one from before a later save is ignored
+  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; calls.length = 0; drawToolSettings("silero"); store["coteam.voice"] = "";
+  const mdl2 = $("cfg-silero-model"); sayList = []; held = [];
+  mdl2.value = ""; mdl2.onchange({target: mdl2}); calls.shift().ok({...conf(true), silero: {python: "/v/p", ok: false}}); await tick();
+  const late = held; sayList = [{name: "Silero xenia", lang: "ru_RU"}]; held = null;
+  mdl2.value = "/m/ru.pt"; mdl2.onchange({target: mdl2}); calls.shift().ok({...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}); await tick(); await tick();
+  store["coteam.voice"] = "say:Silero xenia";
+  await tick();  // the first answer (no voices) comes now
+  late.forEach(r => r()); await tick(); await tick(); await tick();
+  o.left.push(store["coteam.voice"]);
+  // a failed "Your models" save after General was left: the page's error line
+  cfg = conf(false); drawAppSettings(); const eb = $("cfg-codex-newmodel"); eb.value = "bad id"; eb.onkeydown({key: "Enter"}); goneForm(); drawToolSettings("whisper"); $("err").textContent = "";
+  await tick(); calls.shift().ok(cfg); await tick(); calls.shift().no(new Error("bad model id")); await tick(); o.left.push($("err").textContent);
+  // a Silero save that ends after General opened: General's own voices request is older than the save's, and the newest answer does both, the cleanup and the picker
+  const xenia2 = {name: "Silero xenia", lang: "ru_RU"}, pickerNow = () => all($("app-form"), e => e.attrs.id === "set-voice")[0].kids.flatMap(k => all(k, e => e.tag === "option")).map(e => e.attrs.value);
+  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: false}}; calls.length = 0; sayList = []; store["coteam.voice"] = "say:Silero xenia";
+  drawToolSettings("silero"); const pyB = $("cfg-silero-python"); pyB.value = "/v/q"; pyB.onchange({target: pyB});
+  held = []; drawAppSettings(); const general2 = held; held = null;  // General opens: its voices request waits
+  sayList = [xenia2]; calls.shift().ok({...conf(true), silero: {python: "/v/q", model: "/m/ru.pt", ok: true}}); await tick(); await tick(); await tick();
+  o.race = [pickerNow().includes("say:Silero xenia"), store["coteam.voice"]];  // listed now; the saved choice stays
+  general2.forEach(r => r()); await tick(); await tick(); await tick();
+  o.race.push(pickerNow().includes("say:Silero xenia"));  // the older answer (none) changes nothing
+  // a late /api/config answer can't undo a newer load, nor a save sent after it
+  const finWith = (b, c) => { b.find(x => x.u === "/api/config").ok(c); b.find(x => x.u === "/api/models").ok(modelList); b.find(x => x.u === "/api/efforts").ok(effortList); };
+  const cw = (ok, model = "/m") => ({...conf(true), whisper: {bin: "", model, ok}});
+  calls.length = 0; cfgErr = "";
+  const l1 = loadCfg(), c1 = take(), l2 = loadCfg(), c2 = take();
+  finWith(c2, cw(true)); await l2; finWith(c1, cw(false)); await l1;
+  o.loads = [cfg.whisper.ok];  // the older load came last
+  const l3 = loadCfg(), c3 = take(); saveCfg("whisper", "model", "/m2", {}, el("span", "ferr", ""));
+  calls.shift().ok(cw(true, "/m2")); await tick(); finWith(c3, cw(false)); await l3;
+  o.loads.push(cfg.whisper.model, cfg.whisper.ok);  // the load was sent before the save
+  const l4 = loadCfg(), c4 = take(), l5 = loadCfg(), c5 = take();
+  c5.find(x => x.u === "/api/config").no(new Error("server down")); c5.find(x => x.u === "/api/models").ok(modelList); c5.find(x => x.u === "/api/efforts").ok(effortList); await l5;
+  finWith(c4, cw(true)); await l4; o.loads.push(cfgErr); cfgErr = "";
+  // a settings load overtaken by a focus load: nothing is drawn until the newer one is in, then the form shows its values
+  cfg = {}; cfgErr = ""; calls.length = 0;
+  const so = openAppSettings("whisper"), sb = take(), fo = loadCfg(), fb = take();
+  finWith(sb, cw(true, "/old")); await tick(); await tick();  // the older answer first: it is dropped, and waits
+  o.focus = [$("app-form").inert, cfg.whisper?.model ?? null];
+  finWith(fb, cw(true, "/new")); await so; await fo;
+  o.focus.push($("app-form").inert, $("cfg-whisper-model")?.attrs.value ?? null);
+  // a load that starts while a save is on its way sends its GET only after the save (answered or failed), so it can't bring the old config back
+  const getsOut = () => calls.filter(c => c.u === "/api/config" && !c.body).length;
+  cfg = cw(true, "/old"); calls.length = 0; cfgErr = "";
+  saveCfg("whisper", "model", "", {}, el("span", "ferr", ""));  // Whisper switched off, say
+  const lp = loadCfg(); await tick(); o.pending = [getsOut()];
+  calls.shift().ok(cw(false, "")); await tick(); o.pending.push(getsOut());
+  finWith(take(), cw(false, "")); await lp; o.pending.push(cfg.whisper.ok);
+  // leave the tab and come back before the save is done: the form draws the saved path
+  cfg = cw(true, ""); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/new", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const back = openAppSettings("whisper"); await tick(); o.back = [$("app-form").inert, getsOut()];
+  calls.shift().ok(cw(true, "/m/new")); await tick();
+  finWith(take(), cw(true, "/m/new")); await back; o.back.push($("app-form").inert, $("cfg-whisper-model").attrs.value);
+  // a save that fails: the load goes on and the form shows the old value
+  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/bad", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const bad = openAppSettings("whisper"); await tick(); o.fail = [getsOut()];
+  calls.shift().no(new Error("nope")); await tick(); o.fail.push(getsOut());
+  finWith(take(), cw(true, "/m/old")); await bad; o.fail.push($("cfg-whisper-model").attrs.value);
+  // a save that never answers holds a load for the limit only, then its GET goes
+  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/hung", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const hung = loadCfg(); await tick(); o.hung = [getsOut()];
+  await new Promise(r => realTimeout(r, 80)); o.hung.push(getsOut());
+  calls.shift(); finWith(take(), cw(true, "/m/old")); await hung; o.hung.push(cfg.whisper.model);
+  calls.length = 0; cfgSaving.clear();
+  // a failed save's error: into the form while it is in use, onto the page's line when the form is inert
+  const inertErr = {isConnected: true, closest: () => ({}), textContent: ""}, liveErr = {isConnected: true, closest: () => null, textContent: ""};
+  $("err").textContent = ""; saveFailed(inertErr, "the whisper setting", new Error("x")); saveFailed(liveErr, "the whisper setting", new Error("y"));
+  o.errs = [inertErr.textContent, liveErr.textContent, $("err").textContent];
+  // "Your models" queues its own saves: a load waits for them too
+  cfg = conf(true); calls.length = 0; drawAppSettings();
+  { const nb = $("cfg-codex-newmodel"); nb.value = "gpt-q"; nb.onkeydown({key: "Enter"}); }
+  const lo = loadCfg(); await tick(); o.ownload = [calls.length];
+  calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-q"]}}); await tick(); answer("/api/models", modelList); await tick(); o.ownload.push(getsOut());
+  finWith(take(), {...conf(true), models: {codex: ["gpt-q"]}}); await lo; o.ownload.push(cfg.models.codex);
   // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
@@ -2915,9 +3031,24 @@ $("h-cli").value = "claude";
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found", "Silero (optional) not found"])
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
-        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", ["Silero xenia (ru_RU)"]])  # the voices are asked for anew
+        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", "not found", "", "Can't load the CLI settings: server down"])  # a Silero voice gone from the server is dropped
+        self.assertEqual(out["general"], [0, 0, 0, 0])
+        # [dead while loading, nothing drawn yet, Silero drawn, live again; Whisper's late answer: not drawn, still Silero, live; Templates opened meanwhile: Silero stays, no General; another page: no Whisper]
+        self.assertEqual(out["late"], [True, True, True, False, False, True, False, True, False, False])
+        self.assertEqual(out["left"], [False, "", "Couldn't save the silero setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "say:Silero xenia", "Couldn't save the codex models: bad model id"])
+        self.assertEqual(out["race"], [True, "say:Silero xenia", True])
+        self.assertEqual(out["focus"], [True, None, False, "/new"])
+        self.assertEqual(out["loads"], [True, "/m2", True, "server down"])
+        self.assertEqual(out["pending"], [0, 1, False])  # the GET waits for the save, and so can't bring the old config back
+        self.assertEqual(out["back"], [True, 0, False, "/m/new"])  # the form draws the saved path
+        self.assertEqual(out["fail"], [0, 1, "/m/old"])  # a failed save doesn't hold the load
+        self.assertEqual(out["hung"], [0, 1, "/m/old"])  # a save with no answer holds a load only for the limit
+        self.assertEqual(out["errs"], ["", "y", "Couldn't save the whisper setting: x"])
+        self.assertEqual(out["ownload"], [1, 1, ["gpt-q"]])  # "Your models" saves too
+        self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
+        self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
         dropped, kept = ["", ""], lambda v: [v, "ru-RU"]
         self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, kept("say:Milena"), kept("u-late")])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
@@ -2939,8 +3070,9 @@ $("h-cli").value = "claude";
         self.assertIn('<a href="#/settings" data-view="settings">', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
-        # two tabs, General and Templates; the editor has a route of its own and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        # four tabs; Whisper and Silero have routes of their own; the editor has a route and a way back to the list
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/whisper">Whisper</a><a role="tab" href="#/settings/silero">Silero</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        self.assertIn('tool = sub === "whisper" || sub === "silero"', settings)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)

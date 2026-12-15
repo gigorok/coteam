@@ -83,8 +83,23 @@ function showModels(set = $("h-model").value) { $("h-model").replaceChildren(...
 let effortList = { claude: [], codex: [] };
 function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }, "CLI default"), ...(effortList[$("h-cli").value] || []).map(x => h("option", { value: x }, x))); }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
-async function loadCfg() {  // each on its own: a failed config keeps the model and effort lists
+let cfgSent = 0, cfgDone = 0, cfgLoad = 0;  // save numbers (settings.js): an answer older than one already applied is stale; load numbers: the same
+let cfgLast = null;  // the newest load's promise
+const cfgSaving = new Set();  // saves on their way (settings.js): a load's GET goes out only after them, so it can't be answered from the old config
+const cfgSave = p => { const q = p.finally(() => cfgSaving.delete(q)); cfgSaving.add(q); return q; };  // a save never waits for a load, so no deadlock
+async function loadCfg() {
+  const n = ++cfgLoad;
+  return cfgLast = (async () => {
+    let late = false, t;  // a save that never answers can't lock the forms: after 5 s in all, the GET goes anyway
+    const stop = new Promise(r => t = setTimeout(r, 5000)); stop.then(() => late = true);
+    while (!late && cfgSaving.size) await Promise.race([Promise.allSettled([...cfgSaving]), stop]);
+    clearTimeout(t); return loadCfgNow(n, cfgSent);
+  })();
+}
+async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps the model and effort lists
   const [c, m, e] = await Promise.allSettled(["/api/config", "/api/models", "/api/efforts"].map(u => api(u, null, null)));
+  if (n !== cfgLoad) return cfgLast;  // a newer load: its caller waits for that one, so it draws from fresh data
+  if (sent !== cfgSent) return;  // a save was sent after this load: its answer may predate what cfg holds or will hold
   if (m.status === "fulfilled") modelList = m.value;
   if (e.status === "fulfilled") effortList = e.value;
   cfgErr = c.status === "fulfilled" ? "" : c.reason.message;
