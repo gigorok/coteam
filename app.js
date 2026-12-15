@@ -16,27 +16,33 @@ const el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
 
 // Image viewer: a plain click on an image link opens it here; Cmd/Ctrl/Shift/middle click keep the link's own behaviour.
 // The set to flip through is read from the DOM at that moment: the image links shown in the message the link is in (a chat entry or
-// a queued message), one per URL, in the order shown; no wrap-around. shortcut: a log redrawn while it is open doesn't change the set,
-// and closing then puts the focus on the same URL in the message if it is still there, else on the message box.
-let lightbox, lightFrom, lightBox;
+// a queued message, the Artifacts preview), one per URL, in the order shown; no wrap-around. A redraw while it is open doesn't change the
+// set; closing puts the focus back on the link clicked, else on that file's shown link in the same message (found by its key: an entry's own,
+// a queued message's text, the Artifacts preview's id), else on the only shown link to it, else on the message box or the Artifacts sort button.
+// shortcut: a message gone while the file shows in two others gets no link of its own, and a queued message's text is its key, so two equal ones tie.
+let lightbox, lightFrom, lightKey;
+const BOX = ".entry:not(.doc), #queue li, #f-prev";  // .doc: the preview's own body, which is replaced with it
+const boxKey = b => b.id || b._key || b.textContent;
 const imgName = a => (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
 function viewImage(e) {
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  const a = e.currentTarget, box = a.closest(".entry, #queue li");
+  const a = e.currentTarget, box = a.closest(BOX);
   const all = box ? [...box.querySelectorAll("a:has(> img)")].filter(x => x.getClientRects().length) : [];  // not the hidden card or original
   const set = all.filter((x, i) => all.findIndex(y => y.href === x.href) === i);
   let at = set.findIndex(x => x.href === a.href);
   if (at < 0) { set.splice(0, set.length, a); at = 0; }
-  lightFrom = a; lightBox = box;
+  lightFrom = a; lightKey = box && boxKey(box);
   if (!lightbox) {
     lightbox = h("dialog", { id: "lightbox", "aria-label": "Image" });
     // a click on the backdrop closes: not one on the image or the bar
     lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "stage") lightbox.close(); };
     lightbox.onclose = () => {
       lightbox.replaceChildren();
-      const same = lightBox?.isConnected && [...lightBox.querySelectorAll("a:has(> img)")].find(x => x.href === lightFrom.href);
-      const from = lightFrom.isConnected ? lightFrom : same || $("msg");
+      const shown = x => x.getClientRects().length;
+      const links = [...document.querySelectorAll(BOX)].flatMap(b => [...b.querySelectorAll("a")].filter(x => x.href === lightFrom.href && shown(x)).map(x => [b, x]));
+      const from = lightFrom.isConnected && shown(lightFrom) ? lightFrom : (links.find(([b]) => boxKey(b) === lightKey) || (links.length === 1 && links[0]))?.[1]
+        || [$("msg"), $("f-when")].find(shown) || document.body;
       from.focus({ preventScroll: true });
       let p = from.parentElement;
       while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
