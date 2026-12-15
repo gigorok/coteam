@@ -24,6 +24,11 @@ from .teams import *
 from .views import *
 
 
+# The page's own policy: the browser itself refuses innerHTML (agent text is never markup), requests to other sites and styles or fonts
+# loaded from elsewhere. 'unsafe-inline' stays for the page's inline script and style attributes. design/plugins/PLAN.md, section 3.
+# shortcut: guards against mistakes, not a hostile script (it can still open another page); an old browser without Trusted Types skips that rule.
+PAGE_CSP = ("require-trusted-types-for 'script'; trusted-types 'none'; connect-src 'self'; default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:")
 STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")},
           "/app/icon.png": "image/png"}  # the Mac app's icon is the page's favicon too
 
@@ -117,7 +122,7 @@ def serve(port):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
                 if u.path == "/":
-                    return self.reply(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8")
+                    return self.reply(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8", [("Content-Security-Policy", PAGE_CSP)])
                 if u.path == "/favicon.ico":  # asked for by browsers that skip the page's <link rel="icon">
                     u = u._replace(path="/app/icon.png")
                 if u.path in STATIC:  # the page's own files, by name only; read per request like the page, so an edit shows on reload
