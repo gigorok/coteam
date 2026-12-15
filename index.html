@@ -247,7 +247,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
 if (!location.hash) history.replaceState(null, "", "#/");  // else the Dashboard link adds a second entry for the page the app opened on
 route();
 poll(loadOverview)();
-const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [loadLive, 3000]];
+const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [watchVoice, 1000], [loadLive, 3000]];
 for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
 document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
 </script>

@@ -4398,7 +4398,8 @@ let menuOpen = false, picked = false, menu = [];
 const getSelection = () => ({ isCollapsed: !picked, anchorNode: log.children[0] }), fillMenu = (b, items) => { menu = items; };
 N.prototype.closest = function (sel) { for (let n = this; n; n = n.parent) if (n.cls.split(" ").includes(sel.slice(1))) return n; return null; };
 N.prototype.getBoundingClientRect = function () { const t = boxes().indexOf(this) * 50 - log.scrollTop; return { top: t, bottom: t + 50 }; };
-let RAW = [], MOVES = {}; const urls_ = [], posts = [];
+let RAW = [], MOVES = {}, hold = null, failWhole = false; const urls_ = [], posts = [];
+const held = () => { let free; hold = new Promise(ok => free = ok); return free; };  // the next log request answers when this is called
 const mem = () => members[0];
 const serve = tid => RAW.flatMap(e0 => {  // the server's read_log for these lines
   const mv = MOVES[e0.turn], was = e0.topic || "", now = mv ? mv.topic : was, e = { ...e0 };
@@ -4408,11 +4409,15 @@ const serve = tid => RAW.flatMap(e0 => {  // the server's read_log for these lin
 });
 api = async (url, body) => {
   if (url === "/api/move") { posts.push(body); MOVES[body.turn] = { topic: body.topic, by: "you" }; mem().moves++; return {}; }
-  if (url === "/api/say") { posts.push(body); return body.text === "hi" ? {} : { turn: "T" + body.text.slice(-1) }; }
+  if (url === "/api/say") { posts.push(body); return body.text === "hi" ? {} : { turn: "T" + (body.text.match(/\d+$/) || [body.text.slice(-1)])[0] }; }
   if (!url.startsWith("/api/log/")) return {};
   urls_.push(url);
-  const q = new URLSearchParams(url.split("?")[1]), all = serve(q.get("topic")), limit = +(q.get("limit") || 0), start = limit > 0 ? Math.max(0, all.length - limit) : +(q.get("after") || 0);
-  return { entries: all.slice(start), next: all.length, start };
+  if (failWhole && !url.includes("topic=")) throw new Error("down");
+  const q = new URLSearchParams(url.split("?")[1]), all = serve(q.get("topic")), limit = +(q.get("limit") || 0), before = q.has("before") ? Math.min(+q.get("before"), all.length) : all.length, start = limit > 0 ? Math.max(0, before - limit) : +(q.get("after") || 0);
+  const res = { entries: all.slice(start, before), next: all.length, start };  // the server's snapshot, which a held request keeps while the log goes on
+  const gate = hold; hold = null;
+  if (gate) await gate;
+  return res;
 };
 const you = (n, text, t) => ({ ts: "t" + n, from: "you", kind: "msg", text, turn: "T" + n, incoming: true, topic: t });
 const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind: "msg", text, turn: "T" + n, topic: t, ...more });
@@ -4444,7 +4449,7 @@ const out = {};
   out.all = [boxes().map(b => b.querySelector?.(".filed")?.textContent || null), rows().length];
   // the Move menu of a message that is in Design now: No topic and the open topics, a closed one only where it is; ✓ where it is
   MOVES = {}; mem().moves = 5; await open("a");
-  const mine = boxes()[2]._e;
+  const mine = boxes()[2]._e; let n;
   boxes()[2].querySelector(".mv-btn").props.onclick({ currentTarget: boxes()[2] });
   out.menu = menu.map(r => r.textContent);
   await menu[3].props.onclick(); await menu[2].props.onclick(); await menu[1].props.onclick();  // Bugs, then Design (already: nothing), then No topic
@@ -4453,24 +4458,70 @@ const out = {};
   draftKey = "t/lead/a"; pending = []; $("msg").value = "plain"; await sendMessage();
   replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = "reply"; await sendMessage();
   out.say = posts.splice(0).map(p => [p.text.split("\n").at(-1), p.topic, p.fixed ?? null]);
-  // voice: a turn sent from Design's tab and filed into Bugs is read once, from the whole log; one answered in the tab is read once too; history never
+  // voice: a message sent into a chat with topics and filed elsewhere is read once from the whole log; one answered in the tab once too; history never
   await new Promise(r => setTimeout(r, 20));  // what sendMessage left running
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a", { voice: "Old" })]; MOVES = {}; spoke.length = 0; voiceWait.clear(); said.clear(); voiceAt = 0;
   await open("a"); members[0].busy = true;
-  const sendIn = async (n, text, t) => { await sendTo("t", "lead", text, [], "a"); RAW.push(you(n, text, "a"), lead(n, "done " + n, "a", { voice: "Said " + n })); };
   await sendTo("t", "lead", "hi", [], "a", false);  // /api/say answers no turn here: an older server, nothing to watch
   out.older = voiceWait.size;
   await sendTo("t", "lead", "go 7", [], "a"); RAW.push(you(7, "go 7", "a"), lead(7, "done", "a", { voice: "Seven" })); MOVES.T7 = { topic: "b", by: "auto" }; mem().moves++;
-  await sendTo("t", "lead", "go 8", [], "a"); RAW.push(you(8, "go 8", "a"), lead(8, "done", "a", { voice: "Eight" }));
-  out.waiting = [...voiceWait.keys()]; await loadLog(); await loadLog();
-  out.spoke = spoke.map(u => u.text);
-  members[0].busy = false; await loadLog(); out.stale = voiceWait.size;  // an idle member in a members list older than the send proves nothing
-  memAt = 9; await loadLog(); out.over = voiceWait.size; await loadLog(); out.spokeAgain = spoke.length;
+  await sendTo("t", "lead", "go 8", [], ""); RAW.push(you(8, "go 8", "a"), lead(8, "done", "a", { voice: "Eight" }));  // sent from All: watched too
+  out.waiting = [...voiceWait.keys()]; await loadLog(); out.reread = spoke.length;  // a reread reads nothing itself
+  await watchVoice(); out.spoke = spoke.map(u => u.text);
+  RAW.push(you(9, "go 9", "a"), lead(9, "done", "a", { voice: "Nine" })); await sendTo("t", "lead", "go 9", [], "a");
+  await loadLog(); await watchVoice(); out.tabAndWatch = spoke.map(u => u.text);  // the tab read Nine, the watch finds it said
+  members[0].busy = false; await watchVoice(); out.stale = voiceWait.size;  // an idle member in a members list older than the send proves nothing
+  memAt = 9; await watchVoice(); out.over = voiceWait.size; await watchVoice(); out.spokeAgain = spoke.length;
+  // a members list that says idle arrives while the read is out: that read is older than the answer, so the watch stays until a later one
+  members[0].busy = true; memAt = 9; memSeq = 9; await sendTo("t", "lead", "go 10", [], "a"); const free10 = held(); const w10 = watchVoice();
+  RAW.push(you(10, "go 10", "a"), lead(10, "done", "a", { voice: "Ten" })); members[0].busy = false; memAt = 10; free10(); await w10;
+  out.lateIdle = [voiceWait.has("T10"), spoke.length]; await watchVoice(); out.lateIdle.push(voiceWait.has("T10"), spoke.at(-1).text);
+  // the watch is a poll of its own: when it fails the chat still draws and moves on
+  members[0].busy = true; await sendTo("t", "lead", "go 11", [], "a"); RAW.push(you(11, "go 11", "a"), lead(11, "done", "a"));
+  const before11 = rows().length; failWhole = true; await loadLog(); const failed = await watchVoice().then(() => "ok", () => "failed"); failWhole = false;
+  out.failing = [failed, rows().length > before11, next === serve("a").length];
+  // another chat's watch starts at its first line; leaving a chat drops it, so coming back reads nothing
+  voiceWait.clear(); await sendTo("t", "lead", "go 12", [], "a"); RAW.push(you(12, "go 12", "a"), lead(12, "done", "a", { voice: "Twelve" })); await watchVoice(); n = spoke.length;
+  members.push({ name: "other", voice: true, moves: 1, topics: [{ id: "a", name: "Design" }] }); current = "other"; const longRaw = RAW; RAW = [you(21, "go 21", "a"), lead(21, "done", "a", { voice: "Other", from: "other" })];
+  await sendTo("t", "other", "go 21", [], "a"); out.otherWatch = [[...voiceWait.keys()], voiceAt]; await watchVoice(); out.other = spoke.slice(n).map(u => u.text);
+  current = "lead"; RAW = longRaw; members.pop();
+  await sendTo("t", "lead", "go 13", [], "a"); RAW.push(you(13, "go 13", "a"), lead(13, "done", "a", { voice: "Thirteen" })); n = spoke.length;
+  leaveChat(); out.left = voiceWait.size; await open("a"); await watchVoice(); out.away = spoke.length - n;
+  // an old turn moved to the end of the open topic is not new: not read from the tab
+  RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(0, "q0", "b"), lead(0, "a0", "b", { voice: "Zero" })]; MOVES = {}; mem().moves = 1; members[0].topics[0].answers = [];
+  await open("a"); n = spoke.length; MOVES.T0 = { topic: "a", by: "you" }; mem().moves++; await loadLog(); out.moved = [rows().length, spoke.length - n];
+  // a Reply with only a file is fixed too
+  posts.length = 0; draftKey = "t/lead/a"; pending = []; replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = ""; pending = [{ name: "f.txt", size: 1 }]; b64 = async () => "";
+  await sendMessage(); out.fileReply = posts.splice(0).map(p => [p.text, p.fixed ?? null]);
   // a reader scrolled up stays on the message they were reading while what is above it is redrawn
   await new Promise(r => setTimeout(r, 20));
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")]; MOVES = {};
   await open("a"); pinned = false; log.scrollTop = 100; MOVES.T1 = { topic: "b", by: "auto" }; mem().moves++; await loadLog();
   out.scroll = [log.scrollTop, pinned, unseen, rows()];
+  // a reread whose answer comes after Show older loaded the lines above it: dropped, the older lines and the lack of a button stay
+  RAW = Array.from({ length: 115 }, (_, i) => [you(100 + i, "q" + i, "a"), lead(100 + i, "a" + i, "a")]).flat(); MOVES = {}; mem().moves = 1;  // 230 lines
+  await open("a"); const drawn0 = rows().length, firstRow = rows()[0];
+  MOVES.T214 = { topic: "b", by: "auto" }; mem().moves++;
+  let free = held(); const reread = loadLog(); await older(); const paged = rows().length; free(); await reread;
+  out.late = [firstRow, drawn0, paged, rows().length, rows()[0], urls_.at(-1)];
+  await loadLog(); out.late.push(rows().length, rows().at(-1));  // the next poll reads it again, from the first line now
+  // a selection or the Move menu begun while a reread is out: its answer is dropped, the next poll draws it
+  for (const hold_ of ["pick", "menu"]) {
+    RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "a"), lead(2, "a2", "a")]; MOVES = {}; mem().moves = 1; await open("a");
+    MOVES.T2 = { topic: "b", by: "auto" }; mem().moves++;
+    free = held(); const re = loadLog(); picked = hold_ === "pick"; menuOpen = hold_ === "menu"; free(); await re;
+    out["held_" + hold_] = [rows()]; picked = menuOpen = false; await loadLog(); out["held_" + hold_].push(rows());
+  }
+  // a reread blocked by a selection: an ordinary poll doesn't mark the answer moved into this topic as read before it is drawn
+  RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "b"), lead(2, "a2", "b")]; MOVES = {}; mem().moves = 1; members[0].topics[0].answers = []; delete seen["t/lead/a"]; await open("a");
+  MOVES.T2 = { topic: "a", by: "you" }; mem().moves++; members[0].topics[0].answers = ["t2b"];
+  next = 99;  // the server's line numbers: this turn's lines are older than the last one read, so the tail has nothing of them
+  picked = true; await loadLog(); out.unread = [seen["t/lead/a"] ?? null, rows().length]; picked = false; await loadLog(); out.unread.push(seen["t/lead/a"], rows().length);
+  // a stub clicked, another chat opened while the topic loads: the jump is the first chat's, so it stops
+  RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "a"), lead(2, "a2", "a")]; MOVES = { T2: { topic: "b", by: "auto" } }; mem().moves = 7; await open("a");
+  const stub = boxes().find(b => b._stub)._stub; urls_.length = 0; free = held(); const jump = showMoved(stub);
+  current = "other"; topic = "z"; openSeq++; next = 1; free(); await jump; log.kids = [];
+  out.jump = [topic, urls_.filter(u => u.includes("before=")).length]; current = "lead";
   console.log(JSON.stringify(out));
 })();
 """
@@ -4495,10 +4546,26 @@ const out = {};
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
         # only a Reply is `fixed`
         self.assertEqual(out["say"], [["plain", "a", None], ["reply", "a", True]])
-        # voice: an older server's say has no turn (nothing watched); a turn filed elsewhere is read once from the whole log, the one
-        # answered in the tab once (tab and watcher both saw it), history never; the watch ends when the member is idle again
-        self.assertEqual((out["older"], out["waiting"]), (0, ["T7", "T8"]))
-        self.assertEqual((out["spoke"], out["stale"], out["over"], out["spokeAgain"]), (["Eight", "Seven"], 2, 0, 2))
+        # voice: an older server's say has no turn (nothing watched); a message into a chat with topics is watched, and what is filed
+        # elsewhere is read once from the whole log by watchVoice, a poll of its own (a reread reads nothing itself); one answered in the
+        # tab is read once (tab and watch both saw it), history never; the watch ends when a members list asked for after the send, and
+        # before that read began, says idle
+        self.assertEqual((out["older"], out["waiting"], out["reread"]), (0, ["T7", "T8"], 0))
+        self.assertEqual((out["spoke"], out["tabAndWatch"]), (["Seven", "Eight"], ["Seven", "Eight", "Nine"]))
+        self.assertEqual((out["stale"], out["over"], out["spokeAgain"]), (3, 0, 3))
+        self.assertEqual(out["lateIdle"], [True, 3, False, "Ten"])  # an idle list that came while the read was out is not about that read
+        self.assertEqual(out["failing"], ["failed", True, True])  # the watch failing leaves the chat drawn and advanced
+        self.assertEqual((out["otherWatch"], out["other"]), ([["T21"], 0], ["Other"]))  # another chat's watch starts at its first line
+        self.assertEqual((out["left"], out["away"]), (0, 0))  # leaving the chat drops the watch: nothing is read on return
+        self.assertEqual(out["moved"], [4, 0])  # an old turn moved to the end of the open topic is not read as a new answer
+        self.assertEqual(out["fileReply"], [["", True]])  # a Reply with a file only is fixed too
+        # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
+        # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
+        self.assertEqual(out["late"], ["older", 201, 230, 230, "you: ", "/api/log/lead?limit=200&before=30&topic=a", 229, "stub: q114 ↪ moved to Bugs"])
+        keep, drawn = ["you: ", "lead: ↳ you: q1", "you: ", "lead: ↳ you: q2"], ["you: ", "lead: ↳ you: q1", "stub: q2 ↪ moved to Bugs"]
+        self.assertEqual((out["held_pick"], out["held_menu"]), ([keep, drawn], [keep, drawn]))
+        self.assertEqual(out["unread"], [None, 2, "t2b#01", 4])  # not marked read before the moved-in answer is drawn
+        self.assertEqual(out["jump"], ["z", 0])
         # the reader's place: the message at the top stays there (here one line higher, as the answer above it went)
         self.assertEqual(out["scroll"][:3], [50, False, False])
 

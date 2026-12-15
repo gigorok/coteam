@@ -744,8 +744,10 @@ function stubOf(e) {
 // Opens the topic a message was moved to (All for none) at the message.
 async function showMoved(e) {
   openTopic(e.moved.to || "");
+  const at = openSeq;  // this open's: another chat opened while it loads takes nothing of this jump
   for (let i = 0; i < 100 && (loadingLog || !next); i++) await new Promise(ok => setTimeout(ok, 50));
-  const at = openSeq, b = await entryOf(x => x._e && x._e.ts === e.ts && x._e.from === e.from && x._e.text === e.text, () => () => at === openSeq);
+  if (at !== openSeq) return;
+  const b = await entryOf(x => x._e && x._e.ts === e.ts && x._e.from === e.from && x._e.text === e.text, () => () => at === openSeq);
   if (b) showEntry(b);
 }
 // A message of yours can move into an open topic, or out of any, by its turn (every line of its answer goes with it).
@@ -843,11 +845,13 @@ async function loadOlder() {
 
 // A move changes lines already drawn, so the drawn log can be older than the server's moves (the number /api/members has): the open chat
 // reads from its first drawn line again (reread) and draws only from where the lines differ. Not while a text is selected in the log or the
-// Move menu is open: it would be lost; the next poll tries again.
+// Move menu is open: it would be lost; the next poll tries again (so it does for an answer that finds one begun, or Show older done, meanwhile).
 const movesSeen = new Map();  // chatKey: the moves number the drawn log was read at
 const movesNow = () => members.find(m => m.name === current)?.moves;
 const selecting = () => { const x = getSelection(); return !!x && !x.isCollapsed && $("log").contains(x.anchorNode); };
-const rereadable = () => !!next && movesNow() !== undefined && movesSeen.has(logKey) && movesSeen.get(logKey) !== movesNow() && !selecting() && !$("tp-menu").matches(":popover-open");
+const holding = () => selecting() || $("tp-menu").matches(":popover-open");
+const behind = () => movesNow() !== undefined && movesSeen.has(logKey) && movesSeen.get(logKey) !== movesNow();  // the drawn log is older than the moves
+const rereadable = () => !!next && behind() && !holding();
 const coreOf = e => `${e.ts}|${e.from}|${e.kind}|${e.text}`;  // the same message, moved or not
 const coreAt = n => (n.classList.contains("tools") ? n.children[1] : n)?._core;  // of a node in #log
 const drawnBoxes = () => [...$("log").children].flatMap(n => n.classList.contains("tools") ? [...n.children].slice(1) : [n]).filter(b => b._sig);
@@ -885,15 +889,14 @@ async function loadLog() {
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable();
+  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest;
   const over = turnOver();  // before the request too
   const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
   const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
     const d = await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
-    const heard = voiceWait.size ? await followed(name, t) : [];  // answers of turns sent from here that were filed elsewhere
-    if (name !== current || t !== team || opened !== openSeq || after !== next) return;
+    if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
     if (first || re) movesSeen.set(key, gen);
@@ -920,8 +923,9 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (view === "team" && tab === "chat") { readAloud(entries, name, opened, heard); listenAgain(over); }  // not if left mid-request
-    if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
+    if (view === "team" && tab === "chat") { readAloud(re ? [] : entries, name, opened); listenAgain(over); }  // not if left mid-request
+    // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); one of a watched message is, by watchVoice
+    if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // not while a move is undrawn: its answer would be marked read  // a hidden log reads nothing; catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
@@ -945,28 +949,41 @@ const player = new Audio();  // one for all: the `say` summaries play one after 
 let sayLine = Promise.resolve(), sayBlocked = false;
 const drawHush = () => { $("hush").hidden = !talking.size; };
 function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve(); synth.cancel(); player.pause(); drawHush(); } }  // wherever Stop voice goes out of sight
-function leaveChat() { heardSeq = -1; hush(); unmic(); }  // and what arrives while away stays unread
-// A message sent from a topic's tab may be filed in another topic, where this tab's log has no answer to it. Its turn (/api/say's) is
-// watched in the chat's whole log, for as long as the member works on it, and its summaries are read from there, once (said).
-// shortcut: one more request per poll while such a turn runs; read wherever the reader is in this chat, not only on that tab
+function leaveChat() { heardSeq = -1; voiceWait.clear(); hush(); unmic(); }  // and what arrives while away stays unread: no watch goes on
+// A message sent into a chat with open topics may be filed in another, where the open tab's log has no answer to it (or the tab only
+// sees it as a moved line, which isn't read). Its turn (/api/say's) is watched in the chat's whole log, by a poll of its own that the
+// chat doesn't wait for, for as long as the member works on it, and its summaries are read from there, once (said).
+// shortcut: one more request per poll while such a turn runs, wherever the reader is in this chat; left, or another chat, drops the watch
 const voiceWait = new Map(), said = new Set();  // voiceWait: turn -> {t, name, at: the members list it was sent before}
-let voiceAt = 0;  // the whole log's lines read so far
-async function followed(name, t) {
-  for (const [id, w] of voiceWait) if (w.t !== t || w.name !== name) voiceWait.delete(id);
-  if (!voiceWait.size) { voiceAt = 0; return []; }
-  const d = await api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`);
-  if (name !== current || t !== team) return [];
-  voiceAt = d.next;
-  const got = d.entries.filter(e => e.kind === "msg" && e.from === name && e.voice && voiceWait.has(e.turn)), m = members.find(x => x.name === name);
-  // a turn is over when the members list is newer than the send and the member idle: this read has everything up to that list
-  for (const [id, w] of voiceWait) if (memAt > w.at && m && !m.busy && !m.queued) voiceWait.delete(id);
-  return got;
+let voiceAt = 0, watching = false;  // voiceAt: the whole log's lines read so far
+function watchTurn(id, t, name) {
+  for (const [k, w] of voiceWait) if (w.t !== t || w.name !== name) voiceWait.delete(k);
+  if (!voiceWait.size) voiceAt = 0;  // another chat's lines are numbered otherwise
+  voiceWait.set(id, { t, name, at: memSeq });
 }
-function readAloud(entries, name, seq, extra = []) {
+async function watchVoice() {
+  for (const [k, w] of voiceWait) if (w.t !== team || w.name !== current) voiceWait.delete(k);
+  if (!voiceWait.size) { voiceAt = 0; return; }
+  if (watching) return;
+  watching = true;
+  const name = current, t = team, seen = memAt, m = members.find(x => x.name === name), idle = !!m && !m.busy && !m.queued;  // as known before the read
+  try {
+    const d = await api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`, undefined, t);
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !voiceWait.size) return;
+    voiceAt = d.next;
+    speakAnswers(d.entries.filter(e => voiceWait.has(e.turn)), name);
+    // a turn is over when a members list asked for after the send says idle: this read, which started later, has everything up to it
+    if (idle) for (const [k, w] of voiceWait) if (seen > w.at) voiceWait.delete(k);
+  } finally { watching = false; }
+}
+function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
+  if (tail) speakAnswers(entries, name);
+}
+function speakAnswers(entries, name) {
   // an answer that lands while the mic is capturing isn't read (it would be heard): a conversation listens only after one
   if (!synth || mic?.capturing || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
-  for (const e of [...tail ? entries : [], ...extra]) {
+  for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
     const key = e.turn && `${e.ts}|${e.turn}|${e.voice}`;
     if (key && said.has(key)) continue;  // the tab and the whole log may both have it
@@ -1282,7 +1299,7 @@ async function sendTo(t, name, text, files = [], topic, fixed) {
   try { r = await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true } }, t)); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
-  if (r?.turn && topic && members.find(m => m.name === name)?.voice) voiceWait.set(r.turn, { t, name, at: memSeq });  // its answer may be filed elsewhere
+  if (r?.turn && !fixed && members.find(m => m.name === name)?.voice && topicsOf(name).some(x => !x.closed)) watchTurn(r.turn, t, name);  // it may be filed elsewhere
 }
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
@@ -1300,8 +1317,8 @@ async function sendMessage() {
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
-  const fixed = !!text && !!replyTo && !text.startsWith("/");
-  if (fixed) text = quoted(replyTo, text);
+  const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
+  if (fixed && text) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
   await sendTo(t, name, text, files, into, fixed);
