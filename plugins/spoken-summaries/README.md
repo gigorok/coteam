@@ -16,7 +16,7 @@ Only turn on code you trust. This one ships with coteam.
 - The page follows the feed from the moment the window starts reading and reads each summary in turn, wherever you are. The member's name
   comes first (`Web team, Lead. …`) unless that chat is open and in view.
 - The voice is the one picked in this plugin's card (Settings > Plugins): the browser's own voices, or Silero's (below). A voice that fails
-  (Silero not set up, a render that takes too long) falls back to the browser's. If the browser refuses to play Silero's sound before you click the
+  (Silero not set up, a render that takes too long) falls back to the browser's, which is asked for a voice of the saved language (the summary was written in it). If the browser refuses to play Silero's sound before you click the
   page, that is said once. A browser voice that is refused the same way (`not-allowed`) ends without a word and without a message; click in the page, then it reads.
 - Two windows with Read aloud on read one at a time (a Web Lock named `coteam-voice`): the other waits and takes over from "now" when the
   first closes or is switched off. The app and a browser keep their own storage, so each reads what it is asked for.

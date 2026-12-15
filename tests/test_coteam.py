@@ -247,7 +247,7 @@ $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel m
 let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -4981,7 +4981,19 @@ const out = {};
   t.feedFn = async () => ({ next: 20, items: [item("Again.")] }); await t.fire("tick"); await flush(); assert.equal(t.errs.length, 1);  // once
   t.callFn = async () => { throw new Error("not set up"); };  // the render fails: the browser's own voice
   t.feedFn = async () => ({ next: 21, items: [item("Fallback.")] }); await t.fire("tick"); await flush();
-  assert.equal(synth.spoken.at(-1).text, "Web, Lead. Fallback."); assert.equal(api.busy(), true); synth.spoken.at(-1).onend(); await flush(); assert.equal(api.busy(), false);
+  assert.equal(synth.spoken.at(-1).text, "Web, Lead. Fallback."); assert.equal(api.busy(), true);
+  assert.equal(synth.spoken.at(-1).lang, "ru-RU"); assert.equal(synth.spoken.at(-1).voice, undefined);  // no browser voice of it: the browser picks one of the language
+  synth.spoken.at(-1).onend(); await flush(); assert.equal(api.busy(), false);
+}
+// the language the summary was asked in goes to the browser when no voice of the saved name is there: Silero not set up, a gone voice; not for System default or a found voice
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] }); t.callFn = async () => { throw new Error("not set up"); };
+  await t.start(); t.feedFn = feedOf([item("Привет.")]); await t.fire("tick"); await flush();
+  assert.equal(synth.spoken[0].lang, "ru-RU"); assert.equal(synth.spoken[0].voice, undefined); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");
+  const d = setup({}); await d.start(); d.feedFn = feedOf([item("Hi.")]); await d.fire("tick");
+  assert.equal(synth.spoken[0].lang, undefined); assert.equal(synth.spoken[0].voice, undefined);  // System default: the browser's own choice
+  const f = setup({ voice: "uri-1", lang: "en-US" }); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; await f.start(); f.feedFn = feedOf([item("Hi.")]); await f.fire("tick");
+  assert.equal(synth.spoken[0].voice.voiceURI, "uri-1"); assert.equal(synth.spoken[0].lang, undefined);
 }
 // a render that never answers is given up after 80 s: the browser's voice
 {
@@ -5237,7 +5249,7 @@ api = async (url, body) => {
 const you = (n, text, t) => ({ ts: "t" + n, from: "you", kind: "msg", text, turn: "T" + n, incoming: true, topic: t });
 const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind: "msg", text, turn: "T" + n, topic: t, ...more });
 const tool = (n, t) => ({ ts: "t" + n + "a", from: "lead", kind: "tool", text: "Bash ls", turn: "T" + n, topic: t });
-members = [{ name: "lead", moves: 1, voice: true, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
+members = [{ name: "lead", moves: 1, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
 const rows = () => boxes().map(b => b._stub ? "stub: " + b.textContent : b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
 const open = async id => { topic = id; log.kids = []; next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
 const out = {};

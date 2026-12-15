@@ -116,8 +116,8 @@ export default function (coteam) {
     const silero = want.startsWith("say:") && want.slice(4);
     const speak = () => {
       if (reading !== u) return;  // hushed while waiting for the list
-      const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
-      if (v) u.voice = v;
+      const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's, in the chosen language (the summary was asked in it)
+      if (v) u.voice = v; else if (lang()) u.lang = lang();
       synth.speak(u);
       // a browser that never says end or error: not speaking and nothing pending a few seconds on means it is over
       const t0 = Date.now(), iv = setInterval(() => {
