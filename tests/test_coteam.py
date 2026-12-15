@@ -691,6 +691,25 @@ class CoteamTest(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}{p}", timeout=5) as r:
                 self.assertEqual((r.status, r.headers["Content-Type"], r.read()), (200, "image/png", (ROOT / "app" / "icon.png").read_bytes()))
 
+    def test_page_is_served_with_its_content_security_policy(self):
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0))
+            port = sk.getsockname()[1]
+        server = subprocess.Popen([sys.executable, str(COTEAM), "ui", "--port", str(port)], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        server.stdout.readline()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            csp = r.headers["Content-Security-Policy"]
+            self.assertEqual(r.read(), (ROOT / "index.html").read_bytes())
+        for rule in ("require-trusted-types-for 'script'", "trusted-types 'none'", "connect-src 'self'", "default-src 'self'",
+                     "img-src 'self' blob: data:", "media-src 'self' blob:"):
+            self.assertIn(rule, csp.split("; "))
+        self.assertNotIn("*", csp)  # no source from elsewhere
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
+            self.assertIsNone(r.headers["Content-Security-Policy"])  # only the document carries it
+
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
