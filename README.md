@@ -261,7 +261,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
   aloud (it turns Voice on, and it stays on), and the mic starts again once they are idle and the
   answer has been read out. Click it again, press Stop voice or Escape, type, leave the chat or say nothing
-  to end it.
+  to end it (leaving doesn't cut off the answer being read). With two windows open, the one where you start it reads.
 - Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
   yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > Whisper.
   When it says on and the browser can record audio, the mic records until you pause (a minute at most) and this computer

@@ -258,7 +258,9 @@ class Audio {
   play() { played.push(this.src); return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
   pause() { pauses++; this.onpause?.(); }
 }
-const fetch = (url, o) => new Promise(ok => fetches.push({ url, body: JSON.parse(o.body), ok }));  // waits until the test answers it
+const fetch = (url, o) => new Promise((ok, no) => { fetches.push({ url, body: JSON.parse(o.body), ok, signal: o.signal }); o.signal?.addEventListener("abort", () => no(new Error("aborted"))); });  // waits until the test answers it
+const intervals = new Map(); let intervalId = 0;  // timers that run when the test says so
+globalThis.setInterval = f => (intervals.set(++intervalId, f), intervalId); globalThis.clearInterval = id => intervals.delete(id);
 URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
@@ -4152,7 +4154,7 @@ const out = {};
   feed("m"); spokenDown = true; await tick(); const bad = asked(); spokenDown = false; await tick(); const again = asked();
   out.voice.push([bad.length, again.length, again[0] === bad[0]], await run());  // a failed poll asks again from the same place
   mic = { capturing: true }; feed("n"); await tick(); const waiting = spoke.length; mic = null; pump(); out.voice.push(waiting, spoke.length, await run()); asked();  // the mic first
-  setVoice(false); const locks = []; navigator.locks = { request: (name, f) => { locks.push([name, f]); } };  // two windows: one reads
+  setVoice(false); const locks = []; navigator.locks = { request: (name, o, f) => { locks.push([name, f]); return new Promise(() => {}); } };  // two windows: one reads
   setVoice(true); await wait(); feed("o"); await tick(); const w1 = asked();
   let freed = false; locks[0][1]().then(() => { freed = true; }); await wait(); const w2 = asked();  // the other one let go: from now on
   feed("p"); await tick(); out.voice.push(locks.map(l => l[0]), w1, w2, await run());
@@ -4178,6 +4180,11 @@ const out = {};
   await says("f", "g"); await answer(false); out.fail = [now_(), spoke[0].voice ?? null]; spoke.splice(0)[0].onend(); await wait(); out.fail.push(now_());  // the browser reads it, the next waits
   refuse = "no gesture"; await answer(); out.refused = [now_(), $("err").textContent];
   $("err").textContent = ""; await says("h"); await answer(); out.refused.push(now_(), $("err").textContent);  // said once
+  // a render that never answers: after SPEAK_WAIT (longer than the server's own 70 s) the browser's voice reads it
+  const slow = [], rt0 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 80000 ? (slow.push(f), 0) : rt0(f, ms);
+  refuse = ""; await says("slow"); out.slow = [fetches.length, slow.length, fetches[0].signal.aborted, spoke.length];
+  slow.splice(0)[0](); await wait(); out.slow.push(fetches[0].signal.aborted, spoke.map(u => u.text), voiceBusy());
+  fetches.length = 0; spoke.splice(0)[0].onend(); await wait(); out.slow.push(voiceBusy()); globalThis.setTimeout = rt0;
   // mic: what is heard shows in the box and goes the Send button's way once the browser stops listening
   const quiet = [], realTimeout = setTimeout;
   globalThis.setTimeout = (f, ms) => ms === 2000 || ms === 8000 || ms === 10000 ? (quiet.push({ ms, f }), 0) : realTimeout(f, ms);  // the mic's pauses wait to be fired
@@ -4266,6 +4273,32 @@ const out = {};
   await turnOn(); await say_("five"); n = mics(); post = posting(); const one = sendTo("t", "qa", "one"), post2 = posting(), two = sendTo("t", "qa", "two");
   post.ok({}); await one; listed_now(); await tick(); out.overlap = [mics() - n];
   post2.ok({}); await two; listed_now(); await tick(); out.overlap.push(mics() - n); sayGate = {}; sent_(); esc();
+  // leaving the chat ends the conversation and the mic, not the reading; Escape, Stop voice and the talk button cut it
+  stopVoice(); spoke.length = 0; listed_now();
+  await turnOn(); await say_("six"); listed_now(); await answered("read on"); let c4 = cancels; n = mics();
+  await go("#/teams/t/settings"); out.leave = [state(), cancels - c4, spoke.length, voiceBusy()];
+  spoke.splice(0)[0].onend(); await wait(); out.leave.push(mics() - n);  // read to its end, and the mic stays shut
+  await go("#/teams/t/chat/qa"); await wait();
+  await turnOn(); await say_("seven"); listed_now(); await answered("read on 2"); c4 = cancels;
+  drawVoice(qa(), true); out.leave.push(state(), cancels - c4, spoke.length);  // a read-only chat
+  select("lead"); await wait(); out.leave.push(cancels - c4, spoke.length); stopVoice(); spoke.length = 0; select("qa"); await wait();
+  await turnOn(); await say_("eight"); listed_now(); await answered("cut"); c4 = cancels; await on.onclick(); out.leave.push(state(), cancels - c4);  // the talk button cuts
+  // a browser that never ends an utterance: on once it is neither speaking nor pending, a few seconds after speak()
+  stopVoice(); spoke.length = 0; intervals.clear();
+  const realNow = Date.now; let clk = 1e6; Date.now = () => clk; const watch = () => [...intervals.values()].forEach(f => f());
+  feed("stuck", Q); feed("next", Q); await tick(); const stuck = [spoke.length];
+  clk += 2000; watch(); stuck.push(spoke.length);  // too soon
+  synthFake.speaking = true; clk += 5000; watch(); stuck.push(spoke.length);  // still speaking
+  synthFake.speaking = false; watch(); stuck.push(spoke.length, voiceBusy()); watch(); stuck.push(spoke.length);  // the next one starts its own count
+  Date.now = realNow; out.stuck = stuck; stopVoice(); spoke.length = 0; intervals.clear();
+  // a conversation started in the window that doesn't hold the lock steals it; the one that held it goes back to waiting
+  setVoice(false); await wait(); const reqs = [];
+  navigator.locks = { request: (name, o, f) => new Promise((ok, no) => reqs.push({ o, f, no })) };
+  setVoice(true); await wait(); out.steal = [voiceHeld, reqs.map(r => !!r.o.steal)];  // waiting
+  await turnOn(); out.steal.push(voiceHeld, reqs.map(r => !!r.o.steal), reqs[0].o.signal.aborted);  // the click asks to steal; the old wait is dropped
+  reqs[1].f(); await wait(); out.steal.push(voiceHeld);  // got it: reads from the end
+  reqs[1].no(new Error("stolen")); await wait(); out.steal.push(voiceHeld, reqs.length, !!reqs[2].o.signal);  // and loses it again: waits
+  esc(); setVoice(false); await wait(); out.steal.push(reqs[2].o.signal.aborted); navigator.locks = undefined;
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
@@ -4311,6 +4344,12 @@ const out = {};
         self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
         self.assertEqual(out["playing"], [1, 0, off])
         self.assertEqual(out["talkbtn"], [False, True])  # none in a read-only chat
+        # leaving: the conversation and the mic end, the summary being read does not; the talk button cuts it
+        self.assertEqual(out["leave"], [off, 0, 1, True, 0, off, 0, 1, 0, 1, off, 1])
+        self.assertEqual(out["stuck"], [1, 1, 1, 2, True, 2])
+        self.assertEqual(out["slow"][:3], [1, 1, False])
+        self.assertEqual(out["slow"][3:], [0, True, ["slow"], True, False])
+        self.assertEqual(out["steal"], [False, [False], False, [False, True], True, True, False, 3, True, True])
         self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
         self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])

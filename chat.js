@@ -943,13 +943,14 @@ async function loadLog() {
 // read here one after another wherever the human is: another chat, team or page changes nothing. What is read is the browser's voice
 // (Settings, coteam.voice) or, for a `say:<name>` voice, one the server renders (/api/speak) and one Audio element plays.
 // The feed is followed from the moment the switch is on (spokenAt: its cursor, null until that first read), nothing older.
-// shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends);
-// the app and a browser have storage of their own, so each reads what it is asked for
+// shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends;
+// a conversation started in the waiting one steals it, so that one reads); the app and a browser have storage of their own, so each reads what it is asked for
 const synth = window.speechSynthesis, VOICE_ON = "coteam.voiceon";
 let reading = null, voiceQ = [], spokenAt = null, voiceGen = 0, feeding = false;  // reading: the utterance being read, held until it ends (a cancelled one may never say so)
 synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first summary gets the chosen voice
 const player = new Audio();  // one for all
-let sayBlocked = false, voiceHeld = false, voiceAsked = false, voiceFree = null;  // voiceHeld: this window reads the feed
+const SPEAK_WAIT = 80000;
+let sayBlocked = false, voiceHeld = false, voiceAsked = null, voiceFree = null;  // voiceHeld: this window reads the feed
 const voiceOn = () => { try { return !!synth && localStorage.getItem(VOICE_ON) === "1"; } catch (e) { return false; } };
 const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or waits: Stop voice shows
 // Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
@@ -960,19 +961,25 @@ function setVoice(on) { try { localStorage.setItem(VOICE_ON, on ? "1" : "0"); } 
 function voiceSync() {  // the switch changed, here or in another window; also the page's start
   voiceGen++; spokenAt = null;
   if (voiceOn()) { voiceLock(); poll(voiceTick)(); }  // read the feed's end now: a send soon after must find it read
-  else { voiceFree?.(); voiceFree = null; voiceHeld = false; stopVoice(); unmic(); }  // off: as Stop voice, a conversation too
+  else { voiceAsked?.abort(); voiceAsked = null; voiceFree?.(); voiceFree = null; voiceHeld = false; stopVoice(); unmic(); }  // off: as Stop voice, a conversation too
   drawLimits();
 }
-function voiceLock() {
-  if (voiceHeld || voiceAsked) return;
+// steal: a conversation starts here, so this window reads, and the one that did goes back to waiting (it takes over again from "now")
+function voiceLock(steal) {
+  if (voiceHeld || voiceAsked && !steal) return;
   if (!navigator.locks) { voiceHeld = true; return; }
-  voiceAsked = true;
-  navigator.locks.request("coteam-voice", () => new Promise(free => {
-    voiceAsked = false;
+  voiceAsked?.abort();
+  const ctl = voiceAsked = new AbortController();
+  navigator.locks.request("coteam-voice", steal ? { steal: true } : { signal: ctl.signal }, () => new Promise(free => {
+    voiceAsked = null;
     if (!voiceOn()) return free();  // turned off while it waited
     voiceHeld = true; spokenAt = null; voiceFree = free;
     poll(voiceTick)();
-  }));
+  })).catch(() => {
+    if (ctl.signal.aborted) return;  // a newer request took its place
+    voiceHeld = false; voiceFree = null; voiceAsked = null;  // another window stole it
+    if (voiceOn()) voiceLock();
+  });
 }
 addEventListener("storage", e => { if (e.key === VOICE_ON) voiceSync(); });
 addEventListener("pagehide", hush);  // some browsers go on talking through a reload
@@ -1007,6 +1014,11 @@ function pump() {
     const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
     if (v) u.voice = v;
     synth.speak(u);
+    // a browser that never says end or error: not speaking and nothing pending a few seconds on means it is over
+    const t0 = Date.now(), iv = setInterval(() => {
+      if (reading !== u) clearInterval(iv);
+      else if (Date.now() - t0 > 5000 && !synth.speaking && !synth.pending) { clearInterval(iv); over(); }
+    }, 1000);
   };
   reading = u; drawLimits();
   if (say) playSay(u, say, speak, over);
@@ -1016,10 +1028,12 @@ function pump() {
 // The server's voice: fetched, then played; fallback (the browser's own voice) when it can't render, over when it has played.
 async function playSay(u, voice, fallback, over) {
   let url;
+  const ctl = new AbortController(), cut = setTimeout(() => ctl.abort(), SPEAK_WAIT);  // the server gives up after 70 s at most; then the browser's voice
   try {
-    const r = await fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text: u.text }) });
+    const r = await fetch("/api/speak", { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text: u.text }) });
     if (r.ok) url = URL.createObjectURL(await r.blob());
   } catch (e) {}
+  clearTimeout(cut);
   if (reading === u) {
     if (!url) fallback();  // the server can't: the browser's own voice, whose end is over
     else {
@@ -1085,7 +1099,7 @@ function showHeard(me, s) { $("msg").value = [me.before, s].filter(Boolean).join
 // Nothing is sent. keep: leave the box as it is now (typed in), or "sent": it is being sent, so a conversation goes on.
 // Every other way of cancelling the mic ends a conversation too, the mic on or not.
 function unmic(keep) {
-  if (talk && keep !== "sent") { talk = null; drawTalk(); hush(); }
+  if (talk && keep !== "sent") { talk = null; drawTalk(); }  // what is read goes on: only Stop voice, Escape and the talk button cut it
   if (!mic) return;
   const { r, before } = mic;
   mic = null; r.abort(); drawMic(); pump();
@@ -1239,7 +1253,7 @@ async function listen() {
 $("micbtn").onclick = guard(() => mic ? unmic() : listen());
 addEventListener("keydown", e => {  // on window, so it comes last: whatever is open takes its Escape first
   if (e.key !== "Escape" || !mic && !talk || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
-  e.preventDefault(); unmic();
+  e.preventDefault(); unmic(); hush();
 });
 
 // ---------- conversation ----------
@@ -1260,12 +1274,13 @@ function listenAgain() {
   poll(listen)();
 }
 $("talkbtn").onclick = guard(async () => {
-  if (talk) return unmic();
+  if (talk) { unmic(); return hush(); }
   if (sending) return;
   const mine = talk = {}; drawTalk();
   try {
     const started = mic || listen();  // at once, from the click
     if (!voiceOn()) setVoice(true);  // a conversation is spoken answers: the switch comes on
+    voiceLock(true);  // and this window reads, whichever did before: its mic waits for the feed
     await started;
   } catch (e) { if (talk === mine) unmic(); throw e; }  // a late failure leaves a newer conversation alone
 });
