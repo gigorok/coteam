@@ -11,6 +11,7 @@ async function loadMembers() {
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
   noteAsks(); drawTopics(); drawSeps();
+  plugEmit("members");
   loadTails();
 }
 // The open member's answer while it is being written, as the log's last entry: an answer's look, dimmed, with "writing…". It is the draft of the /api/log
@@ -574,7 +575,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, true); }  // into the question's topic, from All too
+    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, true, "choice"); }  // into the question's topic, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();
@@ -958,7 +959,7 @@ const voiceOn = () => { try { return !!synth && localStorage.getItem(VOICE_ON) =
 const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or waits: Stop voice shows
 // Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
 function hush() { if (reading) { reading = null; synth.cancel(); player.pause(); } drawLimits(); }
-function leaveChat() { unmic(); }  // the mic is the chat's; what is read goes on
+function leaveChat() { unmic(); plugEmit("leave"); }  // the mic is the chat's; what is read goes on
 // Stop voice: this one and everything that waits, and what a read in flight brings. That is `discard`: kept until a read succeeds and moves
 // the cursor, so a read that times out and is asked again from the old cursor doesn't bring it back (a summary that came between the click and that read is dropped too).
 function stopVoice() { if (feeding) discard = true; voiceQ = []; hush(); }
@@ -1309,6 +1310,7 @@ let draftKey = null;
 function swapDraft(key) {
   if (key === draftKey) return;
   unmic();  // what is heard belongs to the chat it was started in
+  plugEmit("leave");
   if (draftKey) drafts.set(draftKey, { text: $("msg").value, files: pending });
   const d = drafts.get(key);
   draftKey = key; $("msg").value = d?.text || ""; pending = d?.files || []; showChips(); $("cmds").hidden = true;
@@ -1321,13 +1323,22 @@ function dropDraft(key) {
 }
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
 
+// Every /api/say from the page: the plugins' `send` handlers add their fields (`plugins: {id: {...}}`, nothing when none gave any) and `sent` says how it ended.
+// by: where it came from (form, choice, palette, compact).
+async function postSay(by, body, t) {
+  const info = { by, team: t, member: body.name, topic: body.topic || "", fixed: !!body.fixed, text: body.text };
+  const extra = plugFields(info);
+  try { await inRunQ(() => api("/api/say", { ...body, ...extra }, t)); }
+  catch (e) { plugEmit("sent", { ...info, ok: false, error: e.message }); throw e; }
+  plugEmit("sent", { ...info, ok: true });
+}
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
-async function sendTo(t, name, text, files = [], topic, fixed) {
+async function sendTo(t, name, text, files = [], topic, fixed, by = "palette") {
   const lang = voiceLang(), gender = voiceGender();
   const mine = t === team && name === current && talk, send = {};
   if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
-  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang }, ...gender && { gender }, voice: voiceOn() }, t)); }
+  try { await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang }, ...gender && { gender }, voice: voiceOn() }, t); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
 }
@@ -1351,7 +1362,7 @@ async function sendMessage() {
   if (fixed && text) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
-  await sendTo(t, name, text, files, into, fixed);
+  await sendTo(t, name, text, files, into, fixed, "form");
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -1537,7 +1548,7 @@ document.addEventListener("keydown", e => {
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
 let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
-  if (who || replyTo) unmic();  // what is being heard was meant for the old target
+  if (who || replyTo) { unmic(); plugEmit("leave"); }  // what is being heard was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
@@ -1781,7 +1792,7 @@ function drawCtx() {
     note && el("p", "muted", `${note}.`), m.cli !== "codex" && h("button", { type: "button", disabled: off,
       title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
         closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
-        await inRunQ(() => api("/api/say", { name, text: "/compact", files: [], voice: voiceOn() }, t));
+        await postSay("compact", { name, text: "/compact", files: [], voice: voiceOn() }, t);
         loadLog(); loadMembers();
       }) }, "Compact now")].filter(Boolean));
   if (had) pop.querySelector("button")?.focus();
@@ -1923,6 +1934,7 @@ function fit() {
 window.addEventListener("resize", fit);
 $("msg").oninput = () => {
   unmic(true);  // typing takes the box back
+  plugEmit("typed");
   cmdPick = 0; showCmds(); fit();
   const at = `${team}/${current}`;  // a new member's list comes with its first turn; a late answer shows only where it was asked
   if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(() => { if (document.activeElement === $("msg") && at === `${team}/${current}`) showCmds(); });
@@ -2217,7 +2229,7 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", 
 function drawShut() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
   const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
-  if (shut) unmic();  // the mic goes with the composer
+  if (shut) { unmic(); plugEmit("leave"); }  // the mic goes with the composer
   $("say").classList.toggle("shut", shut);
   $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
   $("tp-shut").hidden = !shut;

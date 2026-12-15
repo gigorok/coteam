@@ -183,6 +183,8 @@ and has a page part, the page runs `import("/plugins/<id>/page.mjs")` and calls 
 object. A module has its own scope, so a plugin's `h` can't clash with the page's, and `import()` reports both
 a syntax error and an error at start (checked in Chrome and in WebKit). What the function returns is what other plugins may use.
 
+Built in step 2 (`app.js`, the block `plugins:`): `parts` has `page` for a `page.mjs` or a `page.css` and can't tell which, so core fetches `page.css` (put in the head as a `<style data-plugin>`; a relative `url()` in it doesn't resolve against the plugin's folder) and `page.mjs` and takes a 404 as "not there"; a plugin with only a style is `started` at once. A plugin turned off keeps its record, so it is not started twice: it runs again only after a reload (its card says so), as does one turned on from another window. `/?plugins=off` loads none and leaves a small "Plugins off" link in the status bar. A plugin's `add`/`on` after it went off or failed throw "this plugin is not running".
+
 **Load order: none is promised.** When the page's own scripts are done, core asks for the list, imports all plugins that are on at the same time,
 and starts each as soon as its file is there. So a slow or stuck one holds up nobody. The rules that follow:
 
@@ -208,10 +210,10 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 
 | Event | When |
 |---|---|
-| `send` | before a message is posted; the returned object goes along as this plugin's fields. `by` tells the form from the rest |
-| `sent` | it was posted, or failed |
-| `leave` | another chat, topic, reply target or page; the composer closed |
-| `typed`, `members` | the human typed in the box; a new members list was drawn |
+| `send` | before a message is posted; the returned object goes along as this plugin's fields (`/api/say` gets `plugins: {<id>: {...}}`, nothing when none returned any). The handler is synchronous (a promise is junk), and what it returns passes a JSON round trip and must be a plain object. It gets `{by, team, member, topic, fixed, text}`; `by` is `form`, `choice`, `palette` or `compact` |
+| `sent` | it was posted, or failed: the same object with `ok`, and `error` when it failed |
+| `leave` | another chat, topic, reply target or page; the composer closed (fires beside each of those `unmic()` calls: the draft swap, `setReply`, `drawShut` and leaving the chat page) |
+| `typed`, `members` | the human typed in the box; a new members list was drawn (no argument: ask `chat()`) |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |
 | `plugins`, `off` | the set of running plugins changed (above); this plugin was turned off: stop what plays or records |
 

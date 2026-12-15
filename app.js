@@ -279,7 +279,7 @@ function drawLimits() {
   if (sig === limSig) return;
   limSig = sig;
   const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
-  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
+  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []), plug.bar, ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   row.onscroll = limPlace;
   limPlace();
@@ -600,3 +600,133 @@ const needsOf = s => {
   }
   return "";
 };
+
+// ---------- plugins: the loader, the `coteam` object each gets, the three places and the events (design/plugins/PLAN.md, section 2) ----------
+// plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
+// Nothing here knows voice, Whisper or Silero. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
+const plug = { list: [], error: null, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
+  imp: url => import(url) };  // imp: the one import, so a test can hand modules over
+const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
+const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
+const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins tab, if it is open
+// A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its card.
+function plugBad(rec, e, what) {
+  rec.last = `${what}: ${e?.message ?? e}`;
+  const k = rec.id + rec.last;
+  if (!plug.shown.has(k) && plug.shown.size < 300) { plug.shown.add(k); $("err").textContent = `Plugin “${rec.name}” ${rec.last}`; }
+  plugRedraw();
+}
+// Tells every started plugin (or only `only`) what happened; one that throws, or whose async handler rejects, never stops the rest.
+function plugEmit(ev, arg, only) {
+  for (const rec of [...plug.run.values()]) if (rec.state === "started" && (!only || rec === only))
+    for (const fn of [...rec.on[ev] || []]) try { Promise.resolve(fn(arg)).catch(e => plugBad(rec, e, ev)); } catch (e) { plugBad(rec, e, ev); }
+}
+// What `send` handlers return, per plugin: {plugins: {id: {...}}} for /api/say, or {} when none gave anything. Only a plain JSON object counts.
+function plugFields(info) {
+  const out = {};
+  for (const rec of [...plug.run.values()]) if (rec.state === "started") for (const fn of [...rec.on.send || []]) try {
+    const v = fn(info), f = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : null;
+    if (f && typeof f === "object" && !Array.isArray(f) && Object.keys(f).length) out[rec.id] = { ...out[rec.id], ...f };
+  } catch (e) { plugBad(rec, e, "send"); }
+  return Object.keys(out).length ? { plugins: out } : {};
+}
+function plugClean(rec) {  // what a plugin added goes: its controls, its style, its handlers
+  rec.nodes.forEach(n => n.remove()); rec.nodes = []; rec.style?.remove(); rec.style = null; rec.on = {};
+}
+// The values the page keeps for a plugin follow the server's list in place (a plugin may hold the objects); true when they changed.
+function plugFill(rec, p) {
+  const was = JSON.stringify([rec.settings, rec.found]);
+  rec.name = p.name;
+  for (const o of [rec.settings, rec.found]) for (const k of Object.keys(o)) delete o[k];
+  for (const s of p.settings) { rec.settings[s.key] = s.value; rec.found[s.key] = s.found; }
+  return JSON.stringify([rec.settings, rec.found]) !== was;
+}
+function plugList(d) {  // the server's whole list (GET /api/plugins, POST /api/plugin)
+  plug.list = d.plugins; plug.error = d.error;
+  for (const p of d.plugins) { const rec = plug.run.get(p.id); if (rec && plugFill(rec, p)) plugEmit("settings", undefined, rec); }
+}
+function plugApi(rec) {
+  const live = () => { if (rec.state !== "starting" && rec.state !== "started") throw new Error("this plugin is not running"); };
+  const post = (url, body, signal) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  return {
+    h, el, guard, poll,
+    add(place, node) {
+      live();
+      const host = PLUG_PLACES[place]?.(rec);
+      if (!host) throw new Error(`no place called "${place}"`);
+      host.append(node); rec.nodes.push(node);
+      return node;
+    },
+    on(ev, fn) {
+      live();
+      if (!PLUG_EVENTS.includes(ev) || typeof fn !== "function") throw new Error(`no event called "${ev}"`);
+      (rec.on[ev] ||= []).push(fn);
+    },
+    // its own program: JSON, or a Blob for an audio reply; an error is the server's text
+    async call(name, args, signal) {
+      const r = await post("/api/plugin-call", { id: rec.id, call: name, args }, signal);
+      if (r.ok && /^audio\//.test(r.headers.get("Content-Type") || "")) return r.blob();
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || r.statusText);
+      return d;
+    },
+    feed: after => api(`/api/plugin-feed?id=${encodeURIComponent(rec.id)}${after == null ? "" : `&after=${encodeURIComponent(after)}`}`, null, null),  // {next, items}, as /api/spoken
+    settings: rec.settings, found: rec.found,
+    chat() {  // the open chat; `at`: the members list (members()) these figures come from
+      const m = members.find(x => x.name === current);
+      return { team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden, busy: !!m?.busy, queued: m?.queued || 0, at: memAt };
+    },
+    members: () => members.filter(listed).map(m => m.display),  // for a hint to a speech recogniser
+    text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },
+    submit: () => $("say").requestSubmit(),
+    get: id => { const r = plug.run.get(id); return r?.state === "started" ? r.mod : undefined; },  // not safe while starting: the other may come later, or never
+  };
+}
+// Loads one plugin that is on: its style and its page.mjs together, the module's default export called with its `coteam`. It never throws.
+// shortcut: a 404 for page.mjs or page.css (a plugin with only the other) is told apart by a request of its own; GET /api/plugins could list the files.
+// shortcut: the style is a <style> from the fetched text, so a relative url() in it doesn't resolve against the plugin's folder; use a <link> when one needs it.
+async function plugStart(p) {
+  const rec = { id: p.id, name: p.name, state: "starting", on: {}, nodes: [], host: el("div", "plug-host"), settings: {}, found: {}, err: "", last: "" };
+  plug.run.set(p.id, rec); plugFill(rec, p); plugRedraw();
+  const get = async name => {
+    const r = await fetch(`/plugins/${p.id}/${name}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`${name}: ${r.status} ${r.statusText}`);
+    return r;
+  };
+  try {
+    const [css, js] = await Promise.all([get("page.css").then(r => r && r.text()), get("page.mjs")]);
+    if (css) { rec.style = h("style", { "data-plugin": p.id }, css); document.head.append(rec.style); }
+    if (js) {
+      const mod = await plug.imp(`/plugins/${p.id}/page.mjs`);
+      if (typeof mod.default !== "function") throw new Error("page.mjs has no default function");
+      const made = await mod.default(plugApi(rec));
+      if (rec.state === "starting") rec.mod = made;
+    }
+    if (rec.state === "starting") rec.state = "started";
+    else plugClean(rec);  // turned off while it started
+  } catch (e) {
+    if (rec.state !== "starting") return plugClean(rec);
+    rec.state = "failed"; rec.err = e?.message ?? String(e); plugClean(rec); plugBad(rec, e, "failed to start");
+  }
+  if (rec.state !== "off") { plugEmit("plugins"); plugRedraw(); }
+}
+const plugBack = e => { e.preventDefault(); location.href = location.pathname + location.hash; };  // this page again, without ?plugins=off
+async function plugLoad() {  // when the page's scripts are done
+  if (plug.off) return void plug.bar.append(h("a", { class: "limawake muted", href: "/", onclick: plugBack, title: "Opened with ?plugins=off: no plugin is loaded. Click to open this page with them" }, "Plugins off"));
+  plugList(await api("/api/plugins", null, null));
+  plug.list.filter(p => p.on && p.parts.includes("page")).forEach(p => plugStart(p));  // all at once; a slow one holds up nobody
+}
+// The Plugins tab's calls: a read, a switch and a save. All answer with the whole list, which the page follows.
+const plugRead = async () => plugList(await api("/api/plugins", null, null));
+async function plugSwitch(id, on) {
+  try { plugList(await api("/api/plugin", { id, on }, null)); }
+  catch (e) { await plugRead().catch(() => {}); throw e; }  // the switch goes back to what the server says
+  const p = plug.list.find(x => x.id === id), rec = plug.run.get(id);
+  if (!on && (rec?.state === "started" || rec?.state === "starting")) {
+    if (rec.state === "started") plugEmit("off", undefined, rec);  // its last event; then its controls go
+    rec.state = "off"; plugClean(rec); plugEmit("plugins");
+  } else if (on && p?.on && p.parts.includes("page") && !rec && !plug.off) plugStart(p);  // a module starts once per page load: a second time needs a reload
+  plugRedraw();
+}
+const plugSave = async (id, settings) => plugList(await api("/api/plugin", { id, settings }, null));  // "" clears a setting

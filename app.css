@@ -960,6 +960,15 @@
   .limawake.active { color: var(--done); font-weight: 600; }
   .limawake:disabled { opacity: .55; cursor: default; }
   .limvoice { display: inline-flex; align-items: center; gap: 14px; }
+  /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row */
+  #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
+  .limplug, #plug-composer { display: contents; }
+  /* Settings > Plugins: a card each (settings.js) */
+  .plug-switch { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+  .plug-trust { flex: 1 1 260px; min-width: 0; color: var(--muted); font-size: 12px; }
+  .plug-path { font-size: 12px; overflow-wrap: anywhere; }
+  .plug-set { display: grid; gap: 16px; } .plug-state:empty, .plug-set:empty, .plug-host:empty { display: none; }
+  .plug-found { font-weight: 400; color: var(--muted); font-size: 12px; } .plug-found.ferr { color: var(--block); }
   /* over the page, not in the bar's flow: the bar keeps its height, so --limh doesn't change and a long chat isn't laid out again on every click; they open upward */
   .limnote { position: absolute; left: 8px; width: max-content; max-width: calc(100% - 16px); bottom: calc(100% + 4px); z-index: 5; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--bg); border-radius: 4px; border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .15); }
   /* who is working, and keep awake; limPlace (app.js) sets left and max-height for these and the note */

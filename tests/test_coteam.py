@@ -265,6 +265,7 @@ URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked
 class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
 const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
+const plugEmit = () => {}, plugFields = () => ({});  // no plugin here
 let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 window.webkitSpeechRecognition = class {
@@ -2598,7 +2599,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
 const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
-const unmic = () => {}, talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
+const unmic = () => {}, plugEmit = () => {}, plugFields = () => ({}), talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
@@ -2645,7 +2646,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
 const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
-const unmic = () => {}, talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
+const unmic = () => {}, plugEmit = () => {}, plugFields = () => ({}), talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -4013,7 +4014,7 @@ let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // e
 const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
 const voiceOn = () => false;
-const calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
+const postSay = (by, body, t) => inRunQ(() => api("/api/say", body, t)), calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
 const dev = { name: "dev", display: "Dev", cli: "claude", model: "claude-opus-5-5", model_set: "opus", effort: "high", state: "active", workdir: "/w/dev", branch: "b/dev", repo: "/r", context: { tokens: 139000, window: 200000 } };
@@ -4251,7 +4252,7 @@ console.log(JSON.stringify([g("say:Silero xenia"), g("say:Silero baya"), g("say:
         js = """const els = {}, $ = id => els[id] ||= { value: "", setAttribute() {}, replaceChildren() {}, focus() {}, classList: { contains: () => false } };
 const guard = f => f, hush = () => {}, pump = () => {}, fit = () => {}, drawShut = () => {}, topicOf = () => null, replyRef = (who, text) => ({ who, text }), brief = s => s, first = s => s, el = () => ({}), h = el;
 let sending = false, topic = "", replyTo = null, keydown, open = null;
-const cfg = {};
+const cfg = {}, plugEmit = () => {};
 const addEventListener = (type, f, capture) => { keydown = [f, !!capture]; }, document = { querySelector: () => open };
 Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
 const recs = [], window = { SpeechRecognition: class { constructor() { recs.push(this); this.log = []; } start() { this.log.push("start"); } stop() {} abort() { this.log.push("abort"); } } };
@@ -5041,9 +5042,140 @@ console.log(JSON.stringify(out));
             self.assertNotIn(gone, html)
         self.assertIn("setInterval(poll(voiceTick), 3000)", html)
         self.assertLess(html.index("voiceSync();"), html.index("route();"))
-        self.assertRegex(rail, r"if \(document\.hidden\) poll\(voiceTick\)\(\);")
+        self.assertRegex(rail, r"if \(document\.hidden\) \{ poll\(voiceTick\)\(\);")
         for gone in ("readAloud", "watchVoice", "voiceWait", "watchTurn"):
             self.assertNotIn(gone, page_text())
+
+    def test_page_plugin_core(self):
+        # app.js's plugin core under node: the `coteam` object, the places, the events, load order, a failed start, off and on later,
+        # what `send` handlers add to /api/say, and where chat.js, rail.js and index.html fire the events
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = (ROOT / "app.js").read_text()
+        js = r"""
+class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; }
+  append(...k) { for (const n of k) if (n && typeof n === "object") { n.parent = this; this.kids.push(n); } }
+  remove() { if (this.parent) { this.parent.kids = this.parent.kids.filter(x => x !== this); this.parent = null; } } }
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat()); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
+const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
+const document = { head: new N("head"), hidden: false }, location = { search: "", pathname: "/", hash: "" };
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memAt = 3, members = [{ name: "lead", display: "Lead", busy: true, queued: 2 }];
+const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
+const FILES = {}, MODS = {}, LIST = [], urls = [], sayBodies = [], AUD = [];  // what the server has, per plugin id
+const fetch = async (url, o) => {
+  urls.push(url);
+  if (url === "/api/plugin-call") { const b = JSON.parse(o.body); return b.call === "wav" ? { ok: true, headers: { get: () => "audio/wav" }, blob: async () => "BLOB" } : b.call === "bad" ? { ok: false, statusText: "x", json: async () => ({ error: "nope" }) } : { ok: true, headers: { get: () => "application/json" }, json: async () => ({ got: b.args }) }; }
+  const m = /^\/plugins\/([^/]+)\/(page\.\w+)$/.exec(url), f = m && FILES[m[1]]?.[m[2]];
+  return f == null ? { status: 404, ok: false } : { status: 200, ok: true, text: async () => f };
+};
+let apiFail = false;
+const api = async (url, body) => {
+  if (url === "/api/plugins") return { plugins: LIST.map(p => ({ ...p })), error: null };
+  if (url === "/api/plugin") { if (apiFail) throw new Error("no save"); const p = LIST.find(x => x.id === body.id); if ("on" in body) p.on = body.on; return { plugins: LIST.map(p => ({ ...p })), error: null }; }
+  urls.push(url); return { next: 7, items: [] };
+};
+""" + src[src.index("// ---------- plugins:"):] + r"""
+const mk = (id, on = true, parts = ["page"]) => { LIST.push({ id, name: "P-" + id, about: "", path: "/p/" + id, parts, on, settings: [{ key: "k", value: "v", found: true }] }); FILES[id] = { "page.mjs": "x" }; };
+const LOG = [];  // [plugin, what]
+const mod = (id, fn) => MODS[id] = async coteam => { LOG.push([id, "start"]); return await fn?.(coteam) ?? { id }; };
+plug.imp = url => { const id = url.split("/")[2]; return MODS[id] ? Promise.resolve({ default: MODS[id] }) : new Promise(() => {}); };  // no module: never loads
+const watch = (id, evs = ["plugins", "off", "settings"]) => c => { for (const ev of evs) c.on(ev, a => LOG.push([id, ev, c.get("a") ? "a" : "-", c.get("b") ? "b" : "-"])); };
+const tick = () => new Promise(r => setTimeout(r, 5)), names = () => [...plug.run].map(([id, r]) => id + ":" + r.state).join(" ");
+const out = {};
+(async () => {
+  // load order, either way: a plugin that starts first sees the other through get() only after `plugins`; a plugin that never loads stays "starting"
+  for (const order of [["a", "b"], ["b", "a"]]) {
+    LIST.length = 0; plug.run.clear(); LOG.length = 0;
+    for (const id of [...order, "n"]) mk(id); mk("c", false);
+    mod("a", watch("a")); mod("b", c => { watch("b")(c); return { hello: 1 }; });
+    await plugLoad(); await tick();
+    out["order" + order.join("")] = [names(), LOG.filter(l => l[1] !== "start" || 0).map(l => l.join(" ")), plug.run.get("b").mod.hello, JSON.stringify(plug.run.get("n").on)];
+  }
+  // a plugin that fails at start: what it added is gone (style too), get() undefined, `plugins` fired for the others once
+  LIST.length = 0; plug.run.clear(); LOG.length = 0; document.head.kids.length = 0; els["plug-composer"] = new N("div");
+  mk("a"); mk("f"); FILES.f["page.css"] = "b { color: red }";
+  mod("a", watch("a", ["plugins"])); mod("f", c => { c.add("composer", h("button")); c.add("status", h("span")); throw new Error("boom"); });
+  await plugLoad(); await tick();
+  out.failed = [names(), LOG.filter(l => l[1] === "plugins").length, $("plug-composer").kids.length, plug.bar.kids.length, document.head.kids.length, plug.run.get("f").err, $("err").textContent];
+  // one turned on later (css only: its page.mjs is a 404) and off again: `off` is its last event, its controls and style go, and it does not start twice
+  mk("late", false); FILES.late = { "page.css": "i { color: blue }" }; mod("late", c => { c.add("composer", h("button")); c.on("off", () => LOG.push(["late", "off"])); c.on("plugins", () => LOG.push(["late", "plugins"])); });
+  FILES.late["page.mjs"] = "x"; LOG.length = 0;
+  await plugSwitch("late", true); await tick();
+  const on1 = [names(), $("plug-composer").kids.length, document.head.kids.length, plug.run.get("late").mod.id];
+  await plugSwitch("late", false); await tick();
+  out.late = [on1, names(), $("plug-composer").kids.length, document.head.kids.length, LOG.filter(l => l[0] === "late").map(l => l[1]).join(), plug.run.get("late").mod.id];
+  await plugSwitch("late", true); await tick();
+  out.again = [names(), LOG.filter(l => l[0] === "late" && l[1] === "start").length];  // a module is not started a second time
+  // css-only
+  mk("css", true, ["page"]); FILES.css = { "page.css": "p { color: green }" }; delete MODS.css;
+  const nstyle = document.head.kids.length; await plugSwitch("css", true); await tick();
+  out.css = [plug.run.get("css").state, document.head.kids.length - nstyle];
+  // switch that fails to save: the list is read again and the error goes on
+  apiFail = true; let sw = ""; try { await plugSwitch("a", false); } catch (e) { sw = e.message; }
+  out.switchFail = [sw, plug.run.get("a").state];
+  apiFail = false;
+  // the object a plugin gets
+  let co; mk("co"); mod("co", c => { co = c; }); await plugSwitch("co", true); await tick();
+  out.coteam = [co.chat(), co.members(), co.get("co") !== undefined, co.settings.k, co.found.k];
+  const bad = []; for (const f of [() => co.add("nowhere", h("i")), () => co.on("nothing", () => {}), () => co.on("tick", 5)]) try { f(); } catch (e) { bad.push(e.message); }
+  out.bad = bad;
+  out.call = [await co.call("x", { a: 1 }), await co.call("wav"), await co.call("bad").catch(e => e.message), JSON.parse(JSON.stringify(urls.filter(u => u === "/api/plugin-call").length))];
+  urls.length = 0; await co.feed(); await co.feed(0); await co.feed(12); out.feed = urls.slice();
+  // events: once each where they fire; send handlers add their fields, a throwing one or junk adds nothing and stops nothing
+  LIST.length = 0; plug.run.clear(); LOG.length = 0; $("err").textContent = "";
+  mk("p1"); mk("p2"); mk("p3"); mk("p4");
+  mod("p1", c => { for (const ev of PLUG_EVENTS) c.on(ev, a => LOG.push(["p1", ev, a?.by ?? a?.text ?? ""])); c.on("send", i => ({ spoken: i.by })); });
+  mod("p2", c => c.on("send", () => { throw new Error("bad send"); }));
+  mod("p3", c => { c.on("send", () => [1]); c.on("send", () => "str"); c.on("send", () => Promise.resolve({ x: 1 })); c.on("send", () => ({})); c.on("typed", () => { throw new Error("bad typed"); }); c.on("tick", async () => { throw new Error("late"); }); });
+  mod("p4", c => c.on("send", i => ({ n: 1, text: i.text })));
+  await plugLoad(); await tick(); LOG.length = 0;
+  const f1 = plugFields({ by: "form", text: "hi" });
+  plugEmit("typed"); plugEmit("tick"); plugEmit("leave"); await tick(); const e1 = $("err").textContent; $("err").textContent = ""; plugEmit("tick"); await tick();
+  out.fields = [f1, LOG.filter(l => l[1] !== "send").map(l => l.join(":")), e1, $("err").textContent, plug.run.get("p3").last];
+  for (const id of ["p1", "p4"]) plug.run.get(id).on.send = [];
+  out.none = plugFields({ by: "form", text: "hi" });  // only junk, a throw: no plugins key at all
+  // a plugin's own settings change from the Plugins tab: `settings` fires once, and nothing when nothing changed
+  LOG.length = 0; LIST[0].settings = [{ key: "k", value: "w", found: false }];
+  await plugRead(); await plugRead(); out.settings = [LOG.filter(l => l[1] === "settings").length, plug.run.get("p1").settings.k, plug.run.get("p1").found.k];
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        for k in ("orderab", "orderba"):
+            self.assertEqual(sorted(out[k][0].split()), ["a:started", "b:started", "n:starting"])
+            self.assertEqual(out[k][2:], [1, "{}"])  # n has no handlers: nothing reached it
+            # `plugins` fires after each start; each plugin's own start included: a is told twice, and has b by the second
+            self.assertEqual([l for l in out[k][1] if l.startswith("a plugins")][-1], "a plugins a b")
+            self.assertEqual([l for l in out[k][1] if l.startswith("b plugins")][-1], "b plugins a b")
+        self.assertEqual(out["failed"], ["a:started f:failed", 2, 0, 0, 0, "boom", "Plugin “P-f” failed to start: boom"])
+        self.assertEqual(out["late"], [["a:started f:failed late:started", 1, 1, "late"], "a:started f:failed late:off", 0, 0, "start,plugins,off", "late"])  # off is its last event
+        self.assertEqual(out["again"][1], 1)
+        self.assertEqual(out["css"], ["started", 1])
+        self.assertEqual(out["switchFail"], ["no save", "started"])
+        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True, "busy": True, "queued": 2, "at": 3})
+        self.assertEqual(out["coteam"][1:], [["Lead"], True, "v", True])
+        self.assertEqual(out["bad"], ['no place called "nowhere"', 'no event called "nothing"', 'no event called "tick"'])
+        self.assertEqual(out["call"], [{"got": {"a": 1}}, "BLOB", "nope", 3])
+        self.assertEqual(out["feed"], ["/api/plugin-feed?id=co", "/api/plugin-feed?id=co&after=0", "/api/plugin-feed?id=co&after=12"])
+        self.assertEqual(out["fields"][0], {"plugins": {"p1": {"spoken": "form"}, "p4": {"n": 1, "text": "hi"}}})
+        self.assertEqual(out["fields"][1], ["p1:typed:", "p1:tick:", "p1:leave:", "p1:tick:"])  # once each; a throwing handler stops no other
+        self.assertEqual(out["fields"][2:], ["Plugin “P-p3” tick: late", "", "tick: late"])  # an error shows once, with the plugin's name, not on every call
+        self.assertEqual(out["none"], {})
+        self.assertEqual(out["settings"], [1, "w", False])
+        # where the page fires them: beside today's unmic() calls, after a members poll, on a send, on the 3 s timer
+        chat, rail, html = ((ROOT / f).read_text() for f in ("chat.js", "rail.js", "index.html"))
+        self.assertEqual(chat.count('plugEmit("leave")'), 4)  # leaveChat, swapDraft, setReply, drawShut: each beside an unmic()
+        self.assertIn('plugEmit("members");', chat)
+        self.assertIn('plugEmit("typed");', chat)
+        self.assertIn("await postSay(", chat)
+        self.assertEqual(chat.count('api("/api/say"'), 1)  # every message goes through postSay, so every send handler runs
+        self.assertIn('plugEmit("tick"); }', rail)
+        self.assertIn('setInterval(() => plugEmit("tick"), 3000);', html)
+        self.assertIn("poll(plugLoad)();", html)
+        self.assertNotIn("innerHTML", src[src.index("// ---------- plugins:"):])
 
     def test_page_scripts_share_one_scope_without_clashes(self):
         # the page's scripts are classic ones in one global scope: a top-level name taken twice stops the second script in a browser
@@ -5215,7 +5347,7 @@ const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1"
 const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
 const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
 const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
-let hushes = 0; const unmic = () => hushes++;  // a closed topic ends the mic
+let hushes = 0; const plugEmit = () => {}, unmic = () => hushes++;  // a closed topic ends the mic
 """ + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
 const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent, hushes]); };
 see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
@@ -6213,7 +6345,7 @@ const idle = {teams: [{id: "t", members: [{name: "lead", state: "idle"}]}]}, bus
         i = chat.index("let memSeq")
         js = quiet + """let view = "team", team = "t", tab = "chat", current = "lead", wantMember = null, members = [], seen = {}, blkGone = {}, out = [], modelList = {cli: {}};
 const api = async () => [{name: "lead", state: "active"}], teamOf = () => ({members: []}), listed = () => true, select = () => {};
-const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", noteAsks = () => {}, drawTopics = () => {}, drawSeps = () => {};
+const drawDraft = () => {}, isAssistant = () => false, render = () => out.push("render"), loadTails = () => out.push("tails"), topic = "", plugEmit = () => {}, noteAsks = () => {}, drawTopics = () => {}, drawSeps = () => {};
 """ + chat[i:chat.index("\n}\n", i) + 3] + """
 (async () => { await loadMembers(); await loadMembers(); delete lastDraw.members; await loadMembers(); console.log(JSON.stringify(out)); })();"""
         self.assertEqual(json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout),
@@ -12525,7 +12657,7 @@ const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cl
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
 let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
-const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, unmic = () => {};
+const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, unmic = () => {}, plugEmit = () => {};
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
@@ -12634,7 +12766,7 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
         parsed, answered, settled, picked, queued, topics = out
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])
@@ -12803,7 +12935,7 @@ const h = (tag, props, ...kids) => ({tag, props, kids: kids.flat(9).filter(k => 
 const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s), spin = () => false;
 const calls = [], guard = fn => fn; let api = async (...a) => { calls.push(a); }; const loadOverview = async () => { calls.push("overview"); };
-let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, lims = {replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
+let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, plug = {bar: {}}, lims = {replaceChildren(...k) { this.kids = k.filter(n => n !== plug.bar); }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
 let synth = null, on = false, busy = false; const voiceOn = () => on, voiceBusy = () => busy, setVoice = v => { calls.push(["setVoice", v]); }, stopVoice = () => calls.push("stopVoice"), unmic = () => calls.push("unmic");
 """ + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
@@ -13052,7 +13184,7 @@ console.log(JSON.stringify([swapped.a.class, swapped.a.href]));
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = (ROOT / "app.js").read_text()
-        js = src[src.index("const needsOf"):] + """
+        js = src[src.index("const needsOf"):src.index("// ---------- plugins:")] + """
 console.log(JSON.stringify([
   "idle\\n**Now:** x\\n**Needs you:** pick the layout.\\n**Open:** y", "working: z\\nNeeds you: plain", "idle\\n- Needs you: dash", "idle\\n- **Needs you**: both",
   "idle\\nNEEDS YOU: upper", "idle\\nneeds you: lower",
