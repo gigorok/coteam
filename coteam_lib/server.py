@@ -141,10 +141,10 @@ def serve(port):
                 if u.path == "/api/voices":  # this Mac's, for any team
                     return self.aside(lambda: (voices(), "application/json"))
                 if u.path == "/api/spoken":  # every team's spoken summaries after a cursor, from one file
-                    after = q.get("after")
+                    after = parse_qs(u.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
                     if after is not None and not after.isdigit():
                         raise Err("after takes the next of an earlier answer")
-                    return self.reply(200, spoken(int(after) if after else None))
+                    return self.reply(200, spoken(int(after) if after is not None else None))
                 if u.path == "/api/schedules":  # every team's automations, or ?team=X's
                     return self.reply(200, schedules(team=q.get("team") or None))
                 use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed

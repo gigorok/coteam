@@ -7510,7 +7510,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 t.join()
             self.assertEqual(errors, [])
             items = turns.spoken(0)["items"]
-            ids = [i["id"] for i in turns.spoken_items(self.root / "spoken.jsonl")]
+            ids = [i["id"] for i in turns.spoken_items(turns.spoken_text(self.root / "spoken.jsonl"))]
             self.assertLessEqual((self.root / "spoken.jsonl").stat().st_size, 4000 + 400)  # cut near the bound
             self.assertEqual(ids, sorted(set(ids)))  # ids rise, none twice
             self.assertEqual(ids[-1], 240)  # none lost: every append took the next id, over the cuts
@@ -7530,6 +7530,102 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7}\n')
             last = turns.spoken(241)["items"]
             self.assertEqual([(i["id"], i["text"], i["team"], i["topic"]) for i in last], [(301, "ok", None, None)])
+
+    def test_spoken_feed_one_summary_per_delivered_result(self):
+        self.coteam("--team", "main", "hire", "cdx", "--role", "r", "--cli", "codex")
+        gate = self.tmp / "gate"
+        self.env["FAKE_GATE"] = str(gate)  # only a VOICEGATE turn waits for it
+        self.background_api()
+        feed = lambda: [i["text"] for i in self.get_api("/api/spoken?after=0")["items"]]
+        say = lambda text, name="lead": self.post("/api/say", {"team": "main", "name": name, "text": text, "voice": True})
+        # a summary, a clarification, then a result repeating the summary: once
+        say("VOICEBLOCK VOICECLAR one")
+        self.wait_for(lambda: feed(), "the summary")
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("lead")), "the result")
+        self.assertEqual(feed(), ["All done."])
+        # a turn that fails after its text said a summary: none
+        say("VOICEBLOCK VOICEFAIL two")
+        self.wait_for(lambda: any(e["kind"] == "error" and "turn failed" in e["text"] for e in self.log("lead")), "the failure")
+        self.assertEqual(feed(), ["All done."])
+        # a turn stopped before its result: none
+        run = self.root / "teams" / ".run-main"
+        say("VOICEBLOCK VOICEGATE three")
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split() and Path(str(gate) + ".reached").exists(), "the gate")
+        cli = int((run / "lead.pid").read_text().split()[0])
+        self.assertEqual(self.post("/api/stop", {"team": "main", "name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.wait_for(lambda: any("stopped by" in e["text"] for e in self.log("lead")), "the stop notice")
+        self.assertEqual(feed(), ["All done."])
+        # a turn that goes on: each later result with a summary of its own is one more, one with none adds nothing
+        say("VOICEBLOCK VOICELATER four")
+        self.wait_for(lambda: len(feed()) == 3, "both summaries")
+        say("VOICEBLOCK TWO five")
+        self.wait_for(lambda: len(feed()) == 4 and sum(e["kind"] == "result" and "second report" in e["text"] for e in self.log("lead")) == 2, "the two results")
+        self.assertEqual(feed(), ["All done.", "All done.", "Later.", "All done."])
+        # Codex has no text before its result's: the one its message carried
+        say("VOICEBLOCK six", "cdx")
+        self.wait_for(lambda: len(feed()) == 5, "codex's summary")
+        self.assertEqual(feed()[-1], "Codex said.")
+
+    def test_spoken_feed_survives_a_race_a_crash_and_a_held_lock(self):
+        from coteam_lib import core, turns
+        feed, mem, msg = self.root / "spoken.jsonl", {"display": "Rita"}, {"id": "a" * 12, "from": "you"}
+        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
+            turns.add_spoken("rita", mem, "one", msg)
+            turns.add_spoken("rita", mem, "two", msg)
+            # a read that races the cut is retried; one that keeps failing is an error, not an empty feed (the cursor stays)
+            real = turns.open_safe
+            tries = []
+
+            def flaky(p, mode="w"):
+                tries.append(p)
+                if len(tries) == 1:
+                    raise core.Err("not a plain file")
+                return real(p, mode)
+            with unittest.mock.patch.object(turns, "open_safe", flaky):
+                self.assertEqual(turns.spoken(1)["items"][0]["id"], 2)
+            other = self.root / "alias"
+            os.link(feed, other)  # a hard link: open_safe refuses it, for good
+            with self.assertRaises(core.Err):
+                turns.spoken(2)
+            other.unlink()
+            self.assertEqual(turns.spoken(2), {"next": 2, "items": []})
+            feed.unlink()  # a missing file is an empty feed
+            self.assertEqual(turns.spoken(), {"next": 0})
+            # a last line cut short by a crash: the next summary starts a line of its own and keeps its id
+            feed.write_text('{"id": 1, "text": "one"}\n{"id": 2, "te')
+            turns.add_spoken("rita", mem, "three", msg)
+            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "three")])
+            feed.write_text('{"id": 1, "text": "one"}')  # whole, but without its newline
+            turns.add_spoken("rita", mem, "two", msg)
+            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "two")])
+            # a lock someone holds stalls the turn only for SPOKEN_WAIT, then the summary is given up
+            lock = core.ROOT / "spoken.jsonl.lock"
+            held, free = threading.Event(), threading.Event()
+
+            def hold():
+                with turns.locked(None, at=lock):
+                    held.set()
+                    free.wait(2)
+            holder = threading.Thread(target=hold)
+            holder.start()
+            held.wait()
+            with unittest.mock.patch.object(turns, "SPOKEN_WAIT", 0.2):
+                begun = time.monotonic()
+                turns.add_spoken("rita", mem, "late", msg)
+                self.assertLess(time.monotonic() - begun, 1.5)
+            free.set()
+            holder.join()
+            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two"])
+            turns.add_spoken("rita", mem, "after", msg)  # and it works again once the lock is free
+            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two", "after"])
+
+    def test_spoken_after_blank_is_refused(self):
+        self.background_api()
+        for q in ("?after=", "?after=x"):
+            with self.assertRaises(urllib.error.HTTPError, msg=q):
+                self.get_api("/api/spoken" + q)
+        self.assertEqual(self.get_api("/api/spoken"), {"next": 0})
 
     def test_schedule_topic(self):
         from datetime import datetime
@@ -11601,7 +11697,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: len(self.calls_list()) == 2, "two turns")
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
-        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock"]
+        locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
+                  r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))
