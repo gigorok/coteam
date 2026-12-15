@@ -7744,7 +7744,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual(ask()[0::2], (200, b'{"text": "ok"}'))
         self.call_ended_clean(ends, "ended")
 
-    def test_a_server_ended_by_sigterm_ends_its_plugin_calls(self):
+    def test_a_server_ended_by_signals_ends_its_plugin_calls(self):
         model = self.tmp / "ggml.bin"
         model.write_bytes(b"m")
         hang = self.wrapper()
@@ -7759,7 +7759,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         t.start()
         self.wait_for(lambda: hang[3].exists() and hang[3].read_text().strip(), "the program to run")
         started = time.monotonic()
-        self.api_server.terminate()  # the Mac app's way
+        # Ctrl+C, then SIGTERM at once and more of both while the cleanup runs: none may cut it short
+        for sig in (signal.SIGINT, signal.SIGTERM) + (signal.SIGTERM, signal.SIGINT) * 10:
+            if self.api_server.poll() is not None:
+                break
+            self.api_server.send_signal(sig)
+            time.sleep(0.005)
         self.assertEqual(self.api_server.wait(10), 0)
         self.assertLess(time.monotonic() - started, 4)  # the app waits 5 s
         self.call_ended_clean(hang, "the server was quit")
