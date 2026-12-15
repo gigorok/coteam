@@ -9497,6 +9497,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
                          for i, t in enumerate(([], {}, 5, None, "xyz", [turn], {"a": 1})))
         with open(self.home / "logs" / "lead.jsonl", "a") as f:
             f.write(forged)
+        log = self.home / "logs" / "lead.jsonl"  # a bare string that holds the turn id, ahead of the real line
+        log.write_text(json.dumps(f"x {turn}") + "\n" + json.dumps(7) + "\n" + log.read_text())
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b})[0], 200)
         self.assertTrue(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"])
         for q in ("", f"?topic={a}", f"?topic={b}"):
             self.assertGreaterEqual(len(self.get_api("/api/log/lead" + q)["entries"]), 1, q)

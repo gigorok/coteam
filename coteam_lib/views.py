@@ -725,7 +725,7 @@ def log_marks(name):
             continue
         if starts_turn(e, name):
             asker = e["from"]
-        if e.get("topic") is not None and not topic_id(e["topic"]) and turn_id(e.get("turn")) not in moves:
+        if e.get("topic") is not None and not topic_id(e["topic"]) and e.get("turn") not in moves:
             continue
         topic = eff_topic(e, moves)
         if topic:
@@ -775,7 +775,7 @@ def read_log(name, after, limit=0, before=None, topic=None):
             continue
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
-        mv, was = moves.get(turn_id(e.get("turn"))), topic_id(e.get("topic"))
+        mv, was = moves.get(e.get("turn")), topic_id(e.get("topic"))
         now_in = eff_topic(e, moves)
         if mv:  # the turn was moved: where it is now; the incoming line also says by whom and from where
             e.pop("topic", None)

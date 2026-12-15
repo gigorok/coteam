@@ -113,7 +113,7 @@ def read_moves(strict=False):
 
 def eff_topic(e, moves):
     """The topic a log entry is in now: its turn's move, else the one it was written with. None: none."""
-    mv = moves.get(turn_id(e.get("turn")))  # members write their logs: `turn` may be anything
+    mv = moves.get(e.get("turn"))
     return (mv["topic"] or None) if mv else topic_id(e.get("topic"))
 
 
@@ -148,7 +148,9 @@ def turn_lines(name, turn):
     for line in read("logs", f"{name}.jsonl").splitlines():
         if turn in line:
             try:
-                out.append(log_entry(line))
+                e = log_entry(line)
+                if isinstance(e, dict):  # a forged line may be a bare string or number
+                    out.append(e)
             except ValueError:
                 pass
     return out
