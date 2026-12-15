@@ -4318,7 +4318,15 @@ const out = {};
   // a late pause of a stopped server sound doesn't end the next one (one element for both)
   stopVoice(); spoke.length = 0; voiceWant = "say:Milena (Enhanced)"; played.length = fetches.length = 0; feed("m1", Q); feed("m2", Q); await tick();
   await answer(); hush(); pump(); await answer(); const el = players[0]; out.latepause = [played.length, voiceBusy()]; el.onpause();
-  await wait(); out.latepause.push(voiceBusy()); el.ended = true; el.onended(); await wait(); out.latepause.push(voiceBusy()); voiceWant = "u-ava";
+  await wait(); out.latepause.push(voiceBusy()); el.ended = true; el.onended(); await wait(); out.latepause.push(voiceBusy());
+  // a decode error in the middle of playback: neither paused nor ended, but its own error ends it; another item's, or none, doesn't
+  stopVoice(); spoke.length = 0; feed("e1", Q); await tick(); await answer(); const el2 = players[0]; el2.error = null; el2.onerror(); await wait(); out.decode = [voiceBusy()];
+  el2.error = { code: 3 }; el2.src = "blob:another"; el2.onerror(); await wait(); out.decode.push(voiceBusy()); el2.src = "blob:" + "e1"; el2.onerror(); await wait(); out.decode.push(voiceBusy()); el2.error = null; voiceWant = "u-ava";
+  // Stop voice while a read hangs: when it times out the next read, from the old cursor, still drops what it brings; the one after reads again
+  stopVoice(); spoke.length = 0; asked(); feed("dismissed", Q); const tmo2 = [], rt2 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 12000 ? (tmo2.push(f), 0) : rt2(f, ms);
+  spokenGate = new Promise(() => {}); const hung2 = voiceTick().catch(e => e.message); await wait(); stopVoice(); tmo2.shift()(); await hung2; spokenGate = 0;
+  await tick(); out.dropped = [spoke.length, voiceBusy(), asked().map(u => u.split("=")[1] - spokenFeed.length)]; feed("kept", Q); await tick(); out.dropped.push(spoke.map(u => u.text.slice(-4))); globalThis.setTimeout = rt2;
+  stopVoice(); spoke.length = 0; voiceWant = "u-ava";
   // Escape and the talk button stop the one being read, then release the mic: what waits goes on
   stopVoice(); spoke.length = 0; await turnOn(); await say_("n"); listed_now(); await answered("first"); feed("next", Q); await tick();
   const c6 = cancels; out.escnext = [spoke.length]; esc(); out.escnext.push(cancels - c6, spoke.length, voiceBusy(), state()[0]);
@@ -4377,7 +4385,9 @@ const out = {};
         self.assertEqual(out["slow"][3:], [0, True, ["slow"], True, False])
         self.assertEqual(out["steal"], [False, [False], False, [False, True], True, True, False, 3, True, True])
         self.assertEqual(out["cutread"], [0, False, [-2, -1], ["after"]])  # Stop voice mid-read: the cursor moves past what it brought, which isn't read
-        self.assertEqual(out["latepause"], [2, True, True, False])  # a late pause of the stopped sound doesn't end the next; its own end does
+        self.assertEqual(out["latepause"], [2, True, True, False])
+        self.assertEqual(out["decode"], [True, True, False])  # a decode error ends its own item only: not without `error`, not another src
+        self.assertEqual(out["dropped"], [0, False, [-1, -1], ["kept"]])  # Stop voice during a read that times out: the retry (same cursor) drops its items too, the next reads
         self.assertEqual(out["escnext"], [1, 1, 2, True, "false", 1, 2, True])  # Escape and the talk button cut one item only; the next goes on
         # the window that lost the lock is quiet at once (its conversation ends, what waited and a late read are dropped)
         self.assertEqual(out["lost"], [1, 1, False, 1, "false", False, 1, 1])

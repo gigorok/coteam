@@ -949,7 +949,7 @@ async function loadLog() {
 // A window that loses the lock stops at once (what it was reading and what waited in it is dropped, a read in flight is ignored): no
 // message between windows, so the new one's mic may overlap the last few ms of the old one's voice, and what waited is lost.
 const synth = window.speechSynthesis, VOICE_ON = "coteam.voiceon";
-let reading = null, voiceQ = [], spokenAt = null, voiceGen = 0, feeding = null, voiceCut = 0;  // reading: the utterance being read, held until it ends (a cancelled one may never say so)
+let reading = null, voiceQ = [], spokenAt = null, voiceGen = 0, feeding = null, discard = false;  // reading: the utterance being read, held until it ends (a cancelled one may never say so)
 synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first summary gets the chosen voice
 const player = new Audio();  // one for all
 const SPEAK_WAIT = 80000, FEED_WAIT = 12000;
@@ -959,10 +959,12 @@ const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or
 // Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
 function hush() { if (reading) { reading = null; synth.cancel(); player.pause(); } drawLimits(); }
 function leaveChat() { unmic(); }  // the mic is the chat's; what is read goes on
-function stopVoice() { voiceCut++; voiceQ = []; hush(); }  // Stop voice: this one and everything that waits, and what a read in flight brings
+// Stop voice: this one and everything that waits, and what a read in flight brings. That is `discard`: kept until a read succeeds and moves
+// the cursor, so a read that times out and is asked again from the old cursor doesn't bring it back (a summary that came between the click and that read is dropped too).
+function stopVoice() { if (feeding) discard = true; voiceQ = []; hush(); }
 function setVoice(on) { try { localStorage.setItem(VOICE_ON, on ? "1" : "0"); } catch (e) {} voiceSync(); }
 function voiceSync() {  // the switch changed, here or in another window; also the page's start
-  voiceGen++; spokenAt = null;
+  voiceGen++; spokenAt = null; discard = false;
   if (voiceOn()) { voiceLock(); poll(voiceTick)(); }  // read the feed's end now: a send soon after must find it read
   else { voiceAsked?.abort(); voiceAsked = null; voiceFree?.(); voiceFree = null; voiceHeld = false; stopVoice(); unmic(); }  // off: as Stop voice, a conversation too
   drawLimits();
@@ -976,7 +978,7 @@ function voiceLock(steal) {
   navigator.locks.request("coteam-voice", steal ? { steal: true } : { signal: ctl.signal }, () => new Promise(free => {
     voiceAsked = null;
     if (!voiceOn()) return free();  // turned off while it waited
-    voiceHeld = true; spokenAt = null; voiceFree = free;
+    voiceHeld = true; spokenAt = null; discard = false; voiceFree = free;
     poll(voiceTick)();
   })).catch(() => {
     if (ctl.signal.aborted) return;  // a newer request took its place
@@ -992,7 +994,7 @@ addEventListener("pagehide", hush);  // some browsers go on talking through a re
 // read that started after its turn ended (`sent.read`), which has that turn's summary in it.
 async function voiceTick() {
   if (!voiceOn() || !voiceHeld || feeding) return;
-  const me = feeding = {}, gen = voiceGen, cut = voiceCut, sent = spokenAt !== null && turnOver();
+  const me = feeding = {}, gen = voiceGen, sent = spokenAt !== null && turnOver();
   let timer;
   try {
     // a read that never answers is given up (the race has settled: its late answer is nobody's), and the next tick asks again from the same cursor
@@ -1000,7 +1002,7 @@ async function voiceTick() {
       new Promise((_, no) => { timer = setTimeout(() => no(new Error("The spoken answers didn't come.")), FEED_WAIT); })]);
     if (gen !== voiceGen) return;  // switched off, or on again, meanwhile
     spokenAt = d.next;
-    if (cut === voiceCut) voiceQ.push(...d.items || []);  // Stop voice meanwhile: the cursor moves on, what it brought isn't read
+    if (discard) discard = false; else voiceQ.push(...d.items || []);  // Stop voice since the last good read: the cursor moves on, what it brought isn't read
     if (sent && sent === talk?.send) sent.read = true;
     pump(); listenAgain();
   } finally { clearTimeout(timer); if (feeding === me) feeding = null; }
@@ -1046,7 +1048,8 @@ async function playSay(u, voice, fallback, over) {
     else {
       await new Promise(done => {
         // one element for all: a pause of an earlier, stopped sound may arrive late, so only its own end, really paused or ended, counts
-        player.onended = player.onerror = player.onpause = () => { if (player.src === url && (player.paused || player.ended)) done(); };
+        player.onended = player.onpause = () => { if (player.src === url && (player.paused || player.ended)) done(); };
+        player.onerror = () => { if (player.src === url && player.error) done(); };  // a decode error leaves it neither paused nor ended
         player.src = url;
         player.play().catch(e => {
           // no click on the page yet, most likely: say so once
