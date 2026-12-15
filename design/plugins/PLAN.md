@@ -9,6 +9,9 @@ changes in a turn is written in `plugin.json` as data, so no plugin code ever ru
 Everything is off until the human turns it on in Settings. Two plugins ship with coteam: `voice-input`
 and `spoken-summaries`. With both off, the page has no microphone, no voice switch and no voice code.
 
+That is stage 1, and the only part planned in steps. Themes, translations and a Telegram link are designed on paper in section 6, so
+that stage 1 leaves room for them. Each is a later stage of its own, and each can be skipped.
+
 ## 1. Where voice touches core today
 
 "Needs" names the part of the contract (section 2) that replaces it.
@@ -60,6 +63,26 @@ and `spoken-summaries`. With both off, the page has no microphone, no voice swit
 
 ## 2. The contract
 
+### Kinds of plugin
+
+A plugin has one or more of these parts. It doesn't name its kind: core reads it from the files and keys that are there.
+
+| Part | Where it is | Runs code? | When |
+|---|---|---|---|
+| Page part | `page.mjs`, `page.css` | in the page | stage 1 |
+| Turn part | `turn` in the manifest | no: text for the agent, checked by core | stage 1 |
+| Program per call | `server.py` and `calls` | a process per call | stage 1 |
+| Theme | `theme` in the manifest | no: checked colours | later |
+| Translation | `strings` in the manifest, and `strings.json` | no: checked texts | later |
+| Long-running program | `server.py` and `run` | a process that stays | later |
+
+**Does a data-only plugin need less trust?** A theme, yes: core checks every value, so the worst it can do is make the page hard or impossible to read.
+A translation, partly: it can't run or load anything, but it can lie, for example by swapping the words on Allow and Dismiss. A turn part alone, no: it
+gives agents instructions. So Settings will say "colours only" or "texts only" for the first two, and show the full trust note for everything else.
+A plugin with `theme` or `strings` may have no other part, or core refuses it. Otherwise "colours only" would not be true.
+
+### Files
+
 ```
 plugins/spoken-summaries/      shipped, in the repo
 $COTEAM_HOME/plugins/<id>/     installed: the human copied the folder there
@@ -73,7 +96,7 @@ $COTEAM_HOME/feeds/<id>.jsonl  what the plugin's turns gave it
 ```
 
 `<id>` is the folder name (checked with `to_id`). A shipped plugin wins over an installed one with the same id.
-File names are fixed, so no path ever comes from a manifest.
+File names are fixed, so no path ever comes from a manifest. Every part is optional: a folder with only `page.css` is a valid plugin.
 
 `plugins.json` is a file of its own, not a key in `config.json`, because v0.4.0 is out and its users have a `config.json`.
 Its `config()` keeps only the keys it knows, and a save writes back what it kept. So someone who tries the new version, goes back
@@ -102,17 +125,21 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 }
 ```
 
-- `api`: must equal core's number, else the plugin is listed as "made for another coteam" and can't be on.
+- `api`: must equal core's number, else the plugin is listed as "made for another coteam" and can't be on. It rises only when something that
+  exists changes its meaning, not when something is added.
+- A key or setting type that core doesn't know: the plugin is listed as "needs a newer coteam: `theme`" and can't be on. Never ignored
+  quietly, so a plugin made for a later version never half works in an earlier one.
 - `settings` types: `file` (absolute path) and `program` (absolute path or a bare name looked up on PATH, with a
   `default`). Core draws the fields, checks them when saving, and tells the page which ones were found. That
   replaces today's `ok`. No other type is needed yet.
 - `calls`: what the page may ask `server.py` for. `wait` is how long a call waits for the one before it; 0 means
-  refuse at once with `busy:` (Whisper). `reply` is JSON (the default) or an `audio/…` type. At most 120 s.
+  refuse at once with `busy:` (Whisper). `reply` is JSON (the default) or an `audio/…` type. At most 120 s. The name `run` is refused: it is kept
+  for long-running programs.
 
 ### Server side: a separate program per call
 
 `POST /api/plugin-call {id, call, args}` runs
-`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as JSON on stdin. Its stdout is
+`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as one line of JSON on stdin. Its stdout is
 the reply; a non-zero exit is an error, with the last line of stderr as the text. It runs from `aside` (a thread),
 through `run_group` (own process group, killed at the timeout), one call at a time per plugin and call name.
 
@@ -143,12 +170,12 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 5. Two plugins that are on can't share a tag: the second is refused when turned on.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
-One file per plugin, so a busy one can't push out another's items.
+One file per plugin, so a busy one can't push out another's items. Each item has a `kind`, in stage 1 always `"cut"`; readers skip kinds they don't know.
 Any error in all this (a bad manifest, no `plugins.json`) means no note, and a quiet line in the log. The turn goes on.
 
 ### Page side
 
-`GET /api/plugins` lists all plugins: name, about, on, settings, which were found, `error`. For each one that is on
+`GET /api/plugins` lists all plugins: name, about, on, parts, `error`, and for each setting an object (`{"value": "/…", "found": true}`). For each one that is on
 and has a page part, the page runs `import("/plugins/<id>/page.mjs")` and calls its default export with a `coteam`
 object. A module has its own scope, so a plugin's `h` can't clash with the page's, and `import()` reports both
 a syntax error and an error at start (checked in Chrome and in WebKit). What the function returns is what other plugins may use.
@@ -208,22 +235,35 @@ They are the built-in engine of each plugin; Silero and Whisper are the better o
 
 The cost: nobody sees a mic or a voice switch until they find the plugins in Settings. No released version had them, so nobody loses anything.
 
-**Left out, because neither voice plugin needs it:** a `secret` setting type; long-running programs; a plugin posting messages; hooks on tool
-calls, hires, schedules or Stop; plugin pages in the side bar; plugin commands in the CLI; installing from a URL; updates; a data folder per
-plugin; per-team switches; text in other languages; dependencies (one plugin can use another if it is there, but can't require it).
+### Room left for later
 
-**Two ideas tried on paper:**
-- **A cloud voice (ElevenLabs).** Fits almost whole: `server.py` calls the service, replies `audio/mpeg`, and the page part
-  adds its voices to `spoken-summaries` through `get()`. It needs one addition, the `secret` type: shown only as "set", never
-  sent back to the page. But members can *read* most of the disk, sandboxed or not, so the sandbox must then also deny reading `plugins.json`.
-- **A Telegram bridge.** Doesn't fit. It needs a program that always runs, every answer without asking for a tag, and a way to write as
-  the human: the three riskiest hooks. Today it can be a separate program using the local API, with no plugin system at all.
+Checked against the three ideas in section 6 and a cloud voice: none of them has to change anything stage 1 ships. These small rules make that true,
+and stage 1 must keep them:
+
+| Rule in stage 1 | What it leaves room for |
+|---|---|
+| A key, setting type, place or event core doesn't know is refused by name; `api` stays the same for additions | `theme`, `strings`, `run`, `events`, new types, places and events |
+| A setting is an object in `GET /api/plugins` | a `secret` can answer `{"set": true}` without its value |
+| `POST /api/plugin` takes only what changes and replies with the whole list | turning one theme on turns the other off |
+| Saving `plugins.json` keeps entries and keys core doesn't know | going back a version loses nothing |
+| Feed items have a `kind` | answers and "needs you" in the same feed, with the same route and cursor |
+| Stdin is one line of JSON with open keys; the call name `run` is kept free | a program that stays gets the same first line, and its stdin stays open |
+| The page works with plugins that have no page part | all data-only plugins |
+
+No empty code is built for any of it: no unused types, no place names without a user, no supervisor.
+
+**Left out of stage 1:** `secret` settings; long-running programs; marks on messages a plugin sends; hooks on tool calls, hires, schedules or Stop;
+plugin pages in the side bar; plugin commands in the CLI; installing from a URL; updates; a data folder per plugin; per-team switches; dependencies (one
+plugin can use another if it is there, but can't require it).
+
+**A cloud voice on paper (ElevenLabs).** `server.py` calls the service and replies `audio/mpeg`; the page part adds its voices to
+`spoken-summaries` through `get()`. It needs one addition: the `secret` type, described with Telegram in section 6.
 
 ## 3. Safety
 
 **What a plugin may do: everything the human can.** The page part runs in coteam's page and can call every API, including the one
 that starts agents. The program runs as the human's user. Turning a plugin on is the same trust as installing any
-program, and Settings says so, with the folder's path, next to the switch. There is no cheap way around this (see section 6).
+program, and Settings says so, with the folder's path, next to the switch. There is no cheap way around this (see section 7).
 
 **Installing** is copying a folder by hand. **Turning on** is a click in Settings. Neither has a CLI command an agent could just run.
 
@@ -249,14 +289,18 @@ would not help either, as the same agent can rewrite the hash. The README will s
 **Agent text and innerHTML.** Let the browser enforce it, with one header on the page:
 
 ```
-Content-Security-Policy: require-trusted-types-for 'script'; trusted-types 'none'; connect-src 'self'
+Content-Security-Policy: require-trusted-types-for 'script'; trusted-types 'none'; connect-src 'self'; default-src 'self';
+  script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:
 ```
 
-I tried it with a copy of coteam, in headless Chrome and in an off-screen WebKit view on this macOS. `innerHTML`,
+I tried the first three rules with a copy of coteam, in headless Chrome and in an off-screen WebKit view on this macOS. `innerHTML`,
 `insertAdjacentHTML`, `onclick` attributes given as text, and `script.src` all throw, for plugins and page alike, and no
 policy can be made to get around it. `import()` still works. `fetch` to another site is refused, which also
-keeps "no requests outside this machine" true: a cloud plugin must go through its program. This guards against mistakes, not
-against a hostile plugin. An old browser without Trusted Types ignores that part.
+keeps "no requests outside this machine" true: a cloud plugin must go through its program.
+
+With only those three, a style sheet could still call other sites: in Chrome, an `@import`, a background picture and a font all went out.
+With the full header none did, and the Settings page drew normally. The full header is not tried in WebKit yet.
+This guards against mistakes, not against a hostile plugin, which can still open another page. An old browser without Trusted Types ignores that part.
 Program output is limited to JSON and `audio/…`, never HTML. Agent text goes to programs on stdin, never in the arguments.
 
 ## 4. Clean-up
@@ -277,15 +321,12 @@ Program output is limited to JSON and `audio/…`, never HTML. Agent text goes t
 
 ## 5. Steps
 
-### How voice moves: three ways
+### How voice moves: remove first, then build
 
-| | Throwaway code | Human without voice |
-|---|---|---|
-| (a) Swap each part for its plugin in one go | little: between the two swaps, the mic in core has to talk to a plugin | never |
-| **(b) Remove voice, then build the plugins on clean code** | **none** | steps 3 to 5 for summaries, 3 to 6 for the mic |
-| (c) Old and new side by side (the first version of this plan) | a bridge for `voice: true`, a second feed route, two copies of Silero and Whisper, a clean-up step | never |
-
-**Recommended: (b).** (a) sounds best, but page and server would have to change in one shared branch, or main has a Voice switch that does nothing. In (b) page and server stay apart, and the code comes back from git (`git show f46a2a3:chat.js`).
+Three ways were compared: (a) swap each part for its plugin in one go, (b) remove voice, then build the plugins on clean code, (c) keep old and new side by side.
+**Recommended: (b).** It writes no throwaway code; the price is no voice during steps 3 to 5 for summaries and 3 to 6 for the mic. (a) sounds best, but page and server would
+have to change in one shared branch, or main has a Voice switch that does nothing. (c) needs a bridge, two feed routes and two copies of Silero and Whisper.
+In (b) page and server stay apart, and the code comes back from git (`git show f46a2a3:chat.js`).
 
 The gap is kept short: both plugin cores come first, beside today's voice. Steps 3 and 4-5 touch different code files (page and
 server), so they can be written at the same time and merged one after another. Then only the work on 6 and 7 is spent without voice.
@@ -299,7 +340,7 @@ For no gap at all, hold the merge of step 3 until 4 to 7 are ready; the price is
 3. **After step 7:** Settings > Plugins > Voice input: paste Program (empty means `whisper-cli` from PATH) and Model, turn it on.
 4. Any time after step 4, if wanted: delete `spoken.jsonl` and `spoken.jsonl.lock` in the data folder. Nothing reads them any more.
 
-### The steps
+### The steps of stage 1
 
 Each step leaves main working. After a merge that touches Python, restart coteam: turns use the new code at once, the server only then. Every step runs
 `/usr/bin/python3 tests/par.py` and updates its lines in `AGENTS.md`. Page steps also need headless Chrome and screenshots, light and dark.
@@ -317,22 +358,22 @@ Each step leaves main working. After a merge that touches Python, restart coteam
 | 8 | README | docs | S | 7 |
 
 **Step 0. Page header.** The header from section 3, useful with or without plugins. Alone, so it can be reverted alone.
-- **Files:** `server.py`, a test. **Check:** every page opened in Chrome on a home with real-looking data (reports, images, pins, live), no violation
-  in the console. The human tries the mic once in the Mac app.
+- **Files:** `server.py`, a test. **Check:** every page opened in Chrome and in an off-screen WebKit view, on a home with real-looking data (reports,
+  images, pins, live), no violation in the console. The human tries the mic and a spoken answer once in the Mac app.
 
 **Step 1. Plugin core on the server.** Find and check plugins, switch and settings, program calls, page files. No plugin ships yet.
 - **Files:** new `plugins.py`; `server.py` (`GET /api/plugins`, `POST /api/plugin`, `POST /api/plugin-call`,
   `GET /plugins/<id>/page.mjs|page.css`); `settings.py:169-180` (locked paths, the shipped folder too); `run_group` moves.
 - **Check:** tests with a small plugin written into the scratch home: off by default; on and settings saved; bad manifest, wrong
   `api` and bad id listed with a reason; a call works, crashes, times out (children killed), is `busy:`; no files served while off;
-  a symlinked file refused; the locked paths in both CLIs' sandbox settings.
+  a symlinked file refused; the locked paths in both CLIs' sandbox settings; an unknown key refused by name; a save keeps entries core doesn't know.
 
 **Step 2. Plugin core on the page.** The loader, the `coteam` object, the three places, the events, Settings > Plugins (switch, fields,
 errors, the trust note). Today's voice stays and doesn't use any of it.
 - **Files:** `app.js`, `chat.js` (events at the places in section 1), `rail.js`, `settings.js`, `index.html`, `app.css`.
 - **Check:** node tests: each event fires once where it should; a handler that throws doesn't stop a send; two plugins in either load order,
   one that never loads, one that fails at start, one turned on and off later: `get` and `plugins` as in section 2. In Chrome with a sample
-  plugin: button, field, switch, `/?plugins=off`. With no plugin, the page looks as before.
+  plugin: button, field, switch, `/?plugins=off`; also one with only `page.css`. With no plugin, the page looks as before.
 
 **Step 3. Voice leaves the page.** All "Page" rows of section 1 go, with their tests and the README's voice part. The server can still do
 voice, but nothing asks for it.
@@ -367,7 +408,141 @@ voice, but nothing asks for it.
 **Step 8. README.** What plugins are, the trust note, the two shipped ones, how to install and how to write one. **Check:** someone follows it
 to write a plugin with one button, in a scratch home.
 
-## 6. Risks, costs and decisions
+### Later stages, each optional
+
+| Stage | What | Size | Needs |
+|---|---|---|---|
+| 2 | Themes: fixed colours become variables, the `theme` key, the choice in Settings, one shipped theme | S + S | stage 1 |
+| 3 | Telegram tells you: `secret` settings (S), answers and "needs you" in the feed (S), long-running programs (M), the plugin (M) | M-L | stage 1 |
+| 4 | Telegram writes for you: the "via Telegram" mark (S), the plugin's half that writes (M) | M | stage 3 |
+| 5 | Translation: the function and the loader (M), then five branches, one per page script (S to M each), the first language (M) | L | stage 1 |
+
+This is the recommended order. 2 and 5 depend on nothing but stage 1, so they can change places. Section 6 has the designs.
+Theme comes first as it is the smallest and the first user of "data only". Translation comes last as it costs the most and goes on costing.
+
+## 6. Three later plugins, on paper
+
+### A theme
+
+**The folder** has only `plugin.json`:
+
+```json
+{"api": 1, "name": "Warm", "about": "Brown and cream.",
+ "theme": {"dark": {"bg": "#1d1916", "panel": "#26211d"}, "light": {"bg": "#f7f3ec"}}}
+```
+
+A colour that isn't given stays coteam's own. Light and dark are the two halves of one theme, so Auto, Light and Dark work as today.
+
+**What the code looks like now.** It is in good shape for this: the palettes are 16 variables at the top of `app.css`, and about 440 lines use them. The page scripts
+have no colours of their own. About 45 colours in `app.css` are still fixed. About 15 of them are white or dark text on coloured marks: those become two or three new
+variables. The rest can stay: shadows, the picture viewer (dark on purpose), and the members' own colours (`:611-612`), which work on any dark or light background.
+The logo stays too. The Mac app sets no colours, so its title bar follows macOS; it doesn't follow today's Light and Dark choice either.
+
+**How it reaches the page.** Core writes the style sheet itself: `GET /theme.css` holds `:root { --bg: … }` for the theme that is on, and is linked right
+after `app.css`. So it is there before the first paint, with no change to the early script and no flash. A choice of "Colours" beside Auto, Light and
+Dark in Settings is the same switch as in Settings > Plugins; only one theme can be on. `/?plugins=off` leaves the link out, for a theme nobody can read.
+
+**What stops it loading from other sites.** A value must be `#rgb` or `#rrggbb`, checked by the server. No `url()`, no names, no functions, so there is nothing to load.
+A free CSS file would be a different thing: it can hide the sandbox warning or draw a false one. Who wants that can ship a `page.css` in stage 1 already, with the full
+trust note. Fonts, sizes and backgrounds are not part of a theme.
+
+**Contract:** the 16 names, plus the new ones. Adding a name later is free; a name core drops is skipped with a note in Settings, so old themes keep working.
+
+### A translation
+
+**The folder** has `plugin.json` with `"strings": "de"`, and `strings.json`, whose keys are the English texts:
+
+```json
+{"Archive": "Archivieren", "{n} member": {"one": "{n} Mitglied", "other": "{n} Mitglieder"}}
+```
+
+**How much text.** Counted with a script that reads the code, so roughly: 600 different texts in the five page scripts (settings 220, chat 180, rail 110, app 90,
+members 70, some shared) and 150 in `index.html`. About 185 places in the scripts put values into a text. 161 places on the server raise an error text.
+
+| Part | How |
+|---|---|
+| One function | `t("Archive")`, `t("{n} queued", {n})`. No entry: the English key itself. So with no translation nothing changes, and the page tests that name English texts stay as they are |
+| `index.html` | no change to the file: at the start, core looks up its texts, titles and labels in the list |
+| Plurals | `tn(n, "{n} member", "{n} members")` with the browser's `Intl.PluralRules`; a language gives the forms it has. Replaces about 12 hand-made `n === 1 ? …` |
+| Texts built from parts | become one text with names in it. This is the real work: word order differs, so the pieces can't be translated alone |
+| Dates and times | the helpers already use the browser's own language. They get the page's instead, English included; "3 h ago" goes through `t` |
+| Server errors | stay English at first. Later the twenty a person really meets can get a short code beside the text in the reply; that adds a field and breaks nothing |
+| Loading | `GET /strings.js`, written by core from the checked file, before `app.js`, since some texts are made as the scripts load. Changing language needs a reload |
+
+Never put `t` inside `h()` or `el()`: they also draw agents' text, and an agent's "Done" must stay as written.
+Checked by core: texts only, and the same `{names}` as in the key, else that text stays English.
+
+**What must never be translated,** because a program or an agent reads it:
+- what agents are told to write: `Needs you:` and the other status lines, the states (`working`, `blocked`), `Branch:`, `Commit:`, `Tests:`, `Screenshots:`, `Not checked:`,
+  `(recommended)`, the `choice` block, the `<topic>` and `<voice>` tags;
+- everything sent to agents: prompts, roles, notes, `Attached files:`, the answer to a choice;
+- coteam's own lines in a log (`spend cap reached`, `turn failed…`, `stopped by…`): the server and the page recognise them by their text;
+- commands and their output, names, paths, and setting values such as `none` or `mon-fri`. Whatever agents and people wrote.
+
+The page may show "Tests" in another language as the title of a report card; the line in the message stays.
+
+**What core must change first:** a few places read their own shown text back, for example `chat.js:1419` (does the button say "Pin"?) and `app.js:170` (cuts off " ago").
+They must ask the state instead.
+
+**File by file?** Yes. After the function and the loader, each script is a branch of its own, and main works after each: a text not yet moved is simply English. Settings first, as it
+has the most plain text; chat last. **The lasting cost:** every new text has to go through `t`, and an English text that is edited loses its translation until someone
+updates it. A test lists missing and unused keys. The Mac app's own menus and questions stay English.
+
+### Telegram
+
+**The folder** has `plugin.json` and `server.py`. New keys: `"run": true`, `"events": ["answer", "needs"]`, and the setting types `secret` (the bot's token) and `text` (the allowed id).
+
+**How it gets events.** Nothing new to read: the plugin asks `GET /api/plugin-feed?id=telegram&after=<n>` every few seconds, one small file and a cursor. What is new is who writes to it. For a
+plugin with `events`, a turn adds
+- `answer`: team, member, topic and the full text, at the place where a result is marked today as being for the human (`turns.py:513`);
+- `needs`: the lead's `Needs you:` line, at the end of the lead's turn, if it changed. The server has to learn to read that line; today only the page does (`app.js:596`).
+
+With no such plugin on, nothing is written. The place read last is kept by the plugin, in a small data folder that core gives it.
+
+**A program that always runs.** The model is the keep-awake child (`views.py:390`): the server starts it and looks at it every 10 s.
+
+| What happens | Then |
+|---|---|
+| It crashes | started again after 10 s, then 20 s, and so on up to 10 min. Settings shows "stopped" and the last lines it wrote |
+| Turned off, or a setting saved | its stdin is closed: that means "stop". After 5 s TERM, then KILL, by its own process group. After a saved setting it starts again |
+| The server stops, crashes or is killed | its stdin closes by itself, and the program must end then. A hung one could stay; it keeps the lock, so Settings can say so |
+| Two servers on one data folder | only one copy runs: it holds a file lock for as long as it lives |
+| The Mac sleeps | everything waits, agents too. "Keep awake" already exists for that |
+| The app is closed | nothing runs, agents neither. Telegram keeps messages for up to 24 hours, says its documentation |
+
+I tried the stdin and lock part with a small script on this Mac (Python 3.9): the parent killed with KILL, the child gone and the lock free within a second.
+
+After a sleep or a restart, old messages arrive all at once. The plugin runs only those of the last hour and answers the others with "too old, send it again".
+
+**How it writes as the human (stage 4).** Through `/api/say`, as the page does. A reply to an answer in Telegram goes to that member, in that topic; any other message goes to the
+assistant team's lead, or to the member chosen in the plugin's settings. `/api/say` gets one new field, `via`, kept with the message, and the chat shows "via Telegram" by it. It is a note for the human, not a proof: any
+program on this Mac can call that route.
+
+**Who may write.** One numeric user id, typed into Settings, and only in a private chat. Anyone can find a bot and write to it, so everybody else gets no answer at all, and Settings shows how many
+were refused. The plugin offers only "send a message": no hiring, no settings, no sandbox switch. Still, agents run commands, so whoever holds the unlocked phone or the Telegram account holds the team.
+
+**The token.** It goes into a file of its own, `plugin-secrets.json`, readable only by the human's user. The page is told only that it is set. The program gets it on stdin, never in its arguments.
+- Sandboxed members could still read it, since the sandbox limits writing, not reading. So both CLIs' sandbox settings must deny reading this file. Only real runs can show that this holds; I have not checked it.
+- With the sandbox off, any agent can read it. With the token an agent can read what the human sends to the bot, and write to the human as the bot.
+  It can't write to the teams as the human that way, but such an agent can already do that on this Mac.
+
+**What leaves the machine:** every answer meant for the human, in full, with the names of team and member. Bot chats are not end-to-end encrypted, so Telegram can read them. A setting "short" sends only "Web team, lead: answered".
+Text goes as plain text with link previews off, or Telegram would open the links in it. Nothing is sent from teams the human leaves out in the plugin's settings. Pictures and files are not sent.
+
+**Plugin, or a program of its own?**
+
+| | Separate program on today's API | Plugin |
+|---|---|---|
+| Work in coteam | none | S + S + M, then S |
+| Starts and stops | by hand or with the system's own tools | with coteam |
+| New answers | reads `/api/overview` every few seconds, then a log for the full text | one feed with a cursor |
+| Settings, token | a file of its own, readable by every agent | in Settings, closed to sandboxed members |
+| Mark "via Telegram" | not possible today | yes |
+
+A separate program is the cheapest way to have it soon, and possible now. The plugin is better for everybody else, and most of its core work (the feed, the supervisor, secrets) also serves a
+cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,** first the half that only tells, then the half that writes.
+
+## 7. Risks, costs and decisions
 
 **Where a general system costs a lot:**
 1. **The page contract is the expensive part.** Fifteen names and nine events are a promise: every later change to the composer, the
@@ -376,14 +551,16 @@ to write a plugin with one button, in a scratch home.
    out today's mic and composer behaviour as written, and cost more than everything above.
 3. **Steps 6 and 7 rewrite tests.** Many page tests cut pieces out of `chat.js` by text.
 
-**The cheapest honest version** is this plan with a weak promise: `api: 1` may change in any release, and a plugin made for
+**The cheapest honest version** is stage 1 with a weak promise: `api: 1` may change in any release, and a plugin made for
 another number is switched off with a clear message instead of half working. Shipped plugins change in the same commit. A stable promise can
-wait for a third plugin. Stopping before step 7 makes no sense: voice would be gone, and the system would have no user.
+wait until one more plugin with a page part exists. This was decision 5 before; I take it as agreed unless the human objects.
+Stopping before step 7 makes no sense: voice would be gone, and the system would have no user. Stopping after stage 1 is fine.
 
 | Risk | What we do about it |
 |---|---|
 | The conversation breaks subtly: the mic hears the voice, or never reopens | steps 6 and 7 move code and don't improve it; same test cases; the human tries it |
 | Removed code comes back with something missing | the old tests come back first, then the code; the review compares with f46a2a3 |
+| Stage 1 blocks a later kind after all | the table "Room left for later" is part of the review of steps 1, 2 and 4 |
 | Steps 6 and 7 take longer than thought, and the human has no voice meanwhile | 3 to 5 are merged only when 6 can start at once |
 
 ### Decisions for the human
@@ -394,11 +571,13 @@ wait for a third plugin. Stopping before step 7 makes no sense: voice would be g
 2. **Where may plugins come from in the first version?**
    Shipped ones plus folders copied by hand; shipped only; or also install from a web address. *Recommended: shipped plus copied by hand. It costs almost
    nothing more than shipped only, and an installer needs updates and checks of its own.*
-3. **Is full trust in a plugin acceptable?**
-   Yes, with a clear note at the switch; or no, and page parts run in a separate frame (much bigger, and voice input would need another
-   design). *Recommended: yes.*
-4. **Unsandboxed agents could turn on or change a plugin. What then?**
-   Accept it and say so; or installed (not shipped) plugins work only while every live team has its sandbox on. The second is an honest
-   barrier, but the sandbox is off by default, so for most people such plugins would not work. *Recommended: accept and say so.*
-5. **What do we promise to people who write plugins?**
-   `api: 1` may change in any release, or it is kept stable from the start. *Recommended: may change, until a third plugin has proved it.*
+3. **Is full trust in a plugin with code acceptable, also when agents run without a sandbox?**
+   Such a plugin can do all the human can, and an agent outside the sandbox could turn one on or change it, as it can change coteam itself today.
+   Yes, and say so at the switch; or no: page parts run in a separate frame (much bigger, and voice input needs another design), and installed plugins work only while
+   every live team has its sandbox on. *Recommended: yes. Themes are checked by core and need no such trust.*
+4. **May Telegram only tell, or also write?**
+   Both send the answers through Telegram's servers. Only telling: nobody outside this Mac can start an agent. Also writing: whoever holds the phone or the account can.
+   *Recommended: first only tell (stage 3); decide on writing (stage 4) after using that for a while.*
+5. **Which later stages, and in which order?**
+   Themes are small. Telegram is medium, twice. Translation is the largest and costs a little with every new text. *Recommended: themes, then Telegram; translation only
+   when there is a language someone will use and keep up to date. Nothing in stage 1 depends on the answer.*
