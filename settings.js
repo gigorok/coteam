@@ -284,7 +284,7 @@ async function openAppSettings(sub, name) {  // on opening only: nothing here ch
 async function saveCfg(k, what, v, field, err) {  // the form stays as the human left it; only the CLI's state follows the answer
   const n = ++cfgSent; err.textContent = "";
   try {
-    const r = await api("/api/config", k === "terminal" ? { terminal: v } : { [k]: { [what]: v } }, null);
+    const r = await cfgSave(api("/api/config", k === "terminal" ? { terminal: v } : { [k]: { [what]: v } }, null));
     if (n < cfgDone) return;
     cfgDone = n; cfg = r;
   } catch (e) {
@@ -304,7 +304,7 @@ function ownModels(k) {
   const input = h("input", { id: `cfg-${k}-newmodel`, "aria-label": "Model id to add", placeholder: k === "claude" ? "claude-opus-5-6" : "gpt-6.3" });
   const draw = () => list.replaceChildren(...(cfg.models?.[k] || []).map(id => h("li", null, el("span", "mono", id),
     h("button", { type: "button", class: "small", "aria-label": `Remove ${id}`, onclick: () => save(ids => ids.filter(x => x !== id), () => input.focus()) }, "Remove"))));
-  const save = (change, done) => ownQ = ownQ.then(async () => {
+  const save = (change, done) => cfgSave(ownQ = ownQ.then(async () => {
     const n = ++cfgSent; err.textContent = "";
     try {
       // read again first: another tab or window may have changed the list since this page drew it
@@ -318,7 +318,7 @@ function ownModels(k) {
     const sel = $(`cfg-${k}-model`), v = sel?.value;  // none once the form is gone
     if (sel) sel.replaceChildren(h("option", { value: "" }, "CLI default"), ...modelChoices(k, v).map(([x, name]) => h("option", { value: x, selected: x === v }, name)));
     showModels();
-  });
+  }));
   const add = () => { const id = input.value.trim(); if (id) save(ids => [...new Set([...ids, id])], () => { if (input.value.trim() === id) input.value = ""; }); };
   input.onkeydown = e => e.key === "Enter" && add();
   draw();

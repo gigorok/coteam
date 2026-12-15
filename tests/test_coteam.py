@@ -2789,7 +2789,7 @@ const api = (u, body, t) => u === "/api/voices" ? new Promise(ok => { const v = 
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
-""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") \
+""" + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") + part(members, "async function loadCfgNow(") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
     + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let sayVoices", "\n") + part(settings, "function loadVoices(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
@@ -2945,6 +2945,31 @@ $("h-cli").value = "claude";
   o.focus = [$("app-form").inert, cfg.whisper?.model ?? null];
   finWith(fb, cw(true, "/new")); await so; await fo;
   o.focus.push($("app-form").inert, $("cfg-whisper-model")?.attrs.value ?? null);
+  // a load that starts while a save is on its way sends its GET only after the save (answered or failed), so it can't bring the old config back
+  const getsOut = () => calls.filter(c => c.u === "/api/config" && !c.body).length;
+  cfg = cw(true, "/old"); calls.length = 0; cfgErr = "";
+  saveCfg("whisper", "model", "", {}, el("span", "ferr", ""));  // Whisper switched off, say
+  const lp = loadCfg(); await tick(); o.pending = [getsOut()];
+  calls.shift().ok(cw(false, "")); await tick(); o.pending.push(getsOut());
+  finWith(take(), cw(false, "")); await lp; o.pending.push(cfg.whisper.ok);
+  // leave the tab and come back before the save is done: the form draws the saved path
+  cfg = cw(true, ""); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/new", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const back = openAppSettings("whisper"); await tick(); o.back = [$("app-form").inert, getsOut()];
+  calls.shift().ok(cw(true, "/m/new")); await tick();
+  finWith(take(), cw(true, "/m/new")); await back; o.back.push($("app-form").inert, $("cfg-whisper-model").attrs.value);
+  // a save that fails: the load goes on and the form shows the old value
+  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
+  saveCfg("whisper", "model", "/m/bad", $("cfg-whisper-model"), el("span", "ferr", ""));
+  const bad = openAppSettings("whisper"); await tick(); o.fail = [getsOut()];
+  calls.shift().no(new Error("nope")); await tick(); o.fail.push(getsOut());
+  finWith(take(), cw(true, "/m/old")); await bad; o.fail.push($("cfg-whisper-model").attrs.value);
+  // "Your models" queues its own saves: a load waits for them too
+  cfg = conf(true); calls.length = 0; drawAppSettings();
+  { const nb = $("cfg-codex-newmodel"); nb.value = "gpt-q"; nb.onkeydown({key: "Enter"}); }
+  const lo = loadCfg(); await tick(); o.ownload = [calls.length];
+  calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-q"]}}); await tick(); answer("/api/models", modelList); await tick(); o.ownload.push(getsOut());
+  finWith(take(), {...conf(true), models: {codex: ["gpt-q"]}}); await lo; o.ownload.push(cfg.models.codex);
   // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
@@ -2969,6 +2994,10 @@ $("h-cli").value = "claude";
         self.assertEqual(out["race"], [True, "say:Silero xenia", True])
         self.assertEqual(out["focus"], [True, None, False, "/new"])
         self.assertEqual(out["loads"], [True, "/m2", True, "server down"])
+        self.assertEqual(out["pending"], [0, 1, False])  # the GET waits for the save, and so can't bring the old config back
+        self.assertEqual(out["back"], [True, 0, False, "/m/new"])  # the form draws the saved path
+        self.assertEqual(out["fail"], [0, 1, "/m/old"])  # a failed save doesn't hold the load
+        self.assertEqual(out["ownload"], [1, 1, ["gpt-q"]])  # "Your models" saves too
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
         dropped, kept = ["", ""], lambda v: [v, "ru-RU"]

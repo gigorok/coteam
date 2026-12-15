@@ -85,7 +85,12 @@ function showEfforts() { $("h-effort").replaceChildren(h("option", { value: "" }
 let cfg = {}, cfgErr = "";  // /api/config: per CLI {on, path, installed, model, effort}; cfgErr: why it didn't load (cfg stays the last good one)
 let cfgSent = 0, cfgDone = 0, cfgLoad = 0;  // save numbers (settings.js): an answer older than one already applied is stale; load numbers: the same
 let cfgLast = null;  // the newest load's promise
-function loadCfg() { return cfgLast = loadCfgNow(++cfgLoad, cfgSent); }
+const cfgSaving = new Set();  // saves on their way (settings.js): a load's GET goes out only after them, so it can't be answered from the old config
+const cfgSave = p => { const q = p.finally(() => cfgSaving.delete(q)); cfgSaving.add(q); return q; };  // a save never waits for a load, so no deadlock
+async function loadCfg() {
+  const n = ++cfgLoad;
+  return cfgLast = (async () => { while (cfgSaving.size) await Promise.allSettled([...cfgSaving]); return loadCfgNow(n, cfgSent); })();
+}
 async function loadCfgNow(n, sent) {  // each on its own: a failed config keeps the model and effort lists
   const [c, m, e] = await Promise.allSettled(["/api/config", "/api/models", "/api/efforts"].map(u => api(u, null, null)));
   if (n !== cfgLoad) return cfgLast;  // a newer load: its caller waits for that one, so it draws from fresh data
