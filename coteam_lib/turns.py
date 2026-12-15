@@ -17,6 +17,7 @@ from . import core
 from .core import *
 from .roster import *
 from .messages import *
+from .plugins import *
 from .clis import *
 
 

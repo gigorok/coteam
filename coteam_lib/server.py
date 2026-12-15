@@ -143,6 +143,14 @@ def serve(port):
                     return self.reply(200, EFFORTS)
                 if u.path == "/api/config":  # app-wide, so before the team switch
                     return self.reply(200, app_config())
+                if u.path == "/api/plugins":  # app-wide: every plugin, found and checked on each read
+                    return self.reply(200, plugins_view())
+                if u.path.startswith("/plugins/"):  # a plugin's page.mjs or page.css, only while it is on; anything else is one 404
+                    _, _, pid, name = (u.path.split("/") + ["", ""])[:4]
+                    data = plugin_page(pid, name) if u.path.count("/") == 3 else None
+                    if data is None:
+                        return self.reply(404, {"error": "not found"})
+                    return self.reply(200, data, PAGE_TYPES[name], [("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")])
                 if u.path == "/api/voices":  # Silero's, for any team
                     return self.aside(lambda: (voices(), "application/json"))
                 if u.path == "/api/spoken":  # every team's spoken summaries after a cursor, from one file
@@ -245,6 +253,10 @@ def serve(port):
                     return self.aside(lambda: speak(b.get("voice"), b.get("text")))
                 if self.path == "/api/transcribe":
                     return self.aside(lambda: ({"text": transcribe(b.get("audio"), b.get("lang"), b.get("prompt"))}, "application/json"))
+                if self.path == "/api/plugin":  # only what changes: `on`, `settings`; answers with the whole list
+                    return self.reply(200, plugin_set(b.get("id"), b.get("on"), b.get("settings")))
+                if self.path == "/api/plugin-call":
+                    return self.aside(lambda: plugin_call(b.get("id"), b.get("call"), b.get("args")))
                 if self.path == "/api/config":
                     saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
                     keep_awake()  # a changed mode applies now, not at the next tick

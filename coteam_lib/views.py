@@ -21,6 +21,7 @@ from .settings import *
 from .roster import *
 from .messages import *
 from .clis import *
+from .plugins import *
 from .teams import *
 from .turns import bg_tasks, read_pid, run_file, turn_topic
 
@@ -267,20 +268,6 @@ def silero_speak(speaker, text):
     if len(audio) <= 44:  # nothing, or the header `wave` writes with no frames: it would play as silence, with no fallback
         raise Err("silero wrote no audio")
     return audio
-
-
-def run_group(argv, timeout, stdin=None):
-    """argv's stdout (`stdin`: bytes to give it), in a process group of its own, so the timeout kills a wrapper's workers too."""
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, start_new_session=True) as p:
-        try:
-            out = p.communicate(stdin, timeout=timeout)[0]
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            raise  # leaving the block waits for it
-    if p.returncode:
-        raise subprocess.CalledProcessError(p.returncode, argv[0])
-    return out
 
 
 WHISPER_TIMEOUT = 60  # seconds
