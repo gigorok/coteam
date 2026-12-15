@@ -538,7 +538,8 @@ def draft(name, topic=None):
             raw = f.read(DRAFT_MAX + 1)
         d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
         ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
-        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or d.get("topic") == topic) else None  # the file's own topic: the next turn may have started
+        # the file's own topic and turn id: the next turn may have started, and a move since the draft began puts it elsewhere
+        return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or eff_topic(d, read_moves(name)) == topic) else None
     except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
         return None
 
@@ -660,13 +661,21 @@ def last_worked(name, entries):
     return next((e["ts"] for e in reversed(entries) if e["from"] == name and e["kind"] in ("msg", "tool", "result") and not e.get("incoming")), None)
 
 
+def moves_gen(name):
+    """Changes whenever a turn of this member's chat is moved to another topic, so the open chat knows to read its log again."""
+    try:
+        return os.lstat(run_file(f"{name}.moves.json")).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     topics = read_topics()
     return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
              "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")), "voice": m.get("voice") is True,
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
+             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
              "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
              "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
@@ -687,6 +696,9 @@ def starts_turn(e, name):
     return bool(e.get("incoming")) or e["kind"] == "reply" or e["kind"] == "msg" and e["from"] != name
 
 
+TURN_IN_LINE = re.compile(r'"turn": "([0-9a-f]{12})"')  # as log() writes it
+
+
 def log_marks(name):
     """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
     with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
@@ -694,16 +706,17 @@ def log_marks(name):
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
-        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        key = (st.st_ino, st.st_size, st.st_mtime_ns, moves_gen(name))  # a turn moved to another topic counts there
         if p in MARKS and MARKS[p][0] == key:
             return MARKS[p][1:]
+        moves = read_moves(name)
         text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
     except (OSError, Err):
         return {}, {}
     last, answers, asker = {}, {}, "you"  # asker: whose line started the turn; unknown counts as the human
     # shortcut: a changed log is reread whole, for every active member; keep the times apart if logs get big
     for line in text.splitlines():
-        if not any(word in line for word in ('"topic"', '"result"', '"incoming"', '"msg"', '"reply"')):  # tool lines are most of a log
+        if not any(word in line for word in ('"topic"', '"turn"', '"result"', '"incoming"', '"msg"', '"reply"')):  # tool lines are most of a log
             continue
         try:
             e = log_entry(line)
@@ -713,11 +726,11 @@ def log_marks(name):
             continue
         if starts_turn(e, name):
             asker = e["from"]
-        topic = e.get("topic")
-        if topic_id(topic):
-            last[topic] = e["ts"]
-        elif topic is not None:
+        if e.get("topic") is not None and not topic_id(e["topic"]) and e.get("turn") not in moves:
             continue
+        topic = eff_topic(e, moves)
+        if topic:
+            last[topic] = e["ts"]
         if e["kind"] == "result" and (e.get("to") == "you" and (topic or asker == "you") or not topic and name == "lead"):
             times = answers.setdefault(topic, [])
             times.insert(0, e["ts"])
@@ -734,7 +747,8 @@ def topic_marks(name, on, topics):
     if not mine:
         return []
     last, answers = log_marks(name)
-    waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
+    moves = read_moves(name) if on else {}
+    waiting = Counter(line_topic(l, moves) for l in read("queue", f"{name}.jsonl").splitlines()) if on else {}
     running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
     return [{**t, "last": last.get(t["id"], t["created"]), "answered": answers.get(t["id"], [None])[0], "answers": answers.get(t["id"], []), "queued": waiting.get(t["id"], 0),
              "running": running == t["id"]} for t in mine]
@@ -752,14 +766,29 @@ def read_log(name, after, limit=0, before=None, topic=None):
     end = len(lines) if before is None else max(0, min(before, len(lines)))
     start = after if limit <= 0 else 0 if topic else max(0, end - limit)
     entries, at = [], []
+    moves = read_moves(name)
+    into = {t for t, m in moves.items() if m["topic"] == topic} if topic else ()  # the turns moved into this topic
     for i, line in enumerate(lines[start:end], start):
-        if topic and topic not in line:  # not worth parsing
+        if topic and topic not in line and not into.intersection(TURN_IN_LINE.findall(line)):  # not worth parsing
             continue
         try:
             e = log_entry(line)
         except ValueError:  # one bad line must not break every poll; next still counts it
             continue
-        if is_entry(e) and e["kind"] != "result" and (not topic or e.get("topic") == topic):  # result: the feed's mark, the text is in the chat already
+        if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
+            continue
+        mv, was = moves.get(e.get("turn")), topic_id(e.get("topic"))
+        now_in = eff_topic(e, moves)
+        if mv:  # the turn was moved: where it is now; the incoming line also says by whom and from where
+            e.pop("topic", None)
+            e.update(topic_tag(now_in))
+            if e.get("incoming") and now_in != was:
+                e["filed"] = {"by": mv["by"], "from": was, "to": now_in}
+        if topic and was == topic and now_in != topic and e.get("incoming") and mv:  # moved away: the line alone, for the page to link on
+            e.pop("filed", None)
+            e["moved"] = {"to": now_in, "by": mv["by"]}
+            now_in = topic
+        if not topic or now_in == topic:
             # shortcut: members write their logs and queues, so one can forge `voice` here (spoken) or `page` there
             # (asks for a summary); if that matters, keep page marks and summaries in the run folder
             if not isinstance(e.get("voice", ""), str):  # members write their logs; the page speaks it

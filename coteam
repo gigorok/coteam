@@ -190,8 +190,7 @@ def main():
             note = fire(a.name, force=a.force)
             print(f"fired {a.name}" + (f" ({note})" if note else ""))
         elif a.cmd == "say":
-            # a member's say during a turn stays in that turn's topic; COTEAM_MEMBER=you (another team) leaves it behind
-            send(a.name, " ".join(a.text), topic=None if who() == "you" else os.environ.get("COTEAM_TOPIC"))
+            send(a.name, " ".join(a.text), topic=say_topic())
             print(f"queued for {a.name}")
         elif a.cmd == "schedule":
             if a.sub == "add":

@@ -2,6 +2,7 @@
 """Stands in for `claude -p --output-format stream-json`: records how it was called and echoes the prompt."""
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,7 +26,9 @@ if prompt.startswith("SLOW") and "stubborn" in prompt:  # before the call is rec
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
                         "member": os.environ.get("COTEAM_MEMBER"), "topic": os.environ.get("COTEAM_TOPIC")}) + "\n")
-if prompt.endswith("DELEGATE"):  # the member asks bob from inside its turn
+while "HOLDTAG" in prompt and not os.path.exists(os.environ["FAKE_HOLD"]):  # a test makes the file once the human has moved the message
+    time.sleep(0.05)
+if "DELEGATE" in prompt:  # the member asks bob from inside its turn
     subprocess.run(["coteam", "say", "bob", "sub task"], check=True, capture_output=True)
 if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" also ignores SIGTERM
     time.sleep(120)
@@ -52,8 +55,11 @@ OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tm
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 # VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it
-answer = "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "")
-final = answer + ("\n\n<voice>At the end.</voice>" if "VOICERESULT" in prompt else "")  # the block only in the result
+# PICK id: the answer starts with that topic's tag, as a member filing the message writes it (PICKR: only the result does)
+pick, pickr = (re.search(rf"\b{k} ([0-9a-f]{{8}})\b", prompt) for k in ("PICK", "PICKR"))
+tag = f"<topic>{pick[1]}</topic>" if pick else ""
+answer = tag + "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "")
+final = (f"<topic>{pickr[1]}</topic>" if pickr else "") + answer + ("\n\n<voice>At the end.</voice>" if "VOICERESULT" in prompt else "")  # the block only in the result
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
     # /compact as the real CLI streams it: a status event when it starts and one when it ends (a gate holds it between), then the boundary
@@ -80,7 +86,7 @@ for event in (
     # --include-partial-messages: the text arrives in deltas (shapes as the real CLI prints them); the gate holds the turn until FAKE_GATE exists
     *([{"type": "stream_event", "event": {"type": "message_start", "message": {"role": "assistant", "content": []}}, "parent_tool_use_id": None},
        {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}, "parent_tool_use_id": None},
-       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi <voice>Sp" if "STREAMVOICE" in prompt else "Hel"}}, "parent_tool_use_id": None},
+       {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": tag + ("Hi <voice>Sp" if "STREAMVOICE" in prompt else "Hel")}}, "parent_tool_use_id": None},
        *([{"type": "delay"},
           {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "SUB"}}, "parent_tool_use_id": "fg1"},  # a subagent's: not the member's
           {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}, "parent_tool_use_id": None},

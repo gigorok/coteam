@@ -343,6 +343,7 @@ function select(name) {
 // A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
 function openChat(name, id) {
   if (name !== current || id !== topic) hush();
+  if (name !== current) voiceWait.clear();  // left this chat, whichever way: its watch ends now, a topic's tab keeps it
   const key = name && chatKey(team, name, id);
   stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
@@ -575,7 +576,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id); }  // into the question's topic, from All too
+    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, true); }  // into the question's topic, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();
@@ -724,15 +725,52 @@ function reportParts(r, text, ts) {
   } }, "Original");
   return [reportCard(r, ts), h("div", { class: "body" }, md(r.rest, false, r.asks)), el("div", "original", text), b];
 }
+// What a drawn entry was drawn from, to tell what a later read of the log changes (reread).
+const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.filed ?? 0, e.moved ?? 0, e.text])}`;
+// Where a moved message is now, for the line by it: in the topic it went to ("here") or in All.
+function filedMark(f) {
+  const to = topicOf(f.to), from = topicOf(f.from)?.name ?? "No topic", you = f.by === "you";
+  const what = topic ? (you ? "Moved here by you" : "Filed here automatically") : `${you ? "Moved to" : "Filed in"} ${to?.name ?? "No topic"}${you ? " by you" : " automatically"}`;
+  return `${what} · from ${from}`;
+}
+// Where the topic it was sent in shows a moved message: one line with a link to it. Alone: no answer, no Reply or Pin.
+// shortcut: topic names in the lines are as they were when drawn; a rename shows once the log is drawn again
+function stubOf(e) {
+  const to = topicOf(e.moved.to), words = quoteParts(brief(e.text)), start = (words[1] || words[0].textContent || words[0]).trim();
+  const box = h("div", { class: "entry stub" }, h("span", { class: "stub-t" }, start), " ", h("span", { class: "stub-to" }, "↪ moved to ",
+    h("button", { class: "link", type: "button", onclick: guard(() => showMoved(e)) }, to?.name ?? "No topic"), e.moved.by === "you" ? " by you" : ""));
+  box._stub = e;
+  return box;
+}
+// Opens the topic a message was moved to (All for none) at the message.
+async function showMoved(e) {
+  openTopic(e.moved.to || "");
+  const at = openSeq;  // this open's: another chat opened while it loads takes nothing of this jump
+  for (let i = 0; i < 100 && (loadingLog || !next); i++) await new Promise(ok => setTimeout(ok, 50));
+  if (at !== openSeq) return;
+  const b = await entryOf(x => x._e && x._e.ts === e.ts && x._e.from === e.from && x._e.text === e.text, () => () => at === openSeq);
+  if (b) showEntry(b);
+}
+// A message of yours can move into an open topic, or out of any, by its turn (every line of its answer goes with it).
+function moveRows(e) {
+  const here = topicOf(e.topic)?.id || "", row = (id, name) => menuRow(guard(() => moveTurn(e, id)), h("span", { class: "g" }, id === here ? "✓" : ""), el("span", "tn", name));
+  return [el("div", "hd", "Move to"), row("", "No topic"), ...topicsOf(current).filter(x => !x.closed || x.id === here).map(x => row(x.id, x.name))];
+}
+async function moveTurn(e, id) {
+  if (id === (topicOf(e.topic)?.id || "")) return;
+  await api("/api/move", { name: current, turn: e.turn, topic: id }, team);
+  await loadMembers(); loadLog();  // the new moves number: the log is read again
+}
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
     const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
     if (e.kind === "block") {
       const [domain, cmd = ""] = e.text.split("\n"), box = el("div", "entry block");
-      box._blk = { t, name, domain, cmd: cmd.replace(/^\w+: /, ""), ts: e.ts }; box._key = pinKey(e);
+      box._blk = { t, name, domain, cmd: cmd.replace(/^\w+: /, ""), ts: e.ts }; box._key = pinKey(e); box._sig = sigOf(e); box._core = coreOf(e);
       log.append(box); paintBlock(box);
       continue;
     }
+    if (e.moved && e.kind === "msg") { const box = stubOf(e); box._sig = sigOf(e); box._core = coreOf(e); log.append(box); continue; }
     const thumbs = el("div", "thumbs");
     const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text), told = report ? report.rest : e.text;  // the card shows its own screenshots
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(told)) thumbWait.push({ box: thumbs, text: told, ts: e.ts });
@@ -746,7 +784,9 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, el("span", "who", who), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
+        e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a topic", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
+      e.filed && e.kind === "msg" && h("div", { class: "filed" }, filedMark(e.filed)),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
     if (asks.length) wireChoices(box, asks, who, e.text, name, t);
     if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
@@ -763,7 +803,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       src._open = true;
     }
     if (e.kind === "event" && e.from === "coteam" && e.text.startsWith("spend cap reached")) box.classList.add("capnote");
-    box._key = pinKey(e); box._e = e;  // _e: pinKey is a short hash, a search hit is matched by the entry itself
+    box._key = pinKey(e); box._e = e; box._sig = sigOf(e); box._core = coreOf(e);  // _e: pinKey is a short hash, a search hit is matched by the entry itself
     if (unseenAfter !== null && e.kind === "msg" && e.from === name && e.ts > unseenAfter) {
       log.append(unreadLine());
       unseenAfter = null;
@@ -787,10 +827,14 @@ function older() {
   return loadingOlder;
 }
 async function loadOlder() {
-  const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older");
+  const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older"), key = logKey;
   if (!btn) return;
-  const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
-  if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
+  let d, was;
+  do {
+    was = movesSeen.get(key);
+    d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
+    if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
+  } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
   btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
   draw(d.entries, w, name, t, []);
@@ -804,42 +848,89 @@ async function loadOlder() {
   drawPins(); showThumbs();
 }
 
+// A move changes lines already drawn, so the drawn log can be older than the server's moves (the number /api/members has): the open chat
+// reads from its first drawn line again (reread) and draws only from where the lines differ. Not while a text is selected in the log or the
+// Move menu is open: it would be lost; the next poll tries again (so it does for an answer that finds one begun, or Show older done, meanwhile).
+const movesSeen = new Map();  // chatKey: the moves number the drawn log was read at
+const movesNow = () => members.find(m => m.name === current)?.moves;
+const selecting = () => { const x = getSelection(); return !!x && !x.isCollapsed && $("log").contains(x.anchorNode); };
+const holding = () => selecting() || $("tp-menu").matches(":popover-open");
+const behind = () => movesNow() !== undefined && movesSeen.has(logKey) && movesSeen.get(logKey) !== movesNow();  // the drawn log is older than the moves
+const rereadable = () => !!next && behind() && !holding();
+const coreOf = e => `${e.ts}|${e.from}|${e.kind}|${e.text}`;  // the same message, moved or not
+const coreAt = n => (n.classList.contains("tools") ? n.children[1] : n)?._core;  // of a node in #log
+const drawnBoxes = () => [...$("log").children].flatMap(n => n.classList.contains("tools") ? [...n.children].slice(1) : [n]).filter(b => b._sig);
+// fresh: the log's entries from its first drawn line on. Removes what is drawn from the first difference on; returns {redo: what to
+// draw in its place, tail: what is new since the last poll (trailing entries of no drawn message), restore: after drawing, puts the
+// reader's place back}, or null when nothing differs.
+// shortcut: from the first difference on is drawn again, so an open tool group or a loaded thumbnail below it starts over, and so does
+// the New line there; a topic's lines moved in from before the first drawn one aren't shown (Show older brings them)
+function cut(fresh) {
+  const log = $("log"), have = drawnBoxes();
+  let i = 0;
+  while (i < fresh.length && i < have.length && have[i]._sig === sigOf(fresh[i])) i++;
+  if (i === have.length && i === fresh.length) return null;
+  const group = have[i]?.closest(".tools"), from = group || have[i];  // a tool group is redrawn whole
+  if (group) i = have.indexOf(group.children[1]);
+  const seen = new Set(have.map(b => b._core));
+  let k = fresh.length;
+  while (k > i && !seen.has(coreOf(fresh[k - 1]))) k--;
+  const top = log.getBoundingClientRect().top, y = n => n.getBoundingClientRect().top - top;
+  const anchor = pinned ? null : [...log.children].find(n => coreAt(n) && n.getBoundingClientRect().bottom > top), off = anchor && y(anchor), at = anchor && coreAt(anchor);
+  draftBox?.remove();
+  if (from) [...log.children].slice([...log.children].indexOf(group || from)).forEach(n => n.remove());
+  const kids = [...log.children];
+  lastIn = kids.reverse().find(n => n._in) || null;
+  if (lastIn) lastIn._open = [...log.children].slice([...log.children].indexOf(lastIn) + 1).some(n => n._answer);
+  const restore = () => {
+    const same = anchor && !anchor.isConnected && [...log.children].find(n => coreAt(n) === at);
+    if (same) { log.scrollTop += (y(same) - off) / uiZoom(); lastTop = log.scrollTop; }
+  };
+  return { redo: fresh.slice(i, k), tail: fresh.slice(k), restore };
+}
 async function loadLog() {
   if (view !== "team" || tab !== "chat" || !current || loadingLog) return;
   loadQueue();
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next, opened = openSeq;
+  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest;
   const over = turnOver();  // before the request too
   const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
   const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
-    const d = await api(`/api/log/${name}?${after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
+    const d = await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
+    if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
     if (first && d.start > 0) { oldest = d.start; log.prepend(h("button", { class: "small older", type: "button", onclick: guard(older) }, "Show older")); }
+    if (first || re) movesSeen.set(key, gen);
     const had = log.querySelector(":scope > .unread-line");  // catchUp's, over what was drawn before
     // left above the view (New messages ↓, or a scroll to the bottom): this load doesn't go back to it
     const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
-    if (d.entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
-    draw(d.entries, log, name, t, fresh, had ? null : since);
-    if (d.entries.length) { settleChoices(); drawSeps(); }
+    let entries = d.entries, redo = [], restore;  // entries: the new ones; redo: what a move changed, drawn again first
+    if (re) ({ redo, tail: entries, restore } = cut(d.entries) || { redo: [], tail: [] });
+    if (entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
+    draw(redo, log, name, t, []);
+    draw(entries, log, name, t, fresh, had ? null : since);
+    restore?.();
+    if (entries.length || redo.length) { settleChoices(); drawSeps(); if (redo.length) { drawPins(); if (was) toBottom(); } }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
     since = null;  // answers arriving while the chat is shown get no divider
     // shortcut: when the whole window is unseen, the first unread answer may be older than it: the divider goes on top and stays there after Show older
-    if (line && first && d.start > 0 && d.entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
+    if (line && first && d.start > 0 && entries[0].ts > seenAt) log.querySelector(":scope > .older").after(line);
     next = d.next;
-    if (d.entries.length && (was || (line && !had))) {  // a reader who scrolled up from an earlier placement stays put
+    if (entries.length && (was || (line && !had))) {  // a reader who scrolled up from an earlier placement stays put
       toBottom();
       // the divider (unless all below it is in view), or else a message taller than the log, stops with its top in view
       const stop = line || (!first && fresh.find(b => b.offsetHeight > log.clientHeight));
       if (line && !log.offsetParent) lineWait = line;  // another tab is shown: nothing to measure yet
       else if (stop) showFrom(stop);
-    } else if (d.entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
+    } else if (entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (view === "team" && tab === "chat") { readAloud(d.entries, name, opened); listenAgain(over); }  // not if left mid-request
-    if (log.offsetParent) { readTopics(known); readLog(); }  // a hidden log reads nothing; catchUp marks it once shown
+    if (view === "team" && tab === "chat") { readAloud(re ? [] : entries, name, opened); listenAgain(over); }  // not if left mid-request
+    // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); only a watched message's is, by watchVoice, so a Reply's or choice's answer that arrives in the same reread as a move is never spoken
+    if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
@@ -863,13 +954,56 @@ const player = new Audio();  // one for all: the `say` summaries play one after 
 let sayLine = Promise.resolve(), sayBlocked = false;
 const drawHush = () => { $("hush").hidden = !talking.size; };
 function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve(); synth.cancel(); player.pause(); drawHush(); } }  // wherever Stop voice goes out of sight
-function leaveChat() { heardSeq = -1; hush(); unmic(); }  // and what arrives while away stays unread
+function leaveChat() { heardSeq = -1; voiceWait.clear(); hush(); unmic(); }  // and what arrives while away stays unread: no watch goes on
+// A message sent into a chat with open topics may be filed in another, where the open tab's log has no answer to it (or the tab only
+// sees it as a moved line, which isn't read). Its turn (/api/say's) is watched in the chat's whole log, by a poll of its own that the
+// chat doesn't wait for, for as long as the member works on it, and its summaries are read from there, once (said).
+// shortcut: one more request per poll while such a turn runs, wherever the reader is in this chat; left, or another chat, drops the watch
+const voiceWait = new Map(), said = new Set();  // voiceWait: turn -> {t, name, at: the members list it was sent before}
+let voiceAt = 0, watching = false;  // voiceAt: the whole log's lines read so far
+const WATCH_WAIT = 10000;  // a watch's read that doesn't answer in this long counts as failed; so does a watch of a member idle this long
+function watchTurn(id, t, name) {
+  for (const [k, w] of voiceWait) if (w.t !== t || w.name !== name) voiceWait.delete(k);
+  if (!voiceWait.size) voiceAt = 0;  // another chat's lines are numbered otherwise
+  voiceWait.set(id, { t, name, at: memSeq });
+}
+async function watchVoice() {
+  let gone = false;
+  for (const [k, w] of voiceWait) {
+    const m = members.find(x => x.name === w.name), idle = w.t === team && memAt > w.at && !!m && !m.busy && !m.queued;
+    if (w.t !== team || w.name !== current) voiceWait.delete(k);
+    else if (!idle) w.idle = 0;
+    else if (!w.idle) w.idle = Date.now();
+    else if (Date.now() - w.idle >= WATCH_WAIT) { voiceWait.delete(k); gone = true; }  // idle for long, and the reads fail or hang: go on without it
+  }
+  if (!voiceWait.size) { voiceAt = 0; if (gone) listenAgain(); return; }
+  if (watching) return;
+  watching = true;
+  let timer;
+  const name = current, t = team, seen = memAt, m = members.find(x => x.name === name), idle = !!m && !m.busy && !m.queued;  // as known before the read
+  try {
+    const d = await Promise.race([api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`, undefined, t),
+      new Promise((ok, no) => { timer = setTimeout(() => no(new Error("the answer watch got no reply")), WATCH_WAIT); })]);  // a late reply is ignored
+    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !voiceWait.size) return;
+    voiceAt = d.next;
+    speakAnswers(d.entries.filter(e => voiceWait.has(e.turn)), name);
+    // a turn is over when a members list asked for after the send says idle: this read, which started later, has everything up to it
+    if (idle) for (const [k, w] of voiceWait) if (seen > w.at) voiceWait.delete(k);
+    listenAgain();  // a conversation waited for this: the mic, unless the answers just found are being read (their end does it)
+  } finally { watching = false; clearTimeout(timer); }
+}
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
+  if (tail) speakAnswers(entries, name);
+}
+function speakAnswers(entries, name) {
   // an answer that lands while the mic is capturing isn't read (it would be heard): a conversation listens only after one
-  if (!tail || !synth || mic?.capturing || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
+  if (!synth || mic?.capturing || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
   for (const e of entries) {
     if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
+    const key = e.turn && `${e.ts}|${e.turn}|${e.voice}`;
+    if (key && said.has(key)) continue;  // the tab and the whole log may both have it
+    if (key) said.add(key);
     const u = new SpeechSynthesisUtterance(e.voice);
     let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
     const over = () => { talking.delete(u); drawHush(); listenAgain(); };
@@ -1137,7 +1271,7 @@ function turnOver() {
 // so every summary that load had is queued by now (a playback's end has none to tell).
 function listenAgain(over) {
   if (over && over === talk?.send) over.read = true;
-  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending) return;
+  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending || [...voiceWait.values()].some(w => w.t === team && w.name === current)) return;  // a watched answer may still come
   delete talk.send;
   poll(listen)();
 }
@@ -1173,12 +1307,15 @@ function dropDraft(key) {
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
 
 // The one way a message is sent (the composer and the Cmd+K palette).
-async function sendTo(t, name, text, files = [], topic) {
+// fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
+async function sendTo(t, name, text, files = [], topic, fixed) {
   const mine = t === team && name === current && talk, send = {};
   if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
-  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic } }, t)); }
+  let r;
+  try { r = await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true } }, t)); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
+  if (r?.turn && !fixed && members.find(m => m.name === name)?.voice && topicsOf(name).some(x => !x.closed)) watchTurn(r.turn, t, name);  // it may be filed elsewhere
 }
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
@@ -1196,10 +1333,11 @@ async function sendMessage() {
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
-  if (text && replyTo && !text.startsWith("/")) text = quoted(replyTo, text);
+  const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
+  if (fixed && text) text = quoted(replyTo, text);
   if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
   const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
-  await sendTo(t, name, text, files, into);
+  await sendTo(t, name, text, files, into, fixed);
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -1287,7 +1425,7 @@ async function entryOf(match, watch = () => () => true) {
 function showEntry(b) {  // scrolls the log to it and flashes it
   const l = $("log");
   l.scrollTop = b.offsetTop - l.offsetTop - 6;
-  lastTop = l.scrollTop; pin(false);
+  lastTop = l.scrollTop; pin(l.scrollHeight - l.scrollTop - l.clientHeight < 1);  // a log that fits is still at its bottom: no ↓
   b.classList.add("hl"); setTimeout(() => b.classList.remove("hl"), 1500);
 }
 async function jumpPin(p) {
@@ -2079,6 +2217,7 @@ function drawShut() {
 function drawTopics() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
   const cur = topic ? topicOf(topic) : null, strip = $("topics");
+  $("log").classList.toggle("has-topics", !!list.length && !ro);  // the Move buttons show only where there is a topic to move to
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
   $("tpin").hidden = !cur;
