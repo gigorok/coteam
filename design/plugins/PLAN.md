@@ -389,6 +389,9 @@ voice, but nothing asks for it.
 - **Check:** today's voice and feed tests (`test_voice`, `test_voice_all_chats`, `test_spoken_*`, `test_topic_tag_with_voice`), now with a test plugin
   that has the real note: same prompts, same cuts. New: forged fields on a queue line, a plugin off or gone still has its block cut,
   two plugins at once, a broken manifest doesn't stop the turn.
+- **Built:** helpers in `plugins.py` (`turn_plugins`, `asked_plugins`, `turn_note`, `split_cuts`, `hold_back`, `feed_add`, `plugin_feed`); `feed_cut` in `turns.py`.
+  A non-dict value for a known plugin still counts as asked, with no fields. The second log entry that carried a result-only summary is gone: the
+  summary lives in the feed alone, and `voice` is no log key any more. The page still sends `voice` and reads `/api/spoken` until step 3.
 - **Known effect:** a member asked for summaries before this step may now and then still write a `<voice>` block without being asked. It shows as text
   until the first message sent with the plugin on.
 

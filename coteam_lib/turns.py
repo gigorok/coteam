@@ -169,98 +169,14 @@ def team_links():
 
 DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 
-# Added to the prompt of a page message sent with the page's voice switch on; the chat shows only what the human typed
-VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
-              "<voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, "
-              "numbers, lists or markdown.{gender}]")
-VOICE_GENDER = {"f": " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer).",
-                "m": " It is spoken in a man's voice: where the language marks the speaker's gender, use masculine forms for yourself in the summary (not in the answer)."}
-VOICE_WHICH = "the language of the question"  # no voice chosen on the page: the browser's own reads it
-VOICE_BLOCK = re.compile(r"<voice>((?:(?!</?voice>).)*)</voice>\s*\Z", re.S)  # only the last one, at the very end
-# What a draft holds back: a tag still being written, or the block at its end (open, or closed with nothing after)
-# shortcut: a literal <voice> in prose, with no backtick after it, holds back the rest until the answer arrives
-DRAFT_TAIL = re.compile(r"<(?:v(?:o(?:i(?:ce?)?)?)?)?\Z|<voice>(?:(?!</?voice>)[^`])*(?:</voice>\s*)?\Z")
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
 
 
-SPOKEN_MAX = 128 * 1024  # bytes of the feed: the newest half stays when it grows past this
-SPOKEN_PAGE = 50  # items a read gives at most
-SPOKEN_WAIT = 1.0  # seconds a turn waits for the feed's lock before it gives its summary up
-
-
-def spoken_text(p):
-    """The feed's text: "" for a file that isn't there. Anything else that fails (open_safe's Err: a cut racing the read, or a
-    file that isn't plain) is retried once, then raised: it is not an empty feed, so a cursor must not take it for one."""
-    for i in range(2):
-        try:
-            with open_safe(p, "r") as f:
-                return f.read()
-        except FileNotFoundError:
-            return ""
-        except Err:
-            if i:
-                raise
-            time.sleep(0.05)
-
-
-def spoken_items(text):
-    """The feed's items (ids rising), shape-checked: the file is coteam's own, but a damaged line is skipped like a log's."""
-    out = []
-    for line in text.splitlines():
-        try:
-            e = log_entry(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and type(e.get("id")) is int and isinstance(e.get("text"), str) and (not out or e["id"] > out[-1]["id"]):
-            out.append({k: e.get(k) if isinstance(e.get(k), str) else None for k in ("ts", "team", "team_name", "member", "display", "topic", "turn")}
-                       | {"id": e["id"], "text": e["text"]})
-    return out
-
-
-def add_spoken(name, m, said, msg):
-    """Append one spoken summary to ROOT/spoken.jsonl, the feed of every team's answers to the human's page messages (`GET
-    /api/spoken`). Turns run in processes of their own, so it is a file: one lock, ids rising by one, the newest half kept when
-    it grows. Best effort: a failure here never fails the turn, and a lock held for SPOKEN_WAIT gives the summary up rather than
-    stall the turn's events. It keeps the names as of now, so a renamed, fired or archived one is no lookup later. The topic is
-    the turn's now (a filing counts); the lines are plain json.dumps (ASCII escapes), so a lone surrogate or U+2028 in a text or
-    name can't fail the write or split a line; a last line a crash left without its newline is ended first, so it can't swallow this one.
-    shortcut: a deleted file restarts the ids at 1; a page holding a higher cursor is told the new end and skips what came since."""
-    p = core.ROOT / "spoken.jsonl"
-    with contextlib.suppress(Err, OSError, ValueError):  # a ValueError (a bad character) never fails the turn either
-        with locked(None, block=False, wait=SPOKEN_WAIT, at=core.ROOT / "spoken.jsonl.lock") as got:
-            if not got:
-                return
-            text = spoken_text(p)
-            items = spoken_items(text)
-            item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM),
-                    "member": name, "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn"), "text": said}
-            line = json.dumps(item) + "\n"
-            with open_safe(p, "a") as f:
-                f.write(("\n" if text and not text.endswith("\n") else "") + line)
-            if p.stat().st_size > SPOKEN_MAX:
-                keep = items[len(items) // 2:] + [item]
-                replace_safe(p, "".join(json.dumps(i) + "\n" for i in keep))
-
-
-def spoken(after=None):
-    """{next, items}: the summaries after the cursor `after` (the `next` of an earlier answer), SPOKEN_PAGE at most. Without a
-    cursor only `next`, so history is never read; a cursor past the end (the file was replaced) gets the end back. A feed that
-    can't be read is an error (Err), never an empty feed, so a cursor never goes back for it."""
-    items = spoken_items(spoken_text(core.ROOT / "spoken.jsonl"))
-    end = items[-1]["id"] if items else 0
-    if after is None:
-        return {"next": end}
-    new = [i for i in items if i["id"] > after][:SPOKEN_PAGE]
-    return {"next": new[-1]["id"] if new else min(after, end), "items": new}
-
-
-def split_voice(text):
-    """(the text to show, the spoken summary or ""). An answer that is only the block shows the summary's words."""
-    m = VOICE_BLOCK.search(text)
-    if not m:
-        return text, ""
-    said = " ".join(m[1].split())
-    return text[:m.start()].rstrip() or said or text, said[:1000]
+def feed_cut(pid, name, m, msg, text):
+    """One block's text to the plugin's feed, with the names as of this turn. The topic is the turn's now (a filing counts)."""
+    with contextlib.suppress(Err, OSError, ValueError):  # best effort: a feed never fails the turn
+        feed_add(pid, {"team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM), "member": name,
+                       "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn")}, text)
 
 
 # Added to the prompt of a page message sent into a chat that has open topics: the member files it, in its answer's first words
@@ -295,14 +211,23 @@ def run_turn(name, msg):
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
-    # the page's switch travels with the message (`voice: true`). The roster's `voice` is the mark that the member was ever asked,
-    # so its session may go on adding blocks (a later message from the lead, the switch off): cut them too.
-    asked = msg.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
-    voiced = asked or "voice" in m
+    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines); each adds
+    # its note, and the tags the member was ever asked for (`cuts`) stay cut from every answer, as its session may go on writing
+    # them (a later message from the lead, the plugin turned off or gone).
+    parts, asked = {}, {}
+    if msg.get("page") is True and not SLASH.match(msg["text"]):
+        try:
+            parts = turn_plugins()
+            asked = asked_plugins(msg.get("plugins"), parts)
+        except Exception:  # nothing in a plugin may fail a turn
+            parts, asked = {}, {}
+    new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
-        if asked:
-            r[name].setdefault("voice", False)  # no migration: an old flag, true or false, already marks the member
+        if new:
+            r[name]["cuts"] = cuts = list(dict.fromkeys([*cut_tags(r[name].get("cuts")), *new]))
+        else:
+            cuts = cut_tags(r[name].get("cuts"))
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
@@ -313,10 +238,8 @@ def run_turn(name, msg):
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
                                    where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
-    if asked:
-        lang = voice_lang(msg.get("lang"))  # the chosen voice's: it can't read another language (Silero is Russian only)
-        prompt += VOICE_NOTE.format(lang=f"the language with the tag {lang}, even if the question or the answer is in another language" if lang else VOICE_WHICH,
-                                  gender=VOICE_GENDER.get(voice_gender(msg.get("gender")), ""))
+    for pid, given in asked.items():
+        prompt += turn_note(parts[pid], given)
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
@@ -414,8 +337,7 @@ def run_turn(name, msg):
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
-    heard = ""  # the spoken summary logged with `answer`
-    pending = ""  # the last summary a text event had since the last result: what a result with none of its own gives the feed
+    pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -436,7 +358,7 @@ def run_turn(name, msg):
                     draft += value
                     if offered and not picked:  # the tag is whole: file the turn now, so the draft shows in its topic
                         file_turn(draft)
-                    shown = DRAFT_TAIL.sub("", draft) if voiced else draft  # the block being written isn't shown
+                    shown = hold_back(draft, cuts)  # the block being written isn't shown
                     if offered:  # nor is the tag
                         shown = "" if tag_pending(shown) else split_topic(shown)[0]
                     # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
@@ -471,10 +393,10 @@ def run_turn(name, msg):
                     value = file_turn(value)
                     if not value.strip():  # only the tag
                         continue
-                value, said = split_voice(value) if voiced else (value, "")
-                tlog(name, value, **({"voice": said} if said and asked else {}))
-                answer, heard = value, said
-                pending = said or pending
+                value, said = split_cuts(value, cuts)
+                tlog(name, value)
+                answer = value
+                pending.update({t: v for t, v in said.items() if v})
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -494,19 +416,18 @@ def run_turn(name, msg):
                 done = True
                 if offered:
                     value = file_turn(value)
-                value, said = split_voice(value) if voiced else (value, "")
+                value, said = split_cuts(value, cuts)
                 text = value or answer
-                feed, pending = said or pending, ""  # whatever becomes of this result, its summary is not the next one's
+                feed, pending = {**pending, **{t: v for t, v in said.items() if v}}, {}  # whatever becomes of this result, its blocks are not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
-                        tlog(name, value, **({"voice": said} if said and asked else {}))
-                    elif said and asked and said != heard:  # only the result has the block: a line of its own, as for a bare block
-                        tlog(name, said, voice=said)
-                    # The feed gets a summary only here, once per result that is delivered: a turn that fails or is stopped
-                    # before one says nothing, and a summary said on the way and repeated by the result isn't twice
-                    if asked and feed:
-                        add_spoken(name, m, feed, msg)
+                        tlog(name, value)
+                    # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
+                    # before one says nothing, and a block said on the way and repeated by the result isn't twice
+                    for pid in asked:
+                        if feed.get(parts[pid].get("cut")):
+                            feed_cut(pid, name, m, msg, feed[parts[pid]["cut"]])
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
@@ -517,7 +438,7 @@ def run_turn(name, msg):
             elif kind == "error":
                 draft = ""
                 drop_draft()
-                pending = ""
+                pending = {}
                 if done:  # a later result failing must not lose the report already written
                     tlog("coteam", f"a later result failed: {value}", "error")
                 else:

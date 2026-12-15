@@ -735,10 +735,6 @@ def read_log(name, after, limit=0, before=None, topic=None):
             e["moved"] = {"to": now_in, "by": mv["by"]}
             now_in = topic
         if not topic or now_in == topic:
-            # shortcut: members write their queues, so one can forge `page` there (asks for a summary, so a feed item);
-            # if that matters, keep page marks in the run folder
-            if not isinstance(e.get("voice", ""), str):  # members write their logs; the page doesn't speak it (it reads the feed), only the type is kept
-                del e["voice"]
             entries.append(e)
             at.append(i)
     if topic and limit > 0:

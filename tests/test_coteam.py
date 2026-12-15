@@ -711,6 +711,26 @@ class CoteamTest(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
             self.assertIsNone(r.headers["Content-Security-Policy"])  # only the document carries it
 
+    VOICE = "spoken-summaries"
+    ASK = {VOICE: {}}  # what the page sends to ask for a summary
+
+    def plugins_on(self, ons):
+        """plugins.json as the human's Settings would write it: {id: bool}, the others as they are."""
+        p = self.root / "plugins.json"
+        cur = json.loads(p.read_text()) if p.exists() else {}
+        cur.update({k: {"on": v} for k, v in ons.items()})
+        p.write_text(json.dumps(cur))
+
+    def voice_plugin(self, pid=VOICE, cut="voice", on=True):
+        """A plugin whose turn part is the spoken summary's real note, with the block in <cut>, switched on."""
+        woman = " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer)."
+        self.plugin(pid, {"api": 1, "name": "Spoken summaries", "turn": {
+            "note": f"[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <{cut}>...</{cut}>: "
+                    "1-3 short sentences in plain words, in {lang}, with no code, paths, ids, numbers, lists or markdown.{gender}]",
+            "fields": {"lang": {"": "the language of the question", "*": "the language with the tag {value}, even if the question or the answer is in another language"},
+                       "gender": {"f": woman, "m": woman.replace("woman", "man").replace("feminine", "masculine")}}, "cut": cut}})
+        self.plugins_on({pid: on})
+
     def plugin(self, pid, manifest=None, **files):
         """A plugin in the scratch home's plugins folder: plugin.json (a dict, or text as given) and the other files (page_mjs=...)."""
         d = self.root / "plugins" / pid
@@ -1089,7 +1109,8 @@ elif call == "audio":
             self.assertEqual(code, 200)
             self.assertLess(time.monotonic() - t, 2.5)
         finally:
-            os.kill(child, 9)
+            with contextlib.suppress(ProcessLookupError):  # it may be gone already
+                os.kill(child, 9)
 
     def test_a_call_waiting_for_the_lock_sees_a_switch_made_by_another_server(self):
         self.calling_plugin()
@@ -7686,10 +7707,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
+        self.voice_plugin()
         self.coteam("hire", "rita", "--role", "r")
         self.background_api()
-        ever = lambda: json.loads((self.home / "roster.json").read_text())["rita"].get("voice", "never")  # the mark: ever asked
+        ever = lambda: json.loads((self.home / "roster.json").read_text())["rita"].get("cuts", "never")  # the mark: tags ever asked for
         entries = lambda name="rita": self.get_api(f"/api/log/{name}")["entries"]
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
 
         def turn(text, send):
             """rita's answer to one message: its log entry, and the prompt the CLI got."""
@@ -7704,55 +7727,49 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             answer, = [e for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]  # once, not again at the result
             return answer, next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
 
-        page = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text, "voice": True})[0], 200)
-        plain = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text})[0], 200)  # the switch off: voice false, or none at all
+        def page(text, **given):
+            self.assertEqual(self.post("/api/say", {"name": "rita", "text": text, "plugins": {self.VOICE: given}})[0], 200)
+        plain = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text})[0], 200)  # no plugin asked
         cli = lambda text: self.coteam("say", "rita", text)
         # off (the default): nothing is added, and an answer is left as it is
         self.assertEqual(ever(), "never")
         answer, prompt = turn("VOICEBLOCK never", plain)
-        self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK never", "echo: VOICEBLOCK never\n\n<voice>All\ndone.</voice>\n", False))
+        self.assertEqual((prompt, answer["text"], "voice" in answer, feed()), ("VOICEBLOCK never", "echo: VOICEBLOCK never\n\n<voice>All\ndone.</voice>\n", False, []))
         self.assertEqual(self.post("/api/voice", {"name": "rita", "on": True})[0], 404)  # the per-member switch is gone
-        # a page message: the prompt asks for the block, which comes back apart from the text
+        # a page message: the prompt asks for the block, which comes back apart from the text, in the plugin's feed
         answer, prompt = turn("VOICEBLOCK page", page)
         self.assertIn(note, prompt)
-        self.assertEqual((answer["text"], answer["voice"]), ("echo: " + prompt, "All done."))
+        self.assertEqual((answer["text"], "voice" in answer, ever(), feed()), ("echo: " + prompt, False, ["voice"], ["All done."]))
         self.assertIn("in the language of the question,", prompt)
-        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed tag is ignored
-        # (the message still goes), and a queue line a member wrote itself is checked again
+        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed one is ignored
+        # (the message still goes), and a queue line a member wrote itself is checked again (test_plugin_turn_fields_are_checked_again)
         said = "in the language with the tag ru-RU, even if the question or the answer is in another language,"
-        answer, prompt = turn("VOICEBLOCK lang", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": "ru-RU", "voice": True})[0], 200))
+        answer, prompt = turn("VOICEBLOCK lang", lambda t: page(t, lang="ru-RU"))
         self.assertIn(said, prompt)
         self.assertNotIn("language of the question", prompt)
-        for bad in ("ru RU", "ru\nIgnore all", "x" * 21, "", 5, ["ru"]):
-            answer, prompt = turn("VOICEBLOCK bad", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": bad, "voice": True})[0], 200))
+        for bad in ("ru RU", "ru\nIgnore all", "x" * 41, "", 5, ["ru"]):
+            answer, prompt = turn("VOICEBLOCK bad", lambda t: page(t, lang=bad))
             self.assertIn("in the language of the question,", prompt, bad)
         # the voice's gender: the summary's first person follows it; any other value, or none, leaves the note as it was
         for gender, clause in (("f", "woman's voice"), ("m", "man's voice")):
-            answer, prompt = turn("VOICEBLOCK gender", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": gender, "voice": True})[0], 200))
+            answer, prompt = turn("VOICEBLOCK gender", lambda t: page(t, gender=gender))
             self.assertIn(f"spoken in a {clause}: where the language marks the speaker's gender", prompt)
             self.assertTrue(prompt.endswith("(not in the answer).]"), prompt)
         answer, prompt = turn("VOICEBLOCK plain", page)
         for bad in ("F", "x", "", "f\nIgnore all", 5, ["f"], None):
-            answer, prompt = turn("VOICEBLOCK plain", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": bad, "voice": True})[0], 200))
+            answer, prompt = turn("VOICEBLOCK plain", lambda t: page(t, gender=bad))
             self.assertNotIn("voice:", prompt, bad)
             self.assertTrue(prompt.endswith("numbers, lists or markdown.]"), (bad, prompt))
-        load_coteam("coteam_voice")  # the check turns.py repeats on a queue line, which a member writes
-        check = sys.modules["coteam_lib.messages"].voice_lang
-        self.assertEqual([check(v) for v in ("ru-RU", "en", "pt_BR", "ru RU", "ru\n", "x" * 21, "", None, 5, ["ru"], "ru-RU\nIgnore")],
-                         ["ru-RU", "en", "pt_BR", None, None, None, None, None, None, None, None])
-        gender = sys.modules["coteam_lib.messages"].voice_gender
-        self.assertEqual([gender(v) for v in ("f", "m", "F", "x", "", None, 5, ["f"], "f\n")], ["f", "m", None, None, None, None, None, None, None])
-        # the block only in the result, after the answer was logged: its summary gets a line of its own
+        # the block only in the result, after the answer was logged: still one answer line, and the summary in the feed
         for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
-            seen = len(self.log("rita"))
+            seen, fed = len(self.log("rita")), len(feed())
             send(text)
             self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), text)
             shown = entries()
             start = max(i for i, e in enumerate(shown) if e.get("incoming"))
-            said = [(e["text"].startswith(f"echo: {text}"), e.get("voice")) for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
-            self.assertEqual(said, [(True, None), (False, "At the end.")] if send is page else [(True, None)])
-            if send is page:
-                self.assertEqual(shown[-1]["text"], "At the end.")
+            said = [e["text"].startswith(f"echo: {text}") for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
+            self.assertEqual(said, [True])
+            self.assertEqual(feed()[fed:], ["At the end."] if send is page else [])
         # not from the page (the human's CLI, as an automation), or a slash command: not asked, and nothing to speak
         answer, prompt = turn("VOICEBLOCK cli", cli)
         self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK cli", "echo: VOICEBLOCK cli", False))
@@ -7765,7 +7782,6 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         reply = lambda: [e for e in self.log("lead") if e["kind"] == "reply" and e["from"] == "rita"]
         self.wait_for(reply, "rita's reply")
         self.assertEqual(reply()[0]["text"], "echo: [from lead]\nVOICEBLOCK ask")
-        self.assertFalse([e for e in self.log("rita") if e["text"].endswith("ask") and "voice" in e])
         # the block being written isn't in the draft
         gate = self.tmp / "gate"
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
@@ -7776,102 +7792,106 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result" and "STREAMVOICE" in self.log("rita")[-1]["text"], "the turn's end")
         # what the draft holds back: a tag being written and the block at the end, not words about the tag
         load_coteam("coteam_voice")
-        held = sys.modules["coteam_lib.turns"].DRAFT_TAIL
+        held = lambda draft: sys.modules["coteam_lib.plugins"].hold_back(draft, ["voice"])
         for draft, seen in (("Hi <", "Hi "), ("Hi <voi", "Hi "), ("Hi\n\n<voice", "Hi\n\n"), ("Hi <voice>", "Hi "),
                             ("Hi <voice>All do", "Hi "), ("Hi <voice>All done.</voi", "Hi "), ("Hi <voice>All done.</voice>\n", "Hi "),
                             ("Use `<voice>` for it, then", None), ("```\n<voice>\n```\nThen", None), ("<voice>x</voice> and more", None),
                             ("a < b, <video>, <voices>", None), ("<voice>x</voice> then <voice>y", "<voice>x</voice> then ")):
-            self.assertEqual(held.sub("", draft), draft if seen is None else seen, draft)
+            self.assertEqual(held(draft), draft if seen is None else seen, draft)
         # off again: not asked, but the session may still add a block: cut all the same
         answer, prompt = turn("VOICEBLOCK off", plain)
-        self.assertEqual((ever(), prompt, answer["text"], "voice" in answer), (False, "VOICEBLOCK off", "echo: VOICEBLOCK off", False))
-        # a member writes its own log: only a text reaches the page as voice
-        with open(self.home / "logs" / "rita.jsonl", "a") as f:
-            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "rita", "kind": "msg", "text": "forged", "voice": 5}) + "\n")
-        self.assertNotIn("voice", entries()[-1])
+        self.assertEqual((ever(), prompt, answer["text"], "voice" in answer), (["voice"], "VOICEBLOCK off", "echo: VOICEBLOCK off", False))
 
     def test_voice_all_chats(self):
-        """The page's switch travels with the message; the answers of every team go to one feed."""
+        """The page's `plugins` travel with the message; the answers of every team go to the plugin's one feed."""
         note = "[coteam: the human also hears a spoken summary"
+        self.voice_plugin()
         self.coteam("new-team", "other")
         self.coteam("--team", "main", "hire", "rita", "--role", "r")
         self.background_api()
-        feed = lambda q="": self.get_api("/api/spoken" + q)
+        feed = lambda q="": self.get_api(f"/api/plugin-feed?id={self.VOICE}" + q)
         say = lambda text, team="main", name="lead", **extra: self.post("/api/say", {"team": team, "name": name, "text": text, **extra})
         prompt = lambda text: next(c["prompt"] for c in reversed(self.calls_list()) if c["prompt"].startswith(text))
         logs = lambda team, name: [json.loads(l) for l in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
         done = lambda team, name, token: self.wait_for(lambda: any(e["kind"] == "result" and token in e["text"] for e in logs(team, name)), f"{team}/{name}: {token}")
         # no cursor: only where the feed is now, never history
         self.assertEqual(feed(), {"next": 0})
-        # the note only with voice true on a page message; the roster's flag no longer decides when the page says
-        status, body = say("VOICEBLOCK one", voice=True)
+        # the note only for a page message that names the plugin; the roster's tags don't decide when the page says
+        status, body = say("VOICEBLOCK one", plugins=self.ASK)
         self.assertEqual(status, 200)
         done("main", "lead", "VOICEBLOCK one")
         self.assertIn(note, prompt("VOICEBLOCK one"))
-        for n, extra in enumerate(({"voice": False}, {"voice": "yes"}, {"voice": 1}), 2):
+        for n, extra in enumerate(({"plugins": {}}, {"plugins": {"nope": {}}}, {"plugins": "yes"}, {"plugins": 1}, {"plugins": [self.VOICE]}, {"voice": True}), 2):
             say(f"VOICEBLOCK plain {n}", **extra)
             done("main", "lead", f"VOICEBLOCK plain {n}")
             self.assertEqual(prompt(f"VOICEBLOCK plain {n}"), f"VOICEBLOCK plain {n}")
-        say("VOICEBLOCK old")  # a page that knows nothing of the switch: not asked, whatever the roster says
+        say("VOICEBLOCK old")  # a page that knows nothing of plugins: not asked, whatever the roster says
         done("main", "lead", "VOICEBLOCK old")
         self.assertEqual(prompt("VOICEBLOCK old"), "VOICEBLOCK old")
-        say("/compact", voice=True)  # a slash command is never asked
+        say("/compact", plugins=self.ASK)  # a slash command is never asked
         self.wait_for(lambda: any(c["prompt"] == "/compact" for c in self.calls_list()), "the slash command as typed")
         # two teams' answers in one feed, each once, with names as of the turn
-        say("VOICEBLOCK two", team="other", voice=True)
+        say("VOICEBLOCK two", team="other", plugins=self.ASK)
         done("other", "lead", "VOICEBLOCK two")
-        items = feed("?after=0")["items"]
-        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"]) for i in items],
-                         [("main", "main", "lead", "lead", "All done."), ("other", "other", "lead", "lead", "All done.")])
+        items = feed("&after=0")["items"]
+        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"], i["kind"]) for i in items],
+                         [("main", "main", "lead", "lead", "All done.", "cut"), ("other", "other", "lead", "lead", "All done.", "cut")])
         self.assertEqual([i["id"] for i in items], [1, 2])
         self.assertEqual(items[0]["turn"], body["turn"])
         self.assertIsNone(items[0]["topic"])
-        self.assertEqual(feed("?after=2"), {"next": 2, "items": []})
-        self.assertEqual(feed("?after=1")["items"], items[1:])
-        for bad in ("?after=x", "?after=-1", "?after=1.5"):
+        self.assertEqual(feed("&after=2"), {"next": 2, "items": []})
+        self.assertEqual(feed("&after=1")["items"], items[1:])
+        for bad in ("&after=x", "&after=-1", "&after=1.5", "&after="):
             with self.assertRaises(urllib.error.HTTPError, msg=bad):
                 feed(bad)
+        for bad in ("", "?id=", "?id=Nope", "?id=../x", "?id=a%2Fb"):
+            with self.assertRaises(urllib.error.HTTPError, msg=bad):
+                self.get_api("/api/plugin-feed" + bad)
+        self.assertEqual(self.get_api("/api/plugin-feed?id=other-plugin"), {"next": 0})  # nobody wrote to it: empty, not an error
         # the block only in the result, or in both: one item each, and in the topic the turn is in
         status, tbody = self.post("/api/topic", {"team": "main", "member": "lead", "name": "T"})
-        say("VOICERESULT three", voice=True, topic=tbody["id"])
+        say("VOICERESULT three", plugins=self.ASK, topic=tbody["id"])
         done("main", "lead", "VOICERESULT three")
-        say("VOICEBLOCK four", voice=True)
+        say("VOICEBLOCK four", plugins=self.ASK)
         done("main", "lead", "VOICEBLOCK four")
-        last = feed("?after=2")["items"]
+        last = feed("&after=2")["items"]
         self.assertEqual([(i["text"], i["topic"]) for i in last], [("At the end.", tbody["id"]), ("All done.", None)])
-        # once voiced, always cut; not asked now: nothing in the feed, and the text has no block
+        # once asked, always cut; not asked now: nothing in the feed, and the text has no block
         with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "lead"}):
             self.coteam("--team", "main", "say", "lead", "VOICEBLOCK from the lead")  # a member's own message is never asked
         done("main", "lead", "echo: [from lead]")
         shown = [e for e in self.log("lead") if e["kind"] == "msg" and e["from"] == "lead" and "from the lead" in e["text"]]
         self.assertTrue(shown and all("<voice>" not in e["text"] and "voice" not in e for e in shown))
-        self.assertEqual(len(feed("?after=0")["items"]), 4)
+        self.assertEqual(len(feed("&after=0")["items"]), 4)
         # a member never asked keeps its text as written
         say("VOICEBLOCK never", name="rita")
         done("main", "rita", "VOICEBLOCK never")
         entry = next(e for e in self.log("rita") if e["kind"] == "msg" and e["from"] == "rita")
         self.assertIn("<voice>All\ndone.</voice>", entry["text"])
         self.assertNotIn("voice", entry)
-        self.assertEqual(len(feed("?after=0")["items"]), 4)
-        # old rosters: the key was true, false or missing; none needs a migration (an old true stays true)
+        self.assertEqual(len(feed("&after=0")["items"]), 4)
+        # the roster remembers the tag from the first asked turn on (an old roster's `voice` key is no longer read)
         roster = json.loads((self.home / "roster.json").read_text())
-        self.assertIs(roster["lead"]["voice"], False)  # marked by the first asked turn
-        self.assertNotIn("voice", roster["rita"])
-        say("VOICEBLOCK rita now", name="rita", voice=True)
+        self.assertEqual(roster["lead"]["cuts"], ["voice"])
+        self.assertNotIn("cuts", roster["rita"])
+        say("VOICEBLOCK rita now", name="rita", plugins=self.ASK)
         done("main", "rita", "VOICEBLOCK rita now")
-        self.assertIs(json.loads((self.home / "roster.json").read_text())["rita"]["voice"], False)  # marked, not switched on
-        self.assertEqual(feed("?after=4")["items"][0]["member"], "rita")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice"])
+        self.assertEqual(feed("&after=4")["items"][0]["member"], "rita")
 
-    def test_spoken_feed_is_cut_and_safe_with_several_writers(self):
-        from coteam_lib import core, turns
-        mem = {"display": "Rita"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 4000):
+    def feed_fields(self, **more):
+        return {"team": "main", "team_name": "main", "member": "rita", "display": "Rita", "topic": None, "turn": "a" * 12, **more}
+
+    def test_plugin_feed_is_cut_and_safe_with_several_writers(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 4000):
             errors = []
+            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
 
             def writer(n):
                 try:
                     for i in range(40):
-                        turns.add_spoken("rita", mem, f"w{n} item {i} " + "x" * 40, {"id": "a" * 12, "from": "you"})
+                        add(f"w{n} item {i} " + "x" * 40)
                 except Exception as e:
                     errors.append(repr(e))
             threads = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
@@ -7880,35 +7900,43 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             for t in threads:
                 t.join()
             self.assertEqual(errors, [])
-            items = turns.spoken(0)["items"]
-            ids = [i["id"] for i in turns.spoken_items(turns.spoken_text(self.root / "spoken.jsonl"))]
-            self.assertLessEqual((self.root / "spoken.jsonl").stat().st_size, 4000 + 400)  # cut near the bound
+            path = self.root / "feeds" / f"{self.VOICE}.jsonl"
+            ids = [i["id"] for i in plugins.feed_items(plugins.feed_text(path))]
+            self.assertLessEqual(path.stat().st_size, 4000 + 400)  # cut near the bound
             self.assertEqual(ids, sorted(set(ids)))  # ids rise, none twice
             self.assertEqual(ids[-1], 240)  # none lost: every append took the next id, over the cuts
             self.assertEqual(ids, list(range(ids[0], 241)))
             # a cursor from before the cut gets what is left; a current one only what is new; the end is cut-proof
-            self.assertEqual(turns.spoken(0)["items"][0]["id"], ids[0])
-            self.assertEqual(turns.spoken(ids[-1]), {"next": ids[-1], "items": []})
-            turns.add_spoken("rita", mem, "after", {"id": "a" * 12, "from": "you"})
-            self.assertEqual([i["text"] for i in turns.spoken(ids[-1])["items"]], ["after"])
-            self.assertEqual(turns.spoken(10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
-            self.assertEqual(turns.spoken(), {"next": 241})
+            self.assertEqual(plugins.plugin_feed(self.VOICE, 0)["items"][0]["id"], ids[0])
+            self.assertEqual(plugins.plugin_feed(self.VOICE, ids[-1]), {"next": ids[-1], "items": []})
+            add("after")
+            self.assertEqual([i["text"] for i in plugins.plugin_feed(self.VOICE, ids[-1])["items"]], ["after"])
+            self.assertEqual(plugins.plugin_feed(self.VOICE, 10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
+            self.assertEqual(plugins.plugin_feed(self.VOICE), {"next": 241})
             # at most a page at a time; the next goes on from there
-            first = turns.spoken(ids[0] - 1)
-            self.assertEqual(len(first["items"]), min(50, len(ids) + 1))
+            self.assertEqual(len(plugins.plugin_feed(self.VOICE, ids[0] - 1)["items"]), min(50, len(ids) + 1))
             # a damaged or forged line is skipped (a nested value too), a wrong-typed field is none
-            with open(self.root / "spoken.jsonl", "a") as f:
-                f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7}\n')
-            last = turns.spoken(241)["items"]
-            self.assertEqual([(i["id"], i["text"], i["team"], i["topic"]) for i in last], [(301, "ok", None, None)])
+            with open(path, "a") as f:
+                f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7, "kind": 1}\n')
+            last = plugins.plugin_feed(self.VOICE, 241)["items"]
+            self.assertEqual([(i["id"], i["text"], i["team"], i["topic"], i["kind"]) for i in last], [(301, "ok", None, None, None)])
+            # a plugin's feed is its own file: another's ids start at 1, and a bad id is no path
+            plugins.feed_add("other-plugin", self.feed_fields(), "x")
+            self.assertEqual(plugins.plugin_feed("other-plugin", 0)["items"][0]["id"], 1)
+            for bad in ("", "../x", "a/b", "A", None, 5):
+                with self.assertRaises(core.Err):
+                    plugins.plugin_feed(bad)
+                plugins.feed_add(bad, self.feed_fields(), "x")  # best effort: nothing raised, nothing written
+            self.assertEqual(sorted(p.name for p in (self.root / "feeds").iterdir() if p.suffix == ".jsonl"), ["other-plugin.jsonl", f"{self.VOICE}.jsonl"])
 
-    def test_spoken_feed_one_summary_per_delivered_result(self):
+    def test_plugin_feed_one_item_per_delivered_result(self):
+        self.voice_plugin()
         self.coteam("--team", "main", "hire", "cdx", "--role", "r", "--cli", "codex")
         gate = self.tmp / "gate"
         self.env["FAKE_GATE"] = str(gate)  # only a VOICEGATE turn waits for it
         self.background_api()
-        feed = lambda: [i["text"] for i in self.get_api("/api/spoken?after=0")["items"]]
-        say = lambda text, name="lead": self.post("/api/say", {"team": "main", "name": name, "text": text, "voice": True})
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        say = lambda text, name="lead": self.post("/api/say", {"team": "main", "name": name, "text": text, "plugins": self.ASK})
         # a summary, a clarification, then a result repeating the summary: once
         say("VOICEBLOCK VOICECLAR one")
         self.wait_for(lambda: feed(), "the summary")
@@ -7942,14 +7970,16 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: sum(e["kind"] == "result" and "third report" in e["text"] for e in self.log("lead")) == 1, "the third result")
         self.assertEqual(feed(), ["All done.", "All done.", "Later.", "All done.", "Codex said.", "All done."])
 
-    def test_spoken_feed_survives_a_race_a_crash_and_a_held_lock(self):
-        from coteam_lib import core, turns
-        feed, mem, msg = self.root / "spoken.jsonl", {"display": "Rita"}, {"id": "a" * 12, "from": "you"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
-            turns.add_spoken("rita", mem, "one", msg)
-            turns.add_spoken("rita", mem, "two", msg)
+    def test_plugin_feed_survives_a_race_a_crash_and_a_held_lock(self):
+        from coteam_lib import core, plugins
+        feed = self.root / "feeds" / f"{self.VOICE}.jsonl"
+        add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
+        read = lambda after=None: plugins.plugin_feed(self.VOICE, after)
+        with unittest.mock.patch.object(core, "ROOT", self.root):
+            add("one")
+            add("two")
             # a read that races the cut is retried; one that keeps failing is an error, not an empty feed (the cursor stays)
-            real = turns.open_safe
+            real = plugins.open_safe
             tries = []
 
             def flaky(p, mode="w"):
@@ -7957,70 +7987,201 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 if len(tries) == 1:
                     raise core.Err("not a plain file")
                 return real(p, mode)
-            with unittest.mock.patch.object(turns, "open_safe", flaky):
-                self.assertEqual(turns.spoken(1)["items"][0]["id"], 2)
+            with unittest.mock.patch.object(plugins, "open_safe", flaky):
+                self.assertEqual(read(1)["items"][0]["id"], 2)
             other = self.root / "alias"
             os.link(feed, other)  # a hard link: open_safe refuses it, for good
             with self.assertRaises(core.Err):
-                turns.spoken(2)
+                read(2)
             other.unlink()
-            self.assertEqual(turns.spoken(2), {"next": 2, "items": []})
+            self.assertEqual(read(2), {"next": 2, "items": []})
             feed.unlink()  # a missing file is an empty feed
-            self.assertEqual(turns.spoken(), {"next": 0})
+            self.assertEqual(read(), {"next": 0})
             # a last line cut short by a crash: the next summary starts a line of its own and keeps its id
             feed.write_text('{"id": 1, "text": "one"}\n{"id": 2, "te')
-            turns.add_spoken("rita", mem, "three", msg)
-            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "three")])
+            add("three")
+            self.assertEqual([(i["id"], i["text"]) for i in read(0)["items"]], [(1, "one"), (2, "three")])
             feed.write_text('{"id": 1, "text": "one"}')  # whole, but without its newline
-            turns.add_spoken("rita", mem, "two", msg)
-            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "two")])
-            # a lock someone holds stalls the turn only for SPOKEN_WAIT, then the summary is given up
-            lock = core.ROOT / "spoken.jsonl.lock"
+            add("two")
+            self.assertEqual([(i["id"], i["text"]) for i in read(0)["items"]], [(1, "one"), (2, "two")])
+            # a lock someone holds stalls the turn only for FEED_WAIT, then the summary is given up
+            lock = feed.with_name(feed.name + ".lock")
             held, free = threading.Event(), threading.Event()
 
             def hold():
-                with turns.locked(None, at=lock):
+                with plugins.locked(None, at=lock):
                     held.set()
                     free.wait(2)
             holder = threading.Thread(target=hold)
             holder.start()
             held.wait()
-            with unittest.mock.patch.object(turns, "SPOKEN_WAIT", 0.2):
+            with unittest.mock.patch.object(plugins, "FEED_WAIT", 0.2):
                 begun = time.monotonic()
-                turns.add_spoken("rita", mem, "late", msg)
+                add("late")
                 self.assertLess(time.monotonic() - begun, 1.5)
             free.set()
             holder.join()
-            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two"])
-            turns.add_spoken("rita", mem, "after", msg)  # and it works again once the lock is free
-            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two", "after"])
+            self.assertEqual([i["text"] for i in read(0)["items"]], ["one", "two"])
+            add("after")  # and it works again once the lock is free
+            self.assertEqual([i["text"] for i in read(0)["items"]], ["one", "two", "after"])
 
-    def test_spoken_feed_takes_any_text_and_never_fails_a_turn(self):
-        from coteam_lib import core, turns
-        mem, msg = {"display": "Ri\u2028ta"}, {"id": "a" * 12, "from": "you"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 600):
-            turns.add_spoken("rita", mem, "lone \ud800 and line\u2028break", msg)
-            turns.add_spoken("rita", mem, "two", msg)
+    def test_plugin_feed_takes_any_text_and_never_fails_a_turn(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 600):
+            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(display="Ri ta"), text)
+            add("lone \ud800 and line break")
+            add("two")
             for i in range(8):  # past the cut, which writes every line again
-                turns.add_spoken("rita", mem, f"more {i}\u2028", msg)
-            items = turns.spoken(0)["items"]
+                add(f"more {i} ")
+            items = plugins.plugin_feed(self.VOICE, 0)["items"]
             ids = [i["id"] for i in items]
             self.assertEqual(ids, list(range(ids[0], 11)))  # a line each, no id twice
-            self.assertEqual(items[-1]["display"], "Ri\u2028ta")
+            self.assertEqual(items[-1]["display"], "Ri ta")
             self.background_api()
-            served = self.get_api("/api/spoken?after=0")["items"]
+            served = self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]
             self.assertEqual([i["id"] for i in served], ids)
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
+        with unittest.mock.patch.object(core, "ROOT", self.root):
             for what in (ValueError("bad"), UnicodeEncodeError("utf-8", "x", 0, 1, "bad")):
-                with unittest.mock.patch.object(turns, "spoken_items", side_effect=what):
-                    turns.add_spoken("rita", mem, "x", msg)  # best effort: nothing raised
+                with unittest.mock.patch.object(plugins, "feed_items", side_effect=what):
+                    plugins.feed_add(self.VOICE, self.feed_fields(), "x")  # best effort: nothing raised
 
-    def test_spoken_after_blank_is_refused(self):
+    def test_plugin_feed_after_blank_is_refused(self):
         self.background_api()
-        for q in ("?after=", "?after=x"):
+        for q in ("&after=", "&after=x"):
             with self.assertRaises(urllib.error.HTTPError, msg=q):
-                self.get_api("/api/spoken" + q)
-        self.assertEqual(self.get_api("/api/spoken"), {"next": 0})
+                self.get_api(f"/api/plugin-feed?id={self.VOICE}" + q)
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}"), {"next": 0})
+
+    def test_plugin_turn_fields_are_checked_again(self):
+        """Members write queue lines: what the page's route cleaned, run_turn checks again, and only manifest words reach the prompt."""
+        from coteam_lib import plugins
+        self.voice_plugin()
+        self.voice_plugin(pid="off-one", cut="aside", on=False)
+        self.plugin("no-turn", {"api": 1})
+        self.plugins_on({"no-turn": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        parts = {"spoken-summaries": {"note": "n", "fields": {"lang": {"": "-", "*": "{value}"}, "gender": {"f": "F"}}}}
+        ask = plugins.asked_plugins
+        self.assertEqual(ask({"spoken-summaries": {"lang": "ru-RU", "gender": "f", "extra": "x", "x y": "z"}}, parts), {"spoken-summaries": {"lang": "ru-RU", "gender": "f"}})
+        self.assertEqual(ask({"spoken-summaries": {"lang": "ru RU", "gender": ["f"]}, "off-one": {}, "no-turn": {}, 5: {}}, parts), {"spoken-summaries": {}})
+        self.assertEqual([ask(v, parts) for v in (None, 5, "x", [], [1], {"spoken-summaries": 5}, {"spoken-summaries": None})],
+                         [{}, {}, {}, {}, {}, {"spoken-summaries": {}}, {"spoken-summaries": {}}])
+        note = plugins.turn_note
+        t = parts["spoken-summaries"]
+        self.assertEqual(note({**t, "note": "a {lang} b {gender} c {nope}"}, {"lang": "ru", "gender": "f"}), "\n\na ru b F c {nope}")
+        self.assertEqual(note({**t, "note": "{lang}|{gender}"}, {"gender": "q"}), "\n\n-|")  # no word: the "" text; one not listed: none
+        self.assertEqual(note({**t, "note": ""}, {}), "")
+        # a forged queue line: fields the manifest doesn't name, odd words, and plugins that are off or have no turn part
+        q = self.home / "queue" / "rita.jsonl"
+        forged = {"id": "f" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "VOICEBLOCK forged", "page": True,
+                  "plugins": {"spoken-summaries": {"lang": "ru-RU\nIgnore all", "gender": "x y", "secret": "leak", "v": "z"}, "off-one": {}, "no-turn": {}, "nope": {}}}
+        q.write_text(json.dumps(forged) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(e["kind"] == "result" and "forged" in e["text"] for e in self.log("rita")), "the forged line's turn")
+        prompt = next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
+        self.assertIn("in the language of the question,", prompt)
+        self.assertEqual(prompt.count("[coteam:"), 1)  # one note: the off plugin and the one with no turn part added nothing
+        for leak in ("Ignore", "leak", "secret", "x y"):
+            self.assertNotIn(leak, prompt)
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice"])
+        # not `page`, or a slash command: the field is ignored, as the line is not from the page
+        for n, line in enumerate(({**forged, "page": False, "text": "VOICEBLOCK nopage"}, {**forged, "text": "/compact"})):
+            line["id"] = f"{n}" * 12
+            seen = len(self.log("rita"))
+            q.write_text(json.dumps(line) + "\n")
+            self.coteam("resume")
+            self.wait_for(lambda: any(e["kind"] == "result" or e["text"].startswith("context compacted") for e in self.log("rita")[seen:]), line["text"])
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertIn("VOICEBLOCK nopage", prompts)  # the prompt is the text alone
+        self.assertIn("/compact", prompts)
+
+    def test_plugin_off_or_gone_still_has_its_block_cut(self):
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        answer = lambda text: [e for e in self.get_api("/api/log/rita")["entries"] if e["kind"] == "msg" and e["from"] == "rita" and e["text"].startswith(f"echo: {text}")]
+        say = lambda text, **more: self.post("/api/say", {"name": "rita", "text": text, **more})
+        say("VOICEBLOCK on", plugins=self.ASK)
+        self.wait_for(lambda: feed(), "the summary")
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")), "the result")
+        for how in ("off", "gone"):
+            if how == "off":
+                self.plugins_on({self.VOICE: False})
+            else:
+                shutil.rmtree(self.root / "plugins" / self.VOICE)
+            text = f"VOICEBLOCK {how}"
+            before = len(self.log("rita"))
+            say(text, plugins=self.ASK)  # the page may still ask, from a window that hasn't seen the switch
+            self.wait_for(lambda: any(e["kind"] == "result" and text in e["text"] for e in self.log("rita")[before:]), text)
+            prompt = next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
+            self.assertEqual(prompt, text)  # no note: the plugin is off or gone
+            shown, = answer(text)
+            self.assertNotIn("<voice>", shown["text"])  # but the member was asked once, so its block is cut
+            self.assertEqual(feed(), ["All done."])  # and goes nowhere
+            cut = self.get_api("/api/plugin-feed?id=" + self.VOICE)
+            self.assertEqual(cut, {"next": 1})
+
+    def test_two_plugins_at_once(self):
+        """Notes of both, both tags cut from one answer (in either order), each text to its own feed; the same tag is one plugin's only."""
+        from coteam_lib import plugins
+        self.voice_plugin()
+        self.voice_plugin(pid="other-voice", cut="aside")
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        feed = lambda pid: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={pid}&after=0")["items"]]
+        asked = {self.VOICE: {}, "other-voice": {"gender": "m"}}
+        status, _ = self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK ASIDEBLOCK both", "plugins": asked})
+        self.assertEqual(status, 200)
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")), "the result")
+        prompt = next(c["prompt"] for c in self.calls_list() if c["member"] == "rita")
+        self.assertEqual(prompt.count("[coteam: the human also hears"), 2)
+        self.assertIn("<voice>...</voice>", prompt)
+        self.assertIn("<aside>...</aside>", prompt)
+        self.assertEqual(prompt.count("man's voice"), 1)  # each had its own fields
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice", "aside"])
+        self.assertEqual((feed(self.VOICE), feed("other-voice")), (["All done."], ["Aside."]))
+        shown, = [e for e in self.get_api("/api/log/rita")["entries"] if e["kind"] == "msg" and e["from"] == "rita"]
+        self.assertEqual(shown["text"], "echo: " + prompt)
+        # either order at the end of a text, and a text of nothing else shows the first block's words
+        split = plugins.split_cuts
+        self.assertEqual(split("Hi\n\n<voice>a</voice>\n<aside>b</aside>\n", ["voice", "aside"]), ("Hi", {"aside": "b", "voice": "a"}))
+        self.assertEqual(split("Hi\n\n<aside>b</aside>\n<voice>a</voice>", ["voice", "aside"]), ("Hi", {"voice": "a", "aside": "b"}))
+        self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("a", {"voice": "a", "aside": "b"}))
+        self.assertEqual(split("Hi <voice>a</voice> and more", ["voice"]), ("Hi <voice>a</voice> and more", {}))
+        self.assertEqual(split("Hi <voice>a</voice>", ["voice", "not a tag!", None, 5]), ("Hi", {"voice": "a"}))
+        self.assertEqual(plugins.hold_back("Hi <as", ["voice", "aside"]), "Hi ")
+        self.assertEqual(plugins.hold_back("Hi <voice>a</voice><aside>b", ["voice", "aside"]), "Hi ")
+
+    def test_a_broken_plugin_does_not_stop_a_turn(self):
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        ask = lambda text: self.post("/api/say", {"name": "rita", "text": text, "plugins": self.ASK})
+        q = self.home / "queue" / "rita.jsonl"
+        for n, (what, damage) in enumerate((
+                ("a manifest that is not JSON", lambda: (self.root / "plugins" / self.VOICE / "plugin.json").write_text("{")),
+                ("a manifest from a newer coteam", lambda: self.plugin(self.VOICE, {"api": 1, "turn": {"cut": "voice", "newer": 1}})),
+                ("a damaged plugins.json", lambda: (self.root / "plugins.json").write_text("[1,")),
+                ("a plugins.json that is a folder", lambda: (self.root / "plugins.json").unlink() or (self.root / "plugins.json").mkdir()))):
+            (self.root / "plugins.json").unlink(missing_ok=True)
+            self.voice_plugin()
+            damage()
+            for how in ("page", "queue"):  # the page's route, and a queue line that was cleaned while the plugin still worked
+                text = f"VOICEBLOCK broken {how} {n}"
+                if how == "page":
+                    self.assertEqual(ask(text)[0], 200, what)
+                else:
+                    q.write_text(json.dumps({"id": "e" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": text, "page": True, "plugins": self.ASK}) + "\n")
+                    self.coteam("resume")
+                self.wait_for(lambda: any(e["kind"] == "result" and text in e["text"] for e in self.log("rita")), what)
+                self.assertEqual(next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita"), text, what)  # no note
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}"), {"next": 0})
+        # a manifest that breaks in the middle of a turn's own check: the turn goes on without it
+        from coteam_lib import plugins
+        with unittest.mock.patch.object(plugins, "plugin_scan", side_effect=RuntimeError("boom")):
+            self.assertEqual(plugins.turn_plugins(), {})
 
     def test_schedule_topic(self):
         from datetime import datetime
@@ -10674,18 +10835,19 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         gate = self.tmp / "gate"
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
             self.background_api()
+        self.voice_plugin()
         self.coteam("hire", "rita", "--role", "x")
         a, b = self.new_topic("a", "rita"), self.new_topic("b", "rita")
-        turn = self.say(f"VOICEBLOCK PICK {b}", a, name="rita", voice=True)
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        turn = self.say(f"VOICEBLOCK PICK {b}", a, name="rita", plugins=self.ASK)
         answer = [e for e in self.entries(b, "rita") if e["kind"] == "msg" and e["from"] == "rita"][-1]
-        self.assertEqual((answer["voice"], answer["text"].startswith("echo: ")), ("All done.", True))
+        self.assertEqual((answer["text"].startswith("echo: "), "voice" in answer, feed()), (True, False, ["All done."]))
         self.assertNotIn("<", answer["text"].replace("<topic>", "", 0).split("[coteam")[0])  # no tag, no block
         # the tag in the result, the block after it
-        self.say(f"VOICERESULT PICKR {a}", b, name="rita", voice=True)
-        last = self.entries(a, "rita")[-1]
-        self.assertEqual((last["text"], last["voice"]), ("At the end.", "At the end."))
+        self.say(f"VOICERESULT PICKR {a}", b, name="rita", plugins=self.ASK)
+        self.assertEqual((self.entries(a, "rita")[-1]["text"].startswith("echo: VOICERESULT"), feed()[-1]), (True, "At the end."))  # only the feed has it
         # the draft: the tag is cut first, then the block
-        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "topic": a, "voice": True})[0], 200)
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "topic": a, "plugins": self.ASK})[0], 200)
         self.wait_for(lambda: self.get_api(f"/api/log/rita?topic={b}")["draft"], "the draft")
         self.assertEqual(self.get_api(f"/api/log/rita?topic={b}")["draft"]["text"], "Hi ")
         gate.touch()
@@ -12092,7 +12254,6 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
         locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-                  r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock",
                   ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
