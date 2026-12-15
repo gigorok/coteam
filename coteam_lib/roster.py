@@ -286,15 +286,6 @@ def set_effort(name, effort):
     log(name, "coteam", f"effort set to {effort or 'default'} by {who()}", "event")
 
 
-def set_voice(name, on):
-    """Turn spoken summaries on or off for a member's chat; it applies from their next turn.
-    TRANSITIONAL: the old page's per-member button; the page's switch travels with each message now. Remove with it."""
-    if type(on) is not bool:
-        raise Err("on must be true or false")
-    with edit_roster() as r:
-        member(name, r)["voice"] = on
-
-
 def session_token(m):
     """What the page's switch confirmation names: changes on a rehire, a switch and a Codex member's first session, and
     doesn't give away the CLI's resume id. gen: per hire and switch (members hired before it: hired_at)."""

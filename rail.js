@@ -12,6 +12,7 @@ async function loadOverview() {
     for (const t of over.teams) for (const m of t.members) if (m.answer) seen[`${t.id}/${m.name}`] = m.answer.ts;
     try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch (e) {}
   }
+  if (document.hidden) poll(voiceTick)();  // Coteam.app asks for this every 10 s while hidden, when page timers may be slowed: the feed goes on
   if (view === "team" && tab === "chat" && logKey) readLog();  // back on a page that was hidden; logKey is null while the chat switches
   toastLeads();
   drawLimits();  // first: its own check (limSig) keeps the same picture, and a reset passing mid-minute must show

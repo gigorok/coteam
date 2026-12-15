@@ -179,7 +179,7 @@ def page_say(name, text, files, topic=None, fixed=False, mid=None, lang=None, vo
     """The human's message from the page, optionally inside one of this chat's topics. fixed: it stays in that topic (a Reply
     or a choice's answer), so the member isn't asked to file it. mid: its queue id. lang: the chosen voice's language, which the
     spoken summary is written in; a malformed one is ignored (the message is worth more than the summary's language). voice: the
-    page's switch, a bool: true asks for a spoken summary of the answer; absent (an older page) leaves it to the member's flag."""
+    page's switch, a bool: true asks for a spoken summary of the answer."""
     if topic is not None:  # both checks before attach() saves anything
         found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
         if not found:

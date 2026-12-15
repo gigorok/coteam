@@ -243,12 +243,13 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
   is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
-- With voice on for a member (off by default), each message you send them from the page (slash commands aside) also
-  asks for a short spoken summary. The chat shows the answer without it; the speaker button beside the model turns this on, and the page reads
-  the summary aloud with the browser's voice (Voice in Settings > General picks another, and the summary is then written in that
-  voice's language, whatever the one you wrote in); Stop voice cuts it off. Only
-  the open chat is read (on a topic's tab, that topic's answers): answers that came while it wasn't open, the page was
-  closed or the mic was listening are not.
+- **Voice** in the bottom status bar (off by default) makes each message you send from the page (slash commands aside) also
+  ask for a short spoken summary. The chat shows the answer without it; the page reads the summary aloud with the browser's
+  voice (Voice in Settings > General picks another, and the summary is then written in that voice's language, whatever the one
+  you wrote in). It reads the answers of every team, one after another, whichever chat or page you are on, and says
+  who it is ("Web team, Lead.") unless that chat is the one open; Stop voice, by the switch, cuts it all off, as does turning it off.
+  Only what comes after you turn it on is read, not what was said before; while the mic records, reading waits until you
+  stop. With two windows open, one reads.
   On a Mac, Settings also lists the voices of `say`, which has the downloaded Enhanced and Premium voices a page
   can't see; the server renders those. A voice downloaded meanwhile shows after coteam restarts.
 - The mic button there takes speech instead of typing (only in browsers with speech recognition, unless Whisper is set up): it is added to what
@@ -258,8 +259,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
   language of the voice chosen in Settings (with none, the browser's own); Mic language there picks another.
 - The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
-  aloud (it turns voice answers on for that member, and they stay on), and the mic starts again once they are idle and the
-  answer has shown and been read out. Click it again or Stop voice, press Escape, type, leave the chat or say nothing
+  aloud (it turns Voice on, and it stays on), and the mic starts again once they are idle and the
+  answer has been read out. Click it again, press Stop voice or Escape, type, leave the chat or say nothing
   to end it.
 - Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
   yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > Whisper.

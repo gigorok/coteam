@@ -342,8 +342,6 @@ function select(name) {
 }
 // A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
 function openChat(name, id) {
-  if (name !== current || id !== topic) hush();
-  if (name !== current) voiceWait.clear();  // left this chat, whichever way: its watch ends now, a topic's tab keeps it
   const key = name && chatKey(team, name, id);
   stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
@@ -895,7 +893,6 @@ async function loadLog() {
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest;
-  const over = turnOver();  // before the request too
   const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
   const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
   try {
@@ -928,8 +925,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
-    if (view === "team" && tab === "chat") { readAloud(re ? [] : entries, name, opened); listenAgain(over); }  // not if left mid-request
-    // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); only a watched message's is, by watchVoice, so a Reply's or choice's answer that arrives in the same reread as a move is never spoken
+    if (talk?.send) poll(voiceTick)();  // a conversation's mic waits for a feed read after its turn ended: no need to wait for the timer
     if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
@@ -942,128 +938,111 @@ async function loadLog() {
 }
 
 // ---------- voice answers ----------
-// A member's spoken summary (`voice` on its answer), read by the browser with a system voice (Settings, localStorage coteam.voice),
-// or, for a `say:<name>` voice, rendered by the server (/api/speak) and played here.
-// Only what a tail poll of the open chat brings, so each once: the first load after opening a chat or a topic tab
-// (history, and what arrived while it was shut) stays unread.
-// shortcut: a topic's tab hears its own answers only; All hears every one.
-const synth = window.speechSynthesis, talking = new Set();  // talking: held until they end (a collected one may never say so)
-let heardSeq = -1;  // the openSeq whose first log answer has come
-synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first answer gets the chosen voice
-const player = new Audio();  // one for all: the `say` summaries play one after another
-let sayLine = Promise.resolve(), sayBlocked = false;
-const drawHush = () => { $("hush").hidden = !talking.size; };
-function hush() { if (talking.size) { talking.clear(); sayLine = Promise.resolve(); synth.cancel(); player.pause(); drawHush(); } }  // wherever Stop voice goes out of sight
-function leaveChat() { heardSeq = -1; voiceWait.clear(); hush(); unmic(); }  // and what arrives while away stays unread: no watch goes on
-// A message sent into a chat with open topics may be filed in another, where the open tab's log has no answer to it (or the tab only
-// sees it as a moved line, which isn't read). Its turn (/api/say's) is watched in the chat's whole log, by a poll of its own that the
-// chat doesn't wait for, for as long as the member works on it, and its summaries are read from there, once (said).
-// shortcut: one more request per poll while such a turn runs, wherever the reader is in this chat; left, or another chat, drops the watch
-const voiceWait = new Map(), said = new Set();  // voiceWait: turn -> {t, name, at: the members list it was sent before}
-let voiceAt = 0, watching = false;  // voiceAt: the whole log's lines read so far
-const WATCH_WAIT = 10000;  // a watch's read that doesn't answer in this long counts as failed; so does a watch of a member idle this long
-function watchTurn(id, t, name) {
-  for (const [k, w] of voiceWait) if (w.t !== t || w.name !== name) voiceWait.delete(k);
-  if (!voiceWait.size) voiceAt = 0;  // another chat's lines are numbered otherwise
-  voiceWait.set(id, { t, name, at: memSeq });
+// One switch for the whole page (Voice in the status bar, localStorage coteam.voiceon, off at first). Its state goes with every message
+// (sendTo), so the server asks for a spoken summary of the answer, and every team's summaries come from one feed, GET /api/spoken,
+// read here one after another wherever the human is: another chat, team or page changes nothing. What is read is the browser's voice
+// (Settings, coteam.voice) or, for a `say:<name>` voice, one the server renders (/api/speak) and one Audio element plays.
+// The feed is followed from the moment the switch is on (spokenAt: its cursor, null until that first read), nothing older.
+// shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends);
+// the app and a browser have storage of their own, so each reads what it is asked for
+const synth = window.speechSynthesis, VOICE_ON = "coteam.voiceon";
+let reading = null, voiceQ = [], spokenAt = null, voiceGen = 0, feeding = false;  // reading: the utterance being read, held until it ends (a cancelled one may never say so)
+synth?.getVoices();  // WebKit has no list until it was first asked: ask now, so the first summary gets the chosen voice
+const player = new Audio();  // one for all
+let sayBlocked = false, voiceHeld = false, voiceAsked = false, voiceFree = null;  // voiceHeld: this window reads the feed
+const voiceOn = () => { try { return !!synth && localStorage.getItem(VOICE_ON) === "1"; } catch (e) { return false; } };
+const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or waits: Stop voice shows
+// Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
+function hush() { if (reading) { reading = null; synth.cancel(); player.pause(); } drawLimits(); }
+function leaveChat() { unmic(); }  // the mic is the chat's; what is read goes on
+function stopVoice() { voiceQ = []; hush(); }  // Stop voice: this one and everything that waits
+function setVoice(on) { try { localStorage.setItem(VOICE_ON, on ? "1" : "0"); } catch (e) {} voiceSync(); }
+function voiceSync() {  // the switch changed, here or in another window; also the page's start
+  voiceGen++; spokenAt = null;
+  if (voiceOn()) { voiceLock(); poll(voiceTick)(); }  // read the feed's end now: a send soon after must find it read
+  else { voiceFree?.(); voiceFree = null; voiceHeld = false; stopVoice(); unmic(); }  // off: as Stop voice, a conversation too
+  drawLimits();
 }
-async function watchVoice() {
-  let gone = false;
-  for (const [k, w] of voiceWait) {
-    const m = members.find(x => x.name === w.name), idle = w.t === team && memAt > w.at && !!m && !m.busy && !m.queued;
-    if (w.t !== team || w.name !== current) voiceWait.delete(k);
-    else if (!idle) w.idle = 0;
-    else if (!w.idle) w.idle = Date.now();
-    else if (Date.now() - w.idle >= WATCH_WAIT) { voiceWait.delete(k); gone = true; }  // idle for long, and the reads fail or hang: go on without it
-  }
-  if (!voiceWait.size) { voiceAt = 0; if (gone) listenAgain(); return; }
-  if (watching) return;
-  watching = true;
-  let timer;
-  const name = current, t = team, seen = memAt, m = members.find(x => x.name === name), idle = !!m && !m.busy && !m.queued;  // as known before the read
+function voiceLock() {
+  if (voiceHeld || voiceAsked) return;
+  if (!navigator.locks) { voiceHeld = true; return; }
+  voiceAsked = true;
+  navigator.locks.request("coteam-voice", () => new Promise(free => {
+    voiceAsked = false;
+    if (!voiceOn()) return free();  // turned off while it waited
+    voiceHeld = true; spokenAt = null; voiceFree = free;
+    poll(voiceTick)();
+  }));
+}
+addEventListener("storage", e => { if (e.key === VOICE_ON) voiceSync(); });
+addEventListener("pagehide", hush);  // some browsers go on talking through a reload
+
+// New summaries into the queue, then read. A failed read keeps the cursor: the next one asks again. A conversation's mic waits for a
+// read that started after its turn ended (`sent.read`), which has that turn's summary in it.
+async function voiceTick() {
+  if (!voiceOn() || !voiceHeld || feeding) return;
+  feeding = true;
+  const gen = voiceGen, sent = spokenAt !== null && turnOver();
   try {
-    const d = await Promise.race([api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`, undefined, t),
-      new Promise((ok, no) => { timer = setTimeout(() => no(new Error("the answer watch got no reply")), WATCH_WAIT); })]);  // a late reply is ignored
-    if (name !== current || t !== team || view !== "team" || tab !== "chat" || !voiceWait.size) return;
-    voiceAt = d.next;
-    speakAnswers(d.entries.filter(e => voiceWait.has(e.turn)), name);
-    // a turn is over when a members list asked for after the send says idle: this read, which started later, has everything up to it
-    if (idle) for (const [k, w] of voiceWait) if (seen > w.at) voiceWait.delete(k);
-    listenAgain();  // a conversation waited for this: the mic, unless the answers just found are being read (their end does it)
-  } finally { watching = false; clearTimeout(timer); }
+    const d = await api(spokenAt === null ? "/api/spoken" : `/api/spoken?after=${spokenAt}`, null, null);
+    if (gen !== voiceGen) return;  // switched off, or on again, meanwhile
+    spokenAt = d.next; voiceQ.push(...d.items || []);
+    if (sent && sent === talk?.send) sent.read = true;
+    pump(); listenAgain();
+  } finally { feeding = false; }
 }
-function readAloud(entries, name, seq) {
-  const tail = heardSeq === seq; heardSeq = seq;
-  if (tail) speakAnswers(entries, name);
+// The one being read ends (or fails), the mic stops, a summary comes: read the next, unless the mic is recording (it would be heard).
+function pump() {
+  if (reading || mic?.capturing || !voiceOn() || !voiceQ.length) return;
+  const it = voiceQ.shift();
+  // who speaks comes first, unless that member's chat is the one open and in view
+  const here = !document.hidden && view === "team" && tab === "chat" && team === it.team && current === it.member;
+  const u = new SpeechSynthesisUtterance(`${here ? "" : `${it.team_name || it.team}, ${it.display || it.member}. `}${it.text}`);
+  let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
+  const over = () => { if (reading !== u) return; reading = null; drawLimits(); pump(); listenAgain(); };
+  u.onend = u.onerror = over;
+  const say = want?.startsWith("say:") && want.slice(4);
+  const speak = () => {
+    if (reading !== u) return;  // hushed while waiting for the list
+    const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
+    if (v) u.voice = v;
+    synth.speak(u);
+  };
+  reading = u; drawLimits();
+  if (say) playSay(u, say, speak, over);
+  else if (!want || synth.getVoices().length) speak();
+  else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
 }
-function speakAnswers(entries, name) {
-  // an answer that lands while the mic is capturing isn't read (it would be heard): a conversation listens only after one
-  if (!synth || mic?.capturing || !members.find(m => m.name === name)?.voice || $("say").classList.contains("shut")) return;
-  for (const e of entries) {
-    if (e.kind !== "msg" || e.from !== name || !e.voice) continue;
-    const key = e.turn && `${e.ts}|${e.turn}|${e.voice}`;
-    if (key && said.has(key)) continue;  // the tab and the whole log may both have it
-    if (key) said.add(key);
-    const u = new SpeechSynthesisUtterance(e.voice);
-    let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    const over = () => { talking.delete(u); drawHush(); listenAgain(); };
-    u.onend = u.onerror = over;
-    const say = want?.startsWith("say:") && want.slice(4);
-    const speak = () => {
-      if (!talking.has(u)) return;  // hushed while waiting for the list
-      const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's
-      if (v) u.voice = v;
-      synth.speak(u);
-    };
-    talking.add(u); drawHush();
-    if (say) sayLine = sayLine.then(() => playSay(u, say, () => new Promise(done => { u.onend = u.onerror = () => { over(); done(); }; speak(); })));
-    else if (!want || synth.getVoices().length) speak();
-    else new Promise(ok => { synth.addEventListener("voiceschanged", ok, { once: true }); setTimeout(ok, 1000); }).then(speak);  // the list isn't in yet
-  }
-}
-// Resolves once the summary is over, so the next waits its turn. u stays in `talking` while it is wanted: hush() drops it.
-async function playSay(u, voice, fallback) {
-  if (!talking.has(u)) return;
+// The server's voice: fetched, then played; fallback (the browser's own voice) when it can't render, over when it has played.
+async function playSay(u, voice, fallback, over) {
   let url;
   try {
     const r = await fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text: u.text }) });
     if (r.ok) url = URL.createObjectURL(await r.blob());
   } catch (e) {}
-  if (talking.has(u)) {
-    if (!url) return fallback();  // the server can't: the browser's own voice
-    await new Promise(done => {
-      player.onended = player.onerror = player.onpause = done;
-      player.src = url;
-      player.play().catch(e => {
-        // no click on the page yet, most likely: say so once
-        if (talking.has(u) && !sayBlocked) { sayBlocked = true; $("err").textContent = `Can't play the spoken answer: ${e.message}`; }
-        done();
+  if (reading === u) {
+    if (!url) fallback();  // the server can't: the browser's own voice, whose end is over
+    else {
+      await new Promise(done => {
+        player.onended = player.onerror = player.onpause = done;
+        player.src = url;
+        player.play().catch(e => {
+          // no click on the page yet, most likely: say so once
+          if (reading === u && !sayBlocked) { sayBlocked = true; $("err").textContent = `Can't play the spoken answer: ${e.message}`; }
+          done();
+        });
       });
-    });
-    talking.delete(u); drawHush(); listenAgain();
+      over();
+    }
   }
   if (url) URL.revokeObjectURL(url);
 }
 function drawVoice(m, off) {
-  const b = $("voicebtn");
-  if (off) { hush(); unmic(); }  // a read-only chat has no composer
+  if (off) unmic();  // a read-only chat has no composer
   const hears = Recognition || whisperOn();
   $("micbtn").hidden = !m || !hears || off;
   $("talkbtn").hidden = !m || !hears || !synth || off;
-  b.hidden = !m || !synth; b.disabled = off;
-  b.setAttribute("aria-pressed", String(!!m?.voice));
-  b.title = `Voice answers: ${m?.voice ? "on" : "off"}`;
 }
-$("voicebtn").onclick = guard(async () => {
-  const m = members.find(m => m.name === current);
-  if (!m) return;
-  const seq = openSeq;
-  await api("/api/voice", { name: m.name, on: !m.voice });
-  if (m.voice && seq === openSeq) { if (talk) unmic(); hush(); }  // another chat by now: its speech goes on
-  await loadMembers();
-});
-$("hush").onclick = () => { hush(); unmic(); };
-addEventListener("pagehide", hush);  // some browsers go on talking through a reload
 
 // ---------- mic ----------
 // Speak instead of typing: what is heard goes into the box, after what was typed, and is sent once it stops listening. The browser
@@ -1109,12 +1088,12 @@ function unmic(keep) {
   if (talk && keep !== "sent") { talk = null; drawTalk(); hush(); }
   if (!mic) return;
   const { r, before } = mic;
-  mic = null; r.abort(); drawMic();
+  mic = null; r.abort(); drawMic(); pump();
   if (!keep) { $("msg").value = before; fit(); }
 }
 // The mic is done, with these words: they are sent as the Send button does it, so topic, files and reply go along.
 function heard(me, text) {
-  mic = null; drawMic();
+  mic = null; drawMic(); pump();
   if (!text) return unmic();  // nothing said ends a conversation; what was heard stays in the box, unsent
   showHeard(me, text);
   $("say").requestSubmit();
@@ -1181,7 +1160,8 @@ async function record() {
       release();  // the mic is let go once it has heard
       if (mic !== me) return;
       if (!wanted) return lost();
-      me.capturing = false;  // an answer may be read while the words are written
+      me.capturing = false;  // a summary may be read while the words are written
+      pump();
       if (!loud) return heard(me, "");  // silence isn't sent: whisper makes words up
       drawMic("Transcribing…");
       try {
@@ -1273,22 +1253,19 @@ function turnOver() {
   const send = talk?.send, m = memAt > send?.at && members.find(m => m.name === current);
   return m && !m.busy && !m.queued ? send : null;
 }
-// Listen again once the turn has ended and nothing is playing. over: turnOver() from before the log load just read,
-// so every summary that load had is queued by now (a playback's end has none to tell).
-function listenAgain(over) {
-  if (over && over === talk?.send) over.read = true;
-  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending || [...voiceWait.values()].some(w => w.t === team && w.name === current)) return;  // a watched answer may still come
+// Listen again once the turn has ended, its summary (voiceTick: `read`) is queued and nothing is read or waits.
+function listenAgain() {
+  if (!talk?.send?.read || turnOver() !== talk.send || mic || voiceBusy() || sending) return;
   delete talk.send;
   poll(listen)();
 }
 $("talkbtn").onclick = guard(async () => {
   if (talk) return unmic();
   if (sending) return;
-  const m = members.find(m => m.name === current);
   const mine = talk = {}; drawTalk();
   try {
     const started = mic || listen();  // at once, from the click
-    if (!m.voice) { await api("/api/voice", { name: m.name, on: true }); await loadMembers(); }
+    if (!voiceOn()) setVoice(true);  // a conversation is spoken answers: the switch comes on
     await started;
   } catch (e) { if (talk === mine) unmic(); throw e; }  // a late failure leaves a newer conversation alone
 });
@@ -1318,11 +1295,9 @@ async function sendTo(t, name, text, files = [], topic, fixed) {
   const lang = voiceLang();
   const mine = t === team && name === current && talk, send = {};
   if (mine) mine.send = send;  // from now on the send before this one can't restart the mic
-  let r;
-  try { r = await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang } }, t)); }
+  try { await inRunQ(() => api("/api/say", { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...lang && { lang }, voice: voiceOn() }, t)); }
   catch (e) { if (mine && talk === mine) unmic(); throw e; }  // no answer will come: the conversation ends
   send.at = memSeq;  // only a members list asked for from now on counts
-  if (r?.turn && !fixed && members.find(m => m.name === name)?.voice && topicsOf(name).some(x => !x.closed)) watchTurn(r.turn, t, name);  // it may be filed elsewhere
 }
 
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
@@ -1774,7 +1749,7 @@ function drawCtx() {
     note && el("p", "muted", `${note}.`), m.cli !== "codex" && h("button", { type: "button", disabled: off,
       title: "Sends /compact. While the member is working, it waits in the queue", onclick: guard(async () => {
         closePanels(); $("ctxring").focus();  // closed first: a second click can't send it twice
-        await inRunQ(() => api("/api/say", { name, text: "/compact", files: [] }, t));
+        await inRunQ(() => api("/api/say", { name, text: "/compact", files: [], voice: voiceOn() }, t));
         loadLog(); loadMembers();
       }) }, "Compact now")].filter(Boolean));
   if (had) pop.querySelector("button")?.focus();
@@ -2210,7 +2185,7 @@ const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", 
 function drawShut() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
   const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
-  if (shut) { hush(); unmic(); }  // Stop voice and the mic go with the composer
+  if (shut) unmic();  // the mic goes with the composer
   $("say").classList.toggle("shut", shut);
   $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
   $("tp-shut").hidden = !shut;

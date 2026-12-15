@@ -168,7 +168,7 @@ def team_links():
 
 DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 
-# Added to the prompt of a page message while the member's voice is on; the chat shows only what the human typed
+# Added to the prompt of a page message sent with the page's voice switch on; the chat shows only what the human typed
 VOICE_NOTE = ("\n\n[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with "
               "<voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, "
               "numbers, lists or markdown.]")
@@ -277,8 +277,7 @@ def run_turn(name, msg):
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
     # the page's switch travels with the message (`voice: true`). The roster's `voice` is the mark that the member was ever asked,
     # so its session may go on adding blocks (a later message from the lead, the switch off): cut them too.
-    # transitional (the old page's per-member button, to go with it): a page message with no `voice` at all follows the flag
-    asked = (msg.get("voice") is True or "voice" not in msg and m.get("voice") is True) and msg.get("page") is True and not SLASH.match(msg["text"])
+    asked = msg.get("voice") is True and msg.get("page") is True and not SLASH.match(msg["text"])
     voiced = asked or "voice" in m
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""

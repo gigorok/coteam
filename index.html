@@ -174,8 +174,6 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
               <span id="tpin" class="tp-in" title="What you send here goes into this topic" hidden>in <b></b></span>
               <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
               <span id="micnote" role="status"></span>
-              <button type="button" id="hush" class="small" title="Stop reading aloud" hidden>Stop voice</button>
-              <button type="button" id="voicebtn" class="round" aria-label="Voice answers" aria-pressed="false" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 5h2L7 2v10L3.5 9h-2z"/><path class="on" d="M9.5 4.8a3 3 0 0 1 0 4.4M11 3a5.5 5.5 0 0 1 0 8"/><path class="off" d="m9.5 5 3.5 4m0-4L9.5 9"/></svg></button>
               <button type="button" id="micbtn" class="round" aria-label="Speak" title="Speak (sent when you stop)" aria-pressed="false" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="1" width="4" height="7.5" rx="2"/><path d="M2.5 6.5a4.5 4.5 0 0 0 9 0M7 11v2M4.5 13h5"/></svg></button>
               <button type="button" id="talkbtn" class="round" aria-label="Conversation" title="Conversation: talk, hear the answer, talk again. Esc or silence ends it" aria-pressed="false" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 1.5h8v6H5L2.5 9.5v-2h-1z"/><path d="M12.5 5v5.5h-1v2L9 10.5H6"/></svg></button>
               <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
@@ -245,10 +243,12 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
 <script src="/settings.js"></script>
 <script>
 if (!location.hash) history.replaceState(null, "", "#/");  // else the Dashboard link adds a second entry for the page the app opened on
+voiceSync();  // the switch was left on: follow the feed from now
 route();
 poll(loadOverview)();
-const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [watchVoice, 1000], [loadLive, 3000]];
+const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [loadLive, 3000]];
 for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
+setInterval(poll(voiceTick), 3000);  // unlike the pollers, not paused while hidden: summaries are read there too
 document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
 </script>
 </body>

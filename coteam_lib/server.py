@@ -299,7 +299,6 @@ def serve(port):
                     "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
                     "/api/model": lambda: set_model(to_id(s("name")), need("model")),
                     "/api/effort": lambda: set_effort(to_id(s("name")), need("effort")),
-                    "/api/voice": lambda: set_voice(to_id(s("name")), b.get("on")),
                     "/api/cli": lambda: set_cli(to_id(s("name")), need("cli"), b.get("session")),
                 }
                 if self.path not in actions:

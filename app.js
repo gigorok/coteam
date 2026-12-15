@@ -232,6 +232,14 @@ function awakeItem(a) {
     "aria-expanded": String(open), "aria-controls": open && "limpanel", onclick: () => { limOpen = limOpen === "awake" ? null : "awake"; drawLimits(); } },
     h("span", { "aria-hidden": "true" }, "☾"), el("span", "", `Awake: ${awakeName(a.mode)}`));
 }
+// "Voice: On/Off", the one switch for reading summaries aloud (chat.js), and, while something is read or waits, Stop voice beside it.
+function voiceItem(on, busy) {
+  return h("span", { class: "limvoice" },
+    busy && h("button", { type: "button", class: "limawake", "data-lim": "hush", title: "Stop reading aloud and drop what waits", onclick: () => { stopVoice(); unmic(); limFocus("voice"); } }, "Stop voice"),
+    h("button", { type: "button", class: `limawake${on ? " active" : " muted"}`, "data-lim": "voice", "aria-pressed": String(on),
+      title: `Read each answer's summary aloud, wherever you are: ${on ? "on" : "off"}`, onclick: () => setVoice(!on) },
+      h("span", { "aria-hidden": "true" }, "♪"), el("span", "", `Voice: ${on ? "On" : "Off"}`)));
+}
 function awakePanel(a) {
   return h("div", { class: "limnote limpanel", id: "limpanel", role: "group", "aria-label": "Keep computer awake" },
     h("div", { class: "awakehead" }, el("b", "", "Keep computer awake"), h("span", { role: "status" }, `${awakeName(a.mode)} · ${a.active ? "Active" : "Inactive"}`)),
@@ -266,11 +274,12 @@ function drawLimits() {
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
   const awake = over?.awake;
-  const sig = JSON.stringify([ws, limOpen, who, !over, awake]);  // same picture: keep the buttons
+  const voice = synth ? [voiceOn(), voiceBusy()] : null;
+  const sig = JSON.stringify([ws, limOpen, who, !over, awake, voice]);  // same picture: keep the buttons
   if (sig === limSig) return;
   limSig = sig;
   const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
-  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
+  $("lims").replaceChildren(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []), ...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   row.onscroll = limPlace;
   limPlace();
