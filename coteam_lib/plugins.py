@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -93,7 +94,7 @@ def _text(v, what, n, multi=False):
 
 
 def _num(v, what, hi):
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= hi:  # true is an int
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= hi:  # true is an int; the range first (no float of a huge int), and NaN fails it
         raise Err(f"{what} must be a number from 0 to {hi}")
     return v
 
@@ -208,7 +209,7 @@ def read_plugin(pid, root, shipped):
             if fd is None:
                 raise Err("no plugin.json")
             try:
-                m = json.loads(_read_fd(fd, MANIFEST_MAX).decode("utf-8"), parse_constant=finite)
+                m = json.loads(_read_fd(fd, MANIFEST_MAX).decode("utf-8"), parse_float=finite, parse_constant=finite)
             except (ValueError, RecursionError):  # bad bytes, bad JSON, NaN, nesting too deep for the parser
                 raise Err("plugin.json is not valid JSON")
             except Err as e:
@@ -228,6 +229,8 @@ def read_plugin(pid, root, shipped):
                   parts=[p for p, on in (("page", any(f.startswith("page.") for f in have)), ("turn", m["turn"] is not None), ("program", "server.py" in have)) if on])
     except Err as e:
         it["error"] = str(e)
+    except Exception as e:  # one folder's check never hides the others
+        it["error"] = f"can't be checked ({type(e).__name__})"
     return it
 
 
@@ -245,7 +248,7 @@ def plugin_state():
     try:
         if len(raw) > STATE_MAX:
             raise ValueError("over 1 MB")
-        entries = json.loads(raw.decode("utf-8"), parse_constant=finite)
+        entries = json.loads(raw.decode("utf-8"), parse_float=finite, parse_constant=finite)  # 1e999 too: it would be saved as Infinity
         if not isinstance(entries, dict):
             raise ValueError("not a JSON object")
     except (ValueError, RecursionError) as e:
@@ -301,14 +304,20 @@ def plugins_view():
 def edit_plugins(change):
     """plugins.json read, `change(entries)`, written whole (a crash leaves the old file), under a lock of its own. Entries and keys
     core doesn't know stay as they are. A damaged file is refused, never written over: fix or delete it by hand."""
-    with locked(None, block=False, wait=5, at=core.ROOT / "plugins.json.lock") as ok:  # two servers can share a root
+    with locked(None, block=False, wait=1, at=core.ROOT / "plugins.json.lock") as ok:  # two servers can share a root
         if not ok:
             raise Err("the plugin settings are being saved elsewhere; try again")
         entries, why = plugin_state()
         if why:
             raise Err(f"{why}; fix or delete {core.ROOT / 'plugins.json'}, nothing was saved")
         change(entries)
-        write_json(core.ROOT / "plugins.json", entries, indent=2)
+        try:  # what the next read would refuse is not written
+            text = json.dumps(entries, indent=2, allow_nan=False) + "\n"
+        except (ValueError, RecursionError):
+            raise Err("the plugin settings can't be saved as JSON, nothing was saved")
+        if len(text) > STATE_MAX:  # ASCII: characters are bytes
+            raise Err("plugins.json would be over 1 MB, nothing was saved")
+        replace_safe(core.ROOT / "plugins.json", text)
 
 
 def plugin_set(pid, on=None, settings=None):
@@ -378,10 +387,10 @@ def plugin_page(pid, name):
         return None
 
 
-def _capture(p, timeout, stdin, limit):
-    """run_group's capture mode: stdout up to `limit` bytes, stderr's tail, stdin written (and closed) from a thread, so a program that
-    never reads it can't hold this up. Kills the whole group at the timeout, over the limit, or when a child still holds the pipes after
-    the program ended. Returns stdout; raises TimeoutExpired, Err (too long) or CalledProcessError (with stderr's tail)."""
+def _capture(p, timeout, limit):
+    """run_group's capture mode: stdout up to `limit` bytes and stderr's tail, read from threads. Kills the whole group at the timeout,
+    over the limit, or when a child still holds the pipes after the program ended. Returns stdout; raises TimeoutExpired, Err (too
+    long) or CalledProcessError (with stderr's tail)."""
     out, tail, over = bytearray(), bytearray(), []
 
     def kill():
@@ -396,7 +405,7 @@ def _capture(p, timeout, stdin, limit):
                 b = os.read(f.fileno(), 65536)
                 if not b or grab(b):
                     return
-        except OSError:
+        except (OSError, ValueError):  # ValueError: Popen closed the stream under it
             pass
 
     def grab_out(b):
@@ -410,16 +419,7 @@ def _capture(p, timeout, stdin, limit):
         tail.extend(b)
         del tail[:-4096]
 
-    def feed():
-        try:
-            p.stdin.write(stdin)
-            p.stdin.close()
-        except OSError:  # it never read it, or has gone: that is its answer to give
-            pass
-
     ts = [threading.Thread(target=drain, args=(p.stdout, grab_out), daemon=True), threading.Thread(target=drain, args=(p.stderr, grab_err), daemon=True)]
-    if stdin is not None:
-        ts.append(threading.Thread(target=feed, daemon=True))
     for t in ts:
         t.start()
     try:
@@ -446,16 +446,25 @@ def run_group(argv, timeout, stdin=None, limit=None, on_start=None, env=None):
     """argv's stdout (`stdin`: bytes to give it), in a process group of its own, so the timeout kills a wrapper's workers too.
     `limit` (bytes of stdout allowed) is plugin calls' mode: see _capture. `on_start(p)` gets the process as soon as it runs."""
     capture = limit is not None
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE, stdout=subprocess.PIPE, env=env,
-                          stderr=subprocess.PIPE if capture else subprocess.DEVNULL, start_new_session=True) as p:
-        if on_start:
-            on_start(p)
-        try:
-            out = _capture(p, timeout, stdin, limit) if capture else p.communicate(stdin, timeout=timeout)[0]
-        except subprocess.TimeoutExpired:
-            if not capture:  # capture has killed it already
-                os.killpg(p.pid, signal.SIGKILL)
-            raise  # leaving the block waits for it
+    src = None
+    if capture and stdin is not None:  # a file, not a pipe: no writer thread, and a program that never reads it (or a child that keeps it) holds nothing
+        src = tempfile.TemporaryFile()
+        src.write(stdin)
+        src.seek(0)
+    try:
+        with subprocess.Popen(argv, stdin=src or (subprocess.DEVNULL if stdin is None else subprocess.PIPE), stdout=subprocess.PIPE, env=env,
+                              stderr=subprocess.PIPE if capture else subprocess.DEVNULL, start_new_session=True) as p:
+            if on_start:
+                on_start(p)
+            try:
+                out = _capture(p, timeout, limit) if capture else p.communicate(stdin, timeout=timeout)[0]
+            except subprocess.TimeoutExpired:
+                if not capture:  # capture has killed it already
+                    os.killpg(p.pid, signal.SIGKILL)
+                raise  # leaving the block waits for it
+    finally:
+        if src:
+            src.close()
     if p.returncode:
         raise subprocess.CalledProcessError(p.returncode, argv[0])
     return out
@@ -514,7 +523,10 @@ def plugin_call(pid, call, args):
         if spec is None or "server.py" not in it["have"]:
             raise Err(f"{pid} has no call {call[:40]!r}")
         e = _entry(entries, pid)
-        line = json.dumps({"settings": {s["key"]: v for s in it["m"]["settings"] for v in [_setting_value(s, e)] if v}, "args": args}) + "\n"
+        try:
+            line = json.dumps({"settings": {s["key"]: v for s in it["m"]["settings"] for v in [_setting_value(s, e)] if v}, "args": args}, allow_nan=False) + "\n"
+        except (ValueError, RecursionError):
+            raise Err("the call's arguments are not JSON")
         if len(line) > CALL_IN_MAX:
             raise Err("the call's arguments are too big")
         with CALLS_LOCK:
@@ -523,8 +535,9 @@ def plugin_call(pid, call, args):
             raise Err(f"busy: another {call} call is running")
         kind = "json" if spec["reply"] == "application/json" else "audio"
         try:
-            if c.dead:  # turned off while it waited
-                raise Err(f"{pid} was turned off")
+            now, why = plugin_state()
+            if c.dead or why or _entry(now, pid).get("on") is not True:  # turned off while it waited, here or by another server on this root
+                raise Err(f"{pid} was turned off")  # shortcut: a call already running on another server ends at its own timeout, not at the switch
             out = run_group([sys.executable, "-I", str(it["dir"] / pid / "server.py"), call], spec["timeout"], line.encode(),
                             limit=CALL_OUT_MAX[kind], on_start=_call_start(c), env={**os.environ, "PATH": turn_path()})
         except subprocess.TimeoutExpired:
@@ -543,7 +556,7 @@ def plugin_call(pid, call, args):
                 raise Err(f"{call} gave no audio")
             return out, spec["reply"]
         try:
-            return json.dumps(json.loads(out.decode("utf-8"), parse_constant=finite)).encode(), "application/json"  # strict: UTF-8, no NaN
+            return json.dumps(json.loads(out.decode("utf-8"), parse_float=finite, parse_constant=finite), allow_nan=False).encode(), "application/json"  # strict: UTF-8, no NaN
         except (ValueError, RecursionError):
             raise Err(f"{call} did not answer with JSON")
     finally:

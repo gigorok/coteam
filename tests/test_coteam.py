@@ -892,7 +892,7 @@ class CoteamTest(unittest.TestCase):
 
     CALLS_PY = """\
 import json, os, subprocess, sys, time
-call, req = sys.argv[1], json.loads(sys.stdin.readline()) if sys.argv[1] != "nostdin" else None
+call, req = sys.argv[1], json.loads(sys.stdin.readline()) if sys.argv[1] not in ("nostdin", "detached") else None
 if call == "echo":
     print(json.dumps({"call": call, "req": req, "argv": sys.argv[1:]}))
 elif call == "crash":
@@ -925,6 +925,11 @@ elif call == "html":
     print("<script>alert(1)</script>")
 elif call == "nan":
     print("[NaN]")
+elif call == "inf":
+    print("[1e999]")
+elif call == "detached":  # ends at once, leaving a child of its own session that keeps its stdin and nothing else
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=sys.stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(json.dumps(child.pid))
 elif call == "latin":
     sys.stdout.buffer.write('["é"]'.encode("latin-1"))
 elif call == "deep":
@@ -934,7 +939,7 @@ elif call == "none":
 elif call == "audio":
     sys.stdout.buffer.write(b"RIFF....WAVE" + bytes(range(256)))
 """
-    CALLS = {name: {"timeout": 20} for name in ("echo", "crash", "silent", "flood", "stderr-flood", "nostdin", "html", "nan", "latin", "deep", "none")} | {
+    CALLS = {name: {"timeout": 20} for name in ("echo", "crash", "silent", "flood", "stderr-flood", "nostdin", "html", "nan", "inf", "latin", "deep", "none", "detached")} | {
         "slow": {"timeout": 1}, "leaves": {"timeout": 20}, "hold": {"timeout": 20, "wait": 0}, "wait": {"timeout": 20, "wait": 20}, "audio": {"reply": "audio/wav"}}
 
     def calling_plugin(self):
@@ -975,7 +980,7 @@ elif call == "audio":
         self.assertEqual((code, json.loads(body)["error"]), (400, "last words"))  # three MB of it: only the end is kept
         code, _, body = self.call("silent")
         self.assertEqual((code, json.loads(body)["error"]), (400, "silent failed (exit 2)"))
-        for name, text in (("html", "did not answer with JSON"), ("nan", "did not answer with JSON"), ("latin", "did not answer with JSON"),
+        for name, text in (("html", "did not answer with JSON"), ("nan", "did not answer with JSON"), ("inf", "did not answer with JSON"), ("latin", "did not answer with JSON"),
                            ("deep", "did not answer with JSON"), ("none", "did not answer with JSON"), ("flood", "output is over 1024 KB")):
             code, _, body = self.call(name)
             self.assertEqual(code, 400, name)
@@ -1041,6 +1046,67 @@ elif call == "audio":
         (d / "server.py").symlink_to(self.root / "plugins" / "prog" / "plugin.json")
         self.assertIn("server.py is not a plain file", self.plugins_api()[0]["prog"]["error"])
         self.assertEqual(self.web("/api/plugin", {"id": "prog", "on": True})[0], 400)
+
+    def test_one_bad_manifest_never_hides_the_other_plugins(self):
+        self.plugin("good", {"api": 1})
+        self.plugin("huge-int", '{"api": 1, "calls": {"a": {"timeout": 1%s}}}' % ("0" * 400))
+        self.plugin("huge-wait", '{"api": 1, "calls": {"a": {"wait": -1%s}}}' % ("0" * 400))
+        self.plugin("inf", '{"api": 1, "calls": {"a": {"timeout": 1e999}}}')
+        self.plugin("inf-name", '{"api": 1, "turn": {"fields": {"f": {"": 1e999}}}}')
+        self.background_api()
+        got, why = self.plugins_api()
+        self.assertIsNone(why)
+        self.assertIsNone(got["good"]["error"])
+        for pid in ("huge-int", "huge-wait", "inf", "inf-name"):
+            self.assertTrue(got[pid]["error"], pid)
+            self.assertEqual(self.web("/api/plugin", {"id": pid, "on": True})[0], 400)
+
+    def test_a_save_that_the_next_read_would_refuse_is_not_written(self):
+        self.plugin("good", {"api": 1})
+        self.background_api()
+        path = self.root / "plugins.json"
+        # a number a browser can't read back is damage, as before: nothing is saved over it
+        path.write_text('{"other": {"v": 1e999}}')
+        self.assertIn("damaged", self.plugins_api()[1])
+        self.assertEqual(self.web("/api/plugin", {"id": "good", "on": True})[0], 400)
+        self.assertEqual(path.read_text(), '{"other": {"v": 1e999}}')
+        # a file just under 1 MiB that a save would push over
+        text = json.dumps({"other": "x" * (1024 * 1024 - 20)})
+        path.write_text(text)
+        self.assertIsNone(self.plugins_api()[1])
+        code, _, body = self.web("/api/plugin", {"id": "good", "on": True})
+        self.assertEqual(code, 400)
+        self.assertIn("nothing was saved", json.loads(body)["error"])
+        self.assertEqual(path.read_text(), text)
+        self.assertFalse(self.plugins_api()[0]["good"]["on"])
+
+    def test_a_detached_child_holding_stdin_does_not_hold_the_call(self):
+        self.calling_plugin()
+        t = time.monotonic()
+        code, _, body = self.call("detached", "x" * 3_000_000)  # more than a pipe holds
+        child = json.loads(body)
+        try:
+            self.assertEqual(code, 200)
+            self.assertLess(time.monotonic() - t, 2.5)
+        finally:
+            os.kill(child, 9)
+
+    def test_a_call_waiting_for_the_lock_sees_a_switch_made_by_another_server(self):
+        self.calling_plugin()
+        flag = self.tmp / "flag"
+        res = []
+        first = threading.Thread(target=lambda: res.append(self.call("wait", {"flag": str(flag), "secs": 2})))
+        first.start()
+        self.wait_for(flag.exists, "the first call")
+        second = threading.Thread(target=lambda: res.append(self.call("wait", {"flag": str(flag), "secs": 0})))
+        second.start()  # waits for the first
+        time.sleep(0.3)
+        (self.root / "plugins.json").write_text(json.dumps({"prog": {"on": False}}))  # what another server on this root does
+        first.join(10)
+        second.join(10)
+        codes = sorted(r[0] for r in res)
+        self.assertEqual(codes, [200, 400])  # the one already running finishes; the one waiting never starts
+        self.assertEqual(json.loads([r for r in res if r[0] == 400][0][2])["error"], "prog was turned off")
 
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
