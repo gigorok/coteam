@@ -859,6 +859,7 @@
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
   #app-form > div.grp > .body { padding-top: 16px; }  /* a tool's tab: no summary above it */
+  #app-form { transition: opacity .15s .3s; } #app-form[inert] { opacity: .5; }  /* the form of the tab left, while this one's config loads; a fast load never gets there */
   .ownbox { display: grid; gap: 6px; }
   .own { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   .own:empty { display: none; }
