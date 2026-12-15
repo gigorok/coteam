@@ -333,18 +333,17 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
-let sayVoices = [], voiceAsk = 0, voicesDraw = null;  // the server's voices; voicesDraw: General's picker refill while it is on screen
+let sayVoices = [], voiceAsk = 0, voicesDraw = null;  // the server's voices (Silero's, as `say:<name>`); voicesDraw: General's picker refill while it is on screen
 function loadVoices() {  // the newest answer wins (an older one predates a later save), and does both: the cleanup and the picker
   const n = ++voiceAsk;
   return api("/api/voices", null, null).then(v => { if (n === voiceAsk) { sayVoices = v; dropGoneVoice(v); voicesDraw?.(); } }).catch(() => {});  // a server not restarted yet has none
 }
-const tag = lang => lang.replaceAll("_", "-");  // `say` writes zh_Hant_TW
+const tag = lang => lang.replaceAll("_", "-");  // the server writes ru_RU
 const keepVoice = (want, v) => { try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {} };
 function dropGoneVoice(v) {  // v: the server's voices
   let want = ""; try { want = localStorage.getItem("coteam.voice") || ""; } catch (x) {}
-  // a saved server voice that is gone is dropped, as by picking System default; a Mac one only if Mac voices are listed at all
-  // (a failed `say` listing has none)
-  if (want.startsWith("say:") && !v.some(x => `say:${x.name}` === want) && (want.startsWith("say:Silero ") || v.some(x => !x.name.startsWith("Silero ")))) keepVoice("");
+  // a saved server voice that is gone is dropped, as by picking System default
+  if (want.startsWith("say:") && !v.some(x => `say:${x.name}` === want)) keepVoice("");
 }
 // Whisper and Silero, each on a tab of its own: the paths, each saved on its own, and whether the server finds the tool
 function drawToolSettings(k) {
@@ -391,7 +390,7 @@ function drawAppSettings() {
     const option = (value, v) => h("option", { value, selected: value === want }, `${v.name} (${v.lang})`);
     const browser = synth?.getVoices() || [], own = browser.map(v => option(v.voiceURI, v));
     voices.replaceChildren(h("option", { value: "" }, "System default"), ...!sayVoices.length ? own : [
-      h("optgroup", { label: "Mac voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
+      h("optgroup", { label: "Silero voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
     let lang = ""; try { lang = localStorage.getItem("coteam.miclang"); } catch (x) {}
     // shortcut: a language with no voice that the browser doesn't list isn't offered; take a typed one if someone needs it
     const tags = new Set([...[...sayVoices, ...browser].map(v => tag(v.lang)), ...navigator.languages]);

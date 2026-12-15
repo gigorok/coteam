@@ -301,7 +301,6 @@ class CoteamTest(unittest.TestCase):
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
                     "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"'),
-                    "COTEAM_SAY": str(self.tmp / "say"),  # not there, so the real one never runs; test_speak writes a fake
                     "COTEAM_WHISPER": str(self.tmp / "whisper")}  # the same, for test_transcribe
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
@@ -2949,7 +2948,7 @@ $("h-cli").value = "claude";
   hireClis(true); o.hire = hireNow();
   $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
   cfg.claude.on = false; hireClis();
-  sayList = [{name: "Milena (Enhanced)", lang: "ru_RU"}, {name: "Ava (Premium)", lang: "en_US"}, {name: "Meijia", lang: "zh_Hant_TW"}]; store["coteam.voice"] = "say:Milena (Enhanced)";
+  sayList = [{name: "Silero xenia", lang: "ru_RU"}, {name: "Silero aidar", lang: "ru_RU"}]; store["coteam.voice"] = "say:Silero xenia";
   store["coteam.miclang"] = "de-DE";  // picked before, and no voice has it now
   open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open; await tick();  // the voices list follows
   const f = $("app-form"), form = f.kids;
@@ -2958,7 +2957,7 @@ $("h-cli").value = "claude";
   o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
   const pick = value => { all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value}}); return [store["coteam.voice"], store["coteam.voicelang"]]; };
-  o.voice = [pick("say:Meijia"), pick("u-ava"), pick("")];
+  o.voice = [pick("say:Silero aidar"), pick("u-ava"), pick("")];
   const miclang = all(f, e => e.attrs.id === "set-miclang")[0];
   o.miclang = miclang.kids.map(text); miclang.onchange({target: {value: "ru-RU"}}); o.miclang.push(store["coteam.miclang"]);
   // two saves, the older answer last: it is ignored
@@ -3126,14 +3125,14 @@ $("h-cli").value = "claude";
   const lo = loadCfg(); await tick(); o.ownload = [calls.length];
   calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-q"]}}); await tick(); answer("/api/models", modelList); await tick(); o.ownload.push(getsOut());
   finWith(take(), {...conf(true), models: {codex: ["gpt-q"]}}); await lo; o.ownload.push(cfg.models.codex);
-  // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
+  // a saved server voice that is no longer listed is dropped (a Mac voice saved before they were removed too)
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
     return [store["coteam.voice"], store["coteam.voicelang"]];
   };
-  const xenia = {name: "Silero xenia", lang: "ru_RU"}, milena = {name: "Milena", lang: "ru_RU"};
-  o.gone = [await reload("say:Silero xenia", [milena]), await reload("say:Silero xenia", []), await reload("say:Silero xenia", [xenia]),
-            await reload("say:Ava", [milena, xenia]), await reload("say:Milena", [xenia]), await reload("u-late", [milena])];
+  const xenia = {name: "Silero xenia", lang: "ru_RU"}, baya = {name: "Silero baya", lang: "ru_RU"};
+  o.gone = [await reload("say:Silero xenia", [baya]), await reload("say:Silero xenia", []), await reload("say:Silero xenia", [xenia]),
+            await reload("say:Ava", [baya, xenia]), await reload("say:Milena", [xenia]), await reload("say:Milena", []), await reload("u-late", [baya])];
   console.log(JSON.stringify(o));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
@@ -3159,13 +3158,13 @@ $("h-cli").value = "claude";
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
         dropped, kept = ["", ""], lambda v: [v, "ru-RU"]
-        self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, kept("say:Milena"), kept("u-late")])
+        self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, dropped, dropped, kept("u-late")])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
-        self.assertEqual(out["voice"], [["say:Meijia", "zh-Hant-TW"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
-        self.assertEqual(out["miclang"], ["Same as the voice", "Chinese (Traditional, Taiwan)", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
+        self.assertEqual(out["voice"], [["say:Silero aidar", "ru-RU"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
+        self.assertEqual(out["miclang"], ["Same as the voice", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
         self.assertEqual(out["halves"], [[0, 1], [1, 0]])
-        self.assertEqual(out["groups"], [["Mac voices", ["Milena (Enhanced) (ru_RU)", "Ava (Premium) (en_US)", "Meijia (zh_Hant_TW)"]], ["Browser voices", ["Ava (en-US)"]]])
-        self.assertEqual(out["sel"], [["set-voice", ["", "say:Milena (Enhanced)", "say:Ava (Premium)", "say:Meijia", "u-ava"], "say:Milena (Enhanced)"], ["set-miclang", ["", "zh-Hant-TW", "en-US", "de-DE", "ru-RU", "uk-UA"], "de-DE"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["groups"], [["Silero voices", ["Silero xenia (ru_RU)", "Silero aidar (ru_RU)"]], ["Browser voices", ["Ava (en-US)"]]])
+        self.assertEqual(out["sel"], [["set-voice", ["", "say:Silero xenia", "say:Silero aidar", "u-ava"], "say:Silero xenia"], ["set-miclang", ["", "en-US", "de-DE", "ru-RU", "uk-UA"], "de-DE"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -4177,8 +4176,8 @@ const out = {};
   const come = async () => { list = [{ voiceURI: "u-ava" }]; listed_(); await wait(); return spoke.splice(0).map(u => [u.text, u.voice?.voiceURI]); };
   await early("early"); out.early = [spoke.length, voiceBusy(), await come()]; stopVoice();
   await early("dropped"); stopVoice(); out.early.push(await come());
-  // a `say` voice: the server renders each summary and one player plays them in turn
-  synthFake.getVoices = () => [{ voiceURI: "u-ava" }]; voiceWant = "say:Milena (Enhanced)"; spoke.splice(0);
+  // a Silero voice: the server renders each summary and one player plays them in turn
+  synthFake.getVoices = () => [{ voiceURI: "u-ava" }]; voiceWant = "say:Silero xenia"; spoke.splice(0);
   const says = async (...texts) => { texts.forEach(t => feed(t, Q)); await tick(); };
   const answer = async (ok = true) => { const f = fetches.shift(); f.ok({ ok, blob: async () => f.body.text }); await wait(); };
   const end = async () => { players[0].ended = true; players[0].onended(); await wait(); };
@@ -4326,7 +4325,7 @@ const out = {};
   stopVoice(); spoke.length = 0; asked(); feed("brought", Q); let opens; spokenGate = new Promise(r => opens = r); const inflight = voiceTick(); stopVoice(); opens(); spokenGate = 0; await inflight; await wait();
   out.cutread = [spoke.length, voiceBusy()]; feed("after", Q); await tick(); out.cutread.push(asked().map(u => u.split("=")[1] - spokenFeed.length), spoke.map(u => u.text.slice(-5)));
   // a late pause of a stopped server sound doesn't end the next one (one element for both)
-  stopVoice(); spoke.length = 0; voiceWant = "say:Milena (Enhanced)"; played.length = fetches.length = 0; feed("m1", Q); feed("m2", Q); await tick();
+  stopVoice(); spoke.length = 0; voiceWant = "say:Silero xenia"; played.length = fetches.length = 0; feed("m1", Q); feed("m2", Q); await tick();
   await answer(); hush(); pump(); await answer(); const el = players[0]; out.latepause = [played.length, voiceBusy()]; el.onpause();
   await wait(); out.latepause.push(voiceBusy()); el.ended = true; el.onended(); await wait(); out.latepause.push(voiceBusy());
   // a decode error in the middle of playback: neither paused nor ended, but its own error ends it; another item's, or none, doesn't
@@ -4363,7 +4362,7 @@ const out = {};
             ["coteam-voice"], [], ["/api/spoken"], ["p"], True, False,  # two windows: the lock holder reads, from now on
             [False, True]])  # every message says how the switch stands
         self.assertEqual(out["early"], [0, True, [["early", "u-ava"]], []])
-        speak = ["/api/speak", {"voice": "Milena (Enhanced)", "text": "a"}]
+        speak = ["/api/speak", {"voice": "Silero xenia", "text": "a"}]
         self.assertEqual(out["say"], [[speak], [["a"], [], [], False], [[], ["blob:a"], [], False], [["b"], [], [], False],
                                       [[], ["blob:b"], [], True], ["blob:a", "blob:b"], 1, 0])
         self.assertEqual(out["stop"], [1, [[], ["blob:c"], [], True], ["blob:c"], [[], [], [], True], ["blob:e"]])
@@ -7017,117 +7016,16 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             self.assertEqual((status, body["error"]), (400, why))
         self.coteam("schedule", "run", "nope", ok=False)
 
-    def test_speak(self):
-        self.background_api()
-
-        def speak(voice, text):
-            req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/speak", json.dumps({"voice": voice, "text": text}).encode(),
-                                         {"Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req) as r:
-                    return r.status, r.headers["Content-Type"], r.read()
-            except urllib.error.HTTPError as e:
-                return e.code, e.headers["Content-Type"], json.loads(e.read())["error"]
-
-        listing = ("Bad News            en_US    # Hello!\n"
-                   "Eddy (German (Germany)) de_DE    # Hallo!\n"
-                   "Milena (Enhanced)   ru_RU    # Привет! # not a comment\n"
-                   "Milena (Russian (Russia)) ru_RU    # Привет!\n"
-                   "Milena (Russian (Russia)) ru_RU    # Привет!\n"
-                   "Majed               ar_001   # مرحبا\n")
-        say = Path(self.env["COTEAM_SAY"])
-        say.write_text(f"#!{sys.executable}\n" + r"""
-import json, os, sys, time
-a = sys.argv[1:]
-if a == ["-v", "?"]:
-    sys.stdout.buffer.write(LISTING.encode())
-    sys.exit()
-text, out = sys.stdin.buffer.read().decode(), a[a.index("-o") + 1]
-with open(__file__ + ".log", "a") as f:
-    f.write(json.dumps([a, text]) + "\n")
-if "FAIL" in text:
-    sys.exit(1)
-while "HOLD" in text and not os.path.exists(__file__ + ".go"):
-    time.sleep(0.02)
-audio = b"AUDIO " + text.encode()
-open(out, "wb").write(b"" if "MUTE" in text else audio * (500000 if "BIG" in text else 1))
-""".replace("LISTING", repr(listing)))
-        say.chmod(0o755)
-        self.assertEqual(self.get_api("/api/voices"), [
-            {"name": "Bad News", "lang": "en_US"}, {"name": "Eddy (German (Germany))", "lang": "de_DE"},
-            {"name": "Milena (Enhanced)", "lang": "ru_RU"}, {"name": "Milena (Russian (Russia))", "lang": "ru_RU"},
-            {"name": "Majed", "lang": "ar_001"}])
-        text = "-o /tmp/x [[[slnc 60000]] Готово"
-        self.assertEqual(speak("Milena (Enhanced)", text), (200, "audio/mp4", "AUDIO -o /tmp/x [ [ [slnc 60000]] Готово".encode()))
-        args, got = json.loads(Path(f"{say}.log").read_text())
-        out = args[3]
-        self.assertEqual(args, ["-v", "Milena (Enhanced)", "-o", out, "--file-format=m4af", "--data-format=aac", "-f", "-"])
-        self.assertFalse(os.path.exists(os.path.dirname(out)))  # the temp folder is gone
-        self.assertEqual(speak("Bad News", "x" * 1000)[0], 200)
-        self.assertEqual(speak("Bad News", "BIG")[2], b"AUDIO BIG" * 500000)  # more than one write of the socket
-        for voice, bad, why in [("Nobody", "hi", "no such voice"), (None, "hi", "no such voice"), ("Bad News", "", "1 to 1000"),
-                                ("Bad News", "  ", "1 to 1000"), ("Bad News", "x" * 1001, "1 to 1000"), ("Bad News", 7, "1 to 1000"),
-                                ("Bad News", "FAIL", "say failed"), ("Bad News", "MUTE", "no audio")]:
-            code, _, error = speak(voice, bad)
-            self.assertEqual(code, 400, (voice, bad))
-            self.assertIn(why, error)
-
-        # a render holds up nobody else, and only one runs at a time
-        rendered = lambda: len(Path(f"{say}.log").read_text().splitlines())
-        before, got = rendered(), []
-        held = [threading.Thread(target=lambda: got.append(speak("Bad News", "HOLD")[0])) for _ in range(2)]
-        for t in held:
-            t.start()
-        self.wait_for(lambda: rendered() == before + 1, "the first render")
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
-            self.assertEqual(r.status, 200)
-        time.sleep(0.3)
-        self.assertEqual((got, rendered()), ([], before + 1))
-        Path(f"{say}.go").touch()
-        for t in held:
-            t.join(10)
-        self.assertEqual((got, rendered()), ([200, 200], before + 2))
-
-    def test_say_voices_cache(self):
-        say, calls, mode = Path(self.env["COTEAM_SAY"]), self.tmp / "say.calls", self.tmp / "say.mode"
-        say.write_text(f'#!/bin/sh\necho x >> "{calls}"\n[ "$(cat "{mode}")" = fail ] && exit 1\ncat "{mode}"\n')
-        say.chmod(0o755)
-        views = load_coteam("coteam_say").views
-        views.VOICES.update(list=None, retry=0.0)
-        self.addCleanup(views.VOICES.update, list=None, retry=0.0)
-        listed = lambda: (views.voices(), views.voices(), len(calls.read_text().split()))
-        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_SAY": str(say)}):
-            mode.write_text("fail")
-            self.assertEqual(listed(), ([], [], 1))  # a failure isn't retried at once
-            views.VOICES["retry"] -= views.SAY_RETRY
-            mode.write_text("")
-            self.assertEqual(listed(), ([], [], 2))  # an empty list is kept
-            # while a render holds the lock: the cached list is served, a second render gives up
-            views.VOICES["list"] = [{"name": "Bad News", "lang": "en_US"}]
-            got = []
-
-            def ask():
-                got.append(views.voices())
-                try:
-                    views.speak("Bad News", "hi")
-                except views.Err as e:
-                    got.append(str(e))
-
-            asking = threading.Thread(target=ask, daemon=True)  # a thread, so a regression fails instead of hanging
-            with views.SAY_LOCK, unittest.mock.patch.object(views, "SAY_TIMEOUT", 0.1):
-                asking.start()
-                asking.join(5)
-                self.assertEqual(got, [views.VOICES["list"], "busy: another answer is being spoken"])
-            self.assertEqual(len(calls.read_text().split()), 2)  # say wasn't run
-
     def test_silero(self):
         fake, model = self.tmp / "python", self.tmp / "ru.pt"
         fake.write_text(f"#!{sys.executable}\n" + r'''
-import json, sys
+import json, os, sys, time
 a = sys.argv[1:]
 lines = sys.stdin.buffer.read().decode().split("\n")
 with open(__file__ + ".log", "a") as f:
     f.write(json.dumps([a, lines]) + "\n")
+while any("держу" in x for x in lines) and not os.path.exists(__file__ + ".go"):
+    time.sleep(0.02)
 if any("фейл" in x for x in lines):
     sys.exit(1)
 if any("пусто" in x for x in lines):  # exits 0 with no frames: a header alone, as the real script would write
@@ -7187,12 +7085,25 @@ open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RI
             self.assertEqual(code, 400, (voice, bad))
             self.assertIn(why, error)
 
+        # a render holds up nobody else, and only one runs at a time (the second gives up as busy)
+        rendered = lambda: len(Path(f"{fake}.log").read_text().splitlines())
+        before, held = rendered(), []
+        t = threading.Thread(target=lambda: held.append(speak("Silero xenia", "держу")[0]))
+        t.start()
+        self.wait_for(lambda: rendered() == before + 1, "the render")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        time.sleep(0.3)
+        self.assertEqual((held, rendered()), ([], before + 1))
+        Path(f"{fake}.go").touch()
+        t.join(10)
+        self.assertEqual((held, rendered()), ([200], before + 1))
         # one at a time; a run that hangs is killed with what it started
         child, wrapper = self.tmp / "child", self.tmp / "wrapper"
         wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
         wrapper.chmod(0o755)
         views = load_coteam("coteam_silero").views
-        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.object(views, "SAY_TIMEOUT", 0.1), \
+        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.object(views, "SILERO_WAIT", 0.1), \
                 unittest.mock.patch.object(views, "SILERO_TIMEOUT", 5):  # the wrapper must get to write the pid, even on a loaded machine
             with views.SILERO_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
                 views.silero_speak("xenia", "да")
