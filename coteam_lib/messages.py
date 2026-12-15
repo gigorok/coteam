@@ -34,9 +34,12 @@ def topic_tag(v):
     return {"topic": v} if topic_id(v) else {}
 
 
-def line_topic(line):
+def line_topic(line, moves):
+    """The topic a queue line is in now: its turn's move (a message put back in the queue keeps its id, and a pick or the human
+    may have moved the turn since), else the one it was sent in. `moves`: read_moves() of that member."""
     try:
-        return topic_id(json.loads(line).get("topic"))
+        e = json.loads(line)
+        return eff_topic({"turn": turn_tag(e).get("turn"), "topic": e.get("topic")}, moves)
     except (ValueError, AttributeError, RecursionError):  # deep nesting overflows the parser
         return None
 
@@ -94,15 +97,19 @@ def turn_tag(msg):
     return {"turn": msg["id"]} if msg.get("from") == "you" and turn_id(msg.get("id")) else {}
 
 
-def read_moves(strict=False):
-    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's was moved to, from the member's
-    own pick or the human's. In the run folder, which members can't write."""
+def read_moves(name, strict=False):
+    """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
+    to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
+    are only unique within one queue)."""
     from .turns import run_file
     try:
-        with open_safe(run_file("moves.json"), "r") as f:
+        with open_safe(run_file(f"{name}.moves.json"), "r") as f:
             got = json.load(f)
-        return {k: v for k, v in got.items() if turn_id(k) and isinstance(v, dict) and v.get("by") in ("auto", "you")
-                and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        ok = {k: v for k, v in got.items() if turn_id(k) and isinstance(v, dict) and v.get("by") in ("auto", "you")
+              and (v.get("topic") == "" or topic_id(v.get("topic")))}
+        if strict and len(ok) != len(got):  # a save without the bad record would lose it; Stop can't tell where a turn is
+            raise Err("a record is damaged")
+        return ok
     except FileNotFoundError:
         return {}
     except (Err, OSError, ValueError, TypeError, AttributeError, RecursionError) as e:
@@ -124,7 +131,9 @@ def move(name, turn, topic, by):
     member(name)
     if not turn_id(turn):
         raise Err("bad turn id")
-    with locked("topics", at=run_file("topics.lock")):  # a topic can't be closed between the check and the save
+    # topics, then the queue (schedules.post queues under the topics lock), then moves: the queue lock makes a move happen wholly
+    # before or after a Stop, which drops the queued messages of the topic the turn is in
+    with locked("topics", at=run_file("topics.lock")), locked(f"{name}.queue"):  # a topic can't be closed between the check and the save
         if topic is not None:
             found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
             if not found:
@@ -133,12 +142,14 @@ def move(name, turn, topic, by):
                 raise Err("reopen the topic first")
         if by == "you" and not any(e.get("turn") == turn and e.get("incoming") and e.get("from") == "you" for e in turn_lines(name, turn)):
             raise Err("no such message in this chat")
-        with locked("moves", at=run_file("moves.lock")):
-            moves = read_moves(strict=True)
+        if by == "auto" and run_file(f"{name}.stopped").exists():  # the pick waited out a Stop, which has dropped the queue it knew: the turn stays
+            return False
+        with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
+            moves = read_moves(name, strict=True)
             if by == "auto" and turn in moves:
                 return False
             moves[turn] = {"topic": topic or "", "by": by}
-            write_json(run_file("moves.json"), moves)
+            write_json(run_file(f"{name}.moves.json"), moves)
     return True
 
 
@@ -301,11 +312,12 @@ def queue_list(name):
     member(name)
     with locked(f"{name}.queue"):
         lines = read("queue", f"{name}.jsonl").splitlines()
+    moves = read_moves(name)
     out = []
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(e.get("topic"))})
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves))})
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
