@@ -747,7 +747,8 @@ def topic_marks(name, on, topics):
     if not mine:
         return []
     last, answers = log_marks(name)
-    waiting = Counter(map(line_topic, read("queue", f"{name}.jsonl").splitlines())) if on else {}
+    moves = read_moves(name) if on else {}
+    waiting = Counter(line_topic(l, moves) for l in read("queue", f"{name}.jsonl").splitlines()) if on else {}
     running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
     return [{**t, "last": last.get(t["id"], t["created"]), "answered": answers.get(t["id"], [None])[0], "answers": answers.get(t["id"], []), "queued": waiting.get(t["id"], 0),
              "running": running == t["id"]} for t in mine]

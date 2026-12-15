@@ -9007,7 +9007,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         tasks.write_text(json.dumps([{"id": "bg1", "description": "d", "since": "t", "out": "/x"}]))
         nothing = lambda *a, **k: None  # noqa: E731
         fakes = {n: nothing for n in ("member", "run_file", "write_safe", "unlink_safe", "log", "log_quietly", "send", "task_procs", "halt")}
-        fakes.update(turn_state=lambda n: (None, None), busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
+        fakes.update(turn_state=lambda n, strict=False: (None, None), busy=lambda n: True, read_pid=lambda p: 99, read_turn=lambda p: (99, "then"), stop_turn=lambda *a: (set(), {}),
                      kill_turn=lambda *a: killed.append(clock[0]), locked=lambda *a, **k: contextlib.nullcontext(True),
                      path=lambda *a: tasks, read=lambda *a, **k: tasks.read_text(), signal_all=lambda targets, sig: {1}, writers=lambda *a: set(),
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
@@ -9561,6 +9561,75 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
         self.coteam("stop", "lead")
         self.wait_idle("lead")
+
+    def test_a_move_waits_for_a_stop_in_progress(self):
+        mod, _ = self.in_process()
+        a, b = mod.save_topic(of="lead", name="a"), mod.save_topic(of="lead", name="b")
+        done = threading.Event()
+        worker = threading.Thread(target=lambda: (mod.move("lead", "0123456789ab", b, "auto"), done.set()))
+        with mod.locked("lead.queue"):  # a Stop holds it from reading the turn's topic to dropping what waits in it
+            worker.start()
+            self.assertFalse(done.wait(0.5), "the pick landed in the middle of a Stop")
+        self.assertTrue(done.wait(10))
+        worker.join()
+        self.assertEqual(mod.read_moves("lead")["0123456789ab"]["topic"], b)
+        self.assertNotEqual(a, b)
+
+    def test_stop_and_the_queue_use_the_topic_a_queued_turn_is_in_now(self):
+        self.background_api()
+        a, b = self.new_topic("a"), self.new_topic("b")
+        run = self.root / "teams" / ".run-main"
+        old = "0123456789ab"  # a turn that was put back in the queue after it was moved to b
+        line = {"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "old", "turn": old, "incoming": True, "topic": a}
+        (self.home / "logs" / "lead.jsonl").write_text(json.dumps(line) + "\n")
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": old, "topic": b})[0], 200)
+        status, out = self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})
+        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+        cli = int((run / "lead.pid").read_text().split()[0])
+        again = {"id": old, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "old again", "topic": a}
+        with open(self.home / "queue" / "lead.jsonl", "a") as f:
+            f.write(json.dumps(again) + "\n")
+        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW qa", "topic": a})[0], 200)
+        topics = self.lead_topics()
+        self.assertEqual((topics[a]["queued"], topics[b]["queued"]), (1, 1))
+        self.assertEqual([q.get("topic") for q in self.get_api("/api/queue/lead")], [b, a])
+        self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
+        self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+        self.wait_for(lambda: any(c["prompt"].startswith("old again") for c in self.calls_list()), "the moved turn to run")
+        self.assertFalse(any(c["prompt"].startswith("SLOW qa") for c in self.calls_list()))  # a's message went, b's stayed
+        self.wait_idle("lead")
+
+    def test_stop_leaves_the_queue_alone_when_it_cant_tell_the_topic(self):
+        self.background_api()
+        a = self.new_topic("a")
+        run = self.root / "teams" / ".run-main"
+        for damage in ("dir", "bad record"):
+            moves = run / "lead.moves.json"
+            if damage == "dir":
+                moves.mkdir()
+            else:
+                moves.write_text(json.dumps({"0123456789ab": {"topic": "", "by": "you"}, "nonsense": 1}))
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
+            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
+            cli = int((run / "lead.pid").read_text().split()[0])
+            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued in a", "topic": a})[0], 200)
+            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, damage)
+            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
+            self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("queued in a"), "the queued message to run")  # kept
+            self.wait_idle("lead")
+            self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], damage)
+            moves.rmdir() if moves.is_dir() else moves.unlink()
+
+    def test_a_damaged_moves_record_is_not_saved_over(self):
+        mod, _ = self.in_process()
+        b = mod.save_topic(of="lead", name="b")
+        moves = self.root / "teams" / ".run-main" / "lead.moves.json"
+        text = json.dumps({"0123456789ab": {"topic": "", "by": "you"}, "nonsense": 1})
+        moves.write_text(text)
+        with self.assertRaises(mod.Err):
+            mod.move("lead", "ba9876543210", b, "auto")
+        self.assertEqual(moves.read_text(), text)
+        self.assertEqual(set(mod.read_moves("lead")), {"0123456789ab"})  # a read for display still skips it
 
     def test_moves_are_per_member(self):
         self.coteam("hire", "bob", "--role", "x")
