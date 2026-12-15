@@ -373,8 +373,10 @@ try { setChatBg(localStorage.getItem("coteam.chatbg")); } catch (e) {}
 // Thumbnails under replies. A reply can be drawn before the page has the file list (the list grows when a turn ends),
 // so replies naming an image stay pending and the list is fetched again on the next polls for a minute.
 let thumbWait = [], thumbsBusy = false, pinned = true;  // pinned: the log was at the bottom
-// pinned changes only here: a scroll event that moved the log up unpins it unless it is still at the very bottom (layout clamping
-// after a shrink); one that moved it down pins at the bottom. Layout changes alone never flip it.
+// pinned changes only here: a scroll event that moved the log up unpins it,
+// unless the browser did the moving: it clamped scrollTop because the content got shorter (a reader a little above the bottom, a
+// draft gone), which leaves the log at its bottom, so pinned. Told by lastTop being past the new maximum; the 1 px is rounding.
+// A move down pins at the bottom. Layout changes alone never flip it.
 let lastTop = 0;
 // Chats we left, by team/member, so coming back continues where the reader was.
 // shortcut: memory only, a reload starts every chat at the bottom; persist it if that becomes a complaint.
@@ -389,7 +391,8 @@ function stash() {  // lastTop, not scrollTop: the log is hidden (scrollTop 0) o
 function restoreScroll() {
   const l = $("log");
   if (l.offsetParent) {
-    pinned ? toBottom() : (l.scrollTop = lastTop, lastTop = l.scrollTop);
+    if (pinned) toBottom();
+    else { const want = lastTop; l.scrollTop = want; if (want - l.scrollTop > 1) toBottom(); else lastTop = l.scrollTop; }  // clamped: the content is shorter now, so it is the bottom
     if (logKey && tab === "chat") catchUp(l);  // no logKey during a team switch; route() sets tab before the DOM follows
     if (lineWait?.isConnected) { toBottom(); showFrom(lineWait); }
     lineWait = null;
@@ -447,11 +450,11 @@ function drawJump() {
 function pin(v) { pinned = v; if (v) unseen = false; drawJump(); }
 function toBottom() { const l = $("log"); l.scrollTop = l.scrollHeight; lastTop = l.scrollTop; pin(true); }
 $("log").onscroll = ev => {
-  const l = ev.target, dist = l.scrollHeight - l.scrollTop - l.clientHeight, up = l.scrollTop < lastTop;
+  const l = ev.target, dist = l.scrollHeight - l.scrollTop - l.clientHeight, up = l.scrollTop < lastTop, clamped = lastTop - (l.scrollHeight - l.clientHeight) > 1;
   // No movement: the event of our own toBottom/restore, delivered after the layout changed (a row appeared, the log got shorter),
   // so dist looks like a scroll away from the bottom. Not the reader's doing: leave pinned alone, and if it was at the bottom
   // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
-  if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
+  if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up && !clamped ? pinned && dist < 1 : dist < 4); }
   else if (pinned && dist >= 1) toBottom();
   markSoon();
 };
