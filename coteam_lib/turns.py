@@ -182,17 +182,28 @@ SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it w
 
 SPOKEN_MAX = 128 * 1024  # bytes of the feed: the newest half stays when it grows past this
 SPOKEN_PAGE = 50  # items a read gives at most
+SPOKEN_WAIT = 1.0  # seconds a turn waits for the feed's lock before it gives its summary up
 
 
-def spoken_items(p):
+def spoken_text(p):
+    """The feed's text: "" for a file that isn't there. Anything else that fails (open_safe's Err: a cut racing the read, or a
+    file that isn't plain) is retried once, then raised: it is not an empty feed, so a cursor must not take it for one."""
+    for i in range(2):
+        try:
+            with open_safe(p, "r") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+        except Err:
+            if i:
+                raise
+            time.sleep(0.05)
+
+
+def spoken_items(text):
     """The feed's items (ids rising), shape-checked: the file is coteam's own, but a damaged line is skipped like a log's."""
-    try:
-        with open_safe(p, "r") as f:
-            lines = f.read().splitlines()
-    except (FileNotFoundError, Err):
-        return []
     out = []
-    for line in lines:
+    for line in text.splitlines():
         try:
             e = log_entry(line)
         except ValueError:
@@ -206,18 +217,22 @@ def spoken_items(p):
 def add_spoken(name, m, said, msg):
     """Append one spoken summary to ROOT/spoken.jsonl, the feed of every team's answers to the human's page messages (`GET
     /api/spoken`). Turns run in processes of their own, so it is a file: one lock, ids rising by one, the newest half kept when
-    it grows. Best effort: a failure here never fails the turn. It keeps the names as of now, so a renamed, fired or archived
-    one is no lookup later. The topic is the turn's now (a filing counts).
+    it grows. Best effort: a failure here never fails the turn, and a lock held for SPOKEN_WAIT gives the summary up rather than
+    stall the turn's events. It keeps the names as of now, so a renamed, fired or archived one is no lookup later. The topic is
+    the turn's now (a filing counts); a last line a crash left without its newline is ended first, so it can't swallow this one.
     shortcut: a deleted file restarts the ids at 1; a page holding a higher cursor is told the new end and skips what came since."""
     p = core.ROOT / "spoken.jsonl"
     with contextlib.suppress(Err, OSError):
-        with locked(None, at=core.ROOT / "spoken.jsonl.lock"):
-            items = spoken_items(p)
+        with locked(None, block=False, wait=SPOKEN_WAIT, at=core.ROOT / "spoken.jsonl.lock") as got:
+            if not got:
+                return
+            text = spoken_text(p)
+            items = spoken_items(text)
             item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM),
                     "member": name, "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn"), "text": said}
             line = json.dumps(item, ensure_ascii=False) + "\n"
             with open_safe(p, "a") as f:
-                f.write(line)
+                f.write(("\n" if text and not text.endswith("\n") else "") + line)
             if p.stat().st_size > SPOKEN_MAX:
                 keep = items[len(items) // 2:] + [item]
                 replace_safe(p, "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in keep))
@@ -225,8 +240,9 @@ def add_spoken(name, m, said, msg):
 
 def spoken(after=None):
     """{next, items}: the summaries after the cursor `after` (the `next` of an earlier answer), SPOKEN_PAGE at most. Without a
-    cursor only `next`, so history is never read; a cursor past the end (the file was replaced) gets the end back."""
-    items = spoken_items(core.ROOT / "spoken.jsonl")
+    cursor only `next`, so history is never read; a cursor past the end (the file was replaced) gets the end back. A feed that
+    can't be read is an error (Err), never an empty feed, so a cursor never goes back for it."""
+    items = spoken_items(spoken_text(core.ROOT / "spoken.jsonl"))
     end = items[-1]["id"] if items else 0
     if after is None:
         return {"next": end}
@@ -394,6 +410,7 @@ def run_turn(name, msg):
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
     heard = ""  # the spoken summary logged with `answer`
+    pending = ""  # the last summary a text event had since the last result: what a result with none of its own gives the feed
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -451,9 +468,8 @@ def run_turn(name, msg):
                         continue
                 value, said = split_voice(value) if voiced else (value, "")
                 tlog(name, value, **({"voice": said} if said and asked else {}))
-                if said and asked:
-                    add_spoken(name, m, said, msg)
                 answer, heard = value, said
+                pending = said or pending
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -479,11 +495,13 @@ def run_turn(name, msg):
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
                         tlog(name, value, **({"voice": said} if said and asked else {}))
-                        if said and asked:
-                            add_spoken(name, m, said, msg)
                     elif said and asked and said != heard:  # only the result has the block: a line of its own, as for a bare block
                         tlog(name, said, voice=said)
-                        add_spoken(name, m, said, msg)
+                    # The feed gets a summary only here, once per result that is delivered: a turn that fails or is stopped
+                    # before one says nothing, and a summary said on the way and repeated by the result isn't twice
+                    if asked and (said or pending):
+                        add_spoken(name, m, said or pending, msg)
+                    pending = ""
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed

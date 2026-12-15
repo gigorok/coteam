@@ -54,7 +54,8 @@ OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tm
                    "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()), sid, "tasks", "bg1.output")
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
-# VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it
+# VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it. VOICECLAR: a second text after it,
+# with no block; VOICEGATE: then the turn waits for FAKE_GATE before its result; VOICEFAIL: the result is an error; VOICELATER: a later result with a summary of its own
 # PICK id: the answer starts with that topic's tag, as a member filing the message writes it (PICKR: only the result does)
 pick, pickr = (re.search(rf"\b{k} ([0-9a-f]{{8}})\b", prompt) for k in ("PICK", "PICKR"))
 tag = f"<topic>{pick[1]}</topic>" if pick else ""
@@ -126,11 +127,13 @@ for event in (
         {"content": "Test it", "status": "pending", "activeForm": "Testing it"}]}}]}}, {"type": "gate"}]
       if "TODOS" in prompt and os.environ.get("CLAUDE_CODE_ENABLE_TODO_TOOLS") == "1" and os.environ.get("CLAUDE_CODE_ENABLE_TASKS") == "0" else []),
     *([{"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}] if "STREAMERR" not in prompt else []),
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "a clarification"}]}}] if "VOICECLAR" in prompt else []),
+    *([{"type": "gate"}] if "VOICEGATE" in prompt else []),
     # a subagent's text arrives in the same stream, marked with the Agent call's id; it must not become the member's answer
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
         {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
       if "NESTED" in prompt else []),
-    result("" if prompt == "/compact" else final, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt),  # like the real /compact: no text at all
+    result("" if prompt == "/compact" else final, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt or "VOICEFAIL" in prompt),  # like the real /compact: no text at all
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
@@ -156,8 +159,8 @@ for event in (
        {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
        {"type": "system", "subtype": "init", "slash_commands": ["compact"]}] if bg else []),
     *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note"}]}},
-       result("echo: " + prompt if "SAME" in prompt else "second report", "LATERFAIL" in prompt)]
-      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL")) else []),
+       result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt)]
+      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER")) else []),
     {"type": "prompt_suggestion", "suggestion": "run the tests"},
 ):
     if event["type"] == "die":
