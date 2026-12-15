@@ -247,7 +247,7 @@ $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel m
 let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : f.name === "voiceTick" ? () => f().catch(() => {}) : () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
@@ -4466,6 +4466,25 @@ console.log(JSON.stringify(out));
         # forced colors paint a transparent border: the tabs that aren't open take the page's colour, so only the open one is marked
         css = (ROOT / "app.css").read_text()
         self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
+
+    def test_page_reads_the_cli_config_again_on_coming_back(self):
+        # a CLI turned on in another window is offered here on returning to this one (focus or the page showing again), not while hidden
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        members = (ROOT / "members.js").read_text()
+        part = members[members.index("const reloadCfg"):members.index('"visibilitychange", reloadCfg);') + len('"visibilitychange", reloadCfg);')]
+        js = """const on = {}, calls = [], lastDraw = { members: 1 }; let cfg = {}, hidden = false;
+globalThis.document = { get hidden() { return hidden; } }; globalThis.addEventListener = (t, f) => on[t] = f;
+const poll = f => f, loadCfg = async () => { calls.push("load"); cfg = { codex: { on: true } }; }, hireClis = () => calls.push("hire: " + JSON.stringify(cfg));
+""" + part + """
+(async () => {
+  hidden = true; await on.visibilitychange(); const hid = [calls.slice(), "members" in lastDraw];
+  hidden = false; await on.focus(); console.log(JSON.stringify([hid, calls, "members" in lastDraw]));
+})();"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), [[[], True], ["load", 'hire: {"codex":{"on":true}}'], False])
 
     def test_page_core_knows_no_voice(self):
         # voice, Whisper, Silero and the microphone are plugins now (design/plugins/PLAN.md): nothing in the page's own files names them
@@ -13262,8 +13281,6 @@ const turn = () => new Promise(r => setTimeout(r));
 const early = setAwake("on").catch(() => "failed"); setAwake("off"); await turn();
 const order = [held.map(h => h[0])]; held[0][1](new Error("x")); await turn(); order.push(held.map(h => h[0]), await early);
 out.push(order); calls.length = 0;
-// Voice: On/Off beside Awake, only where the browser can speak; Stop voice shows while something is read or waits, and drops it all
-over = {limits: {}, teams: [], awake: {mode: "off", active: false, supported: true}}; limOpen = null; limSig = ""; drawLimits();
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
