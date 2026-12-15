@@ -246,7 +246,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - **Voice** in the bottom status bar (off by default) makes each message you send from the page (slash commands aside) also
   ask for a short spoken summary. The chat shows the answer without it; the page reads the summary aloud with the browser's
   voice (Voice in Settings > General picks another, and the summary is then written in that voice's language, whatever the one
-  you wrote in). It reads the answers of every team, one after another, whichever chat or page you are on, and says
+  you wrote in, and with a Silero voice the speaker's own forms follow its gender: «проверила» for xenia, «проверил» for aidar). It reads the answers of every team, one after another, whichever chat or page you are on, and says
   who it is ("Web team, Lead.") unless that chat is the one open; Stop voice, by the switch, cuts it all off, as does turning it off.
   Only what comes after you turn it on is read, not what was said before; while the mic records, reading waits until you
   stop. With two windows open, one reads.
