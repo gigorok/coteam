@@ -306,7 +306,7 @@ export default function (coteam) {
     const i = sends.findIndex(s => same(s.info, info)), s = sends[i];
     if (i < 0) { if (info.by === "form" && !info.ok && here(info)) { unmic("sent"); endTalk(); } return; }  // failed before it was posted (a file too big): as a send, the mic stops, and no answer will come
     sends.splice(i, 1);
-    if (info.ok) s.at = info.at; else if (talk?.send === s) endTalk();  // a send that failed ends it
+    if (info.ok) s.at = info.at; else if (talk?.send === s) unmic();  // a send that failed ends it, the mic too (a choice or Cmd+K send while it listens)
   });
   coteam.on("leave", () => unmic());  // another chat or topic, a reply, a closed composer: nothing recorded is sent there
   coteam.on("typed", () => unmic(true));  // typing in the box takes over: the words are kept
