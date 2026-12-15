@@ -537,7 +537,7 @@ function route() {
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
-  if (view !== "team" || tab !== "chat") leaveChat();  // at once: Stop voice is out of sight
+  if (view !== "team" || tab !== "chat") leaveChat();  // at once: the mic and a conversation end (what is being read goes on)
   if (view === "team" && tab === "chat" && !member && current) history.replaceState(null, "", `#/teams/${team}/chat/${current}`);  // as select() spells it
   $("main").classList.toggle("chat", view === "team" && tab === "chat");
   $("main").classList.toggle("arts-page", view === "artifacts");  // its layout (app.css)

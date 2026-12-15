@@ -254,9 +254,9 @@ let pins = [];
 const spoke = [], spokenUrls = [], spokenFeed = []; let cancels = 0, voiceWant = "u-ava", voiceSwitch = "0", spokenDown = false, spokenGate;
 const players = [], played = [], revoked = [], fetches = []; let pauses = 0, refuse;
 class Audio {
-  constructor() { players.push(this); }
-  play() { played.push(this.src); return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
-  pause() { pauses++; this.onpause?.(); }
+  constructor() { players.push(this); this.paused = true; this.ended = false; }
+  play() { played.push(this.src); this.paused = false; this.ended = false; return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
+  pause() { pauses++; this.paused = true; this.onpause?.(); }
 }
 const fetch = (url, o) => new Promise((ok, no) => { fetches.push({ url, body: JSON.parse(o.body), ok, signal: o.signal }); o.signal?.addEventListener("abort", () => no(new Error("aborted"))); });  // waits until the test answers it
 const intervals = new Map(); let intervalId = 0;  // timers that run when the test says so
@@ -4171,7 +4171,7 @@ const out = {};
   synthFake.getVoices = () => [{ voiceURI: "u-ava" }]; voiceWant = "say:Milena (Enhanced)"; spoke.splice(0);
   const says = async (...texts) => { texts.forEach(t => feed(t, Q)); await tick(); };
   const answer = async (ok = true) => { const f = fetches.shift(); f.ok({ ok, blob: async () => f.body.text }); await wait(); };
-  const end = async () => { players[0].onended(); await wait(); };
+  const end = async () => { players[0].ended = true; players[0].onended(); await wait(); };
   const now_ = () => [fetches.map(f => f.body.text), played.splice(0), spoke.map(u => u.text), !voiceBusy()];
   await says("a", "b"); out.say = [fetches.map(f => [f.url, f.body]), now_()];
   await answer(); out.say.push(now_()); await end(); out.say.push(now_()); await answer(); await end(); out.say.push(now_(), revoked.splice(0), players.length, spoke.length);
@@ -4297,8 +4297,34 @@ const out = {};
   setVoice(true); await wait(); out.steal = [voiceHeld, reqs.map(r => !!r.o.steal)];  // waiting
   await turnOn(); out.steal.push(voiceHeld, reqs.map(r => !!r.o.steal), reqs[0].o.signal.aborted);  // the click asks to steal; the old wait is dropped
   reqs[1].f(); await wait(); out.steal.push(voiceHeld);  // got it: reads from the end
-  reqs[1].no(new Error("stolen")); await wait(); out.steal.push(voiceHeld, reqs.length, !!reqs[2].o.signal);  // and loses it again: waits
+  // the lock stolen while it reads, with more waiting and a read in flight: this window goes quiet at once, and a late answer isn't read
+  voiceWant = "u-ava"; stopVoice(); spoke.length = 0; await say_("q"); feed("first", Q); feed("second", Q); await tick(); out.lost = [spoke.length, voiceQ.length];
+  let late; spokenGate = new Promise(r => late = r); feed("third", Q); const flying = voiceTick(); const c5 = cancels;
+  reqs[1].no(new Error("stolen")); await wait(); out.lost.push(voiceBusy(), cancels - c5, state()[0]);  // a conversation here ends too
+  late(); spokenGate = 0; await flying; await wait(); out.lost.push(voiceBusy(), spoke.length);
+  voiceQ.push({ text: "x" }); pump(); out.lost.push(spoke.length);  // nothing reads while another window holds the lock
+  out.steal.push(voiceHeld, reqs.length, !!reqs[2].o.signal);  // and it waits again
   esc(); setVoice(false); await wait(); out.steal.push(reqs[2].o.signal.aborted); navigator.locks = undefined;
+  // a feed read that never answers is given up after FEED_WAIT; the next asks from the same cursor, and the late answer is nobody's
+  setVoice(true); await wait(); stopVoice(); spoke.length = 0; asked(); feed("once", Q);
+  const tmo = [], rt1 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 12000 ? (tmo.push(f), 0) : rt1(f, ms);
+  let lateA; spokenGate = new Promise(r => lateA = r); const hung = voiceTick().catch(e => e.message); await wait();
+  out.hung = [tmo.length, asked().length, spoke.length]; spokenGate = new Promise(() => {}); await voiceTick(); out.hung.push(asked().length);  // still waiting: no second ask
+  tmo.shift()(); out.hung.push(await hung); spokenGate = 0; await tick(); out.hung.push(asked().map(u => u.split("=")[1] - spokenFeed.length), spoke.map(u => u.text));
+  lateA(); await wait(); out.hung.push(spoke.length, voiceQ.length); globalThis.setTimeout = rt1;
+  // Stop voice while a read is in flight: the cursor moves on, what it brought isn't read
+  stopVoice(); spoke.length = 0; asked(); feed("brought", Q); let opens; spokenGate = new Promise(r => opens = r); const inflight = voiceTick(); stopVoice(); opens(); spokenGate = 0; await inflight; await wait();
+  out.cutread = [spoke.length, voiceBusy()]; feed("after", Q); await tick(); out.cutread.push(asked().map(u => u.split("=")[1] - spokenFeed.length), spoke.map(u => u.text.slice(-5)));
+  // a late pause of a stopped server sound doesn't end the next one (one element for both)
+  stopVoice(); spoke.length = 0; voiceWant = "say:Milena (Enhanced)"; played.length = fetches.length = 0; feed("m1", Q); feed("m2", Q); await tick();
+  await answer(); hush(); pump(); await answer(); const el = players[0]; out.latepause = [played.length, voiceBusy()]; el.onpause();
+  await wait(); out.latepause.push(voiceBusy()); el.ended = true; el.onended(); await wait(); out.latepause.push(voiceBusy()); voiceWant = "u-ava";
+  // Escape and the talk button stop the one being read, then release the mic: what waits goes on
+  stopVoice(); spoke.length = 0; await turnOn(); await say_("n"); listed_now(); await answered("first"); feed("next", Q); await tick();
+  const c6 = cancels; out.escnext = [spoke.length]; esc(); out.escnext.push(cancels - c6, spoke.length, voiceBusy(), state()[0]);
+  stopVoice(); spoke.length = 0; await turnOn(); await say_("n"); listed_now(); await answered("first"); feed("next", Q); await tick();
+  const c7 = cancels; await on.onclick(); out.escnext.push(cancels - c7, spoke.length, voiceBusy());
+  stopVoice(); spoke.length = 0;
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
@@ -4350,6 +4376,12 @@ const out = {};
         self.assertEqual(out["slow"][:3], [1, 1, False])
         self.assertEqual(out["slow"][3:], [0, True, ["slow"], True, False])
         self.assertEqual(out["steal"], [False, [False], False, [False, True], True, True, False, 3, True, True])
+        self.assertEqual(out["cutread"], [0, False, [-2, -1], ["after"]])  # Stop voice mid-read: the cursor moves past what it brought, which isn't read
+        self.assertEqual(out["latepause"], [2, True, True, False])  # a late pause of the stopped sound doesn't end the next; its own end does
+        self.assertEqual(out["escnext"], [1, 1, 2, True, "false", 1, 2, True])  # Escape and the talk button cut one item only; the next goes on
+        # the window that lost the lock is quiet at once (its conversation ends, what waited and a late read are dropped)
+        self.assertEqual(out["lost"], [1, 1, False, 1, "false", False, 1, 1])
+        self.assertEqual(out["hung"], [1, 1, 0, 0, "The spoken answers didn't come.", [-1], ["once"], 1, 0])
         self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
         self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
