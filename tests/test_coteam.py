@@ -203,6 +203,88 @@ class ParTest(unittest.TestCase):
 SHIPPED = {p.stem for p in (ROOT / "templates").glob("*.json")}
 
 
+def chat_log_js(src):
+    # chat.js under node: a small fake DOM, the api of a server with a log, and the chat code itself (shared by the page tests of the log)
+    return r"""
+class N {
+  constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; this.cls = this.props.class || ""; this.scrollTop = 0; }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get childNodes() { return [...this.kids]; } get firstChild() { return this.kids[0]; } get lastElementChild() { return this.children.at(-1) || null; }
+  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  set textContent(v) { this.kids = [v]; }
+  get parentNode() { return this.parent; }
+  contains(n) { while (n && n !== this) n = n.parent; return n === this; }
+  get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
+  get offsetTop() { return boxes().indexOf(this) * 50; }
+  get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
+  get previousElementSibling() { const c = this.parent.children; return c[c.indexOf(this) - 1] || null; }
+  querySelectorAll() { return []; }  // no ```choice blocks here
+  get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
+  take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
+  before(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
+  append(...ns) { this.kids.push(...this.take(ns)); } prepend(...ns) { this.kids.unshift(...this.take(ns)); }
+  after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
+  replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
+  remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
+  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parent = null; this.kids = []; this.append(...ns); }
+  toggleAttribute(a, on) { this[a] = on; } removeAttribute(a) { delete this[a]; }
+  querySelector(sel) {
+    const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
+    if (sel.startsWith(":scope")) return this.children.find(has) || null;
+    const dfs = n => { for (const k of n.children) { if (has(k)) return k; const f = dfs(k); if (f) return f; } return null; };
+    return dfs(this);
+  }
+  getBoundingClientRect() {  // 50 px per box in the log; a display: contents wrapper is no box
+    return { top: boxes().indexOf(this) * 50 - log.scrollTop };
+  }
+}
+const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight = 0;
+const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
+const el = (tag, cls, text) => h(tag, { class: cls }, text);
+let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = { querySelector: () => null };
+$("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
+let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
+log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
+log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : () => {};
+const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
+let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
+let pins = [];
+const spoke = [], voicePosts = []; let cancels = 0, voiceGate, voiceWant = "u-ava";
+const players = [], played = [], revoked = [], fetches = []; let pauses = 0, refuse;
+class Audio {
+  constructor() { players.push(this); }
+  play() { played.push(this.src); return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
+  pause() { pauses++; this.onpause?.(); }
+}
+const fetch = (url, o) => new Promise(ok => fetches.push({ url, body: JSON.parse(o.body), ok }));  // waits until the test answers it
+URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
+class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
+const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
+const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
+let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
+Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
+window.webkitSpeechRecognition = class {
+  constructor() { recs.push(this); this.log = []; }
+  start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
+};
+const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) unmic(); },  // as the real one begins
+   disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : k === "coteam.voicelang" && voiceWant.startsWith("say:") ? "uk-UA" : null }, st = s => s, drawTopics = () => {}, urls = [];
+const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
+  if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
+  if (url === "/api/say") { sentBodies.push(body); return sayGate; }
+  calls++; await logGate;
+  if (down) throw new Error("down");
+  urls.push(url);
+  const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
+  const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
+  return { entries: LOG_.slice(start, end), next: LOG_.length, start };
+};
+""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + "\n"
+
+
 class CoteamTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -3725,84 +3807,7 @@ const answer = voice => readAloud([{ kind: "msg", from: "lead", voice }], "lead"
         if not shutil.which("node"):
             self.skipTest("node not installed")
         src = page_text()
-        js = r"""
-class N {
-  constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; this.cls = this.props.class || ""; this.scrollTop = 0; }
-  get children() { return this.kids.filter(k => typeof k !== "string"); }
-  get childNodes() { return [...this.kids]; } get firstChild() { return this.kids[0]; } get lastElementChild() { return this.children.at(-1) || null; }
-  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
-  set textContent(v) { this.kids = [v]; }
-  get parentNode() { return this.parent; }
-  contains(n) { while (n && n !== this) n = n.parent; return n === this; }
-  get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
-  get offsetTop() { return boxes().indexOf(this) * 50; }
-  get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
-  get previousElementSibling() { const c = this.parent.children; return c[c.indexOf(this) - 1] || null; }
-  querySelectorAll() { return []; }  // no ```choice blocks here
-  get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
-  take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
-  before(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
-  append(...ns) { this.kids.push(...this.take(ns)); } prepend(...ns) { this.kids.unshift(...this.take(ns)); }
-  after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
-  replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
-  remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
-  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parent = null; this.kids = []; this.append(...ns); }
-  toggleAttribute(a, on) { this[a] = on; } removeAttribute(a) { delete this[a]; }
-  querySelector(sel) {
-    const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
-    if (sel.startsWith(":scope")) return this.children.find(has) || null;
-    const dfs = n => { for (const k of n.children) { if (has(k)) return k; const f = dfs(k); if (f) return f; } return null; };
-    return dfs(this);
-  }
-  getBoundingClientRect() {  // 50 px per box in the log; a display: contents wrapper is no box
-    return { top: boxes().indexOf(this) * 50 - log.scrollTop };
-  }
-}
-const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight = 0;
-const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
-const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
-const el = (tag, cls, text) => h(tag, { class: cls }, text);
-let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = { querySelector: () => null };
-$("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
-let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
-log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
-log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
-let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
-let pins = [];
-const spoke = [], voicePosts = []; let cancels = 0, voiceGate, voiceWant = "u-ava";
-const players = [], played = [], revoked = [], fetches = []; let pauses = 0, refuse;
-class Audio {
-  constructor() { players.push(this); }
-  play() { played.push(this.src); return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
-  pause() { pauses++; this.onpause?.(); }
-}
-const fetch = (url, o) => new Promise(ok => fetches.push({ url, body: JSON.parse(o.body), ok }));  // waits until the test answers it
-URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
-class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
-const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
-const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
-let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
-Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
-window.webkitSpeechRecognition = class {
-  constructor() { recs.push(this); this.log = []; }
-  start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
-};
-const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) unmic(); },  // as the real one begins
-   disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: k => k === "coteam.voice" ? voiceWant : k === "coteam.voicelang" && voiceWant.startsWith("say:") ? "uk-UA" : null }, st = s => s, drawTopics = () => {}, urls = [];
-const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
-  if (url === "/api/voice") { voicePosts.push(body); return voiceGate; }
-  if (url === "/api/say") { sentBodies.push(body); return sayGate; }
-  calls++; await logGate;
-  if (down) throw new Error("down");
-  urls.push(url);
-  const q = new URLSearchParams(url.split("?")[1]), all = LOGS[url.split(/[/?]/)[3]] || LOG, LOG_ = q.has("topic") ? all.filter(e => e.topic === q.get("topic")) : all, after = +(q.get("after") || 0), limit = +(q.get("limit") || 0);
-  const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
-  return { entries: LOG_.slice(start, end), next: LOG_.length, start };
-};
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + r"""
+        js = chat_log_js(src) + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
@@ -4316,6 +4321,133 @@ console.log(JSON.stringify(out));
         # forced colors paint a transparent border: the tabs that aren't open take the page's colour, so only the open one is marked
         css = (ROOT / "app.css").read_text()
         self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
+
+    def test_page_scripts_share_one_scope_without_clashes(self):
+        # the page's scripts are classic ones in one global scope: a top-level name taken twice stops the second script in a browser
+        # (each test above slices chat.js alone, so it can't see it); the five concatenated parse as one script only if no name clashes
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        r = subprocess.run(["node", "-e", "new (require('vm').Script)(require('fs').readFileSync(0, 'utf8'))"], input="\n".join((ROOT / f).read_text() for f in PAGE if f.endswith(".js")), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_page_chat_moved_messages(self):
+        # a message filed into another topic (by the member, or moved by the human): the mark where it is now, a stub where it was sent, the
+        # Move menu, `fixed` on a Reply, the log read again when /api/members' moves changes, and the voice answer of a turn that went elsewhere
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        row = src[src.index("const menuRow"):].split("\n")[0]
+        js = chat_log_js(src).replace("const api = async", "let api = async") + row + r"""
+Object.assign($("tp-menu"), { matches: () => menuOpen, hidePopover() { menuOpen = false; } });
+let menuOpen = false, picked = false, menu = [];
+const getSelection = () => ({ isCollapsed: !picked, anchorNode: log.children[0] }), fillMenu = (b, items) => { menu = items; };
+N.prototype.closest = function (sel) { for (let n = this; n; n = n.parent) if (n.cls.split(" ").includes(sel.slice(1))) return n; return null; };
+N.prototype.getBoundingClientRect = function () { const t = boxes().indexOf(this) * 50 - log.scrollTop; return { top: t, bottom: t + 50 }; };
+let RAW = [], MOVES = {}; const urls_ = [], posts = [];
+const mem = () => members[0];
+const serve = tid => RAW.flatMap(e0 => {  // the server's read_log for these lines
+  const mv = MOVES[e0.turn], was = e0.topic || "", now = mv ? mv.topic : was, e = { ...e0 };
+  if (mv) { delete e.topic; if (now) e.topic = now; if (e.incoming && now !== was) e.filed = { by: mv.by, from: was || null, to: now || null }; }
+  if (tid && was === tid && now !== tid && e.incoming) { delete e.filed; e.moved = { to: now || null, by: mv.by }; return [e]; }
+  return !tid || now === tid ? [e] : [];
+});
+api = async (url, body) => {
+  if (url === "/api/move") { posts.push(body); MOVES[body.turn] = { topic: body.topic, by: "you" }; mem().moves++; return {}; }
+  if (url === "/api/say") { posts.push(body); return body.text === "hi" ? {} : { turn: "T" + body.text.slice(-1) }; }
+  if (!url.startsWith("/api/log/")) return {};
+  urls_.push(url);
+  const q = new URLSearchParams(url.split("?")[1]), all = serve(q.get("topic")), limit = +(q.get("limit") || 0), start = limit > 0 ? Math.max(0, all.length - limit) : +(q.get("after") || 0);
+  return { entries: all.slice(start), next: all.length, start };
+};
+const you = (n, text, t) => ({ ts: "t" + n, from: "you", kind: "msg", text, turn: "T" + n, incoming: true, topic: t });
+const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind: "msg", text, turn: "T" + n, topic: t, ...more });
+const tool = (n, t) => ({ ts: "t" + n + "a", from: "lead", kind: "tool", text: "Bash ls", turn: "T" + n, topic: t });
+members = [{ name: "lead", moves: 1, voice: true, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
+const rows = () => boxes().map(b => b._stub ? "stub: " + b.textContent : b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
+const open = async id => { topic = id; log.kids = []; next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
+const out = {};
+(async () => {
+  RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")];
+  await open("a");
+  const first = boxes();
+  out.drawn = [rows(), first.map(b => !!b.querySelector?.(".mv-btn")), first.map(b => !!b.querySelector?.(".filed"))];  // Move: your sent messages only
+  const scratch = h("div"); draw([{ ts: "x1", from: "you", kind: "msg", text: "no turn" }, { ts: "x2", from: "you", kind: "msg", text: "no incoming", turn: "Tx" }, { ts: "x3", from: "you", kind: "msg", text: "ok", turn: "Ty", incoming: true }], scratch, "lead", "t", []);
+  out.moveBtn = scratch.children.map(b => !!b.querySelector(".mv-btn"));  // an older log has no turn to move by
+  // old server: no moves number, so no reread however the log changed
+  mem().moves = undefined; urls_.length = 0; MOVES.T2 = { topic: "b", by: "auto" }; await loadLog(); out.old = [rereadable(), urls_.splice(0)];
+  // the member filed turn 2 into Bugs; the members list brings the new number
+  mem().moves = 2; urls_.length = 0; movesSeen.set(logKey, 1);
+  picked = true; await loadLog(); out.selected = [urls_.length, rows().length];  // a text selected in the log: not now
+  picked = false; menuOpen = true; await loadLog(); out.menuOpen = [urls_.length, rows().length]; menuOpen = false;  // the Move menu open: not now
+  await loadLog();
+  const now = boxes();
+  out.stub = [rows(), urls_[0], now[0] === first[0] && now[1] === first[1], unseen, !now[2].querySelector(".acts"), !now[2].querySelector(".reply-btn"), now[2].querySelector(".link")?.textContent];
+  urls_.length = 0; await loadLog(); out.settled = [urls_.slice(), rows().length];  // read once, then quiet until it changes again
+  // the same message in Bugs, and in All
+  await open("b"); out.bugs = [rows(), boxes()[0].querySelector(".filed").textContent];
+  MOVES.T1 = { topic: "", by: "you" }; mem().moves++; await open("");
+  out.all = [boxes().map(b => b.querySelector?.(".filed")?.textContent || null), rows().length];
+  // the Move menu of a message that is in Design now: No topic and the open topics, a closed one only where it is; ✓ where it is
+  MOVES = {}; mem().moves = 5; await open("a");
+  const mine = boxes()[2]._e;
+  boxes()[2].querySelector(".mv-btn").props.onclick({ currentTarget: boxes()[2] });
+  out.menu = menu.map(r => r.textContent);
+  await menu[3].props.onclick(); await menu[2].props.onclick(); await menu[1].props.onclick();  // Bugs, then Design (already: nothing), then No topic
+  out.moves = posts.splice(0);
+  // a Reply is `fixed`, a message from the composer not
+  draftKey = "t/lead/a"; pending = []; $("msg").value = "plain"; await sendMessage();
+  replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = "reply"; await sendMessage();
+  out.say = posts.splice(0).map(p => [p.text.split("\n").at(-1), p.topic, p.fixed ?? null]);
+  // voice: a turn sent from Design's tab and filed into Bugs is read once, from the whole log; one answered in the tab is read once too; history never
+  await new Promise(r => setTimeout(r, 20));  // what sendMessage left running
+  RAW = [you(1, "old q", "a"), lead(1, "old a", "a", { voice: "Old" })]; MOVES = {}; spoke.length = 0; voiceWait.clear(); said.clear(); voiceAt = 0;
+  await open("a"); members[0].busy = true;
+  const sendIn = async (n, text, t) => { await sendTo("t", "lead", text, [], "a"); RAW.push(you(n, text, "a"), lead(n, "done " + n, "a", { voice: "Said " + n })); };
+  await sendTo("t", "lead", "hi", [], "a", false);  // /api/say answers no turn here: an older server, nothing to watch
+  out.older = voiceWait.size;
+  await sendTo("t", "lead", "go 7", [], "a"); RAW.push(you(7, "go 7", "a"), lead(7, "done", "a", { voice: "Seven" })); MOVES.T7 = { topic: "b", by: "auto" }; mem().moves++;
+  await sendTo("t", "lead", "go 8", [], "a"); RAW.push(you(8, "go 8", "a"), lead(8, "done", "a", { voice: "Eight" }));
+  out.waiting = [...voiceWait.keys()]; await loadLog(); await loadLog();
+  out.spoke = spoke.map(u => u.text);
+  members[0].busy = false; await loadLog(); out.stale = voiceWait.size;  // an idle member in a members list older than the send proves nothing
+  memAt = 9; await loadLog(); out.over = voiceWait.size; await loadLog(); out.spokeAgain = spoke.length;
+  // a reader scrolled up stays on the message they were reading while what is above it is redrawn
+  await new Promise(r => setTimeout(r, 20));
+  RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")]; MOVES = {};
+  await open("a"); pinned = false; log.scrollTop = 100; MOVES.T1 = { topic: "b", by: "auto" }; mem().moves++; await loadLog();
+  out.scroll = [log.scrollTop, pinned, unseen, rows()];
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        # Move on the human's own sent messages only; no mark on a message that was not moved
+        self.assertEqual(out["drawn"][1:], [[True, False, True, False, False], [False] * 5])
+        self.assertEqual(out["moveBtn"], [False, False, True])
+        # an older server (no moves number) never reads again; a selection or the open Move menu defers it (an ordinary poll only)
+        self.assertEqual(out["old"], [False, ["/api/log/lead?after=5&topic=a"]])
+        self.assertEqual((out["selected"], out["menuOpen"]), ([1, 5], [2, 5]))
+        # then the log is read from its first line, the lines before the move stay the same nodes, the moved turn is one stub (no acts, no
+        # Reply) that names the topic it went to, with nothing counted unread, and the next poll goes back to after=
+        self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q", "stub: fix the login ↪ moved to Bugs"], "/api/log/lead?after=3&topic=a", True, False, True, True, "Bugs"])
+        self.assertEqual(out["settled"], [["/api/log/lead?after=3&topic=a"], 3])
+        # the mark: in the topic it went to, and in All where it names both
+        self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Filed here automatically · from Design"])
+        self.assertEqual([x for x in out["all"][0] if x], ["Moved to No topic by you · from Design", "Filed in Bugs automatically · from Design"])
+        # the Move menu: No topic and the open topics (the closed one hidden), a check where it is; a move to where it is posts nothing
+        self.assertEqual(out["menu"], ["Move to", "No topic", "✓Design", "Bugs"])
+        self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
+        # only a Reply is `fixed`
+        self.assertEqual(out["say"], [["plain", "a", None], ["reply", "a", True]])
+        # voice: an older server's say has no turn (nothing watched); a turn filed elsewhere is read once from the whole log, the one
+        # answered in the tab once (tab and watcher both saw it), history never; the watch ends when the member is idle again
+        self.assertEqual((out["older"], out["waiting"]), (0, ["T7", "T8"]))
+        self.assertEqual((out["spoke"], out["stale"], out["over"], out["spokeAgain"]), (["Eight", "Seven"], 2, 0, 2))
+        # the reader's place: the message at the top stays there (here one line higher, as the answer above it went)
+        self.assertEqual(out["scroll"][:3], [50, False, False])
 
     def test_page_chat_topics_closed_reply(self):
         # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
@@ -11281,7 +11413,7 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
         parsed, answered, settled, picked, queued, topics = out
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa"], [[["on", "on"]], [["off", "off chosen"]]]])
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

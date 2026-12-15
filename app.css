@@ -291,7 +291,7 @@
   #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
   #tab-chat.docked #t-gear { display: none; }  /* the panel has its Settings link */
   /* an archived team, or a fired member's chat (.conv.ro), is read-only: hide everything that writes (the server refuses it anyway) */
-  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, #pins .small) { display: none; }
+  :is(#v-team.archived, #v-team.unreadable, .conv.ro) :is(#say, #stop, #fire, #tpl-form-grp, #settings-form .savebar, #mg-box .actions, #mg-new, .reply-btn, .pin-btn, .mv-btn, #pins .small) { display: none; }
   #v-team.missing > [data-panel], #v-team.missing :is(#t-back, #t-gear) { display: none !important; }
   .modal { max-width: min(460px, calc(100 * var(--vw) - 32px)); padding: 20px 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .modal::backdrop { background: rgba(0, 0, 0, .5); }
@@ -606,10 +606,18 @@
   .entry:is(.msg, .reply, .error) > .meta { float: left; width: 84px; margin-left: -96px; text-align: right; text-wrap: balance; }  /* balance: "Jan 1, / 01:00 AM" */
   .entry.you { padding-left: 109px; background: color-mix(in srgb, var(--focus) 10%, var(--panel)); border-left: 3px solid var(--focus); }
   .entry .acts { float: right; display: flex; gap: 4px; margin-left: 12px; font-size: 12px; line-height: 18px; }
-  .entry .reply-btn, .entry .pin-btn { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
-  .entry.you :is(.reply-btn, .pin-btn) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }  /* --line is lost on the tint */
-  .entry .reply-btn:hover, .entry .pin-btn:hover { color: var(--text); }
-  .entry .reply-btn:focus-visible, .entry .pin-btn:focus-visible { outline: 2px solid var(--focus); }
+  .entry :is(.reply-btn, .pin-btn, .mv-btn) { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
+  .entry.you :is(.reply-btn, .pin-btn, .mv-btn) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }  /* --line is lost on the tint */
+  .entry :is(.reply-btn, .pin-btn, .mv-btn):hover { color: var(--text); }
+  .entry :is(.reply-btn, .pin-btn, .mv-btn):focus-visible { outline: 2px solid var(--focus); }
+  #log:not(.has-topics) .mv-btn { display: none; }
+  /* a message that went to another topic: the line by it where it is now, and a one-line stub where it was sent */
+  .entry .filed { margin: 1px 0 3px; font: 11px/1.4 var(--sans); color: var(--muted); }
+  .entry.stub { display: flex; gap: 8px; align-items: baseline; padding: 3px max(44px, 100% - 112px - 80ch) 3px 112px; font: 12px/1.5 var(--sans); color: var(--muted); }
+  .entry.stub .stub-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry.stub .stub-to { flex: none; }
+  .entry.stub .link { all: unset; cursor: pointer; color: var(--focus); text-decoration: underline; }
+  .entry.stub .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   #pinbtn { line-height: 1.2; height: 24px; padding-block: 0; }  /* the emoji must not make the header taller */
   #pins { position: absolute; top: 0; left: 0; right: 0; z-index: 2; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--focus); box-shadow: 0 2px 8px rgba(0,0,0,.25); overflow-wrap: anywhere; }  /* over the top of the log and its question bar */
   #pins ul { margin: 0; padding: 0; list-style: none; }

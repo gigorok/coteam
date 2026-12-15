@@ -221,6 +221,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
   a topic's message, which goes into that topic. The member stays one session with one memory and one queue; topics only
   sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
   reopen it from the Closed menu after the tabs. With a topic open, the All tab counts the unread answers for you that have no topic.
+  In a chat with open topics the member files a message you send from a tab into the right topic itself, when it clearly
+  belongs to another one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
+  quiet line by it says "Filed here automatically · from X", and where you sent it a one-line stub links to it. Wrong
+  anyway? Move on your message offers No topic and the open topics; moving back is one more choice.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
