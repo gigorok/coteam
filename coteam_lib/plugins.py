@@ -182,6 +182,15 @@ def check_manifest(m):
     return out
 
 
+def _open_dir(root, pid):
+    """fd of root/pid, opened without following a symlink at either step; OSError if it isn't a plain folder."""
+    rfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return os.open(pid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=rfd)
+    finally:
+        os.close(rfd)
+
+
 def read_plugin(pid, root, shipped):
     """One folder -> the listing's item (id, name, about, shipped, path, parts, error), plus `m`, what check_manifest took of it."""
     show = pid.encode("utf-8", "replace").decode()[:60]
@@ -191,11 +200,7 @@ def read_plugin(pid, root, shipped):
         if not NAME.fullmatch(pid):
             raise Err("not a plugin id: use a-z, 0-9 and '-', starting with a letter")
         try:
-            rfd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                d = os.open(pid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=rfd)
-            finally:
-                os.close(rfd)
+            d = _open_dir(root, pid)
         except OSError:
             raise Err("not a plain folder")
         try:
@@ -363,11 +368,7 @@ def plugin_page(pid, name):
     if it is None or not it["on"] or name not in it["have"]:
         return None
     try:
-        rfd = os.open(it["dir"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            d = os.open(pid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=rfd)
-        finally:
-            os.close(rfd)
+        d = _open_dir(it["dir"], pid)
         try:
             fd = _open_plain(d, name)
         finally:
