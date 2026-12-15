@@ -265,7 +265,8 @@ $("new-form").onsubmit = guard(async ev => {
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
 // #/settings: General; #/settings/whisper and /silero: that tool's paths; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
-let setOpen = 0, plugsOpen = false;  // plugsOpen: the Plugins tab is the one shown; opening number: a load that finds a newer opening draws nothing
+let setOpen = 0;  // opening number: a load that finds a newer opening draws nothing
+let plugsOpen = false;  // the Plugins tab is the one shown
 async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
   const n = ++setOpen;
   const tpls = sub === "templates", tool = sub === "whisper" || sub === "silero", editing = tpls && name != null, plugs = sub === "plugins";
@@ -396,7 +397,7 @@ function plugCard(p) {
         const now = plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
         was = e.target.value = now.value; mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
       } });
-    return h("label", null, s.label, " ", mark, s.hint && el("small", "", s.hint), input, err);
+    return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
   return h("details", { class: "grp plug", open: true }, h("summary", null, el("b", "", p.name), h("span", { class: "muted" }, p.error ? "can't be used" : p.on ? "on" : "off")),

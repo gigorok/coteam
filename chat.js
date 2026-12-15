@@ -1329,8 +1329,8 @@ async function postSay(by, body, t) {
   const info = { by, team: t, member: body.name, topic: body.topic || "", fixed: !!body.fixed, text: body.text };
   const extra = plugFields(info);
   try { await inRunQ(() => api("/api/say", { ...body, ...extra }, t)); }
-  catch (e) { plugEmit("sent", { ...info, ok: false, error: e.message }); throw e; }
-  plugEmit("sent", { ...info, ok: true });
+  catch (e) { plugEmit("sent", { ...info, ok: false, error: e.message, at: memSeq }); throw e; }
+  plugEmit("sent", { ...info, ok: true, at: memSeq });  // at: only a members list asked for after this counts (chat().at is greater)
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.

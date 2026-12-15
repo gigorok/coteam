@@ -5177,6 +5177,24 @@ const out = {};
         self.assertIn("poll(plugLoad)();", html)
         self.assertNotIn("innerHTML", src[src.index("// ---------- plugins:"):])
 
+    def test_page_sent_event_says_which_members_list_it_ended_after(self):
+        # `sent` carries `at`: memSeq when the post ended, so a plugin tells a members list asked for before the post (chat().at) from a later one
+        chat = (ROOT / "chat.js").read_text()
+        i = chat.index("async function postSay("); fn = chat[i:chat.index("\n}\n", i) + 3]
+        js = fn + r"""
+let memSeq = 5, fail = false, events = [];
+const plugFields = () => ({}), plugEmit = (n, o) => events.push([n, o.at, o.ok]), inRunQ = f => f();
+const api = async () => { memSeq = 9; if (fail) throw new Error("no"); };  // a members list was asked for while the post was out
+(async () => {
+  await postSay("form", { name: "a", text: "x" }, "t");
+  fail = true; memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t").catch(() => {});
+  console.log(JSON.stringify(events));
+})();
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [["sent", 9, True], ["sent", 9, False]])
+
     def test_page_scripts_share_one_scope_without_clashes(self):
         # the page's scripts are classic ones in one global scope: a top-level name taken twice stops the second script in a browser
         # (each test above slices chat.js alone, so it can't see it); the five concatenated parse as one script only if no name clashes
