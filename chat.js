@@ -996,8 +996,14 @@ async function sendMessage() {
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
   const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
   if (fixed && text) text = quoted(replyTo, text);
-  if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
-  const files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
+  let files;
+  try {
+    if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
+    files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
+  } catch (e) {  // no `send` came: `sent` says it failed, with the fields a postSay one has
+    plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", fixed, text, ok: false, error: e.message, at: memSeq });
+    throw e;
+  }
   await sendTo(t, name, text, files, into, fixed, "form");
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
