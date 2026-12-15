@@ -752,12 +752,6 @@
   #runbtn:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   #runbtn::after { content: ""; position: absolute; right: 9px; top: calc(50% - 4px); width: 4px; height: 4px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }  /* the chevron */
   #runbtn[hidden] { display: none; }
-  #micbtn, #talkbtn { color: var(--muted); background: none; border-color: transparent; }
-  #micbtn:hover, #talkbtn:hover { color: var(--text); background: var(--raise); }
-  #say #micbtn[aria-pressed="true"], #say #talkbtn[aria-pressed="true"] { color: #fff; background: var(--block); }  /* listening, or in a conversation */
-  #micnote { flex: none; font-size: 12px; white-space: nowrap; color: var(--muted); }
-  #micnote:empty { margin-right: -8px; }  /* takes no gap; not display:none, or its first word isn't announced */
-  #micbtn[hidden], #talkbtn[hidden] { display: none; }
   #ctxring { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 50%; }
   #ctxring:hover, #ctxring[aria-expanded="true"] { background: var(--raise); }
   #runbtn:not([hidden]) ~ #ctxring { margin-left: 0; }
@@ -959,7 +953,6 @@
   .limawake.muted { color: var(--muted); }
   .limawake.active { color: var(--done); font-weight: 600; }
   .limawake:disabled { opacity: .55; cursor: default; }
-  .limvoice { display: inline-flex; align-items: center; gap: 14px; }
   /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row */
   #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
   .limplug, #plug-composer { display: contents; }

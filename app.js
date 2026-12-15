@@ -232,14 +232,6 @@ function awakeItem(a) {
     "aria-expanded": String(open), "aria-controls": open && "limpanel", onclick: () => { limOpen = limOpen === "awake" ? null : "awake"; drawLimits(); } },
     h("span", { "aria-hidden": "true" }, "☾"), el("span", "", `Awake: ${awakeName(a.mode)}`));
 }
-// "Voice: On/Off", the one switch for reading summaries aloud (chat.js), and, while something is read or waits, Stop voice beside it.
-function voiceItem(on, busy) {
-  return h("span", { class: "limvoice" },
-    busy && h("button", { type: "button", class: "limawake", "data-lim": "hush", title: "Stop reading aloud and drop what waits", onclick: () => { stopVoice(); unmic(); limFocus("voice"); } }, "Stop voice"),
-    h("button", { type: "button", class: `limawake${on ? " active" : " muted"}`, "data-lim": "voice", "aria-pressed": String(on),
-      title: `Read each answer's summary aloud, wherever you are: ${on ? "on" : "off"}`, onclick: () => setVoice(!on) },
-      h("span", { "aria-hidden": "true" }, "♪"), el("span", "", `Voice: ${on ? "On" : "Off"}`)));
-}
 function awakePanel(a) {
   return h("div", { class: "limnote limpanel", id: "limpanel", role: "group", "aria-label": "Keep computer awake" },
     h("div", { class: "awakehead" }, el("b", "", "Keep computer awake"), h("span", { role: "status" }, `${awakeName(a.mode)} · ${a.active ? "Active" : "Inactive"}`)),
@@ -274,8 +266,7 @@ function drawLimits() {
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
   const awake = over?.awake;
-  const voice = synth ? [voiceOn(), voiceBusy()] : null;
-  const sig = JSON.stringify([ws, limOpen, who, !over, awake, voice]);  // same picture: keep the buttons
+  const sig = JSON.stringify([ws, limOpen, who, !over, awake]);  // same picture: keep the buttons
   if (sig === limSig) return;
   limSig = sig;
   const panel = over && limOpen === "working" ? workingPanel(who) : limOpen === "awake" && awake?.supported ? awakePanel(awake) : null;
@@ -283,7 +274,7 @@ function drawLimits() {
   const lims = $("lims");
   for (const c of [...lims.children]) if (c !== plug.bar) c.remove();
   if (plug.bar.parentNode !== lims) lims.append(plug.bar);
-  plug.bar.before(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []), ...(voice ? [voiceItem(...voice)] : []));
+  plug.bar.before(row, ...(over ? [workingItem(who)] : []), ...(awake ? [awakeItem(awake)] : []));
   plug.bar.after(...(panel ? [panel] : open ? [el("div", "limnote", open.title)] : []));
   row.scrollLeft = sl;  // a poll keeps the phone row where it was scrolled
   row.onscroll = limPlace;
@@ -608,7 +599,7 @@ const needsOf = s => {
 
 // ---------- plugins: the loader, the `coteam` object each gets, the three places and the events (design/plugins/PLAN.md, section 2) ----------
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
-// Nothing here knows voice, Whisper or Silero. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
+// Nothing here knows what a plugin does. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
 const plug = { list: [], error: null, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
   q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
@@ -684,7 +675,7 @@ function plugApi(rec) {
       const m = members.find(x => x.name === current);
       return { team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden, busy: !!m?.busy, queued: m?.queued || 0, at: memAt };
     },
-    members: () => members.filter(listed).map(m => m.display),  // for a hint to a speech recogniser
+    members: () => members.filter(listed).map(m => m.display),
     text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },
     submit: () => $("say").requestSubmit(),
     get: id => { const r = plug.run.get(id); return r?.state === "started" ? r.mod : undefined; },  // not safe while starting: the other may come later, or never
