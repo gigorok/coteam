@@ -373,8 +373,9 @@ try { setChatBg(localStorage.getItem("coteam.chatbg")); } catch (e) {}
 // Thumbnails under replies. A reply can be drawn before the page has the file list (the list grows when a turn ends),
 // so replies naming an image stay pending and the list is fetched again on the next polls for a minute.
 let thumbWait = [], thumbsBusy = false, pinned = true;  // pinned: the log was at the bottom
-// pinned changes only here: a scroll event that moved the log up unpins it unless it is still at the very bottom (layout clamping
-// after a shrink); one that moved it down pins at the bottom. Layout changes alone never flip it.
+// pinned changes only here: a scroll event that moved the log up unpins it unless it ended at the very bottom (layout clamping
+// after a shrink: a reader a little above the bottom, a draft gone, is at the bottom now, so pinned); one that moved it down pins at the bottom.
+// Layout changes alone never flip it.
 let lastTop = 0;
 // Chats we left, by team/member, so coming back continues where the reader was.
 // shortcut: memory only, a reload starts every chat at the bottom; persist it if that becomes a complaint.
@@ -451,7 +452,7 @@ $("log").onscroll = ev => {
   // No movement: the event of our own toBottom/restore, delivered after the layout changed (a row appeared, the log got shorter),
   // so dist looks like a scroll away from the bottom. Not the reader's doing: leave pinned alone, and if it was at the bottom
   // go back there (the box may have been taller only for a moment inside one task, which the ResizeObserver below never sees).
-  if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? pinned && dist < 1 : dist < 4); }
+  if (l.scrollTop !== lastTop) { lastTop = l.scrollTop; pin(up ? dist < 1 : dist < 4); }
   else if (pinned && dist >= 1) toBottom();
   markSoon();
 };

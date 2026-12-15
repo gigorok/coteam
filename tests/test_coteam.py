@@ -2691,6 +2691,31 @@ document.hidden = false; one("broken", "9"); one("constructor", "2"); console.lo
         self.assertIn("newmsg: unseen", page)  # a chat we come back to keeps its 'new' state
         self.assertNotIn('$("newmsg").hidden', page)
 
+    def test_page_log_pins_again_when_a_shrink_leaves_the_reader_at_the_bottom(self):
+        # the scroll handler under node: a reader who went up a little is not pulled down, but when the content under them goes (a
+        # draft) the browser clamps scrollTop to the new bottom, which is a scroll "up": the log is at the bottom, so the round ↓ goes
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        chat = (ROOT / "chat.js").read_text()
+        js = """const els = {}, $ = id => els[id] ||= { hidden: true, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} };
+let pinned = true, lastTop = 1000; const markSoon = () => {};
+""" + chat[chat.index("let unseen = false;"):chat.index("// A pinned log stays at the bottom")] + """
+const log = $("log"), out = [];
+const scroll = (top, height) => { Object.assign(log, { scrollTop: top, scrollHeight: height, clientHeight: 500 }); log.onscroll({ target: log }); out.push([pinned, !$("newmsg").hidden]); };
+scroll(1000, 1500);  // at the bottom
+scroll(995, 1500);   // up 5 px during a streaming answer: unpinned, the button is there
+scroll(970, 1500);   // up some more
+scroll(900, 1400);   // the content below went: clamped to the new bottom
+scroll(895, 1400);   // up 5 again: a reader again
+scroll(898, 1400);   // down to 2 px from the bottom: pinned
+scroll(850, 1400);   // up
+scroll(850, 1350);   // the same scrollTop: not a movement, no change
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[True, False], [False, True], [False, True], [True, False], [False, True], [True, False], [False, True], [False, True]])
+
     def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
         page = page_text()
         self.assertIn("if (l.scrollTop !== lastTop) {", page)  # a scroll with no movement never unpins
