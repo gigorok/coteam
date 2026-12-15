@@ -219,10 +219,11 @@ def add_spoken(name, m, said, msg):
     /api/spoken`). Turns run in processes of their own, so it is a file: one lock, ids rising by one, the newest half kept when
     it grows. Best effort: a failure here never fails the turn, and a lock held for SPOKEN_WAIT gives the summary up rather than
     stall the turn's events. It keeps the names as of now, so a renamed, fired or archived one is no lookup later. The topic is
-    the turn's now (a filing counts); a last line a crash left without its newline is ended first, so it can't swallow this one.
+    the turn's now (a filing counts); the lines are plain json.dumps (ASCII escapes), so a lone surrogate or U+2028 in a text or
+    name can't fail the write or split a line; a last line a crash left without its newline is ended first, so it can't swallow this one.
     shortcut: a deleted file restarts the ids at 1; a page holding a higher cursor is told the new end and skips what came since."""
     p = core.ROOT / "spoken.jsonl"
-    with contextlib.suppress(Err, OSError):
+    with contextlib.suppress(Err, OSError, ValueError):  # a ValueError (a bad character) never fails the turn either
         with locked(None, block=False, wait=SPOKEN_WAIT, at=core.ROOT / "spoken.jsonl.lock") as got:
             if not got:
                 return
@@ -230,12 +231,12 @@ def add_spoken(name, m, said, msg):
             items = spoken_items(text)
             item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM),
                     "member": name, "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn"), "text": said}
-            line = json.dumps(item, ensure_ascii=False) + "\n"
+            line = json.dumps(item) + "\n"
             with open_safe(p, "a") as f:
                 f.write(("\n" if text and not text.endswith("\n") else "") + line)
             if p.stat().st_size > SPOKEN_MAX:
                 keep = items[len(items) // 2:] + [item]
-                replace_safe(p, "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in keep))
+                replace_safe(p, "".join(json.dumps(i) + "\n" for i in keep))
 
 
 def spoken(after=None):
@@ -491,6 +492,7 @@ def run_turn(name, msg):
                     value = file_turn(value)
                 value, said = split_voice(value) if voiced else (value, "")
                 text = value or answer
+                feed, pending = said or pending, ""  # whatever becomes of this result, its summary is not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
@@ -499,9 +501,8 @@ def run_turn(name, msg):
                         tlog(name, said, voice=said)
                     # The feed gets a summary only here, once per result that is delivered: a turn that fails or is stopped
                     # before one says nothing, and a summary said on the way and repeated by the result isn't twice
-                    if asked and (said or pending):
-                        add_spoken(name, m, said or pending, msg)
-                    pending = ""
+                    if asked and feed:
+                        add_spoken(name, m, feed, msg)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
@@ -512,6 +513,7 @@ def run_turn(name, msg):
             elif kind == "error":
                 draft = ""
                 drop_draft()
+                pending = ""
                 if done:  # a later result failing must not lose the report already written
                     tlog("coteam", f"a later result failed: {value}", "error")
                 else:

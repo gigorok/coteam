@@ -55,7 +55,7 @@ OUT = os.path.join(os.path.realpath(os.environ.get("CLAUDE_CODE_TMPDIR") or "/tm
 TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_TYPE", "local_bash"),
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 # VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it. VOICECLAR: a second text after it,
-# with no block; VOICEGATE: then the turn waits for FAKE_GATE before its result; VOICEFAIL: the result is an error; VOICELATER: a later result with a summary of its own
+# with no block; VOICEGATE: then the turn waits for FAKE_GATE before its result; VOICEFAIL: the result is an error; VOICELATER: a later result with a summary of its own; VOICELOST (with LATERFAIL): the later text says one, its result fails, a third result follows
 # PICK id: the answer starts with that topic's tag, as a member filing the message writes it (PICKR: only the result does)
 pick, pickr = (re.search(rf"\b{k} ([0-9a-f]{{8}})\b", prompt) for k in ("PICK", "PICKR"))
 tag = f"<topic>{pick[1]}</topic>" if pick else ""
@@ -158,9 +158,10 @@ for event in (
        {"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "r1", "status": "completed"},
        {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
        {"type": "system", "subtype": "init", "slash_commands": ["compact"]}] if bg else []),
-    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note"}]}},
-       result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt)]
-      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER")) else []),
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
+       result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt),
+       *([result("third report", False)] if "VOICELOST" in prompt else [])]
+      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER", "VOICELOST")) else []),
     {"type": "prompt_suggestion", "suggestion": "run the tests"},
 ):
     if event["type"] == "die":
