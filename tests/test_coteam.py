@@ -4036,7 +4036,7 @@ const out = {};
   $("err").textContent = ""; await says("h"); await answer(); out.refused.push(now_(), $("err").textContent);  // said once
   // mic: what is heard shows in the box and goes the Send button's way once the browser stops listening
   const quiet = [], realTimeout = setTimeout;
-  globalThis.setTimeout = (f, ms) => ms === 2000 || ms === 8000 ? (quiet.push({ ms, f }), 0) : realTimeout(f, ms);  // the mic's pauses wait to be fired
+  globalThis.setTimeout = (f, ms) => ms === 2000 || ms === 8000 || ms === 10000 ? (quiet.push({ ms, f }), 0) : realTimeout(f, ms);  // the mic's pauses wait to be fired
   const box_ = $("msg"), mic_ = $("micbtn"); let pressed, prevented = 0;
   $("err").scrollIntoView = () => {};
   mic_.setAttribute = (k, v) => { pressed = v; };
@@ -4136,6 +4136,20 @@ const out = {};
   await sendW(3, "eight"); await loadLog(); await wait(); orders.none = [mics() - n]; await watchVoice(); await wait(); orders.none.push(mics() - n, spoke.length, voiceWait.size); esc();
   await sendW(4, "nine"); filed(4, "four"); await loadLog(); await wait(); down = true; await watchVoice().catch(() => {}); down = false; await wait(); orders.failed = [mics() - n, voiceWait.size];
   await watchVoice(); await wait(); orders.failed.push(mics() - n, spoke.map(u => u.text)); await finish(orders.failed); esc();
+  // a watch that never answers: after 10 s the read counts as failed, the next poll asks again, a late answer is ignored
+  await sendW(5, "ten"); filed(5, "five"); await loadLog(); await wait(); let late_; logGate = new Promise(r => late_ = r);
+  const hung = watchVoice().then(() => "ok", e => e.message); logGate = 0; await wait(); orders.hung = [mics() - n, watching];
+  quiet.filter(q => q.ms === 10000).at(-1).f(); orders.hung.push(await hung, watching, mics() - n);
+  await watchVoice(); await wait(); orders.hung.push(spoke.map(u => u.text)); const vat = voiceAt; late_(); await wait(); orders.hung.push(voiceAt === vat); await finish(orders.hung); esc();
+  // and a member idle for 10 s while the watch fails: the conversation goes on without it
+  const realNow = Date.now; let clock = 1e6; Date.now = () => clock;
+  await sendW(6, "eleven"); filed(6, "six"); await loadLog(); await wait(); down = true; await watchVoice().catch(() => {}); await wait(); orders.idle = [mics() - n, voiceWait.size];
+  clock += 9000; await watchVoice().catch(() => {}); orders.idle.push(mics() - n); clock += 1000; await watchVoice().catch(() => {}); down = false; await wait(); orders.idle.push(mics() - n, voiceWait.size); esc(); Date.now = realNow;
+  // a watch ends when its chat is left, whichever way: another member and back before the next poll, another team; another topic keeps it
+  const watchLeft = async leave => { await sendW(7, "twelve"); filed(7, "seven"); await leave(); await watchVoice(); await wait(); const r = [voiceWait.size, spoke.length]; spoke.length = 0; esc(); return r; };
+  orders.left = [await watchLeft(async () => { select("lead"); await wait(); select("qa"); await wait(); })];
+  orders.left.push(await watchLeft(async () => { const ms = members; switchTeam("u"); team = "t"; members = ms; select("qa"); await wait(); }));
+  orders.left.push(await watchLeft(async () => { openTopic("d"); await wait(); openTopic("e"); await wait(); }));  // the same chat: kept
   delete qa().topics; openTopic(""); await wait();
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
@@ -4174,7 +4188,11 @@ const out = {};
         self.assertEqual(out["playing"], [1, 0, off])
         # [mics at once, mics after the watch read, what it said, mics once it was said, watches left]
         self.assertEqual(out["watched"], {"tabFirst": [0, 0, ["one"], 1, 0], "watchFirst": [0, 0, ["two"], 1, 0], "none": [0, 1, 0, 0],
-                                          "failed": [0, 1, 0, ["four"], 1, 0]})
+                                          "failed": [0, 1, 0, ["four"], 1, 0],
+                                          # never answers: nothing at first (the read is out), failed after the limit and asked again, the late one ignored
+                                          "hung": [0, True, "the answer watch got no reply", False, 0, ["five"], True, 1, 0],
+                                          "idle": [0, 1, 0, 1, 0],  # idle for 10 s with failing reads: the mic starts, the watch is gone
+                                          "left": [[0, 0], [0, 0], [0, 1]]})
         self.assertEqual(out["talkbtn"], [False, True])  # none in a read-only chat
         self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
         self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
@@ -4523,6 +4541,12 @@ const out = {};
   let free = held(); const reread = loadLog(); await older(); const paged = rows().length; free(); await reread;
   out.late = [firstRow, drawn0, paged, rows().length, rows()[0], urls_.at(-1)];
   await loadLog(); out.late.push(rows().length, rows().at(-1));  // the next poll reads it again, from the first line now
+  // the other way round: Show older's request is out, a turn in the lines it brings is moved and the reread done, then it answers: its
+  // lines are older than the moves the page has now, so they are asked for again, and the click is not lost
+  RAW = Array.from({ length: 115 }, (_, i) => [you(100 + i, "q" + i, "a"), lead(100 + i, "a" + i, "a")]).flat(); MOVES = {}; mem().moves = 1;
+  await open("a"); urls_.length = 0; free = held(); const click = older();
+  MOVES.T100 = { topic: "b", by: "auto" }; mem().moves++; await loadLog(); free(); await click;
+  out.back = [rows().slice(0, 2), rows().length, rows().includes("lead: a0"), urls_.filter(u => u.includes("before=")).length, !log.querySelector(":scope > .older")];
   // a selection or the Move menu begun while a reread is out: its answer is dropped, the next poll draws it
   for (const hold_ of ["pick", "menu"]) {
     RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "a"), lead(2, "a2", "a")]; MOVES = {}; mem().moves = 1; await open("a");
@@ -4580,6 +4604,7 @@ const out = {};
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
         self.assertEqual(out["late"], ["older", 201, 230, 230, "you: ", "/api/log/lead?limit=200&before=30&topic=a", 229, "stub: q114 ↪ moved to Bugs"])
+        self.assertEqual(out["back"], [["stub: q0 ↪ moved to Bugs", "you: "], 229, False, 2, True])
         keep, drawn = ["you: ", "lead: ↳ you: q1", "you: ", "lead: ↳ you: q2"], ["you: ", "lead: ↳ you: q1", "stub: q2 ↪ moved to Bugs"]
         self.assertEqual((out["held_pick"], out["held_menu"]), ([keep, drawn], [keep, drawn]))
         self.assertEqual(out["unread"], [None, 2, "t2b#01", 4])  # not marked read before the moved-in answer is drawn

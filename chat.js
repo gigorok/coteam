@@ -343,6 +343,7 @@ function select(name) {
 // A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
 function openChat(name, id) {
   if (name !== current || id !== topic) hush();
+  if (name !== current) voiceWait.clear();  // left this chat, whichever way: its watch ends now, a topic's tab keeps it
   const key = name && chatKey(team, name, id);
   stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
@@ -826,10 +827,14 @@ function older() {
   return loadingOlder;
 }
 async function loadOlder() {
-  const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older");
+  const name = current, t = team, log = $("log"), btn = log.querySelector(":scope > .older"), key = logKey;
   if (!btn) return;
-  const d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
-  if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
+  let d, was;
+  do {
+    was = movesSeen.get(key);
+    d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
+    if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
+  } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
   btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
   draw(d.entries, w, name, t, []);
@@ -924,7 +929,7 @@ async function loadLog() {
     } else if (entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
     drawDraft(d.draft);
     if (view === "team" && tab === "chat") { readAloud(re ? [] : entries, name, opened); listenAgain(over); }  // not if left mid-request
-    // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); one of a watched message is, by watchVoice
+    // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); only a watched message's is, by watchVoice, so a Reply's or choice's answer that arrives in the same reread as a move is never spoken
     if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
@@ -956,26 +961,36 @@ function leaveChat() { heardSeq = -1; voiceWait.clear(); hush(); unmic(); }  // 
 // shortcut: one more request per poll while such a turn runs, wherever the reader is in this chat; left, or another chat, drops the watch
 const voiceWait = new Map(), said = new Set();  // voiceWait: turn -> {t, name, at: the members list it was sent before}
 let voiceAt = 0, watching = false;  // voiceAt: the whole log's lines read so far
+const WATCH_WAIT = 10000;  // a watch's read that doesn't answer in this long counts as failed; so does a watch of a member idle this long
 function watchTurn(id, t, name) {
   for (const [k, w] of voiceWait) if (w.t !== t || w.name !== name) voiceWait.delete(k);
   if (!voiceWait.size) voiceAt = 0;  // another chat's lines are numbered otherwise
   voiceWait.set(id, { t, name, at: memSeq });
 }
 async function watchVoice() {
-  for (const [k, w] of voiceWait) if (w.t !== team || w.name !== current) voiceWait.delete(k);
-  if (!voiceWait.size) { voiceAt = 0; return; }
+  let gone = false;
+  for (const [k, w] of voiceWait) {
+    const m = members.find(x => x.name === w.name), idle = w.t === team && memAt > w.at && !!m && !m.busy && !m.queued;
+    if (w.t !== team || w.name !== current) voiceWait.delete(k);
+    else if (!idle) w.idle = 0;
+    else if (!w.idle) w.idle = Date.now();
+    else if (Date.now() - w.idle >= WATCH_WAIT) { voiceWait.delete(k); gone = true; }  // idle for long, and the reads fail or hang: go on without it
+  }
+  if (!voiceWait.size) { voiceAt = 0; if (gone) listenAgain(); return; }
   if (watching) return;
   watching = true;
+  let timer;
   const name = current, t = team, seen = memAt, m = members.find(x => x.name === name), idle = !!m && !m.busy && !m.queued;  // as known before the read
   try {
-    const d = await api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`, undefined, t);
+    const d = await Promise.race([api(`/api/log/${name}?${voiceAt ? `after=${voiceAt}` : `limit=${WINDOW}`}`, undefined, t),
+      new Promise((ok, no) => { timer = setTimeout(() => no(new Error("the answer watch got no reply")), WATCH_WAIT); })]);  // a late reply is ignored
     if (name !== current || t !== team || view !== "team" || tab !== "chat" || !voiceWait.size) return;
     voiceAt = d.next;
     speakAnswers(d.entries.filter(e => voiceWait.has(e.turn)), name);
     // a turn is over when a members list asked for after the send says idle: this read, which started later, has everything up to it
     if (idle) for (const [k, w] of voiceWait) if (seen > w.at) voiceWait.delete(k);
     listenAgain();  // a conversation waited for this: the mic, unless the answers just found are being read (their end does it)
-  } finally { watching = false; }
+  } finally { watching = false; clearTimeout(timer); }
 }
 function readAloud(entries, name, seq) {
   const tail = heardSeq === seq; heardSeq = seq;
