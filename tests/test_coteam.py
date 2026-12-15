@@ -2790,7 +2790,7 @@ const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "async function loadCfg()") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
+    + part(settings, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -2851,21 +2851,28 @@ $("h-cli").value = "claude";
   const voice = synth; synth = undefined; o.halves = [shows()]; synth = voice; Recognition = undefined; o.halves.push(shows());
   // Whisper: each field saves on its own; the line follows the answer, and the mic language is offered with it
   cfg = conf(true); calls.length = 0; drawAppSettings();
+  o.general = ["cfg-whisper-model", "cfg-silero-python", "cfg-whisper-sum", "cfg-silero-sum"].map(id => all($("app-form"), e => e.attrs.id === id).length);  // not on General any more
+  drawToolSettings("whisper"); o.tool = [$("app-form").kids.length, text($("app-form")).includes("(optional)")];
   const model = $("cfg-whisper-model"), state = () => text($("cfg-whisper-sum"));
   o.whisper = [state()];
   model.value = " /m/ggml.bin "; model.onchange({target: model}); o.whisper.push(calls[0].body);
   calls.pop().ok({...conf(true), whisper: {bin: "", model: "/m/ggml.bin", ok: true}}); await tick();
   o.whisper.push(state(), shows(), lastDraw.members ?? null);
+  drawToolSettings("whisper");  // shows() drew General; the tab again
   const bin = $("cfg-whisper-bin"); bin.value = "rel/w"; bin.onkeydown({key: "Enter", target: bin}); calls.pop().no(new Error("bad bin")); await tick();  // the field of the form as last drawn
   o.whisper.push(bin.value, state(), all($("app-form"), e => e.className === "ferr").map(text).filter(Boolean));
   // Silero's group saves the same way, and its line follows the answer
-  calls.length = 0;
+  calls.length = 0; drawToolSettings("silero");
   const py = $("cfg-silero-python"), line = () => text($("cfg-silero-sum"));
   o.silero = [line()];
   sayList = [{name: "Silero xenia", lang: "ru_RU"}];  // the server has it once both fields are set
   py.value = " /v/bin/python "; py.onchange({target: py}); o.silero.push(calls[0].body);
   calls.shift().ok({...conf(true), silero: {python: "/v/bin/python", model: "/m/ru.pt", ok: true}}); await tick();
-  o.silero.push(line(), all($("app-form"), e => e.tag === "optgroup")[0].kids.map(text));
+  store["coteam.voice"] = "say:Silero xenia"; sayList = [];  // the voice the page had chosen is gone from the server
+  o.silero.push(line()); py.value = "/v/other"; py.onchange({target: py}); calls.shift().ok({...conf(true), silero: {python: "/v/other", ok: false}}); await tick(); await tick();
+  o.silero.push(line(), store["coteam.voice"]);
+  // a config that did not load: the tab says so instead of showing paths
+  cfgErr = "server down"; drawToolSettings("silero"); o.silero.push(text($("app-form"))); cfgErr = "";
   // a saved server voice that is no longer listed is dropped; a Mac one stays while the listing shows none at all
   const reload = async (saved, list) => {
     store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
@@ -2880,9 +2887,11 @@ $("h-cli").value = "claude";
         self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud in chats with voice answers on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
-        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found", "Whisper (optional) not found", "Silero (optional) not found"])
+        self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
         self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
-        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", ["Silero xenia (ru_RU)"]])  # the voices are asked for anew
+        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", "not found", "", "Can't load the CLI settings: server down"])  # a Silero voice gone from the server is dropped
+        self.assertEqual(out["general"], [0, 0, 0, 0])
+        self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
         dropped, kept = ["", ""], lambda v: [v, "ru-RU"]
         self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, kept("say:Milena"), kept("u-late")])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
@@ -2904,8 +2913,9 @@ $("h-cli").value = "claude";
         self.assertIn('<a href="#/settings" data-view="settings">', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
-        # two tabs, General and Templates; the editor has a route of its own and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        # four tabs; Whisper and Silero have routes of their own; the editor has a route and a way back to the list
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/whisper">Whisper</a><a role="tab" href="#/settings/silero">Silero</a><a role="tab" href="#/settings/templates">Templates</a>', html)
+        self.assertIn('tool = sub === "whisper" || sub === "silero"', settings)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)

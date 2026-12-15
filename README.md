@@ -118,7 +118,7 @@ changes apply to existing members from their next turn.
 
 ### App settings
 
-Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds:
+Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Whisper and Silero have tabs of their own (`#/settings/whisper`, `#/settings/silero`), as has Templates.
 
 - **Theme:** auto, light or dark, for this browser.
 - **Interface size** (the whole page; also ⌘+, ⌘− and ⌘0, Ctrl off Mac) and **Chat text** (messages and the message
@@ -131,8 +131,8 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- **Voice** and **Mic language** (under Appearance), and the optional **Whisper** and **Silero**: see the chat's voice
-  features under [The page](#the-page).
+- **Voice** and **Mic language** (under Appearance); the optional **Whisper** and **Silero** are the tabs of those names. See the
+  chat's voice features under [The page](#the-page).
 - The CLI, Terminal, Whisper and Silero settings are stored in `config.json` in the data folder; the theme, text sizes,
   chat background, voice and mic language in the browser.
 
@@ -257,7 +257,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   answer has shown and been read out. Click it again or Stop voice, press Escape, type, leave the chat or say nothing
   to end it.
 - Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
-  yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > General > Whisper.
+  yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > Whisper.
   When it says on and the browser can record audio, the mic records until you pause (a minute at most) and this computer
   writes the text, so the audio goes nowhere else. The words usually show in the box as you speak, a few seconds behind;
   some browsers show them only at the end. Otherwise the browser recognises, if it can, as above.
@@ -269,7 +269,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   curl -o ~/silero/v5_6_ru.pt https://models.silero.ai/models/tts/ru/v5_6_ru.pt
   ```
 
-  Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Settings > General > Silero.
+  Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Settings > Silero.
   When it says on, the voices are listed under Voice. Loading the model runs the code inside the
   `.pt` file, so take it only from Silero, and keep it and the venv where members can't write: outside their folders
   keeps sandboxed members out (an unsandboxed one can write anywhere you can). **The model is licensed for
