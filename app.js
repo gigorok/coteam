@@ -15,23 +15,52 @@ function h(tag, props, ...kids) {
 const el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
 
 // Image viewer: a plain click on an image link opens it here; Cmd/Ctrl/Shift/middle click keep the link's own behaviour.
+// The set to flip through is read from the DOM at that moment: the image links of the message the link is in (a queued
+// message's quote, .qt, is a set of its own), in the order shown; no wrap-around. shortcut: a log redrawn while it is open doesn't change the set.
 let lightbox, lightFrom;
+const imgName = a => (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
 function viewImage(e) {
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  const a = e.currentTarget, name = (new URL(a.href).searchParams.get("path") || a.pathname).split("/").pop();
+  const a = e.currentTarget, q = a.closest(".qt"), box = q || a.closest(".entry");
+  const set = box ? [...box.querySelectorAll("a:has(> img)")].filter(x => q || !x.closest(".qt")) : [];
+  if (!set.includes(a)) set.splice(0, set.length, a);
+  let at = set.indexOf(a);
   if (!lightbox) {
     lightbox = h("dialog", { id: "lightbox", "aria-label": "Image" });
     // a click on the backdrop closes: not one on the image or the bar
     lightbox.onclick = ev => { if (ev.target === lightbox || ev.target.className === "stage") lightbox.close(); };
-    lightbox.onclose = () => { lightbox.replaceChildren(); if (lightFrom && lightFrom.isConnected) lightFrom.focus({ preventScroll: true }); };
+    lightbox.onclose = () => {
+      lightbox.replaceChildren();
+      const from = lightFrom;
+      if (!from || !from.isConnected) return;
+      from.focus({ preventScroll: true });
+      let p = from.parentElement;
+      while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+      const r = from.getBoundingClientRect(), c = p ? p.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      if (r.bottom < c.top || r.top > c.bottom) from.scrollIntoView({ block: "nearest" });  // only if it is out of sight
+    };
     document.body.append(lightbox);
   }
-  const img = h("img", { src: a.href, alt: name });
   const close = h("button", { type: "button", "aria-label": "Close", onclick: () => lightbox.close() }, "×");
-  img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));
-  lightFrom = a;
-  lightbox.replaceChildren(h("div", { class: "bar" }, h("span", { title: name }, name), close), h("div", { class: "stage" }, img));
+  const count = el("span", "of"), stage = el("div", "stage");
+  // aria-disabled, not disabled: the button the focus is on may become the dead end and must keep it (and the arrow keys with it)
+  const nav = (d, label, mark) => h("button", { type: "button", class: `nav ${d < 0 ? "prev" : "next"}`, "aria-label": label, onclick: () => step(d) }, mark);
+  const prev = nav(-1, "Previous image", "‹"), nextB = nav(1, "Next image", "›");
+  function show() {
+    const a = set[at], name = imgName(a), img = h("img", { src: a.href, alt: name });
+    img.onerror = () => img.replaceWith(h("p", null, `Could not load ${name}.`));  // a late answer of an earlier image lands on a node that is gone
+    lightFrom = a;
+    bar.firstChild.textContent = name; bar.firstChild.title = name;
+    count.textContent = `${at + 1} / ${set.length}`;
+    prev.setAttribute("aria-disabled", at === 0); nextB.setAttribute("aria-disabled", at === set.length - 1);
+    stage.replaceChildren(img, ...set.length > 1 ? [prev, nextB] : []);
+  }
+  function step(d) { if (at + d >= 0 && at + d < set.length) { at += d; show(); } }
+  const bar = h("div", { class: "bar" }, el("span"), set.length > 1 && count, close);
+  lightbox.onkeydown = ev => { if (set.length > 1 && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); step(ev.key === "ArrowLeft" ? -1 : 1); } };
+  lightbox.replaceChildren(bar, stage);
+  show();
   lightbox.showModal();
   close.focus();
 }

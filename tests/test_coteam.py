@@ -4779,6 +4779,82 @@ console.log(JSON.stringify(out));
         self.assertEqual(page.count("onclick: viewImage"), 2)  # chat thumbnail, Artifacts preview
         self.assertIn("onclick: img ? viewImage : null", page)  # Artifacts' Open button, images only
 
+    def test_page_image_viewer_flips_through_the_images_of_one_message(self):
+        # app.js's viewer under node with a tiny fake DOM; the look (buttons that stay put, readable over white) is checked in headless Chrome
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        js = r"""
+class N {
+  constructor(tag) { this.tag = tag; this.kids = []; this.parentElement = null; this.className = ""; this.attrs = {}; this.focused = 0; }
+  get children() { return this.kids.filter(k => typeof k !== "string"); }
+  get firstChild() { return this.kids[0]; }
+  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
+  set textContent(v) { this.kids = [v]; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === "href") { this.href = "http://x" + v; const u = new URL(this.href); this.pathname = u.pathname; } }
+  append(...ns) { for (const n of ns) { if (typeof n !== "string") { n.parentElement?.kids.splice(n.parentElement.kids.indexOf(n), 1); n.parentElement = this; } this.kids.push(n); } }
+  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parentElement = null; this.kids = []; this.append(...ns); }
+  replaceWith(n) { const p = this.parentElement; if (!p) return; p.kids.splice(p.kids.indexOf(this), 1, n); n.parentElement = p; this.parentElement = null; }
+  get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === document.body; }
+  closest(sel) { for (let n = this; n; n = n.parentElement) if (n.className.split(" ").includes(sel.slice(1))) return n; return null; }
+  querySelectorAll() { const out = []; const walk = n => n.children.forEach(k => { if (k.tag === "a" && k.children.some(c => c.tag === "img")) out.push(k); walk(k); }); walk(this); return out; }
+  focus() { focused = this; }
+  getBoundingClientRect() { return this.rect || { top: 0, bottom: 10 }; }
+  scrollIntoView() { scrolled.push(this); }
+  showModal() { this.open = true; } close() { this.open = false; this.onclose?.(); }
+}
+let focused = null; const scrolled = [];
+const document = { body: new N("body"), createElement: tag => new N(tag) };
+const getComputedStyle = () => ({ overflowY: "visible" }), innerHeight = 100;
+""" + app[app.index("function h("):app.index("// Image viewer")] + app[app.index("// Image viewer"):app.index('let view = "dash"')] + r"""
+const link = (path, cls) => { const a = h("a", { href: "/api/file?path=" + path, class: cls || "", onclick: viewImage }, h("img")); return a; };
+const click = a => a.onclick({ currentTarget: a, button: 0, preventDefault() {} });
+const box = (cls, ...kids) => { const b = h("div", { class: cls }, ...kids); document.body.append(b); return b; };
+const bar = () => lightbox.children[0], stage = () => lightbox.children[1];
+const state = () => { const k = n => stage().children.find(c => c.className.includes(n)); return [bar().textContent, stage().children[0].tag + ":" + (stage().children[0].alt || stage().children[0].textContent), k("prev")?.attrs["aria-disabled"], k("next")?.attrs["aria-disabled"]]; };
+const key = k => { let stopped = false; lightbox.onkeydown({ key: k, preventDefault() { stopped = true; } }); return stopped; };
+const out = {};
+// three images of one message in the order shown, then a report card's two shots under the same entry
+const a1 = link("/t/a.png"), a2 = link("/t/b.png"), a3 = link("/t/c.png"), s1 = link("/t/d.png"), s2 = link("/t/e.png");
+const msg = box("entry msg", h("div", { class: "thumbs" }, a1, a2, a3), h("div", { class: "rc-shots" }, s1, s2));
+click(a2); out.open = state(); out.count = bar().children.map(c => c.className || c.attrs["aria-label"]);
+out.keys = [key("ArrowRight"), state(), key("ArrowRight"), state(), key("ArrowRight"), state()];  // 3rd of 5: right to the end, no wrap
+out.end = [key("ArrowRight"), state()];
+const next = stage().children.find(c => c.className.includes("next")), prev = stage().children.find(c => c.className.includes("prev"));
+next.onclick(); focused = next; next.onclick(); out.focus = [focused === next, state()[3]];  // the dead end keeps the focus
+prev.onclick(); prev.onclick(); prev.onclick(); prev.onclick(); out.back = state();
+out.keysBack = [key("ArrowLeft"), state()[1]]; out.startEdge = state()[2];
+lightbox.onclick({ target: lightbox }); out.closed = [lightbox.open, focused === s2 || focused === a1];
+// an image that fails to load shows the text and flips on; a late failure of an earlier one changes nothing
+click(a1); const first = stage().children[0]; key("ArrowRight"); first.onerror(); out.late = state();
+const cur = stage().children[0]; cur.onerror(); out.broken = state(); key("ArrowRight"); out.afterBroken = state()[1]; lightbox.close();
+// a reply's quote is a set of its own; a lone image has no buttons, counter or arrow keys; a link outside a message likewise
+const q1 = link("/t/q1.png"), q2 = link("/t/q2.png"), own = link("/t/own.png");
+box("entry", h("div", { class: "qt" }, q1, q2), h("div", { class: "thumbs" }, own));
+click(q1); out.quote = [state()[0], bar().children.length]; lightbox.close();
+click(own); out.own = [bar().children.length, stage().children.length, key("ArrowRight")]; lightbox.close();
+const lone = link("/t/lone.png"); box("", lone); click(lone); out.lone = [bar().children.length, stage().children.length]; lightbox.close();
+// focus goes back to the thumbnail shown last; scrolled into view only when it is out of sight
+click(a1); key("ArrowRight"); key("ArrowRight"); a3.rect = { top: 500, bottom: 560 }; lightbox.close(); out.back_ = [focused === a3, scrolled.length];
+a2.rect = { top: 10, bottom: 50 }; click(a1); key("ArrowRight"); lightbox.close(); out.visible = [focused === a2, scrolled.length];
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        S = lambda name, n, what="img:", prev="false", nxt="false": [f"{name}{n} / 5\u00d7", what, prev, nxt]  # the bar's text: name, count, the close button
+        self.assertEqual(out["open"], S("b.png", 2))
+        self.assertEqual(out["count"], [None, "of", "Close"])
+        self.assertEqual(out["keys"], [True, S("c.png", 3), True, S("d.png", 4), True, S("e.png", 5, nxt="true")])  # the report card's shots follow the thumbnails
+        self.assertEqual(out["end"], [True, S("e.png", 5, nxt="true")])  # no wrap-around
+        self.assertEqual(out["focus"], [True, "true"])  # the button that became a dead end still has the focus
+        self.assertEqual((out["back"], out["keysBack"], out["startEdge"]), (S("a.png", 1, prev="true"), [True, "img:"], "true"))
+        self.assertEqual(out["closed"], [False, True])  # the focus is back on the thumbnail shown last
+        self.assertEqual(out["late"], S("b.png", 2))  # an earlier image failing late changes nothing
+        self.assertEqual((out["broken"], out["afterBroken"]), (S("b.png", 2, "p:Could not load b.png."), "img:"))  # flipped past
+        self.assertEqual(out["quote"], ["q1.png1 / 2\u00d7", 3])  # a quote's images are a set of their own
+        self.assertEqual((out["own"], out["lone"]), ([2, 1, False], [2, 1]))  # one image: no counter, buttons or arrow keys
+        self.assertEqual((out["back_"], out["visible"]), ([True, 1], [True, 1]))  # scrolled into view only when out of sight
+
     def test_page_at_mentions_reuse_the_command_list(self):
         # checked in headless Chrome: @ at the start or after whitespace lists members (not me@example.com), a pick replaces
         # only the typed @part, keeps the text after the cursor and adds no second space; the / list works as before

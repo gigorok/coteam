@@ -587,12 +587,20 @@
   #lightbox:not([open]) { display: none; }
   #lightbox::backdrop { background: rgba(0, 0, 0, .88); }
   #lightbox .bar { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 16px; background: #1a1f27; color: #fff; }  /* solid, and dark in both themes like the backdrop */
+  #lightbox .bar span.of { flex: none; opacity: .8; font-variant-numeric: tabular-nums; }
   #lightbox .bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #lightbox .bar button { flex: none; justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); background: none; color: #fff; font-size: 20px; line-height: 1; }
   #lightbox .bar button:hover { background: rgba(255, 255, 255, .15); border-color: #fff; }
   #lightbox .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 50%; }
-  #lightbox .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  #lightbox .stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
   #lightbox img { display: block; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 8px 32px rgba(0, 0, 0, .6); }
+  #lightbox .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .8); background: rgba(26, 31, 39, .92); color: #fff; font-size: 28px; line-height: 1; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); }  /* solid dark with a light ring: readable over a white picture */
+  #lightbox .nav.prev { left: 12px; }
+  #lightbox .nav.next { right: 12px; }
+  #lightbox .nav:hover { background: #000; border-color: #fff; }
+  #lightbox .nav:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #lightbox .nav[aria-disabled="true"] { opacity: .35; cursor: default; }
+  #lightbox .nav[aria-disabled="true"]:hover { background: rgba(26, 31, 39, .92); border-color: rgba(255, 255, 255, .8); }
   #lightbox p { margin: 0; padding: 12px 16px; background: var(--panel); border-radius: 6px; }
   .entry.msg, .entry.reply, .entry.error { font-size: var(--chatfs); line-height: 1.5; }  /* message text reads larger than the rest of the page; Settings picks it */
   .entry .meta { font: 11px/1.4 var(--mono); color: var(--muted); }
