@@ -8307,6 +8307,29 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   await heard("one more thing"); o.push(micOn(), [...sent], spoken());
   out.holds = o;
 }
+// a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
+{
+  await begin();
+  await postSay("palette", { name: "other", text: "hi" }, "t");
+  const o = [talking(), micOn(), Rec.all.length, SRV.says.map(x => x.name)];
+  await heard("go"); await turn({ busy: true }); await postSay("palette", { name: "other", text: "again" }, "t");  // while the lead's answer is awaited
+  summary("All done."); await turn({ busy: false }); await tick(); synth.spoken[0].onend(); await flush();
+  out.cmdk = [o, [spoken(), Rec.all.length, micOn()]];
+}
+// Escape and the Conversation button end it with the mic released and call hold(false): a summary that waited is read at once, without a tick
+for (const k of ["esc", "btn"]) {
+  await begin(); summary("While you talk."); await tick(); const o = [micOn(), spoken()];  // the mic holds it
+  if (k === "esc") keydown({ key: "Escape", preventDefault() {} }); else await talk().click();
+  await flush(); o.push(micOn(), talking(), spoken());
+  await turn({ busy: true }); await turn({ busy: false }); await tick(); o.push(Rec.all.length);  // and no mic opens after
+  out[k] = o;
+}
+// the one being read is cut and the next that waited goes on at once (the mic was not recording: nothing else calls hold(false))
+{
+  await begin(); await heard("go"); await turn({ busy: true }); summary("First."); summary("Second."); await turn({ busy: false }); await tick();
+  const o = [spoken()]; keydown({ key: "Escape", preventDefault() {} }); await flush(); o.push(spoken(), talking());
+  out.escNext = o;
+}
 console.log(JSON.stringify(out));
 """
 
@@ -8333,8 +8356,8 @@ console.log(JSON.stringify(out));
             "slowSS": [[True, False, None, False], [True, True, "♪Read aloud: Off", False]],
             "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
             "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
-            "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, True, [True, True, "♪Read aloud: Off", False], 0, 0, False, True], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, True, [True, False, None, False], 0, 0, False, True], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
-            "holds": [True, [], False, ["one more thing"], ["While you talk."]]})
+            "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False]})
 
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
