@@ -138,6 +138,42 @@ Settings in the side list applies to every team and saves as you change it. Its 
 `config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
 while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
+### Plugins
+
+A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
+`plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
+two, in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
+is off until you turn it on in Settings > Plugins, where each has its own settings and shows why it can't run.
+
+A plugin runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
+trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), then turn that one off.
+
+- **[Spoken summaries](plugins/spoken-summaries/README.md)** reads a short summary of each answer aloud, wherever you are in coteam. It asks the
+  member to end its answer with one; the page cuts that out of the chat and speaks it with your browser's voice or, once set up, a
+  Russian Silero voice made on this computer.
+- **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
+  recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
+  Conversation button talks, hears the answer and talks again.
+
+To write one, make `$COTEAM_HOME/plugins/hello/` with these two files (the folder name is the id), then reload and turn it on:
+
+```json
+{"api": 1, "name": "Hello", "about": "A button in the message box that types a greeting."}
+```
+
+```js
+// page.mjs: coteam is what the page hands a plugin
+export default function (coteam) {
+  const { h } = coteam;
+  coteam.add("composer", h("button", { type: "button", class: "round", title: "Say hello",
+    onclick: () => coteam.text(coteam.text() + "Hello! ") }, "👋"));
+}
+```
+
+`coteam` also has events (`send`, `sent`, `typed`, `tick`, `off` and more), the open chat, a plugin's settings and programs, and a way to add to the
+status bar and Settings. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the two
+shipped plugins are working examples.
+
 ### Sandbox
 
 The sandbox guards against an agent's accidents (a wrong `rm`, a stray push, an unexpected download), not a hostile
