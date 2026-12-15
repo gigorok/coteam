@@ -5167,7 +5167,7 @@ const out = {};
         self.assertEqual(out["settings"], [1, "w", False])
         # where the page fires them: beside today's unmic() calls, after a members poll, on a send, on the 3 s timer
         chat, rail, html = ((ROOT / f).read_text() for f in ("chat.js", "rail.js", "index.html"))
-        self.assertEqual(chat.count("plugLeave()"), 4)  # leaveChat, swapDraft, setReply: each beside an unmic(); plus its definition
+        self.assertEqual(chat.count("plugLeave()"), 5)  # leaveChat, swapDraft, setReply: each beside an unmic(); composerCheck; plus its definition
         self.assertEqual(chat.count("composerCheck()"), 3)  # defined; drawn by render() and drawShut(): `leave` once when the composer goes from open to closed
         self.assertIn('plugEmit("members");', chat)
         self.assertIn('plugEmit("typed");', chat)
@@ -5197,17 +5197,19 @@ const LIST = [], LOG = []; let hold = null, unhandled = 0, imp = null;
 process.on("unhandledRejection", () => unhandled++);
 const gate = () => { let go; const p = new Promise(r => go = r); return { p, go }; };
 const fetch = async url => /page\.mjs$/.test(url) ? { status: 200, ok: true, text: async () => "x" } : { status: 404, ok: false };
-const api = async (url, body) => {  // the server: applies at once, answers with the list as it was then; a held reply waits
-  if (url === "/api/plugin") { const p = LIST.find(x => x.id === body.id); if ("on" in body) p.on = body.on; if (body.settings) p.settings = [{ key: "k", value: body.settings.k, found: true }]; }
-  const snap = { plugins: LIST.map(p => ({ ...p })), error: null }, g = hold; hold = null;
+let asked = 0;
+const api = async (url, body, t, signal) => {  // the server: a held request reaches it late, then it applies and answers with the list as it is then
+  asked++; const g = hold; hold = null;
+  if (body?.id === "hang") return new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
   if (g) await g.p;
-  return snap;
+  if (url === "/api/plugin") { const p = LIST.find(x => x.id === body.id); if ("on" in body) p.on = body.on; if (body.settings) p.settings = [{ key: "k", value: body.settings.k, found: true }]; }
+  return { plugins: LIST.map(p => ({ ...p })), error: null };
 };
-""" + src[src.index("// ---------- plugins:"):] + r"""
+""" + src[src.index("// ---------- plugins:"):].replace("PLUG_WAIT = 15000", "PLUG_WAIT = 60") + r"""
 const mk = id => LIST.push({ id, name: id, about: "", path: "/p/" + id, parts: ["page"], on: false, settings: [{ key: "k", value: "v", found: true }] });
-const tick = () => new Promise(r => setTimeout(r, 5)), reset = () => { LIST.length = 0; plug.run.clear(); LOG.length = 0; plug.seq = plug.got = 0; plug.list = []; $("err").textContent = ""; };
+const tick = () => new Promise(r => setTimeout(r, 5)), reset = () => { LIST.length = 0; plug.run.clear(); LOG.length = 0; plug.list = []; asked = 0; $("err").textContent = ""; };
 plug.imp = url => imp(url.split("/")[2]);
-const out = {};
+const out = {}, keep = setInterval(() => {}, 1000);  // node doesn't hold the process for AbortSignal.timeout
 (async () => {
   // switched off while its module is being imported: its function never runs, and it gets no `off` (it never began)
   reset(); mk("a"); LIST[0].on = true; let g = gate();
@@ -5221,23 +5223,26 @@ const out = {};
   await plugLoad(); await tick();
   await plugSwitch("b", false); const mid = LOG.slice(); g.go(); await tick();
   out.beganOff = [mid, LOG.slice(), late, plug.run.get("b").state, JSON.stringify(plug.run.get("b").on)];
-  // the startup read held, a plugin turned on meanwhile, the read released: the list stays newer, and the plugin starts once
+  // the startup read held, a plugin turned on meanwhile: the switch waits behind the read, then the plugin starts once
   reset(); mk("c"); mk("d"); imp = async () => ({ default: () => { LOG.push("start"); } });
   hold = gate(); const first = hold; const loading = plugLoad(); await tick();
-  await plugSwitch("c", true); await tick(); first.go(); await loading; await tick();
-  out.heldRead = [plug.list.find(p => p.id === "c").on, LOG.length, [...plug.run.keys()].join()];
-  // a save's reply that arrives after a newer save's is dropped
-  hold = gate(); const slow = hold; const s_a = plugSave("c", { k: "1" }); const s_b = plugSave("c", { k: "2" }); await s_b; slow.go(); await s_a;
-  out.saves = [plug.list.find(p => p.id === "c").settings[0].value];
-  // a switch's reply dropped for a newer read still starts the plugin: the page has the newest state
-  reset(); mk("e"); imp = async () => ({ default: () => { LOG.push("start"); } });
-  hold = gate(); const slowSw = hold; const sw = plugSwitch("e", true); await plugRead(); slowSw.go(); await sw; await tick();
-  out.droppedSwitch = [plug.list[0].on, plug.run.get("e")?.state, LOG.length];
+  const swc = plugSwitch("c", true); await tick(); const early = asked; first.go(); await loading; await swc; await tick();
+  out.heldRead = [plug.list.find(p => p.id === "c").on, LOG.length, [...plug.run.keys()].join(), early];
+  // saves go one at a time, in the order they were made: the last one holds
+  const b4 = asked; hold = gate(); const slow = hold; const s_a = plugSave("c", { k: "1" }); const s_b = plugSave("c", { k: "2" }); await tick(); const sentEarly = asked; slow.go(); await s_a; await s_b;
+  out.saves = [plug.list.find(p => p.id === "c").settings[0].value, sentEarly - b4];
+  // an Off that reaches the server late, the human leaves and comes back (a new read): the read waits for it and sees Off
+  reset(); mk("e"); LIST[0].on = true; hold = gate(); const late_ = hold; const off = plugSwitch("e", false); const reread = plugRead(); await tick();
+  const before = plug.list.length; late_.go(); await off; await reread;
+  out.delayedOff = [before, plug.list[0].on];
+  // a request that never answers fails after PLUG_WAIT and doesn't hold up the next
+  reset(); mk("g"); let hung = ""; await plugAsk("/api/plugin", { id: "hang" }).catch(e => hung = e.name); await plugRead();
+  out.hung = [hung, plug.list.length];
   // a send handler that rejects: no unhandled rejection, the error is shown, nothing is added
   reset(); mk("f"); LIST[0].on = true; imp = async () => ({ default: c => c.on("send", () => Promise.reject(new Error("rejected"))) });
   await plugLoad(); await tick(); const f = plugFields({ by: "form", text: "x" }); await tick();
   out.reject = [f, $("err").textContent, unhandled];
-  console.log(JSON.stringify(out));
+  clearInterval(keep); console.log(JSON.stringify(out));
 })();
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
@@ -5245,16 +5250,57 @@ const out = {};
         out = json.loads(r.stdout)
         self.assertEqual(out["importOff"], ["starting", "off", []])
         self.assertEqual(out["beganOff"], [["b off"], ["b off"], "this plugin is not running", "off", "{}"])
-        self.assertEqual(out["heldRead"], [True, 1, "c"])
-        self.assertEqual(out["saves"], ["2"])
-        self.assertEqual(out["droppedSwitch"], [True, "started", 1])
+        self.assertEqual(out["heldRead"], [True, 1, "c", 1])  # the switch hadn't gone out while the read was held
+        self.assertEqual(out["saves"], ["2", 1])  # only the first save had gone out while it was held
+        self.assertEqual(out["delayedOff"], [0, False])
+        self.assertEqual(out["hung"], ["TimeoutError", 1])
         self.assertEqual(out["reject"], [{}, "Plugin “f” send: rejected", 0])
+
+    def test_page_plugin_setting_sends_what_was_typed_after_a_send(self):
+        # a path saved, changed, then typed back before the change returned: the second save goes out (it differs from the last SENT, not from the last saved);
+        # a failed save lets the same value go again
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, st = (ROOT / "app.js").read_text(), (ROOT / "settings.js").read_text()
+        js = r"""
+class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; }
+  append(...k) { for (const n of k) if (n && typeof n === "object") { n.parent = this; this.kids.push(n); } else if (n != null) this.kids.push(n); } remove() {} }
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat()); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
+const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
+const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: "", pathname: "/", hash: "" };
+let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [];
+const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
+let srv = "/tmp/a", held = null, fail = false; const posts = [];
+const gate = () => { let go; const p = new Promise(r => go = r); return { p, go }; };
+const api = async (url, body) => {
+  if (body?.settings) { posts.push(body.settings.k); const g = held; held = null; if (g) await g.p; if (fail) { fail = false; throw new Error("refused"); } srv = body.settings.k; }
+  return { plugins: [{ id: "p", name: "p", parts: ["page"], on: true, settings: [{ key: "k", label: "K", value: srv, found: true }] }], error: null };
+};
+""" + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index("function drawPlugins")] + r"""
+(async () => {
+  plugList(await api("/api/plugins"));
+  const card = plugCard(plug.list[0]), find = n => n.props?.id === "plug-p-k" ? n : n.kids.map(k => k && k.kids && find(k)).find(Boolean);
+  const input = find(card); input.value = input.props.value;
+  const typ = v => { input.value = v; return input.props.onchange({ target: input }); };
+  held = gate(); const g1 = held; const one = typ("/tmp/b"); await new Promise(r => setTimeout(r, 5));
+  const two = typ("/tmp/a"); g1.go(); await one; await two;  // b is out, a is typed back before b returns
+  const out = { sent: posts.slice(), server: srv, field: input.value };
+  fail = true; await typ("/tmp/c"); const afterFail = input.value;
+  await typ("/tmp/c");  // the same value again after the failure
+  out.retry = [posts.slice(2), srv, afterFail, input.value];
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c"]})
 
     def test_page_leave_fires_once_when_the_composer_closes(self):
         # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them
         chat = (ROOT / "chat.js").read_text()
         js = chat[chat.index("let composerWas"):chat.index("function leaveChat")] + r"""
-let current = "a", topic = "", replyTo = null, team = "t", left = 0, shut = false, state = "active";
+let current = "a", topic = "", replyTo = null, team = "t", view = "team", tab = "chat", left = 0, shut = false, state = "active";
 const members = [{ name: "a", get state() { return state; } }], readOnly = m => m.state === "fired", teamOf = () => null, topicOf = () => shut ? { closed: "x" } : undefined, plugEmit = () => left++;
 const out = [], draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
 draw(2);                       // open: nothing
@@ -5262,11 +5308,14 @@ shut = true; draw(3);          // a closed topic: once
 shut = false; draw(1); shut = true; draw(2);  // reopened and closed again: once more
 shut = false; draw(1); plugLeave(); shut = true; draw(2);  // a leave already fired by plugLeave: not twice
 shut = false; draw(1); state = "fired"; draw(3);  // the member fired, composer gone: once
+state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (leaveChat, swapDraft, setReply): one event
+composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(); plugLeave(); plugLeave(); out.push(left);  // the chat goes: once; polls and Settings tabs after it: none
+view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
 console.log(JSON.stringify(out));
 """
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), [0, 1, 1, 2, 2, 3, 3, 4])  # after each run of draws
+        self.assertEqual(json.loads(r.stdout), [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
 
     def test_page_sent_event_says_which_members_list_it_ended_after(self):
         # `sent` carries `at`: memSeq when the post ended, so a plugin tells a members list asked for before the post (chat().at) from a later one

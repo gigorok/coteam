@@ -85,9 +85,9 @@ let suggestion = "";  // the current member's suggested next prompt
 const MSG_HINT = $("msg").placeholder, MSG_SHORT = "Message (/ skills, @ members)";
 let flash = "";  // a message for the next page, shown after the route change clears the error line
 
-async function api(url, body, t = team) {  // t: a request that must stay with one team even if the page switches meanwhile
+async function api(url, body, t = team, signal) {  // t: a request that must stay with one team even if the page switches meanwhile
   if (!body && t) url += (url.includes("?") ? "&" : "?") + "team=" + encodeURIComponent(t);
-  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team: t, ...body }) } : {});
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team: t, ...body }), signal } : { signal });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
@@ -610,7 +610,7 @@ const needsOf = s => {
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
 // Nothing here knows voice, Whisper or Silero. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
 const plug = { list: [], error: null, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
-  seq: 0, got: 0,  // requests sent, and the newest whose reply was taken: an older reply is dropped
+  q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
 const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
@@ -728,11 +728,14 @@ async function plugLoad() {  // when the page's scripts are done
   await plugRead();  // then from the newest list, which a switch made meanwhile may have changed
   plug.list.filter(p => p.on && p.parts.includes("page") && !plug.run.has(p.id)).forEach(p => plugStart(p));  // all at once; a slow one holds up nobody
 }
-// The Plugins tab's calls: a read, a switch and a save. All answer with the whole list, which the page follows; a reply older than one already
-// taken is dropped (the server answers in the order it got them, so the newer reply has the newer state).
-async function plugAsk(url, body) {
-  const n = ++plug.seq, d = await api(url, body, null);
-  if (n > plug.got) { plug.got = n; plugList(d); }
+// The Plugins calls: a read, a switch and a save. All answer with the whole list, which the page follows. One at a time, each after the one
+// before whether that failed or not, so the replies come in the order the server saw them and the last holds the newest state (numbering the
+// replies by send order doesn't: a delayed POST reaches the server after a later GET). A call that gets no answer in PLUG_WAIT fails and frees the queue.
+const PLUG_WAIT = 15000;
+function plugAsk(url, body) {
+  const run = plug.q.then(async () => plugList(await api(url, body, null, AbortSignal.timeout(PLUG_WAIT))));
+  plug.q = run.catch(() => {});
+  return run;
 }
 const plugRead = () => plugAsk("/api/plugins", null);
 async function plugSwitch(id, on) {

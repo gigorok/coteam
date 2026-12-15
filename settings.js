@@ -387,16 +387,23 @@ function plugStateNodes(p) {
 function plugCard(p) {
   const found = (s, v) => !v ? "not set" : s.found ? "found" : "not found";
   const fields = p.settings.map(s => {
-    let was = s.value;
+    let sent = s.value;  // the last value sent (or what the server has): a value typed again after another went out is still sent
     const err = el("span", "ferr", ""), mark = el("span", `plug-found${s.value && !s.found ? " ferr" : ""}`, found(s, s.value)), input = h("input", { id: `plug-${p.id}-${s.key}`, value: s.value, disabled: !!p.error, placeholder: s.default || "",
       onchange: async e => {
         const v = e.target.value = e.target.value.trim();
-        if (v === was) return;
-        err.textContent = "";
-        try { await plugSave(p.id, { [s.key]: v }); } catch (x) { err.textContent = x.message; if (e.target.value === v) e.target.value = was; return; }  // back to what the server has
-        const now = plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
+        if (v === sent) return;
+        err.textContent = ""; sent = v;
+        const have = () => plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
+        try { await plugSave(p.id, { [s.key]: v }); } catch (x) {
+          err.textContent = x.message; await plugRead().catch(() => {});  // back to what the server has (a save that timed out may have landed)
+          if (sent === v) sent = have().value;
+          if (e.target.value === v) e.target.value = have().value;
+          return;
+        }
+        const now = have();
         if (e.target.value === v) e.target.value = now.value;  // not over what was typed meanwhile
-        was = now.value; mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
+        if (sent === v) sent = now.value;
+        mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
       } });
     return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
   });

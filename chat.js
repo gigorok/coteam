@@ -959,14 +959,14 @@ const voiceOn = () => { try { return !!synth && localStorage.getItem(VOICE_ON) =
 const voiceBusy = () => !!reading || voiceQ.length > 0;  // something is read or waits: Stop voice shows
 // Stops what is being read; the next waits for the mic or its turn. Also where the browser may go on talking (a reload).
 function hush() { if (reading) { reading = null; synth.cancel(); player.pause(); } drawLimits(); }
-// `leave` tells the plugins the composer is no longer the human's for what they were doing. Besides the places that call it, it fires once when the
-// composer goes from open to closed (a closed topic, a fired member), not on each redraw after.
+// `leave` tells the plugins the composer is no longer the human's for what they were doing: once each time an open composer changes or closes.
+// plugLeave is the one place that emits it (composerWas: the composer was open and nobody has said so yet), so the several calls of one
+// switch (a topic and a reply, a team and its draft, a Settings tab with no chat open) make one event or none; composerCheck, at each draw, sets it open again.
 let composerWas = false;
-function plugLeave() { composerWas = false; plugEmit("leave"); }
+function plugLeave() { if (composerWas) plugEmit("leave"); composerWas = false; }
 function composerCheck() {
-  const m = members.find(x => x.name === current), open = !!m && !readOnly(m, teamOf(team)) && !topicOf(topic || replyTo?.topic)?.closed;
-  if (composerWas && !open) plugEmit("leave");
-  composerWas = open;
+  const m = members.find(x => x.name === current), open = view === "team" && tab === "chat" && !!m && !readOnly(m, teamOf(team)) && !topicOf(topic || replyTo?.topic)?.closed;
+  if (open) composerWas = true; else plugLeave();
 }
 function leaveChat() { unmic(); plugLeave(); }  // the mic is the chat's; what is read goes on
 // Stop voice: this one and everything that waits, and what a read in flight brings. That is `discard`: kept until a read succeeds and moves
