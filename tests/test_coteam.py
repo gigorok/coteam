@@ -7566,6 +7566,10 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         say("VOICEBLOCK six", "cdx")
         self.wait_for(lambda: len(feed()) == 5, "codex's summary")
         self.assertEqual(feed()[-1], "Codex said.")
+        # a summary said before a later result that fails is not the next result's
+        say("VOICEBLOCK TWO LATERFAIL VOICELOST seven")
+        self.wait_for(lambda: sum(e["kind"] == "result" and "third report" in e["text"] for e in self.log("lead")) == 1, "the third result")
+        self.assertEqual(feed(), ["All done.", "All done.", "Later.", "All done.", "Codex said.", "All done."])
 
     def test_spoken_feed_survives_a_race_a_crash_and_a_held_lock(self):
         from coteam_lib import core, turns
@@ -7619,6 +7623,26 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two"])
             turns.add_spoken("rita", mem, "after", msg)  # and it works again once the lock is free
             self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two", "after"])
+
+    def test_spoken_feed_takes_any_text_and_never_fails_a_turn(self):
+        from coteam_lib import core, turns
+        mem, msg = {"display": "Ri\u2028ta"}, {"id": "a" * 12, "from": "you"}
+        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 600):
+            turns.add_spoken("rita", mem, "lone \ud800 and line\u2028break", msg)
+            turns.add_spoken("rita", mem, "two", msg)
+            for i in range(8):  # past the cut, which writes every line again
+                turns.add_spoken("rita", mem, f"more {i}\u2028", msg)
+            items = turns.spoken(0)["items"]
+            ids = [i["id"] for i in items]
+            self.assertEqual(ids, list(range(ids[0], 11)))  # a line each, no id twice
+            self.assertEqual(items[-1]["display"], "Ri\u2028ta")
+            self.background_api()
+            served = self.get_api("/api/spoken?after=0")["items"]
+            self.assertEqual([i["id"] for i in served], ids)
+        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
+            for what in (ValueError("bad"), UnicodeEncodeError("utf-8", "x", 0, 1, "bad")):
+                with unittest.mock.patch.object(turns, "spoken_items", side_effect=what):
+                    turns.add_spoken("rita", mem, "x", msg)  # best effort: nothing raised
 
     def test_spoken_after_blank_is_refused(self):
         self.background_api()
