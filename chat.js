@@ -925,7 +925,7 @@ async function loadLog() {
     drawDraft(d.draft);
     if (view === "team" && tab === "chat") { readAloud(re ? [] : entries, name, opened); listenAgain(over); }  // not if left mid-request
     // shortcut: a reread's new answers are not read from here (the tail may be old lines moved in); one of a watched message is, by watchVoice
-    if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // not while a move is undrawn: its answer would be marked read  // a hidden log reads nothing; catchUp marks it once shown
+    if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);
@@ -974,6 +974,7 @@ async function watchVoice() {
     speakAnswers(d.entries.filter(e => voiceWait.has(e.turn)), name);
     // a turn is over when a members list asked for after the send says idle: this read, which started later, has everything up to it
     if (idle) for (const [k, w] of voiceWait) if (seen > w.at) voiceWait.delete(k);
+    listenAgain();  // a conversation waited for this: the mic, unless the answers just found are being read (their end does it)
   } finally { watching = false; }
 }
 function readAloud(entries, name, seq) {
@@ -1255,7 +1256,7 @@ function turnOver() {
 // so every summary that load had is queued by now (a playback's end has none to tell).
 function listenAgain(over) {
   if (over && over === talk?.send) over.read = true;
-  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending) return;
+  if (!talk?.send?.read || turnOver() !== talk.send || mic || talking.size || sending || [...voiceWait.values()].some(w => w.t === team && w.name === current)) return;  // a watched answer may still come
   delete talk.send;
   poll(listen)();
 }

@@ -4122,6 +4122,21 @@ const out = {};
   await turnOn(); await say_("five"); n = mics(); post = posting(); const one = sendTo("t", "qa", "one"), post2 = posting(), two = sendTo("t", "qa", "two");
   post.ok({}); await one; listed_now(); await loadLog(); await wait(); out.overlap = [mics() - n];
   post2.ok({}); await two; listed_now(); await loadLog(); await wait(); out.overlap.push(mics() - n); sayGate = {}; sent_(); esc();
+  // a message filed into another topic is answered there: the open tab never gets the answer, the watch does. The mic waits for it
+  // (not only for the turn's end), and starts once it was read out, or found to be none. [mics at once, after the watch's read, after the summary]
+  qa().topics = [{ id: "d", name: "D" }, { id: "e", name: "E" }]; openTopic("e"); await wait(); await loadLog();
+  const filed = (k, voice) => LOGS.qa.push({ ts: "t4" + k, from: "qa", kind: "msg", text: "x" + k, turn: "W" + k, topic: "d", ...(voice && { voice }) });
+  const sendW = async (k, text) => { sayGate = { turn: "W" + k }; await turnOn(); await say_(text); sayGate = {}; listed_now(); n = mics(); };
+  const finish = async res => { spoke.length && spoke.splice(0)[0].onend(); await wait(); res.push(mics() - n, voiceWait.size); };
+  const orders = out.watched = {};
+  await sendW(1, "six"); filed(1, "one"); await loadLog(); await wait(); orders.tabFirst = [mics() - n];
+  await watchVoice(); await wait(); orders.tabFirst.push(mics() - n, spoke.map(u => u.text)); await finish(orders.tabFirst); esc();
+  await sendW(2, "seven"); filed(2, "two"); let free2; logGate = new Promise(r => free2 = r); const w2 = watchVoice(); logGate = 0;
+  await loadLog(); await wait(); orders.watchFirst = [mics() - n]; free2(); await w2; await wait(); orders.watchFirst.push(mics() - n, spoke.map(u => u.text)); await finish(orders.watchFirst); esc();
+  await sendW(3, "eight"); await loadLog(); await wait(); orders.none = [mics() - n]; await watchVoice(); await wait(); orders.none.push(mics() - n, spoke.length, voiceWait.size); esc();
+  await sendW(4, "nine"); filed(4, "four"); await loadLog(); await wait(); down = true; await watchVoice().catch(() => {}); down = false; await wait(); orders.failed = [mics() - n, voiceWait.size];
+  await watchVoice(); await wait(); orders.failed.push(mics() - n, spoke.map(u => u.text)); await finish(orders.failed); esc();
+  delete qa().topics; openTopic(""); await wait();
   drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
@@ -4157,6 +4172,9 @@ const out = {};
         off = ["false", "false"]
         self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
         self.assertEqual(out["playing"], [1, 0, off])
+        # [mics at once, mics after the watch read, what it said, mics once it was said, watches left]
+        self.assertEqual(out["watched"], {"tabFirst": [0, 0, ["one"], 1, 0], "watchFirst": [0, 0, ["two"], 1, 0], "none": [0, 1, 0, 0],
+                                          "failed": [0, 1, 0, ["four"], 1, 0]})
         self.assertEqual(out["talkbtn"], [False, True])  # none in a read-only chat
         self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
         self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
