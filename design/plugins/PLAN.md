@@ -184,6 +184,8 @@ and has a page part, the page runs `import("/plugins/<id>/page.mjs")` and calls 
 object. A module has its own scope, so a plugin's `h` can't clash with the page's, and `import()` reports both
 a syntax error and an error at start (checked in Chrome and in WebKit). What the function returns is what other plugins may use.
 
+Built in step 2 (`app.js`, the block `plugins:`): `parts` has `page` for a `page.mjs` or a `page.css` and can't tell which, so core fetches `page.css` (put in the head as a `<style data-plugin>`; a relative `url()` in it doesn't resolve against the plugin's folder) and `page.mjs` and takes a 404 as "not there"; a plugin with only a style is `started` at once. A plugin turned off keeps its record, so it is not started twice: it runs again only after a reload (its card says so), as does one turned on from another window. `/?plugins=off` loads none and leaves a small "Plugins off" link in the status bar. A plugin's `add`/`on` after it went off or failed throw "this plugin is not running".
+
 **Load order: none is promised.** When the page's own scripts are done, core asks for the list, imports all plugins that are on at the same time,
 and starts each as soon as its file is there. So a slow or stuck one holds up nobody. The rules that follow:
 
@@ -209,10 +211,10 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 
 | Event | When |
 |---|---|
-| `send` | before a message is posted; the returned object goes along as this plugin's fields. `by` tells the form from the rest |
-| `sent` | it was posted, or failed |
-| `leave` | another chat, topic, reply target or page; the composer closed |
-| `typed`, `members` | the human typed in the box; a new members list was drawn |
+| `send` | before a message is posted; the returned object goes along as this plugin's fields (`/api/say` gets `plugins: {<id>: {...}}`, nothing when none returned any). The handler is synchronous (a promise is junk), and what it returns passes a JSON round trip and must be a plain object. It gets `{by, team, member, topic, fixed, text}`; `by` is `form`, `choice`, `palette` or `compact` |
+| `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed, and `at`: the members list number as of the moment the post ended, so `chat().at > sent.at` means a list asked for after it (one already in flight when it ended doesn't count) |
+| `leave` | another chat, topic, reply target or page; the composer closed (fires beside the `unmic()` calls of the draft swap, `setReply` and leaving the chat page, and once when the composer goes from open to closed: a closed topic or a fired member; one event for the several calls of a switch, none when the composer was not open, not on each redraw) |
+| `typed`, `members` | the human typed in the box; a new members list was drawn (no argument: ask `chat()`) |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |
 | `plugins`, `off` | the set of running plugins changed (above); this plugin was turned off: stop what plays or records |
 
@@ -226,7 +228,7 @@ and two callbacks (it went quiet, it was stopped).
 **Browser storage.** The keys `coteam.voiceon`, `coteam.voice`, `coteam.voicelang` and `coteam.miclang` keep their names: the lines that use them move
 as they are, so it costs nothing. The guess for a voice saved before its language was kept (`chat.js:1104`) goes. New plugins use `plugin.<id>.…`.
 
-**On and off.** Turning on loads the plugin at once. Turning off sends it `off` as its last event, then core takes out its controls; the server
+**On and off.** Turning on loads the plugin at once. Turning off sends it `off` as its last event (for the handlers it has so far, if its function had begun; one still being fetched or imported never runs), then core takes out its controls; the server
 refuses its calls and leaves out its note. A module can't be unloaded, so a plugin starts once per page load: turning it on again
 shows a Reload button. Never an automatic reload: unsent drafts are in memory only. Another open window notices at its next reload.
 

@@ -118,7 +118,7 @@ changes apply to existing members from their next turn.
 
 ### App settings
 
-Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Whisper and Silero have tabs of their own (`#/settings/whisper`, `#/settings/silero`), as has Templates.
+Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Templates and Plugins have tabs of their own.
 
 - **Theme:** auto, light or dark, for this browser.
 - **Interface size** (the whole page; also ⌘+, ⌘− and ⌘0, Ctrl off Mac) and **Chat text** (messages and the message
@@ -131,10 +131,8 @@ Settings in the side list applies to every team and saves as you change it. Its 
 - **Models:** the menus offer a built-in list (Codex's comes from the Codex CLI). To add one released since, add its id under
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
-- **Voice** and **Mic language** (under Appearance); the optional **Whisper** and **Silero** are the tabs of those names. See the
-  chat's voice features under [The page](#the-page).
-- The CLI, Terminal, Whisper and Silero settings are stored in `config.json` in the data folder; the theme, text sizes,
-  chat background, voice and mic language in the browser.
+- The CLI and Terminal settings are stored in `config.json` in the data folder; the theme, text sizes and
+  chat background in the browser.
 
 **Keep computer awake** is set from the ☾ Awake item in the page's bottom status bar, not on this page, and is stored in
 `config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
@@ -243,43 +241,6 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - The chat's message box picks the member's model and effort (from their next turn), shows how full their context
   is (a ring; click it for the tokens and, for a Claude member, Compact now, which sends `/compact`), and names their
   folder, branch and sandbox setting underneath. When it offers a suggested next prompt, Tab takes it.
-- **Voice** in the bottom status bar (off by default) makes each message you send from the page (slash commands aside) also
-  ask for a short spoken summary. The chat shows the answer without it; the page reads the summary aloud with the browser's
-  voice (Voice in Settings > General picks another, and the summary is then written in that voice's language, whatever the one
-  you wrote in, and with a Silero voice the speaker's own forms follow its gender: «проверила» for xenia, «проверил» for aidar). It reads the answers of every team, one after another, whichever chat or page you are on, and says
-  who it is ("Web team, Lead.") unless that chat is the one open; Stop voice, by the switch, cuts it all off, as does turning it off.
-  Only what comes after you turn it on is read, not what was said before; while the mic records, reading waits until you
-  stop. With two windows open, one reads.
-- The mic button there takes speech instead of typing (only in browsers with speech recognition, unless Whisper is set up): it is added to what
-  you typed and sent after a short pause; click it again or press Escape to cancel, or type to keep
-  what is in the box and finish by hand. The browser does the recognising
-  and asks for the microphone first. It stays on your machine where it can (Chrome after it has fetched the language,
-  Safari and the Mac app where macOS can); otherwise the audio goes to Google (Chrome) or Apple. It listens for the
-  language of the voice chosen in Settings (with none, the browser's own); Mic language there picks another.
-- The Conversation button next to it talks hands-free: you speak, the message is sent, the answer's summary is read
-  aloud (it turns Voice on, and it stays on), and the mic starts again once they are idle and the
-  answer has been read out. Click it again, press Stop voice or Escape, type, leave the chat or say nothing
-  to end it (leaving doesn't cut off the answer being read). With two windows open, the one where you start it reads.
-- Optional [whisper.cpp](https://github.com/ggml-org/whisper.cpp) recognition: install it and download a ggml model
-  yourself, then give the model's path (and `whisper-cli`'s, if it isn't on `PATH`) in Settings > Whisper.
-  When it says on and the browser can record audio, the mic records until you pause (a minute at most) and this computer
-  writes the text, so the audio goes nowhere else. The words usually show in the box as you speak, a few seconds behind;
-  some browsers show them only at the end. Otherwise the browser recognises, if it can, as above.
-- Optional [Silero](https://github.com/snakers4/silero-models) Russian voices (xenia, baya, aidar, kseniya),
-  made on this computer. Make a venv with PyTorch and download the model (about 150 MB):
-
-  ```sh
-  python3 -m venv ~/silero/venv && ~/silero/venv/bin/pip install torch
-  curl -o ~/silero/v5_6_ru.pt https://models.silero.ai/models/tts/ru/v5_6_ru.pt
-  ```
-
-  Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Settings > Silero.
-  When it says on, the voices are listed under Voice. Loading the model runs the code inside the
-  `.pt` file, so take it only from Silero, and keep it and the venv where members can't write: outside their folders
-  keeps sandboxed members out (an unsandboxed one can write anywhere you can). **The model is licensed for
-  non-commercial use only** (CC BY-NC-SA 4.0; see Silero's repository). It speaks Russian:
-  coteam spells Latin words letter by letter in Russian and numbers, minus and % as words, and drops other signs, so an English
-  answer comes out badly. Each answer takes about 2 s, as the model is loaded every time.
 - Attach files with its + button, or paste or drop them on it (up to 25 MB per message). They
   are saved in the team folder under `uploads/<member>/` and their paths are added to the message; the member reads
   them like any file (Claude reads images and PDFs from a path). The chat shows them as thumbnails or file chips.

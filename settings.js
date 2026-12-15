@@ -264,19 +264,27 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-// #/settings: General; #/settings/whisper and /silero: that tool's paths; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
+// #/settings: General; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
 let setOpen = 0;  // opening number: a load that finds a newer opening draws nothing
+let plugsOpen = false;  // the Plugins tab is the one shown
 async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
   const n = ++setOpen;
-  const tpls = sub === "templates", tool = sub === "whisper" || sub === "silero", editing = tpls && name != null;
-  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === (tpls || tool ? `#/settings/${sub}` : "#/settings"))));
+  const tpls = sub === "templates", editing = tpls && name != null, plugs = sub === "plugins";
+  plugsOpen = plugs;
+  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === (tpls || plugs ? `#/settings/${sub}` : "#/settings"))));
   $("app-form").hidden = tpls; $("set-auto").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
   if (!editing) tplClose();
   if (!tpls) {
+    if (plugs) {  // no CLI settings needed: the list of plugins, read on opening
+      $("app-form").inert = true;
+      try { await plugRead(); } catch (e) { $("err").textContent = e.message; }
+      if (n !== setOpen || view !== "settings") return;
+      $("app-form").inert = false; return drawPlugins();
+    }
     $("app-form").inert = true;  // the previous tab's form can't be used under this tab's name while its config loads (app.css dims it after a moment, so a fast load shows no flash)
     await loadCfg();
     if (n !== setOpen || view !== "settings") return;  // another tab or page was opened meanwhile
-    $("app-form").inert = false; tool ? drawToolSettings(sub) : drawAppSettings(); hireClis();
+    $("app-form").inert = false; drawAppSettings(); hireClis();
   } else if (!editing) poll(drawTplList)();
   else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);
   else ++tplOpen;  // already open (its own save renamed it, or Back to it): keep it, but a load still on its way must not replace it
@@ -291,12 +299,9 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
     saveFailed(err, `the ${k} setting`, e);
     field[what === "on" ? "checked" : "value"] = what === "on" ? !!cfg[k]?.on : (k === "terminal" ? cfg.terminal : cfg[k]?.[what]) || ""; return; }
   if (k === "terminal") return;
-  if (k === "whisper") { delete lastDraw.members; return toolState(k); }  // the chat's mic buttons are drawn anew
-  if (k === "silero") return toolState(k);
   cliState(k); hireClis();
 }
 function saveFailed(err, what, e) { if (err.isConnected && !err.closest("[inert]")) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its form is gone or inert (another tab's load is under way): the page's error line
-function toolState(k) { const s = $(`cfg-${k}-sum`); if (s) s.textContent = cfg[k]?.ok ? "on" : "not found"; }  // a save can end after its tab was left
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();
 function ownModels(k) {
@@ -333,36 +338,74 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
-let sayVoices = [], voiceAsk = 0, voicesDraw = null;  // the server's voices (Silero's, as `say:<name>`); voicesDraw: General's picker refill while it is on screen
-function loadVoices() {  // the newest answer wins (an older one predates a later save), and does both: the cleanup and the picker
-  const n = ++voiceAsk;
-  return api("/api/voices", null, null).then(v => { if (n === voiceAsk) { sayVoices = v; dropGoneVoice(v); voicesDraw?.(); } }).catch(() => {});  // a server not restarted yet has none
+// ---------- Plugins (#/settings/plugins): a card per plugin, from GET /api/plugins; core's side is app.js ----------
+const PLUG_TRUST = "A plugin can do everything you can: its page part runs inside coteam's page and can call every API, starting agents included, and its program runs as your user. Turn on only plugins you trust.";
+// What the window does with a plugin that is on: nodes for its state line.
+function plugStateNodes(p) {
+  const r = plug.run.get(p.id), reload = h("button", { type: "button", class: "small", onclick: () => location.reload() }, "Reload");
+  if (p.error || !p.parts.includes("page")) return p.on ? ["On. It has no page part."] : [];
+  if (plug.off) return p.on ? ["Not loaded in this window: it was opened with ?plugins=off."] : [];
+  if (r?.state === "failed") return [el("span", "ferr", `Failed to start: ${r.err}`)];
+  if (r?.state === "starting") return ["Starting…"];
+  if (r?.state === "started") return [p.on ? "Running." : ["Turned off elsewhere, still running here. ", reload], r.last && el("span", "ferr", ` Last error: ${r.last}`)];
+  return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
-const tag = lang => lang.replaceAll("_", "-");  // the server writes ru_RU
-const keepVoice = (want, v) => { try { localStorage.setItem("coteam.voice", want); localStorage.setItem("coteam.voicelang", v ? tag(v.lang) : ""); } catch (x) {} };
-function dropGoneVoice(v) {  // v: the server's voices
-  let want = ""; try { want = localStorage.getItem("coteam.voice") || ""; } catch (x) {}
-  // a saved server voice that is gone is dropped, as by picking System default
-  if (want.startsWith("say:") && !v.some(x => `say:${x.name}` === want)) keepVoice("");
+function plugCard(p) {
+  const found = (s, v) => !v ? "not set" : s.found ? "found" : "not found";
+  const fields = p.settings.map(s => {
+    let sent = s.value;  // the last value sent (or what the server has): a value typed again after another went out is still sent
+    const err = el("span", "ferr", ""), mark = el("span", `plug-found${s.value && !s.found ? " ferr" : ""}`, found(s, s.value)), input = h("input", { id: `plug-${p.id}-${s.key}`, value: s.value, disabled: !!p.error, placeholder: s.default || "",
+      onchange: async e => {
+        const v = e.target.value = e.target.value.trim();
+        if (v === sent) return;
+        err.textContent = ""; sent = v;
+        const have = () => plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
+        try { await plugSave(p.id, { [s.key]: v }); } catch (x) {
+          await plugRead().catch(() => {});  // back to what the server has: a save that timed out may have landed, which is then no error
+          if (have().value !== v) err.textContent = x.message;
+        }
+        const now = have();
+        if (e.target.value === v) e.target.value = now.value;  // not over what was typed meanwhile
+        if (sent === v) sent = now.value;
+        mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
+      } });
+    return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
+  });
+  const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
+  return h("details", { class: "grp plug", open: true }, h("summary", null, el("b", "", p.name), h("span", { class: "muted", id: `plug-sum-${p.id}` }, p.error ? "can't be used" : p.on ? "on" : "off")),
+    h("div", { class: "body" },
+      p.about && el("div", "", p.about),
+      el("div", "muted plug-path", `${p.shipped ? "Shipped with coteam: " : ""}${p.path}`),
+      p.error && el("div", "ferr", p.error),
+      h("div", { class: "plug-switch" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, onchange: guard(async e => {
+          e.target.disabled = true;
+          try { await plugSwitch(p.id, e.target.checked); }
+          finally {  // in place from the list (a failed save shows what the server says): the form is not drawn again, so a field being typed in stays
+            const q = plug.list.find(x => x.id === p.id), box = e.target;
+            box.checked = !!q?.on; box.disabled = !!q?.error; $(`plug-sum-${p.id}`)?.replaceChildren(q?.error ? "can't be used" : q?.on ? "on" : "off");
+            if (document.activeElement === document.body) box.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
+          }
+        }) }), h("span", null, "On")),
+        el("small", "plug-trust", PLUG_TRUST)),
+      h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
+      ...fields, slot));
 }
-// Whisper and Silero, each on a tab of its own: the paths, each saved on its own, and whether the server finds the tool
-function drawToolSettings(k) {
-  voicesDraw = null;
-  if (cfgErr) return $("app-form").replaceChildren(el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`));
-  const err = el("span", "ferr", ""), [about, fields] = {
-    whisper: ["The mic can use whisper.cpp instead of the browser's recognition: install it and download a ggml model yourself. The audio stays on this Mac.",
-      [["bin", "Program", "Empty: whisper-cli from PATH.", "whisper-cli"], ["model", "Model", "Full path to a ggml model file.", "/path/to/ggml-model.bin"]]],
-    silero: ["Russian voices made on this computer, listed under Voice in General: set up PyTorch and download the model yourself (see README). Non-commercial license.",
-      [["python", "Python", "Full path to the python of a venv with torch.", "/path/to/venv/bin/python"],
-        ["model", "Model", "Full path to a Russian model file. It runs as code, so keep it where members can't write.", "/path/to/v5_6_ru.pt"]]],
-  }[k];
-  const saved = () => k === "silero" && loadVoices();  // a Silero voice saved in General may be gone now
-  $("app-form").replaceChildren(h("div", { class: "grp" }, h("div", { class: "body" },
-    h("div", null, el("b", "", "Status "), h("span", { class: "muted", id: `cfg-${k}-sum` })), el("div", "muted", about), ...fields.map(([what, name, note, placeholder]) => {
-      const save = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.[what] || "")) saveCfg(k, what, e.target.value, e.target, err).then(saved); };
-      return h("label", null, name, el("small", "", note), h("input", { id: `cfg-${k}-${what}`, value: cfg[k]?.[what] || "", placeholder, onchange: save, onkeydown: e => e.key === "Enter" && save(e) }));
-    }), err)));
-  toolState(k);
+function drawPlugins() {
+  if (!plugsOpen || view !== "settings") return;
+  $("app-form").replaceChildren(...[
+    plug.off && h("p", { class: "muted" }, "Plugins are off in this window: it was opened with ?plugins=off. ", h("a", { href: "/", onclick: plugBack }, "Open it with plugins")),
+    plug.error && el("p", "ferr", plug.error),
+    ...plug.list.length ? plug.list.map(plugCard) : [el("p", "muted", "No plugins yet. A plugin is a folder with a plugin.json: copy it into the plugins folder of coteam's home (~/coteam, unless COTEAM_HOME says otherwise), then open this tab again.")]].filter(Boolean));
+}
+function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the state lines, so a field being typed in stays
+  if (!plugsOpen || view !== "settings") return;
+  for (const p of plug.list) {
+    $(`plug-state-${p.id}`)?.replaceChildren(...plugStateNodes(p).flat().filter(Boolean));
+    const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
+    const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
+    if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
+  }
 }
 function drawAppSettings() {
   const pref = document.documentElement.dataset.pref;
@@ -379,32 +422,6 @@ function drawAppSettings() {
     h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
       h("label", null, h("input", { type: "radio", name: "chatbg", id: `chatbg-${v || "none"}`, value: v, checked: v === chatBg, onchange: () => {
         setChatBg(v); try { localStorage.setItem("coteam.chatbg", v); } catch (e) {} } }), n))))];
-  const voices = h("select", { id: "set-voice", onchange: e => {  // its language goes along, for the mic
-    const want = e.target.value;
-    keepVoice(want, want.startsWith("say:") ? sayVoices.find(v => `say:${v.name}` === want) : synth.getVoices().find(v => v.voiceURI === want));
-  } });
-  const micLangs = h("select", { id: "set-miclang", onchange: e => { try { localStorage.setItem("coteam.miclang", e.target.value); } catch (x) {} } });
-  const langName = tag => { try { return new Intl.DisplayNames("en", { type: "language", languageDisplay: "standard" }).of(tag); } catch (x) { return tag; } };
-  const fillVoices = () => {  // the browser may bring its list late
-    let want = ""; try { want = localStorage.getItem("coteam.voice"); } catch (x) {}
-    const option = (value, v) => h("option", { value, selected: value === want }, `${v.name} (${v.lang})`);
-    const browser = synth?.getVoices() || [], own = browser.map(v => option(v.voiceURI, v));
-    voices.replaceChildren(h("option", { value: "" }, "System default"), ...!sayVoices.length ? own : [
-      h("optgroup", { label: "Silero voices" }, sayVoices.map(v => option(`say:${v.name}`, v))), h("optgroup", { label: "Browser voices" }, own)]);
-    let lang = ""; try { lang = localStorage.getItem("coteam.miclang"); } catch (x) {}
-    // shortcut: a language with no voice that the browser doesn't list isn't offered; take a typed one if someone needs it
-    const tags = new Set([...[...sayVoices, ...browser].map(v => tag(v.lang)), ...navigator.languages]);
-    if (lang) tags.add(lang);  // picked before, its voice gone or not listed yet
-    micLangs.replaceChildren(h("option", { value: "" }, "Same as the voice"), ...[...tags].map(t => [langName(t), t]).sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([name, t]) => h("option", { value: t, selected: t === lang }, name)));
-  };
-  if (synth) look.push(h("label", null, "Voice", el("small", "", "Reads answers aloud while Voice in the bottom bar is on."), voices));
-  const hears = Recognition || cfg.whisper?.ok;  // the browser's recognition, or Whisper
-  if (hears) look.push(h("label", null, "Mic language", el("small", "", "What the mic button in a chat listens for."), micLangs));
-  if (synth || hears) {
-    fillVoices(); if (synth) synth.onvoiceschanged = fillVoices;
-    voicesDraw = fillVoices; loadVoices();
-  }
   const cli = (k, name) => {
     const c = cfg[k] || {}, err = el("span", "ferr", ""), save = what => e => saveCfg(k, what, what === "on" ? e.target.checked : e.target.value, e.target, err);
     const path = e => { e.target.value = e.target.value.trim(); if (e.target.value !== (cfg[k]?.path || "")) save("path")(e); };
