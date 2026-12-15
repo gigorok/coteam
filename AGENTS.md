@@ -174,7 +174,7 @@ python3 tests/par.py                    # the same tests, a process each, 8 at o
 - Security: the server accepts only `Host`/`Origin` of 127.0.0.1/localhost and JSON POSTs (forces
   a CORS preflight), so other web pages can't make members run code. Keep it that way.
 - Agent output is untrusted: build page elements with `h()`/`el()` (text nodes only), never `innerHTML`.
-  The page (`/`, index.html only) is served with `PAGE_CSP` (server.py), so the browser itself refuses `innerHTML` (Trusted Types), requests to other origins (`connect-src 'self'`) and scripts, styles, fonts or media from elsewhere; inline script and style stay allowed, images and audio may also be `blob:` (the voice's `/api/speak` audio), images `data:`. Files from `/api/file` keep their own `sandbox` policy. A new use of an outside resource needs the narrowest added source, not a wider default.
+  The page (`/`, index.html only) is served with `PAGE_CSP` (server.py): in browsers with Trusted Types it refuses `innerHTML`, and every browser refuses requests to other origins and scripts, styles, fonts or media from elsewhere (inline script and style, `blob:` audio and images, `data:` images stay allowed). `/api/file` keeps its own `sandbox` policy. A new outside resource needs the narrowest added source.
 - No browser `prompt()`/`confirm()`/`alert()`: they can be blocked silently. Use inline forms, the
   `<dialog>` element (see Archive), or a second-click confirmation (see Fire).
 - Errors from user actions go through `guard()`; background polls use `poll()`, which never clears

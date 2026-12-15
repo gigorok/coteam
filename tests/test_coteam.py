@@ -704,7 +704,8 @@ class CoteamTest(unittest.TestCase):
             csp = r.headers["Content-Security-Policy"]
             self.assertEqual(r.read(), (ROOT / "index.html").read_bytes())
         for rule in ("require-trusted-types-for 'script'", "trusted-types 'none'", "connect-src 'self'", "default-src 'self'",
-                     "img-src 'self' blob: data:", "media-src 'self' blob:"):
+                     "img-src 'self' blob: data:", "media-src 'self' blob:",
+                     "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'"):  # the startup script and style attributes are inline
             self.assertIn(rule, csp.split("; "))
         self.assertNotIn("*", csp)  # no source from elsewhere
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
