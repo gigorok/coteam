@@ -49,7 +49,7 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   removes. Tests put a fake in the `bin` setting; never run the real one or a model there.
 - `page.mjs` uses only the `coteam` object. It returns nothing for others. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
   is asked through `coteam.get("spoken-summaries")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
-  while the mic records, `start()` when Conversation is clicked, `read()` then `busy()`/`onQuiet(fn)` before listening again, `onStopped(fn)` to end
+  while the mic records, `start()` when Conversation is clicked, `read()` (true once the summary is queued; on false it asks again on a later tick) then `busy()`/`onQuiet(fn)` before listening again, `onStopped(fn)` to end
   the conversation, `lang()` for the mic's default. A call into it that throws counts as "not there" and ends the conversation. The `plugins`
   event shows or hides Conversation.
 - Shortcut: a send that never reaches the server (no `sent` event) holds the mic for 30 s.

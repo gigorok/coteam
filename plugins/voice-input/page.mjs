@@ -250,7 +250,8 @@ export default function (coteam) {
     if (!send.read) {
       if (send.asking) return;
       send.asking = true;
-      Promise.resolve().then(() => other().read()).then(() => { send.read = true; again(); }, () => endTalk(mine));
+      // read() is true only once a feed read that began after this call has brought the summary; false (failed, timed out, another window holds it): try again on a later tick
+      Promise.resolve().then(() => other().read()).then(ok => { if (ok === true) { send.read = true; again(); } else send.asking = "tick"; }, () => endTalk(mine));
       return;
     }
     if (voiceBusy() || talk !== mine) return;  // (a busy() that throws ended it)
@@ -298,7 +299,7 @@ export default function (coteam) {
   coteam.on("members", () => { draw(); again(); });
   coteam.on("plugins", () => { started = true; fillLangs(); draw(); });  // spoken summaries came, went, or failed
   coteam.on("settings", () => { fillLangs(); draw(); });
-  coteam.on("tick", again);
+  coteam.on("tick", () => { if (talk?.send?.asking === "tick") talk.send.asking = false; again(); });  // one read a tick at most
   coteam.on("off", () => {  // turned off: the mic is let go at once and nothing unsent is written
     dead = true; unmic(); removeEventListener("keydown", onKey);
     if (window.speechSynthesis) window.speechSynthesis.removeEventListener?.("voiceschanged", fillLangs);

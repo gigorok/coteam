@@ -7398,7 +7398,7 @@ const fresh = (win = {}, pre = {}) => {  // a new page: the module's function ag
 const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok, at: chat.at });
 const shown = () => [node("micbtn").hidden, node("talkbtn").hidden];
 const stub = (over = {}) => { const s = { log: [], quiet: [], stopped: [], isbusy: false, on: () => true, start() { s.log.push("start"); }, busy: () => s.isbusy, hush() { s.log.push("hush"); },
-  hold(v) { holds.push(v); }, read: async () => { s.log.push("read"); }, lang: () => "uk-UA", gender: () => "", onQuiet(f) { s.quiet.push(f); }, onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
+  hold(v) { holds.push(v); }, read: async () => { s.log.push("read"); return true; }, lang: () => "uk-UA", gender: () => "", onQuiet(f) { s.quiet.push(f); }, onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
 const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
 Rec.all = [];
 const synth = { getVoices: () => [{ lang: "en_GB" }, { lang: "fr-FR" }] };
@@ -7592,7 +7592,8 @@ console.log(JSON.stringify(out));
          'off': ['Transcribing…', True, False, '', True, 'kept', None, False, 0, 'kept']})
 
     def test_voice_input_with_spoken_summaries(self):
-        # against a stub of spoken-summaries: either load order, a whole conversation, the voice still speaking, the other failing, going away, stopping or turning off
+        # against a stub of spoken-summaries: either load order, a whole conversation, the voice still speaking, read() false before true, the other failing,
+        # going away, stopping or turning off
         out = self.voice_page(r"""
 const out = {};
 const pressed = id => node(id).attrs["aria-pressed"] === "true", micOn = () => pressed("micbtn"), talking = () => pressed("talkbtn");
@@ -7636,6 +7637,12 @@ s = await pair(); await talk(); delete mods["spoken-summaries"]; emit("plugins")
 s = await pair(); await talk(); s.stopped.forEach(f => f()); out.stopped = [talking(), micOn(), s.stopped.length, s.quiet.length];
 s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await talk(); await settle(); holds.length = 0; box = "kept"; emit("off");
 out.off = [micOn(), talking(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
+// read() is false twice, then true: one read a tick, the mic stays closed until the true and until nothing is read, then opens once
+let reads = 0; s = await pair(undefined, { read: async () => { s.log.push("read"); return ++reads > 2; } }); await talk(); await say("six"); sentOk(); const m = Rec.all.length; await over();
+out.reads = [reads, Rec.all.length - m]; emit("members"); emit("members"); await settle(); out.reads.push(reads, Rec.all.length - m);  // a members list isn't a tick
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = true; emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m, micOn());
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.reads.push(reads, Rec.all.length - m, micOn(), talking());
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m);
 // the mic alone: nothing of the other is needed, and a stale handler of an old page does nothing
 await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); await say("alone"); out.alone = [submits.slice(), talking(), node("talkbtn").hidden];
 console.log(JSON.stringify(out));
@@ -7661,6 +7668,7 @@ console.log(JSON.stringify(out));
          'gone': [False, True, True],
          'stopped': [False, True, 1, 1],
          'off': [False, False, [False], '', True],
+         'reads': [1, 0, 1, 0, 2, 0, 3, 0, False, 3, 0, 3, 1, True, True, 3, 1],
          'alone': [['alone'], False, True]})
 
     def test_voice_input_manifest(self):
