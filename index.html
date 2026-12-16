@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>coteam</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/theme.css" id="theme-css">
+<script>if (new URLSearchParams(location.search).get("plugins") === "off") document.getElementById("theme-css").remove();</script>
 <link rel="icon" href="/app/icon.png">
 <script>
 // Theme: choice auto|light|dark in localStorage; <html> gets data-pref (the choice) and data-theme (what shows). Auto follows the OS live.
