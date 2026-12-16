@@ -6959,14 +6959,17 @@ console.log(JSON.stringify(out));
         self.assertIn({"from": "rita", "kind": "tool", "text": "Bash: ls"},
                       [{k: e[k] for k in ("from", "kind", "text")} for e in self.log("rita")])
 
-        # member to member: lead answers rita, rita gets the reply, and the reply is not bounced back
+        # member to lead: lead answers rita, rita's turn on that reply is answered to the lead (it may have given work), and
+        # the lead's turn on that sends nothing back
         self.coteam("say", "lead", "ping", COTEAM_MEMBER="rita")
-        self.wait_for(lambda: len(self.calls_list()) == 4, "lead's turn and rita's reply turn")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "lead's turn, rita's reply turn and the lead's")
         time.sleep(0.5)
-        lead_call, reply_call = self.calls_list()[2:]
+        lead_call, reply_call, report_call = self.calls_list()[2:]
         self.assertEqual((lead_call["member"], lead_call["prompt"]), ("lead", "[from rita]\nping"))
         self.assertEqual((reply_call["member"], reply_call["prompt"]), ("rita", "[reply from lead]\necho: [from rita]\nping"))
-        self.assertEqual(len(self.calls_list()), 4)
+        self.assertEqual((report_call["member"], report_call["prompt"]),
+                         ("lead", "[reply from rita]\necho: [reply from lead]\necho: [from rita]\nping"))
+        self.assertEqual(len(self.calls_list()), 5)
         self.wait_idle("lead")  # a turn writes the roster after its reply is out
         self.wait_idle("rita")
         # suggestions are the human's next prompt: the lead's turn keeps one (it reports to the human), rita's reply turn doesn't
@@ -7991,6 +7994,36 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         bob, lead, reply = self.calls_list()[3:]
         self.assertEqual((lead["member"], lead["prompt"]), ("lead", "[from bob]\nping"))
         self.assertEqual((reply["member"], reply["prompt"]), ("bob", "[reply from lead]\necho: [from bob]\nping"))
+
+    def test_only_the_leads_reply_is_answered(self):
+        result = lambda name: [e["to"] for e in self.log(name) if e["kind"] == "result"]  # noqa: E731
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("hire", "bob", "--role", "x")
+        # two members: a message, its answer, and nothing after it
+        self.coteam("say", "rita", "ping", COTEAM_MEMBER="bob")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "rita's turn and bob's reply turn")
+        time.sleep(0.5)
+        self.wait_idle("bob")
+        self.assertEqual([c["member"] for c in self.calls_list()], ["rita", "bob"])
+        self.assertEqual((result("rita"), result("bob")), (["bob"], ["you"]))
+        # a failed turn on the lead's reply is reported to the lead like any other
+        queue = self.home / "queue" / "rita.jsonl"
+        queue.write_text(json.dumps({"ts": "t", "from": "lead", "kind": "reply", "text": "do it\nFAIL"}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "rita's turn and the lead's")
+        time.sleep(0.5)
+        self.wait_idle("lead")
+        lead = self.calls_list()[-1]
+        self.assertEqual((len(self.calls_list()), lead["member"]), (4, "lead"))
+        self.assertTrue(lead["prompt"].startswith("[reply from rita]\n(turn failed: "), lead["prompt"])
+        self.assertEqual(result("lead"), ["you"])
+        # and one that goes well is marked as the lead's, not the human's
+        queue.write_text(json.dumps({"ts": "t", "from": "lead", "kind": "reply", "text": "do it"}) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: len(self.calls_list()) == 6, "rita's turn and the lead's")
+        self.wait_idle("rita")
+        self.wait_idle("lead")
+        self.assertEqual(result("rita"), ["bob", "lead"])
 
     def test_teams(self):
         self.coteam("--team", "web", "ls", ok=False)  # a typo doesn't create a team
@@ -12785,10 +12818,12 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.coteam("hire", "bob", "--role", "x")
         (self.home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1", "ts": sent, "from": "bob", "kind": "msg", "text": "hi"}) + "\n")
         get = self.live_server()  # its start resumes the queue
+        self.wait_for(lambda: len(self.calls_list()) == 3, "lead's turn, bob's on the reply, lead's on bob's answer")
         self.wait_idle("lead")
         body = get()[1]
-        self.assertEqual([(m["from"], m["to"], m["t"]) for m in body["messages"] if m["to"] == "lead"], [("bob", "lead", sent)])
-        turn, = next(m["turns"] for m in body["teams"][0]["members"] if m["name"] == "lead")
+        first, _ = [(m["from"], m["to"], m["t"]) for m in body["messages"] if m["to"] == "lead"]
+        self.assertEqual(first, ("bob", "lead", sent))
+        turn, _ = next(m["turns"] for m in body["teams"][0]["members"] if m["name"] == "lead")
         self.assertGreater(turn["start"], sent)
 
     def live_in_process(self):
@@ -14550,9 +14585,10 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.coteam("say", "lead", "Can I edit this?", COTEAM_MEMBER="qa")
         self.wait_idle("lead")
         self.wait_idle("qa")
-        self.assertEqual([to for to, _ in self.results("qa")], ["you", "lead", "you"])  # the last: its turn on the lead's reply
+        self.wait_idle("lead")  # its turn on what qa answered to its reply
+        self.assertEqual([to for to, _ in self.results("qa")], ["you", "lead", "lead"])  # the last: its turn on the lead's reply
         # the lead's turn on qa's reply is its report to the human; what it tells qa's own question goes back to qa
-        self.assertEqual([to for to, _ in self.results("lead")], ["you", "qa"])
+        self.assertEqual([to for to, _ in self.results("lead")], ["you", "qa", "you"])
         # a message to itself starts a private follow-up: neither turn may replace the answer the human got
         before = [(e["text"], e["n"]) for e in self.feed() if e["who"] == "qa"]
         self.coteam("say", "qa", "private", COTEAM_MEMBER="qa")

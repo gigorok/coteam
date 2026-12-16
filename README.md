@@ -245,7 +245,8 @@ On Linux and WSL2, see also [Platforms](#platforms).
   so after a reboot there is nothing to restore. Queued messages are picked up again by the next `say`,
   `coteam resume` or `coteam ui`; a turn running during the reboot is lost.
 - When a member messages another member (`coteam say` from inside a turn), the receiver's final answer is queued back
-  to the sender as a `[reply from X]` message.
+  to the sender as a `[reply from X]` message. A member's turn on the lead's reply is answered to the lead too, since the
+  reply may have given it work; the lead's turn on that answer sends nothing back, so the exchange ends there.
 - Role, shared and group files are re-read on every turn, so edits apply from the next message.
 - Codex members (`hire --cli codex`) run `codex exec`; the team's sandbox setting decides whether they are sandboxed.
   Codex has no system-prompt flag, so the role, shared and group instructions go into the message whenever they

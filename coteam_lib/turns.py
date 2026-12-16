@@ -246,7 +246,7 @@ def run_turn(name, msg):
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
-    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
+    to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
     # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
     # turn that answers the human has the `always` ones too; each adds its note, and the tags the member was ever asked for
     # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin

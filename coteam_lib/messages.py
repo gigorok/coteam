@@ -387,9 +387,19 @@ def drop(name, id, ts, frm, text, topic=None):
     log(name, "coteam", f"removed from queue ({e['from']}): {brief_message(str(e['text']))}", "event", **topic_tag(e.get("topic")), **turn_tag(e))
 
 
+def reply_to(name, msg):
+    """The member who gets the answers of the turn msg starts, else None: who sent the message; for a reply only this
+    team's lead, as its reply may give work. The lead's turn on a member's reply answers nobody, so a chain ends there."""
+    # shortcut: a reply from another team's lead ("lead@team") is answered to nobody: a reply across leaves no record to
+    # send an answer back by; add one if teams come to hand out work in replies
+    if msg["kind"] == "msg":
+        return msg["from"] if msg["from"] not in ("you", "coteam") else None
+    return "lead" if msg["from"] == "lead" != name else None
+
+
 def tell_sender(name, msg, text):
-    """Answer the member who sent msg (never the human or coteam; replies to replies would ping-pong)."""
-    if msg["kind"] == "msg" and msg["from"] not in ("you", "coteam"):
+    """Send a turn's answer to the member reply_to() names, if any."""
+    if reply_to(name, msg):
         try:
             far = far_sender(name, msg)
             if far:
