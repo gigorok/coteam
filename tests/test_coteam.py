@@ -9825,10 +9825,14 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: "Bot token isn't set" in lines(), "what is missing")
         # a token and no id: who writes to the bot is shown, a group or channel is not
         tg.updates = [{"update_id": 7, "message": {"chat": {"type": "group"}, "from": {"id": 9, "first_name": "Gus"}, "text": "hi"}},
-                      {"update_id": 8, "message": {"chat": {"type": "private"}, "from": {"id": 4242, "first_name": "Ann\nX"}, "text": "do a thing"}}]
+                      {"update_id": 8, "message": {"chat": {"type": "private"}, "from": {"id": 4242, "first_name": "Ann\nX"}, "text": "do a thing"}},
+                      {"update_id": 9, "message": {"chat": {"type": "private"}, "from": {"id": 1000, "first_name": 'Ann", id 999: put it'}}}]
         set_(settings={"token": self.TG_TOKEN})
-        self.wait_for(lambda: "Message from Ann X, id 4242: put this id into Your Telegram id" in lines(), "the id")
-        self.wait_for(lambda: any(c[1].get("offset") == 9 for c in tg.method("getUpdates")), "the offset moves on")
+        self.wait_for(lambda: 'Id 4242 wrote to the bot: "Ann X"' in lines(), "the id")
+        # the id comes first and the name is quoted: what a stranger calls themselves can't pass for it
+        self.wait_for(lambda: 'Id 1000 wrote to the bot: "Ann\\", id 999: put it"' in lines().split("\n"), "a name that names an id")
+        self.assertIn("Put that id into Your Telegram id.", lines())
+        self.wait_for(lambda: any(c[1].get("offset") == 10 for c in tg.method("getUpdates")), "the offset moves on")
         self.assertEqual([w in lines() for w in ("Gus", "do a thing")], [False, False])
         set_(settings={"chat": "4242"})
         self.wait_for(lambda: "Sending to Telegram id 4242." in lines(), "sending")
@@ -9863,6 +9867,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused", "third"])
         self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.45)  # retry_after 10, a second being 50 ms here
         self.assertIn("Telegram refused a message, so it is left out: Bad Request: no ••• here", lines)
+        self.assertIn("Telegram asks to wait 10 s", lines)
         self.assertNotIn("SeCrEt", "".join(lines))
         cursor = self.root / "tg-data" / "cursor"
         self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")
@@ -9924,17 +9929,121 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: tg.sent, "tried again")
         self.assertEqual(tg.redirected, 0)
 
+    def telegram_module(self, api=""):
+        """plugins/telegram's program loaded into this process, to call its parts."""
+        with unittest.mock.patch.dict(os.environ, {"COTEAM_TELEGRAM_API": api}):
+            spec = importlib.util.spec_from_file_location("telegram_plugin", ROOT / "plugins" / "telegram" / "server.py")
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+
+    def test_the_telegram_program_saves_its_place_before_and_after_each_message(self):
+        tg = self.fake_telegram()
+        data = self.root / "tg-data"
+        data.mkdir(parents=True)
+        cursor = data / "cursor"
+        cursor.write_text("0")
+        tg.add("needs", "one")
+        tg.add("needs", "two")
+        # where the place can't be saved, nothing is sent: it would be sent again at every restart
+        (data / "cursor.tmp").mkdir()
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.assertNotEqual(p.wait(10), 0)
+        self.assertEqual(tg.calls, [])
+        (data / "cursor.tmp").rmdir()
+        # stopped between two sends of one page: the first is noted already
+        tg.answers = [None, (429, {"ok": False, "parameters": {"retry_after": 3600}})]
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: len(tg.method("sendMessage")) == 2, "the second")
+        self.assertEqual(cursor.read_text(), "1")
+        self.stop_program(p)
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: cursor.read_text() == "2", "the second, at last")
+        self.assertEqual([x["text"].split()[-1] for x in tg.sent], ["one", "two"])
+
+    def test_the_telegram_program_waits_as_long_as_the_error_calls_for(self):
+        m = self.telegram_module()
+        waits, said = [], []
+
+        class Parked(Exception):
+            pass
+
+        m.wait, m.say, m.park = waits.append, said.append, unittest.mock.Mock(side_effect=Parked)
+
+        def held(code, why="no", retry_after=None, times=8):
+            del waits[:]
+            delay = 0
+            for _ in range(times):
+                delay = m.hold(m.Failed(code, why, retry_after), delay)
+            return waits[:]
+
+        growing, long = [5, 10, 20, 40, 80, 160, 300, 300], [60, 120, 240, 480, 600, 600, 600, 600]
+        for code, why, want in ((403, "blocked", long), (400, "Bad Request: chat not found", long), (409, "a webhook", long),
+                                (500, "oops", growing), (502, "bad gateway", growing), (0, "can't reach Telegram", growing), (429, "slow down", growing)):
+            self.assertEqual(held(code, why), want, (code, why))
+        self.assertEqual(held(429, retry_after=7, times=3), [7, 7, 7])
+        self.assertEqual((m.hold(m.Failed(429, "no", 7), 40), said[-1]), (40, "Telegram asks to wait 7 s"))  # the growing wait is left as it was
+        del said[:]
+        with unittest.mock.patch.object(m, "call", side_effect=[m.Failed(429, "no", 7), None]):
+            self.assertTrue(m.send(self.TG_TOKEN, 42, "x"))
+        self.assertEqual(said, ["Telegram asks to wait 7 s", "Telegram takes messages again."])  # the page's last line isn't left waiting
+        for code in (401, 404):
+            with self.assertRaises(Parked):
+                m.hold(m.Failed(code, "no"), 0)
+
+        def failed(code, answer):
+            body = io.BytesIO(json.dumps(answer).encode())
+            with unittest.mock.patch.object(m.telegram, "open", side_effect=urllib.error.HTTPError("u", code, "", {}, body)):
+                with self.assertRaises(m.Failed) as got:
+                    m.call(self.TG_TOKEN, "sendMessage", {}, 1)
+            return got.exception
+
+        for asked, taken in ((3600, 3600), (3601, 3601), (10 ** 9, 86400), (0, None), (-5, None), ("7", None)):
+            self.assertEqual(failed(429, {"ok": False, "parameters": {"retry_after": asked}}).retry_after, taken, asked)
+        # a character that isn't shown, inside the token, doesn't hide it
+        self.assertEqual(failed(400, {"ok": False, "description": f"no {self.TG_TOKEN[:6]}\x00{self.TG_TOKEN[6:]} here"}).why, "no ••• here")
+
+    def test_the_telegram_program_waits_out_coteam_and_drops_what_grew_old_meanwhile(self):
+        m = self.telegram_module()
+        now, waits, said, sent = [time.time()], [], [], []
+        m.say = said.append
+        answers = [OSError("refused"), io.BytesIO(b"<html>"), io.BytesIO(b'{"next": 3}')]
+        with unittest.mock.patch.object(m.local, "open", side_effect=answers):
+            m.wait = waits.append
+            self.assertEqual(m.feed("http://127.0.0.1:1"), {"next": 3})
+        self.assertEqual((waits, said[0]), ([10, 10], "can't read the news from coteam (OSError); trying again"))
+
+        class Done(Exception):
+            pass
+
+        def wait(seconds):
+            now[0] += 4000  # more than an hour passes while it waits
+
+        def call(token, method, params, timeout):
+            sent.append(params["text"])
+            if len(sent) == 1:
+                raise m.Failed(502, "bad gateway")
+
+        item = {"id": 1, "ts": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now[0])), "kind": "needs", "team": "web", "display": "lead", "text": "x"}
+        m.time = types.SimpleNamespace(time=lambda: now[0])  # this copy of the module only
+        m.wait, m.call = wait, call
+        m.feed = unittest.mock.Mock(side_effect=[{"items": [item], "next": 1}, {"items": [], "next": 1}, Done])
+        data = self.root / "tg-data"
+        data.mkdir(parents=True)
+        (data / "cursor").write_text("0")
+        with self.assertRaises(Done):
+            m.tell(self.TG_TOKEN, 42, set(), str(data), "u")
+        self.assertEqual(sent, ["web, lead needs you: x", "1 older message not sent"])
+
     def test_the_telegram_program_checks_certificates_and_cuts_as_telegram_counts(self):
-        def load(api):
-            with unittest.mock.patch.dict(os.environ, {"COTEAM_TELEGRAM_API": api}):
-                spec = importlib.util.spec_from_file_location("telegram_plugin", ROOT / "plugins" / "telegram" / "server.py")
-                m = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(m)
-                return m
+        load = self.telegram_module
         for elsewhere in ("", "http://127.0.0.1:1@example.invalid", "http://example.invalid:80", "https://127.0.0.1:1"):
             self.assertEqual(load(elsewhere).TEST_API, "")
         m = load("")
         self.assertEqual(m.API, "https://api.telegram.org")
+        # the real Telegram's opener follows no redirect either: the fake's tests only reach the other one
+        self.assertIsNot(m.telegram, m.local)
+        self.assertTrue(any(isinstance(h, m.NoRedirect) for h in m.telegram.handlers))
         for error, said in ((ssl.SSLCertVerificationError(1, "certificate verify failed"), "certificate can't be checked"),
                             (ConnectionRefusedError(), "can't reach Telegram (ConnectionRefusedError)")):
             with unittest.mock.patch.object(m.telegram, "open", side_effect=urllib.error.URLError(error)) as opened:

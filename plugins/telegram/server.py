@@ -89,16 +89,18 @@ def call(token, method, params, timeout):
     except (ValueError, KeyError, TypeError, RecursionError):
         answer = None
     answer = answer if isinstance(answer, dict) else {}
-    why = "".join(c for c in str(answer.get("description") or (f"HTTP {code}" if code != 200 else "an answer that isn't Telegram's")).replace(token, "•••") if c.isprintable())[:200]
+    why = str(answer.get("description") or (f"HTTP {code}" if code != 200 else "an answer that isn't Telegram's"))
+    why = "".join(c for c in why if c.isprintable()).replace(token, "•••")[:200]  # in this order: one inside the token would hide it
     more = answer.get("parameters")
     after = more.get("retry_after") if isinstance(more, dict) else None
-    raise Failed(code if code != 200 else 0, why, after if isinstance(after, int) and 0 < after <= OLD else None)
+    raise Failed(code if code != 200 else 0, why, min(after, 86400) if isinstance(after, int) and after > 0 else None)
 
 
 def hold(e, delay):
     """Says what went wrong and waits as long as it calls for; returns the delay to pass back next time."""
-    if e.code == 429:
-        wait(e.retry_after or 5)
+    if e.code == 429 and e.retry_after:
+        say(f"Telegram asks to wait {e.retry_after} s")
+        wait(e.retry_after)
         return delay
     if e.code in (401, 404):
         say("Telegram doesn't know this bot token. Copy it from @BotFather again and save it.")
@@ -118,7 +120,8 @@ def hold(e, delay):
 
 def find_id(token):
     """No id is set: show who writes to the bot, their first name and id and nothing else."""
-    say("Your Telegram id isn't set: open your bot in Telegram, press Start and write to it; your id will show here.")
+    say("Your Telegram id isn't set: open your bot in Telegram, press Start and write to it; a line with your id and name will show "
+        "here. Put that id into Your Telegram id.")
     offset, delay = 0, 0
     while True:
         try:
@@ -133,7 +136,7 @@ def find_id(token):
                 who = u["message"]["from"]
                 if u["message"]["chat"]["type"] == "private":
                     name = "".join(c if c.isprintable() else " " for c in str(who["first_name"]))[:32]  # a stranger chooses it
-                    say(f"Message from {name}, id {int(who['id'])}: put this id into Your Telegram id")
+                    say(f"Id {int(who['id'])} wrote to the bot: {json.dumps(name, ensure_ascii=False)}")  # the id first: a name can't fake it
             except (KeyError, TypeError, ValueError):
                 pass
         wait(1)
@@ -165,7 +168,7 @@ def stale(item):
 
 def send(token, chat, text, too_old=lambda: False):
     """One message, tried until Telegram takes or refuses it; False if it grew too old while waiting."""
-    delay = 0
+    delay, held = 0, False
     while not too_old():
         try:
             call(token, "sendMessage", {"chat_id": chat, "text": fit(text), "link_preview_options": {"is_disabled": True}}, 30)
@@ -173,9 +176,9 @@ def send(token, chat, text, too_old=lambda: False):
             if e.code == 400 and "chat not found" not in e.why.lower():
                 say(f"Telegram refused a message, so it is left out: {e.why}")
                 return True
-            delay = hold(e, delay)
+            delay, held = hold(e, delay), True
             continue
-        if delay:
+        if held:
             say("Telegram takes messages again.")
         return True
     return False
@@ -211,7 +214,8 @@ def tell(token, chat, skip, data, url):
             os.replace(cursor + ".tmp", cursor)
             saved = after
 
-    save()
+    saved = None
+    save()  # written at every start, before anything is sent: where it can't be, sending would repeat for ever
     old = 0  # items passed over as too old, not yet told
 
     def tell_old():

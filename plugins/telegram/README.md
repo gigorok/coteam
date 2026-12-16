@@ -19,8 +19,9 @@ previews off, so Telegram opens no link in it; a message is cut at Telegram's 40
 1. In Telegram, open **@BotFather**, send `/newbot` and answer its two questions. It gives you a token.
 2. On the Plugins page, turn Telegram on, paste the token into **Bot token** and save it.
 3. In Telegram, open your new bot, press **Start** and write anything to it.
-4. The Plugins page shows `Message from <your name>, id <number>`. Put that number into **Your Telegram id** and save. Anyone who finds a bot can
-   write to it, so take the line with your own name. Messages go to a private chat only: a group's negative id is refused.
+4. The Plugins page shows `Id <number> wrote to the bot: "<your name>"`. Put that number into **Your Telegram id** and save. Anyone who finds a
+   bot can write to it, so take the line with your own name; if two ids show your name, don't guess: make a new bot. Messages go to a private
+   chat only: a group's negative id is refused.
 
 Once the id is set the program only sends, and reads nothing from Telegram. To see your id again, empty the field.
 
@@ -40,5 +41,5 @@ its folder.
 
 After the Mac has slept or coteam was closed, what is over an hour old comes as one line, `N older messages not sent`.
 
-Limits: stopped between sending a message and noting it, that one is sent again; after a very long break with a lot of news the oldest may be
+Limits: stopped between sending a message and noting it, that one is sent again, as is one that Telegram took but whose answer was lost; after a very long break with a lot of news the oldest may be
 gone without being counted; while coteam is closed nothing is sent.
