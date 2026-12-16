@@ -16343,6 +16343,7 @@ console.log(JSON.stringify(out));
         items = self.listen(result=True)
         result = [i for i in items if i.get("result")]
         self.assertEqual([i["say"] for i in result if "say" in i], ["Лид закончил.", "Всё готово."])
+        self.assertEqual({(i["team"], i["team_name"]) for i in result}, {("main", "main")})
         self.assertEqual({i["team"] for i in result}, {"main"})
         self.assertFalse([i for i in items if "order" in i])
         told = self.haiku_turns()[-1]["content"]

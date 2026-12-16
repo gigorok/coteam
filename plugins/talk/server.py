@@ -473,7 +473,7 @@ class Talk:
     def turn(self, job):
         talk, a, result = job["talk"], job["a"], job.get("result")
         items = self.told if result else self.out
-        tag = {"a": a, **({"result": True, "team": result} if result else {})}
+        tag = {"a": a, **({"result": True, "team": result, "team_name": job["name"]} if result else {})}
         done = 0
 
         def current():  # under cv: a new question or a new Talk leaves an old answer unsaid

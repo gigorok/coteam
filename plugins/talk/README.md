@@ -56,7 +56,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
-| any of these with `"result": true, "team": "<id>"` | a lead's answer being told, not an answer to you |
+| any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
 
 - `a` numbers the answers. **Drop any item without `result` whose `a` is below the `a` of your latest `say` or `order` reply.** The
   program stops giving the old answer's items at once; this is for one already on its way.
