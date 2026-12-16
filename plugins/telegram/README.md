@@ -14,9 +14,10 @@ when the team is renamed (at its next message). It changes nothing else in Teleg
 - Inside a topic a message starts with the member's name: `<member>: …`, `<member> needs you: …`.
 - Delete a topic and the next message of that team makes it again.
 - Teams named in **Leave out teams** get no topic. `N older messages not sent` comes outside the topics.
-- Where Telegram won't make a topic, the message comes outside the topics, with the team's name, as below. No message is lost over a topic.
-- **If the Plugins page says Telegram won't turn topics on**, turn them on for your bot yourself in @BotFather (its Mini App, the bot's
-  settings), then switch this plugin off and on. Until then all teams share the one chat.
+- Where Telegram won't make a topic, the message comes outside the topics, with the team's name, as below, and the team's next message asks
+  for the topic again. Nothing about a topic is waited for or tried twice for one message, so no message is lost or held back over it.
+- **If the Plugins page says to turn topics on for your bot**, do it in @BotFather (its Mini App, the bot's settings). Nothing needs switching
+  off and on: the next message of each team gets its topic. Until then all teams share the one chat.
 
 Which topic is whose is kept in `plugin-data/telegram/topics.json` in the data folder, for one bot and one id: after changing either, new topics
 are made. It holds no token.

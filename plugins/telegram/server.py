@@ -228,11 +228,11 @@ def message(item, in_topic=False):
     return None
 
 
-def fit(text):
-    """At most TEXT_MAX UTF-16 units, and no half of a surrogate pair."""
+def fit(text, most=TEXT_MAX):
+    """At most `most` UTF-16 units, and no half of a surrogate pair."""
     text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     units = text.encode("utf-16-le")
-    return text if len(units) <= 2 * TEXT_MAX else units[:2 * (TEXT_MAX - 1)].decode("utf-16-le", "ignore") + "…"
+    return text if len(units) <= 2 * most else units[:2 * (most - 1)].decode("utf-16-le", "ignore") + "…"
 
 
 def stale(item):
@@ -248,23 +248,26 @@ def refused(e):
 
 
 def bot_topics(token):
-    """The bot's id when its private chats have topics, turned on here if need be; None: send everything without them."""
-    delay, me = 0, None
+    """The bot's id, for keeping its topics; its private chats' topics are turned on here if need be, asked once. Only getMe is
+    waited for. None: getMe's answer makes no sense, so everything goes without topics."""
+    delay = 0
     while True:
         try:
-            me = me or call(token, "getMe", {}, 30)
-            if not me.get("has_topics_enabled"):
-                call(token, "setMySettings", {"has_topics_enabled": True}, 30)
+            me = call(token, "getMe", {}, 30)
+            break
         except Failed as e:
-            if me and 400 <= e.code < 500 and e.code != 429:  # not a failure to reach Telegram: an old API, or it won't
-                say("Telegram won't turn topics on, so all teams share one chat. Turn on topics for your bot in @BotFather, then "
-                    f"switch this plugin off and on. Telegram says: {e.why}")
-                return None
             delay = hold(e, delay)
-            continue
-        if delay:
-            say("Telegram answers again.")
-        return me["id"]
+    if delay:
+        say("Telegram answers again.")
+    if not isinstance(me, dict) or not isinstance(me.get("id"), int):
+        say("Telegram's answer about the bot makes no sense, so all teams share one chat.")
+        return None
+    if not me.get("has_topics_enabled"):
+        try:
+            call(token, "setMySettings", {"has_topics_enabled": True}, 30)
+        except Failed as e:  # the topics are still asked for: they work once the human turns them on
+            say(f"Telegram didn't turn topics on. Turn them on for your bot in @BotFather. Telegram says: {e.why}")
+    return me["id"]
 
 
 class Topics:
@@ -291,43 +294,41 @@ class Topics:
         except OSError as e:  # not worth ending for: each new start would make a topic and end again
             say(f"can't save the topics, so they are made anew at the next start ({type(e).__name__})")
 
-    def thread(self, item, too_old):
+    def thread(self, item):
         """The id of the item's team's topic, made at its first message and renamed with the team; None: send without."""
         team = str(item.get("team") or "")
         if team not in self.teams:
-            return self.make(item, too_old)
+            return self.make(item)
         thread, old = self.teams[team]
         name = topic_name(item)
         if name != old:
             try:
                 call(self.token, "editForumTopic", {"chat_id": self.chat, "message_thread_id": thread, "name": name}, 30)
-                self.keep(team, thread, name)
-            except Failed:
-                pass  # shortcut: the old name stays until the try of a later message works
+            except Failed as e:
+                if "not_modified" not in e.why.lower():  # that one: renamed already, and the answer was lost
+                    return thread  # shortcut: the old name stays until the try of a later message works
+            self.keep(team, thread, name)
         return thread
 
-    def make(self, item, too_old):
-        """A new topic for the item's team; None if Telegram won't make one, or the item grew too old while waiting."""
-        team, name, delay, held = str(item.get("team") or ""), topic_name(item), 0, False
-        while team and not too_old():
-            try:
-                thread = int(call(self.token, "createForumTopic", {"chat_id": self.chat, "name": name}, 30)["message_thread_id"])
-            except Failed as e:
-                if refused(e):
-                    say(f"Telegram refused a topic, so a message goes without one: {e.why}")
-                    break
-                delay, held = hold(e, delay), True
-                continue
-            if held:
-                say("Telegram takes messages again.")
-            self.keep(team, thread, name)
-            return thread
-        return None
+    def make(self, item):
+        """A new topic for the item's team, asked for once; None: the message goes without one."""
+        team, name = str(item.get("team") or ""), topic_name(item)
+        if not team:
+            return None
+        try:
+            made = call(self.token, "createForumTopic", {"chat_id": self.chat, "name": name}, 30)
+            thread = made.get("message_thread_id") if isinstance(made, dict) else None
+            if not isinstance(thread, int):
+                raise Failed(0, "nothing that makes sense")
+        except Failed as e:  # what to do is in every such line: the page keeps only the last few
+            say(f"No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: {e.why}")
+            return None
+        self.keep(team, thread, name)
+        return thread
 
 
 def topic_name(item):
-    name = str(item.get("team_name") or item.get("team"))
-    return name.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")[:NAME_MAX]
+    return fit(str(item.get("team_name") or item.get("team")), NAME_MAX)
 
 
 def send(token, chat, text, too_old=lambda: False, thread=None):
@@ -356,7 +357,7 @@ def send(token, chat, text, too_old=lambda: False, thread=None):
 
 def deliver(token, chat, topics, item, too_old):
     """The item into its team's topic, else without one: a topic never costs a message. False as for send()."""
-    thread = topics.thread(item, too_old) if topics else None
+    thread = topics.thread(item) if topics else None
     for again in (True, False):
         if not thread:
             break
@@ -364,7 +365,7 @@ def deliver(token, chat, topics, item, too_old):
             return send(token, chat, message(item, True), too_old, thread)
         except Failed as e:
             why = e.why.lower()  # "message thread not found": the human deleted the topic. Matched loosely
-            thread = topics.make(item, too_old) if again and ("thread" in why or "topic" in why) else None
+            thread = topics.make(item) if again and ("thread" in why or "topic" in why) else None
     return send(token, chat, message(item), too_old)
 
 
