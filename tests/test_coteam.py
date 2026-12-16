@@ -9711,9 +9711,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertIn(("cut", "rita", "Lost."), self.feed_file(self.VOICE))
         # nor does an earlier block of another tag win over the result's own
         self.assertEqual(summaries("VOICELOST ASIDELOST VOICELATER order", "rita", 3), [None, "Later.", None])
-        # an empty result, as Codex's is: the block of what was said
+        # an empty result, as Codex's is: the block of its last message
         self.coteam("hire", "cdx", "--role", "r", "--cli", "codex")
         self.assertEqual(summaries("VOICEBLOCK six", "cdx", 1), ["Codex said."])
+        # an earlier message's block goes to the cut feed, and is not the summary of an answer without one
+        self.assertEqual(summaries("EARLYBLOCK seven", "cdx", 1), [None])
+        self.assertIn(("cut", "cdx", "I am starting."), self.feed_file(self.VOICE))
 
     def test_a_secret_is_hidden_as_it_is_url_quoted_and_json_escaped(self):
         from coteam_lib.plugins import _line
@@ -9966,7 +9969,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual(prompt_of("rita", "SUMBLOCK one"), "SUMBLOCK one\n\n" + note)
         self.assertEqual(answered(1)["summary"], "Short one.")
         self.assertFalse([t for t in shown("rita") if "Short one" in t or "Short one" in answered(1)["text"]])
-        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["summary"])
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["phone"])
         # `coteam say` from the human; a slash command gets none
         self.coteam("say", "rita", "two")
         self.assertEqual(prompt_of("rita", "two"), "two\n\n" + note)
@@ -9986,7 +9989,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         n = len([i for i in items() if i["kind"] == "answer"])
         self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK four", "plugins": self.ASK})[0], 200)
         asked = prompt_of("rita", "VOICEBLOCK four")
-        self.assertEqual((asked.count("[coteam:"), "<voice>" in asked, "<summary>" in asked), (1, True, False))
+        self.assertEqual((asked.count("[coteam:"), "<voice>" in asked, "<phone>" in asked), (1, True, False))
         self.assertEqual(answered(n + 1)["summary"], "All done.")
         self.coteam("say", "rita", "five")
         self.assertEqual(prompt_of("rita", "five"), "five\n\n" + note)

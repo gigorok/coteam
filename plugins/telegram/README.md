@@ -15,7 +15,7 @@ anybody else writes to the bot reaches coteam. Off until you switch it on on the
   neither (only code, say) it is `<Team>, <member>: answered`.
 
 **Turning Telegram on makes every answer to you a little longer and costs some tokens**, also for teams named in **Leave out teams**. Each
-turn that answers you gets a note asking the member to end its answer with the summary (about 80 tokens: 321 characters at some four
+turn that answers you gets a note asking the member to end its answer with the summary (about 90 tokens: 342 characters at some four
 to a token), and the summary is a few dozen words of output. Both stay in the member's session. The chat doesn't show them. A turn that answers
 another member gets no note, nor does a slash command. No extra model call is made.
 

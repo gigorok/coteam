@@ -384,6 +384,7 @@ def run_turn(name, msg):
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
     pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
+    last = {}  # the last text event's blocks: the summary of an empty result (Codex's) is its, never an earlier message's
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -442,7 +443,8 @@ def run_turn(name, msg):
                 value, said = split_cuts(value, cuts)
                 tlog(name, value)
                 answer = value
-                pending.update({t: v for t, v in said.items() if v})
+                last = {t: v for t, v in said.items() if v}
+                pending.update(last)
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -465,8 +467,8 @@ def run_turn(name, msg):
                 value, said = split_cuts(value, cuts)
                 text = value or answer
                 said = {t: v for t, v in said.items() if v}
-                own = said if value.strip() else pending  # the answer's summary: its own blocks; only an empty result has those said before
-                feed, pending = {**pending, **said}, {}  # whatever becomes of this result, its blocks are not the next one's
+                own = said if value.strip() else last  # the answer's summary: the blocks of its own text
+                feed, pending, last = {**pending, **said}, {}, {}  # whatever becomes of this result, its blocks are not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
@@ -491,7 +493,7 @@ def run_turn(name, msg):
             elif kind == "error":
                 draft = ""
                 drop_draft()
-                pending = {}
+                pending, last = {}, {}
                 if done:  # a later result failing must not lose the report already written
                     tlog("coteam", f"a later result failed: {value}", "error")
                 else:

@@ -9,8 +9,8 @@
   ],
   "turn": {
     "always": true,
-    "note": "[coteam: the human also gets a short summary of this answer on the phone. Write the answer as usual, then end it with <summary>...</summary>: 1-3 short sentences in plain words, in the language of the answer: what was done or found, and what is needed from the human, if anything. No code, paths, ids, lists or markdown.]",
-    "cut": "summary"
+    "note": "[coteam: the human also gets a short summary of this answer on the phone. Write the answer as usual, then as the very last thing, after any choice block, add <phone>...</phone>: 1-3 short plain sentences in the answer's language: what was done or found, and what is needed from the human, if anything. No code, paths, ids, lists or markdown.]",
+    "cut": "phone"
   },
   "run": true,
   "events": ["answer", "needs"]
