@@ -336,7 +336,7 @@ const PLUG_COLOURS = "Only colours, checked by coteam: a theme runs no code.";
 // What the window does with a plugin that is on: nodes for its state line.
 function plugStateNodes(p) {
   const r = plug.run.get(p.id), reload = h("button", { type: "button", class: "small", onclick: () => location.reload() }, "Reload");
-  if (p.error || !p.parts.includes("page")) return p.on && !p.parts.includes("theme") ? ["On. It has no page part."] : [];
+  if (p.error || !p.parts.includes("page")) return p.on && !p.parts.includes("theme") && !p.run ? ["On. It has no page part."] : [];  // its program's state says it
   if (plug.off) return p.on ? ["Not loaded in this window: it was opened with ?plugins=off."] : [];
   if (r?.state === "failed") return [el("span", "ferr", `Failed to start: ${r.err}`)];
   if (r?.state === "starting") return ["Starting…"];
@@ -345,7 +345,15 @@ function plugStateNodes(p) {
 }
 const plugOpen = new Set(), plugWasBad = new Set();  // ids: rows that are open; plugins last seen on and in trouble
 const plugOpenedAt = new Map();  // id -> when a press on a shut row opened it
-const plugWord = p => p.error ? "can't be used" : p.on && plug.run.get(p.id)?.state === "failed" ? "failed" : "";  // on and off: the box says it
+const plugWord = p => p.error ? "can't be used" : !p.on ? "" : plug.run.get(p.id)?.state === "failed" ? "failed" : p.run?.state === "waiting" ? "stopped" : "";  // on and off: the box says it
+// What the server says about a program that stays (`run`); nothing while the plugin is off.
+function plugRunText(p) {
+  const r = p.on && p.run;
+  if (r?.state === "running") return "Its program is running.";
+  if (r?.state === "waiting") return r.next ? `Its program stopped. Starts again at ${time(r.next, true)}.` : "Its program stopped.";
+  return r?.state === "locked" ? "Another coteam runs its program." : "";
+}
+const plugShow = (n, text) => { if (n.textContent !== text) n.textContent = text; };  // unchanged: not announced again, a selection stays
 function plugFold(id, open) {
   plugOpen[open ? "add" : "delete"](id);
   $(`plug-body-${id}`).hidden = !open;
@@ -355,32 +363,71 @@ function plugFold(id, open) {
 // A row as it should be now: its word, and open when the human opened it or when the plugin, on, has just got into trouble (seen without a click).
 function plugRow(p) {
   $(`plug-sum-${p.id}`).textContent = plugWord(p);
-  const bad = p.on && !!(plug.run.get(p.id)?.last || p.settings.some(s => s.value && !s.found));
+  const bad = p.on && !!(plug.run.get(p.id)?.last || p.run?.state === "waiting" || p.settings.some(s => s.value && !s.found));
   if (bad && !plugWasBad.has(p.id)) plugOpen.add(p.id);
   plugWasBad[bad ? "add" : "delete"](p.id);
   plugFold(p.id, plugOpen.has(p.id));
+  const text = plugRunText(p);
+  plugShow($(`plug-run-${p.id}`), text); plugShow($(`plug-lines-${p.id}`), text && p.run.lines.join("\n"));
 }
 function plugCard(p) {
   const found = (s, v) => !v ? "not set" : s.found ? "found" : "not found";
   const fields = p.settings.map(s => {
     // the id: a prefix no row part has, and a key holds no "-", so the last one splits id from key
+    const id = `plugf-${p.id}-${s.key}`, secret = s.type === "secret";
     let sent = s.value;  // the last value sent (or what the server has): a value typed again after another went out is still sent
-    const err = el("span", "ferr", ""), mark = el("span", `plug-found${s.value && !s.found ? " ferr" : ""}`, found(s, s.value)), input = h("input", { id: `plugf-${p.id}-${s.key}`, value: s.value, disabled: !!p.error, placeholder: s.default || "",
+    const err = el("span", "ferr", ""), mark = s.type !== "text" && el("span", "", "");  // a line of text is neither found nor missing
+    const have = () => plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
+    const paint = now => {
+      if (secret) {  // the server never says the value, only whether there is one
+        mark.textContent = now.set ? "set" : "not set"; mark.className = "plug-found";
+        input.placeholder = now.set ? "Paste a new one to replace it" : ""; clear.hidden = !now.set;
+      } else if (mark) { mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`; }
+    };
+    const save = async v => {
+      err.textContent = "";
+      try { await plugSave(p.id, { [s.key]: v }); } catch (x) {
+        await plugRead().catch(() => {});  // back to what the server has: a save that timed out may have landed, which is then no error
+        if (secret ? v || have().set : have().value !== v) err.textContent = x.message;  // a new secret can't be read back to check
+      }
+      paint(have()); plugRedraw();  // the program starts again after a save
+    };
+    let sending = null;  // the secret on its way: not sent twice
+    const sendSecret = async box => {
+      const v = box.value.trim();
+      if (!v || v === sending) return;  // emptying the field is not Clear
+      sending = v;
+      await save(v);
+      if (sending === v) sending = null;
+      if (!err.textContent && box.value.trim() === v) box.value = "";  // a refused one stays; not over what was typed meanwhile
+    };
+    const input = h("input", { id, value: secret ? null : s.value, disabled: !!p.error, placeholder: s.default || "", maxlength: s.type === "text" ? "500" : null,
+      // a secret: not filled by the browser, nor offered to a password manager (the last four are theirs)
+      ...secret && { type: "password", autocomplete: "new-password", spellcheck: "false", "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other",
+        // `change` comes only for an edit: after a refusal Enter tries the same text again (and stands in for the browser's own `change`)
+        onkeydown: e => {
+          if (e.key !== "Enter" || !err.textContent) return;
+          e.preventDefault();
+          if (!e.repeat) return sendSecret(e.target);
+        } },
       onchange: async e => {
-        const v = e.target.value = e.target.value.trim();
+        if (secret) return sendSecret(e.target);
+        const v = e.target.value.trim();
+        e.target.value = v;
         if (v === sent) return;
-        err.textContent = ""; sent = v;
-        const have = () => plug.list.find(q => q.id === p.id)?.settings.find(q => q.key === s.key) || s;
-        try { await plugSave(p.id, { [s.key]: v }); } catch (x) {
-          await plugRead().catch(() => {});  // back to what the server has: a save that timed out may have landed, which is then no error
-          if (have().value !== v) err.textContent = x.message;
-        }
-        const now = have();
-        if (e.target.value === v) e.target.value = now.value;  // not over what was typed meanwhile
-        if (sent === v) sent = now.value;
-        mark.textContent = found(now, now.value); mark.className = `plug-found${now.value && !now.found ? " ferr" : ""}`;
+        sent = v;
+        await save(v);
+        if (e.target.value === v) e.target.value = have().value;  // not over what was typed meanwhile
+        if (sent === v) sent = have().value;
       } });
-    return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
+    const clear = secret && h("button", { type: "button", class: "small", disabled: !!p.error, "aria-label": `Clear ${s.label}`, onclick: async () => {
+      await save("");
+      if (clear.hidden && [clear, document.body].includes(document.activeElement)) input.focus();  // the button is gone with the secret
+    } }, "Clear");
+    paint(s);
+    const name = h("span", null, s.label, " ", mark), hint = s.hint && el("small", "", s.hint);
+    if (!secret) return h("label", null, name, hint, input, err);
+    return h("div", { class: "field" }, h("label", { for: id }, name), hint, h("div", { class: "addrow" }, input, clear), err);  // a button in a label would take its clicks
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
   const theme = q => q.parts.includes("theme");
@@ -417,6 +464,7 @@ function plugCard(p) {
       p.error && el("div", "ferr", p.error),
       h("div", { class: "plug-trust", id: `plug-trust-${p.id}` }, theme(p) ? PLUG_COLOURS : PLUG_TRUST, " ", h("b", { id: `plug-first-${p.id}`, role: "status" })),
       h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
+      h("div", { id: `plug-run-${p.id}`, role: "status" }), h("pre", { class: "plug-lines", id: `plug-lines-${p.id}` }),
       ...fields, slot));
 }
 function drawPlugins() {
@@ -450,11 +498,21 @@ function plugPaint() {  // a plugin started, failed or went off, or hit an error
     if (!box) continue;  // not drawn yet
     if (!box.disabled) box.checked = p.on;  // switching a theme on turns the others off; a disabled box is waiting for its own answer
     plugRow(p);
-    $(`plug-state-${p.id}`)?.replaceChildren(...plugStateNodes(p).flat().filter(Boolean));
+    const state = $(`plug-state-${p.id}`), nodes = plugStateNodes(p).flat().filter(Boolean);
+    // only when it says something else: the list is read again every 10 s, and a focused Reload stays
+    if (state && state.textContent !== nodes.map(n => n.textContent ?? n).join("")) state.replaceChildren(...nodes);
     const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
     const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
     if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
   }
+}
+// While the page is open and a plugin with a program that stays is on, the list is read again (index.html's pollers, every 10 s).
+let readingRuns = false;  // a slow server gets no second read behind the first
+async function readRuns() {
+  if (readingRuns || view !== "plugins" || !plug.list.some(p => p.on && p.run)) return;
+  readingRuns = true;
+  try { await plugRead(); } finally { readingRuns = false; }
+  plugPaint();
 }
 // Settings > General, "Colours": coteam's own or a theme plugin, the same switch as on the Plugins page. No row without a theme.
 let colourQ = Promise.resolve(), colourPicks = 0;  // switches go one at a time; while any is on its way the radios keep what was picked

@@ -5203,6 +5203,7 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
         if not shutil.which("node"):
             self.skipTest("node not installed")
         app = (ROOT / "app.js").read_text()
+        self.assertIn("[readRuns, 10000]", html)  # read again while the page is open
         js = r"""
 class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.hidden = !!this.props.hidden; this.className = this.props.class || ""; }
   append(...k) { this.kids.push(...k.filter(n => n != null)); } replaceChildren(...k) { this.kids = []; this.append(...k); } remove() {}
@@ -5214,17 +5215,22 @@ const els = {}, $ = id => els["v-plugins"]?.all(n => n.props.id === id)[0] || (e
 const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
 const addEventListener = () => {};
 let team = "t", current = "lead", topic = "", view = "plugins", tab = "chat", memAt = 0, members = [];
-const listed = () => true, fit = () => {}, guard = fn => fn, poll = fn => fn;
+const listed = () => true, fit = () => {}, guard = fn => fn, poll = fn => fn, time = ts => "T(" + ts + ")";
 const plugin = (id, extra) => ({ id, name: "N-" + id, about: "does " + id, shipped: false, path: "/p/" + id, parts: ["page"], on: false, error: null, note: null, settings: [], ...extra });
 const file = (value, found) => [{ key: "k", label: "K", type: "file", value, found }];
 let LIST = [plugin("off", { settings: file("", false) }), plugin("broke", { on: true }), plugin("fine", { on: true }),
   plugin("bad", { about: "", parts: [], error: "needs a newer coteam" }), plugin("lost", { on: true, settings: file("/gone", false) }),
   plugin("kept", { settings: file("/gone", false) }), plugin("warm", { parts: ["theme"] })], down = false;
-const posts = [], said = [], gates = []; let holding = false;
+const posts = [], said = [], gates = [], saved = []; let holding = false, refuse = false, gets = 0;
 const api = async (url, body) => {
   if (down) throw new Error("down");
   if (holding && !body) await new Promise(r => gates.push(r));
-  if (body) {
+  if (!body) gets++;
+  if (body?.settings) {
+    saved.push(body.settings);
+    if (refuse) throw new Error("refused");
+    for (const [k, v] of Object.entries(body.settings)) { const s = LIST.find(x => x.id === body.id).settings.find(s => s.key === k); if (s.type === "secret") s.set = s.found = !!v; else s.value = v; }
+  } else if (body) {
     const p = LIST.find(x => x.id === body.id);
     posts.push([body.id, body.on]); said.push(body.theme);
     if (body.on && body.theme && !p.parts.includes("theme")) throw new Error("not only colours");
@@ -5280,6 +5286,34 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
   const early = [$("v-plugins").inert, $("plug-on-fine") === was]; await tick(); gates.shift()(); await b; holding = false;
   out.reopen = [early, $("v-plugins").inert, $("plug-on-fine") === was, $("plug-set-off").kids[0] === host, host.kids[0] === mine];
   plug.error = "plugins.json is damaged"; down = true; await openPlugins(); out.down = [$("err").textContent, ids().length];
+  // a program that stays, a secret and a line of text
+  const tele = plugin("tele", { parts: ["program"], on: true, run: { state: "running", since: null, next: null, lines: [] }, settings: [
+    { key: "token", label: "Token", type: "secret", value: "", set: false, found: false }, { key: "chat", label: "Chat", type: "text", value: "42", found: true }] });
+  LIST.push(tele); plug.error = null; down = false; $("err").textContent = ""; await openPlugins();
+  const token = $("plugf-tele-token"), chat = $("plugf-tele-chat"), run = () => [$("plug-run-tele").textContent, $("plug-lines-tele").textContent];
+  const clear = page().all(n => n.props["aria-label"] === "Clear Token")[0];
+  const named = page().all(n => n.tag === "label" && n.props.for === "plugf-tele-token")[0], mark = () => [named.all(n => n.className === "plug-found")[0].textContent, clear.hidden, token.placeholder];
+  const change = (field, value) => { field.value = value; return field.props.onchange({ target: field }); };
+  out.fields = [token.props.type, token.props.autocomplete, token.props.value, chat.props.value, chat.props.maxlength, mark(), page().all(n => n.tag === "label" && n.kids.includes(chat))[0].all(n => n.className?.startsWith("plug-found")).length];
+  out.running = [word("tele"), open().includes("tele"), ...run(), $("plug-state-tele").textContent];
+  await change(token, " 123:abc "); out.set = [saved.splice(0), token.value, ...mark()];
+  await change(token, "  "); out.empty = saved.length;
+  refuse = true; await change(token, "nope"); refuse = false; out.refused = [saved.splice(0).length, token.value, mark()[0], page().all(n => n.props.class === "field" && n.kids.includes(named))[0].all(n => n.className === "ferr").map(n => n.textContent)];
+  // the cause gone, Enter tries the same text again: once, not while held down, and not a second time while on its way
+  let stopped = 0; const enter = repeat => token.props.onkeydown({ key: "Enter", repeat, target: token, preventDefault: () => stopped++ });
+  refuse = true; await change(token, "nope"); saved.length = 0; await enter(); await enter(true); out.again = [saved.splice(0).length, token.value, stopped];
+  refuse = false; await Promise.all([enter(), enter(), change(token, "nope")]); out.retried = [saved.splice(0), token.value, stopped];
+  await enter(); out.quiet = [saved.length, stopped];  // nothing refused: the key is the browser's
+  let focused = 0; token.focus = () => focused++; document.activeElement = clear; await clear.props.onclick(); document.activeElement = null;
+  out.cleared = [saved.splice(0), ...mark(), focused];
+  await change(chat, " 7 "); out.text = [saved.splice(0), chat.value];
+  // read again by itself: trouble opens the row once, what is typed and a Reload button stay
+  chat.value = "typing"; const reload = $("plug-state-lost").kids[1]; Object.assign(tele, { run: { state: "waiting", since: null, next: "N", lines: ["one", "<b>two</b>"] } });
+  await readRuns(); out.waiting = [word("tele"), open().includes("tele"), ...run(), $("plugf-tele-chat") === chat && chat.value, $("plug-state-lost").kids[1] === reload && !!reload];
+  click("tele"); await readRuns(); out.shut = open().includes("tele");
+  tele.run = { state: "locked", since: null, next: null, lines: [] }; await readRuns(); out.locked = [word("tele"), ...run()];
+  view = "settings"; let n = gets; await readRuns(); const away = gets - n; view = "plugins";
+  tele.on = false; await plugRead(); plugPaint(); n = gets; await readRuns(); out.idle = [away, gets - n, word("tele"), ...run()];
   console.log(JSON.stringify(out));
 })();
 """
@@ -5306,6 +5340,20 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(o["nowTheme"], [[["kept", True]], [False], True, 1, True])
         self.assertEqual(o["reopen"], [[True, True], False, False, True, True])
         self.assertEqual(o["down"], ["down", 7])
+        self.assertEqual(o["fields"], ["password", "new-password", None, "42", "500", ["not set", True, ""], 0])
+        self.assertEqual(o["running"], ["", False, "Its program is running.", "", ""])  # and no word about a page part
+        ph = "Paste a new one to replace it"
+        self.assertEqual(o["set"], [[{"token": "123:abc"}], "", "set", False, ph])
+        self.assertEqual(o["empty"], 0)  # leaving it empty doesn't clear it
+        self.assertEqual(o["refused"], [1, "nope", "set", ["refused"]])  # kept: not to be pasted again
+        self.assertEqual(o["again"], [1, "nope", 2])  # the held key is swallowed too
+        self.assertEqual((o["retried"], o["quiet"]), ([[{"token": "nope"}], "", 3], [0, 3]))
+        self.assertEqual(o["cleared"], [[{"token": ""}], "not set", True, "", 1])
+        self.assertEqual(o["text"], [[{"chat": "7"}], "7"])
+        self.assertEqual(o["waiting"], ["stopped", True, "Its program stopped. Starts again at T(N).", "one\n<b>two</b>", "typing", True])
+        self.assertEqual(o["shut"], False)
+        self.assertEqual(o["locked"], ["", "Another coteam runs its program.", ""])
+        self.assertEqual(o["idle"], [0, 0, "", "", ""])  # read only while the page is open and such a plugin is on
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
         # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no style, no calls before), and the same

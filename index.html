@@ -248,7 +248,7 @@ if (!location.hash) history.replaceState(null, "", "#/");  // else the Dashboard
 route();
 poll(loadOverview)();
 poll(plugLoad)();  // the plugins that are on, once the page's scripts are done
-const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [loadLive, 3000]];
+const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [loadLive, 3000], [readRuns, 10000]];
 for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
 setInterval(() => plugEmit("tick"), 3000);  // unlike the pollers, not paused while hidden
 document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
