@@ -141,10 +141,14 @@ export default function (coteam) {
       const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's, in the chosen language (the summary was asked in it)
       if (v) u.voice = v; else if (lang()) u.lang = lang();
       synth.speak(u);
-      // a browser that never says end or error: not speaking and nothing pending a few seconds on means it is over
-      const t0 = Date.now(), iv = setInterval(() => {
+      // a browser that never says end or error: not speaking and nothing pending a few seconds on means it is over (heard only if it was
+      // ever speaking). One that goes on saying it speaks is cut after far longer than a slow voice needs for the text.
+      let spoke = false;
+      const t0 = Date.now(), most = 20000 + 200 * text.length, iv = setInterval(() => {
+        spoke ||= !!synth.speaking;
         if (reading !== u) clearInterval(iv);
-        else if (Date.now() - t0 > 5000 && !synth.speaking && !synth.pending) { clearInterval(iv); over(true); }
+        else if (Date.now() - t0 > most) { clearInterval(iv); u.onend = u.onerror = null; synth.cancel(); over(false); }
+        else if (Date.now() - t0 > 5000 && !synth.speaking && !synth.pending) { clearInterval(iv); over(spoke); }
       }, 1000);
     };
     reading = u; current = it; draw();

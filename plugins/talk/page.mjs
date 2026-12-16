@@ -3,6 +3,7 @@
 // Only the `coteam` object is used; the other two plugins are reached through coteam.get(), each time anew.
 // shortcut: a page reloaded or closed doesn't send `close`: the program ends that Talk at the next `open`.
 const KEY = "coteam.talkpause", PAUSE = 0.8, TRIES = 2, LINES = 30;
+const CALL_WAIT = 60000;  // over every call's own limits (plugin.json: 45 s and 5 s of waiting): it ends only a call that went missing
 const saved = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
 const pauseS = () => { const v = Number(saved()); return v >= 0.3 && v <= 5 ? v : PAUSE; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -13,6 +14,13 @@ export default function (coteam) {
   const ears = () => coteam.get("voice-input"), voice = () => coteam.get("spoken-summaries");
   const missing = () => !ears()?.record ? "Voice input" : !voice()?.say ? "Spoken summaries" : "";
   const live = s => s === cur;
+  // coteam.call with a deadline, so one that never answers doesn't stop the loop
+  const call = (name, args, outer) => new Promise((ok, no) => {
+    const ctl = new AbortController(), cut = () => ctl.abort();
+    const late = setTimeout(() => { no(new Error("no answer in time")); cut(); }, CALL_WAIT);
+    outer?.addEventListener("abort", cut, { once: true });
+    coteam.call(name, args, ctl.signal).then(ok, no).finally(() => { clearTimeout(late); outer?.removeEventListener("abort", cut); });
+  });
 
   // ---------- the panel ----------
   const state = h("span", { class: "talk-state", role: "status" }), note = h("p", { class: "talk-note", role: "status" });
@@ -47,7 +55,7 @@ export default function (coteam) {
   // ---------- the loop ----------
   function start() {
     const s = cur = { ctl: new AbortController(), id: null, talk: null, rec: null, taken: false, answering: false, again: false, paused: "", chat: false,
-      sound: 0, tries: 0, reopens: 0, turn: 0, min: 0, max: 0, flying: new Set(), order: null };
+      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null, seen: false };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
     // again: listen once nothing is being read, Talk's own or a summary
@@ -77,7 +85,7 @@ export default function (coteam) {
 
   function openTalk(s) {
     const p = s.id = (async () => {
-      for (let i = 0; ; i++) try { return (await coteam.call("open", {})).talk; } catch (e) {
+      for (let i = 0; ; i++) try { return (await call("open", {})).talk; } catch (e) {
         if (i >= 5 || !live(s) || !/isn't running yet|^busy:/.test(e.message)) throw e;  // just switched on: its program is starting
         await sleep(1000);
       }
@@ -85,6 +93,7 @@ export default function (coteam) {
     p.then(talk => { if (!live(s)) shut(talk); else if (s.id === p) s.talk = talk; },
       e => { if (live(s) && s.id === p) { s.id = null; pause(s, `Talk didn't start: ${e.message}`); } });
   }
+  const inSight = () => !document.hidden && card.getClientRects().length > 0;
   function listen(s) {
     if (s.rec) return;
     const gone = missing();
@@ -93,10 +102,12 @@ export default function (coteam) {
     if (mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur) chatTook(cur); }); }  // never beside the chat's mic or Conversation
     Object.assign(s, { paused: "", chat: false, again: false, answering: false, taken: false }); set(note, "");
     if (!s.id) openTalk(s);
-    // the order's id goes along only if its words were there to see before the yes was said
-    const ctl = s.rec = new AbortController(), shown = s.order && !document.hidden && card.getClientRects().length ? s.order.id : undefined;
+    // the order's id goes with a spoken yes only if, for this very order, the read-back was spoken to its end before, or its words are in sight
+    // all the while it is recorded
+    const o = s.order, read = o?.read, ctl = s.rec = new AbortController();
+    s.seen = inSight();
     mic.record({ pause: pauseS(), signal: ctl.signal, onTaken: () => { if (s.rec === ctl) { s.taken = true; click(); draw(); } } }).then(
-      text => { if (s.rec !== ctl) return; s.rec = null; s.tries = 0; send(s, text, shown); },
+      text => { if (s.rec !== ctl) return; s.rec = null; s.tries = 0; send(s, text, o && s.order === o && (read || s.seen && inSight()) ? o.id : undefined); },
       e => { if (s.rec !== ctl) return; s.rec = null; unheard(s, e); });
     draw();
   }
@@ -119,15 +130,16 @@ export default function (coteam) {
   // What was on its way for an earlier answer is dropped from now on.
   function newTurn(s) { s.min = s.max + 1; return ++s.turn; }
   // `say` or `order`: the reply's `a` is the new answer's. null: it isn't this Talk's any more.
-  async function ask(s, call, args) {
+  async function ask(s, name, args) {
     const turn = newTurn(s), id = s.id;
     s.answering = true; s.flying.add(turn); draw();
     let r, talk;
-    try { talk = await id; r = await coteam.call(call, { talk, ...args }); }
+    try { talk = await id; if (!live(s) || s.id !== id) return null; r = await call(name, { talk, ...args }); }  // shut, or another Talk, meanwhile: not sent
     finally { s.flying.delete(turn); }
     if (!live(s) || s.id !== id) return null;
     if (r.over) { over(s, r.over); return null; }
     s.max = Math.max(s.max, r.a); s.min = Math.max(s.min, turn === s.turn ? r.a : r.a + 1);
+    if (turn === s.turn) s.told = turn;
     s.reopens = 0;
     return r;
   }
@@ -187,8 +199,9 @@ export default function (coteam) {
       try {
         const talk = await id;
         if (!talk || s.chat) { await sleep(300); continue; }
-        const item = await coteam.call("next", { talk }, s.ctl.signal);
-        while (live(s) && s.chat) await sleep(300);  // not over the chat's conversation
+        const item = await call("next", { talk }, s.ctl.signal);
+        // not over the chat's conversation, and not before its number says whether it is cut short
+        while (live(s) && s.id === id && (s.chat || unnumbered(s, item))) await sleep(300);
         bad = 0;
         if (!live(s) || s.id !== id) continue;
         if (item.over) over(s, item.over); else take(s, item);
@@ -199,13 +212,16 @@ export default function (coteam) {
       }
     }
   }
+  // An item that came while this answer's request and an older one are both open: it can be either's
+  const unnumbered = (s, it) => it.a !== undefined && !it.result && s.flying.has(s.turn) && s.flying.size > 1;
   function take(s, it) {
     if (it.a === undefined) return;  // nothing yet
-    if (!it.result && (it.a < s.min || [...s.flying].some(t => t !== s.turn))) return;  // of an answer that was cut short
+    // of an answer that was cut short: below this one's number, or, while this one has none, maybe an open older request's
+    if (!it.result && (it.a < s.min || s.told !== s.turn && [...s.flying].some(t => t !== s.turn))) return;
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
     const who = it.result ? `${it.team_name || it.team}:` : "Talk:";
     if (it.order) setOrder(s, it.order);
-    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say); }
+    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
     if (it.error) {
       line("err", who, it.error);
@@ -214,11 +230,11 @@ export default function (coteam) {
     if (it.end && !it.result && s.answering) { s.answering = false; s.again = true; }
     draw(); resume(s);
   }
-  function speak(s, text) {
+  function speak(s, text, order) {
     const v = voice();
     if (!v?.say) return needs(s, "Spoken summaries");
     s.sound++;
-    v.say(text).catch(() => {}).then(() => { s.sound--; if (live(s)) { draw(); resume(s); } });
+    v.say(text).catch(() => false).then(ok => { if (ok && order) order.read = true; s.sound--; if (live(s)) { draw(); resume(s); } });
   }
 
   // ---------- keys, the card's setting, what the page tells ----------
@@ -227,9 +243,12 @@ export default function (coteam) {
     e.preventDefault(); interrupt(cur);
   };
   addEventListener("keydown", onKey);
+  const onHidden = () => { if (cur && document.hidden) cur.seen = false; };
+  const onLeave = () => { if (cur) pause(cur, "The page was left, so the mic is off. Press Listen to go on."); };
+  document.addEventListener("visibilitychange", onHidden); addEventListener("pagehide", onLeave);
   coteam.add("settings", h("label", null, "Pause", el("small", "", "Seconds of quiet after which Talk takes what you said."),
     h("input", { type: "number", min: "0.3", max: "5", step: "0.1", value: String(pauseS()),
       onchange: e => { try { localStorage.setItem(KEY, e.target.value); } catch (x) {} e.target.value = String(pauseS()); } })));
   coteam.on("plugins", () => { const gone = missing(); if (cur && gone) needs(cur, gone); });
-  coteam.on("off", () => { close(); removeEventListener("keydown", onKey); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
+  coteam.on("off", () => { close(); removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", onHidden); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
 }

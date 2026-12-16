@@ -5695,6 +5695,20 @@ const out = {};
   assert.equal(synth.spoken.length, 1); synth.speaking = false;
   await adv(4000); assert.equal(synth.spoken.length, 1); await adv(3000); assert.equal(synth.spoken.length, 2);
 }
+// say() in such a browser: heard only if it was ever speaking
+{
+  const t = setup({}); const api = await t.start(); const got = [];
+  api.say("Spoken.").then(v => got.push(v)); await flush(); await adv(2000); synth.speaking = false; await adv(6000); assert.deepEqual(got, [true]);
+  api.say("Never started.").then(v => got.push(v)); await flush(); synth.speaking = false; await adv(7000); assert.deepEqual(got, [true, false]);
+}
+// one that goes on saying it speaks, or has it pending, with no end: cut after a time that grows with the text, and say() hears that it wasn't
+for (const stuck of ["speaking", "pending"]) {
+  const t = setup({}); const api = await t.start(); const got = [];
+  api.say("x".repeat(100)).then(v => got.push(v)); api.say("Next.").then(v => got.push(v)); await flush();
+  if (stuck === "pending") { synth.speaking = false; synth.pending = true; }
+  await adv(39000); assert.deepEqual([synth.spoken.length, got], [1, []]);
+  await adv(3000); assert.deepEqual([synth.spoken.length, synth.cancelled, got], [2, 1, [false]]);
+}
 // a saved browser voice that isn't listed yet: wait for the list (or a second), then use it
 {
   const t = setup({ voice: "uri-1" }); await t.start(); t.feedFn = feedOf([item("Hi.")]); await t.fire("tick");
@@ -8847,10 +8861,13 @@ const all = n => [n, ...n.children.flatMap(all)];
 let openDialog = null, keydown = null, timerId = 0, clicks = 0, boot_ = null;
 const store = {}, timers = new Map(), intervals = new Map(), placed = [], handlers = {}, calls = [], records = [], says = [], uses = [], mods = {}, sound = { hushed: 0, busy: false };
 globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
-globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog };
-globalThis.addEventListener = (t, f) => { if (t === "keydown") keydown = f; }; globalThis.removeEventListener = (t, f) => { if (keydown === f) keydown = null; };
+const docOn = {}, winOn = {}, late = new Map(), lateMs = new Set();  // late: the calls' deadlines, which fire() doesn't run
+globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog, addEventListener: (t, f) => docOn[t] = f, removeEventListener: t => delete docOn[t] };
+const hide = v => { document.hidden = v; docOn.visibilitychange?.(); };
+globalThis.addEventListener = (t, f) => { if (t === "keydown") keydown = f; else winOn[t] = f; }; globalThis.removeEventListener = (t, f) => { if (keydown === f) keydown = null; if (winOn[t] === f) delete winOn[t]; };
 globalThis.setInterval = f => (intervals.set(++timerId, f), timerId); globalThis.clearInterval = id => intervals.delete(id);
-globalThis.setTimeout = f => (timers.set(++timerId, f), timerId); globalThis.clearTimeout = id => timers.delete(id);
+globalThis.setTimeout = (f, ms) => { if (ms >= 30000) { late.set(++timerId, f); lateMs.add(ms); } else timers.set(++timerId, f); return timerId; };
+globalThis.clearTimeout = id => { timers.delete(id); late.delete(id); };
 globalThis.AudioContext = class { constructor() { this.currentTime = 0; this.destination = {}; } resume() {} close() {}
   createOscillator() { clicks++; return { frequency: {}, connect() {}, start() {}, stop() {} }; }
   createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; } };
@@ -8881,6 +8898,7 @@ const card = () => part("talk-order"), btn = text => all(panel).find(n => n.tag 
 const rec = () => records.at(-1), live = () => records.filter(r => !r.signal.aborted && !r.done).length;
 const hear = async text => { rec().done = true; rec().resolve(text); await settle(); };
 const nothing = async (name = "NothingHeard", message = "no") => { rec().done = true; rec().reject(Object.assign(new Error(message), { name })); await settle(); };
+const lapse = async () => { for (const [id, f] of [...late]) { late.delete(id); f(); } await settle(); await fire(); };
 const sayDone = async i => { for (const s of i === undefined ? says : [says[i]]) s.done(true); await fire(); };  // no i: all that is being read
 const esc = () => { const e = { key: "Escape", prevented: false, preventDefault() { this.prevented = true; } }; keydown?.(e); return e.prevented; };
 const named = n => calls.filter(c => c[0] === n).map(c => c[1]);
@@ -8978,7 +8996,7 @@ process.exit(0);
         self.assertEqual((out["slow"], out["off"]), ("slow", None))
 
     def test_talk_order(self):
-        # the order's id goes with what was said only when its words were on screen before the recording began
+        # the order's id goes with what was said only when its words were there before the recording began
         out = self.talk_page(r"""
 const out = {};
 button.onclick(); await settle();
@@ -9017,11 +9035,80 @@ process.exit(0);
         self.assertEqual(out["card"], [False, "To the lead of Website:Fix the footer.Heard: tell website to fix the footerSendDon't send", 2])
         self.assertEqual(out["yes"], ["o1", True, "Order sent to the lead of Website."])
         self.assertEqual(out["early"], [None, "Order not sent: it was dropped."])
-        self.assertEqual(out["hiddenPage"], [None, True])
+        self.assertEqual(out["hiddenPage"], ["o1", True])  # hidden, but the read-back was spoken to its end
         self.assertEqual(out["send"], [{"talk": "T1", "order": "o1", "send": True}, True, True, "Order sent to the lead of Website."])
         self.assertEqual(out["not"], [False, True, "Order not sent to Website."])
         self.assertEqual(out["late"], [True, ["Talk: Not sent: no answer.", "Order not sent: no answer in time."]])
         self.assertEqual(out["gone"], [True, "that order is no longer waiting"])
+
+    def test_talk_yes_needs_the_words_heard_or_in_sight(self):
+        out = self.talk_page(r"""
+const out = {};
+const offer = async spoken => { await push({ a, say: "Send?", order }, { a, end: true }); for (const s of says.splice(0)) s.done(spoken); await fire(); };
+const yes = async () => { await hear("yes"); return named("say").at(-1).order ?? null; };
+button.onclick(); await settle(); await hear("tell them");
+await offer(false); out.seen = await yes();
+await offer(false); hide(true); hide(false); out.away = await yes();
+await offer(false); hide(true); out.gone = await yes(); hide(false);
+hide(true); await offer(false); hide(false); out.began = await yes();
+await offer(false); card().hidden = true; out.shut = await yes();
+await offer(true); hide(true); out.heard = await yes(); hide(false);
+// leaving the page stops the recording
+await offer(true); const r = rec(); winOn.pagehide(); await settle(); out.left = [r.signal.aborted, state(), note()];
+emit("off"); out.off = [Object.keys(docOn), Object.keys(winOn)];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual([out[k] for k in ("seen", "away", "gone", "began", "shut", "heard")], ["o1", None, None, None, None, "o1"])
+        self.assertEqual(out["left"], [True, "Paused", "The page was left, so the mic is off. Press Listen to go on."])
+        self.assertEqual(out["off"], [[], []])
+
+    def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
+        out = self.talk_page(r"""
+const out = {};
+button.onclick(); await settle();
+const backs = []; reply.say = () => new Promise(r => backs.push(r));
+await hear("tell me everything"); esc(); await settle(); await hear("shorter");
+await push({ a: 1, say: "Old." }, { a: 2, say: "Short." }, { a: 2, end: true });
+out.unnumbered = says.length;
+backs[1]({ a: 2 }); await settle(); await fire(); out.told = says.map(s => s.text);
+backs[0]({ a: 1 }); await sayDone(); await fire(); out.after = [state(), log()];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["unnumbered"], 0)
+        self.assertEqual(out["told"], ["Short."])
+        self.assertEqual(out["after"], ["Listening…", ["You: tell me everything", "You: shorter", "Talk: Short."]])
+
+    def test_talk_sends_nothing_once_ended_before_it_opened(self):
+        out = self.talk_page(r"""
+let opened; reply.open = () => new Promise(r => opened = r);
+button.onclick(); await settle(); await hear("tell website to fix the footer"); btn("End Talk").onclick(); opened({ talk: "slow" }); await settle();
+console.log(JSON.stringify([named("say"), named("close")]));
+process.exit(0);
+""")
+        self.assertEqual(out, [[], [{"talk": "slow"}]])
+
+    def test_talk_call_that_never_answers_is_given_up(self):
+        out = self.talk_page(r"""
+const out = {}, never = () => new Promise(() => {});
+const now = () => [state(), note()], listenAgain = async () => { all(panel).find(n => textOf(n) === "Listen").onclick(); await settle(); };
+reply.open = never; button.onclick(); await settle(); await lapse(); out.open = now(); btn("End Talk").onclick(); delete reply.open;
+let signal; reply.next = (args, s) => (signal = s, never());
+button.onclick(); await settle(); const first = signal; await lapse(); out.cut = [first.aborted, signal !== first]; await lapse(); await lapse(); out.next = now();
+btn("End Talk").onclick(); delete reply.next;
+button.onclick(); await settle(); reply.say = never; await hear("hello"); await lapse(); out.say = now(); delete reply.say;
+await listenAgain(); await push({ a: 1, say: "Send?", order }, { a: 1, end: true }); reply.order = never; btn("Send").onclick(); await settle(); await lapse(); out.order = log().at(-1);
+out.ms = [...lateMs];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["open"], ["Paused", "Talk didn't start: no answer in time"])
+        self.assertEqual(out["cut"], [True, True])
+        self.assertEqual(out["next"], ["Paused", "Talk's program doesn't answer: no answer in time"])
+        self.assertEqual(out["say"], ["Paused", "That didn't reach Talk: no answer in time"])
+        self.assertEqual(out["order"], "no answer in time")
+        self.assertEqual(out["ms"], [60000])  # over the calls' own limits
 
     def test_talk_stops_with_a_line(self):
         out = self.talk_page(r"""
