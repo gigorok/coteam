@@ -47,7 +47,17 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   `(музыка)`) are dropped, so silence is `""`. Not set up is the call's 400, `whisper is not set up: see the Plugins page`. Whisper runs as a child in
   the program's own process group, so core's timeout takes a wrapper's workers too; the recording is in the call's temp folder, which core
   removes. Tests put a fake in the `bin` setting; never run the real one or a model there.
-- `page.mjs` uses only the `coteam` object. It returns nothing for others. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
+- The default export returns what other plugins get from `coteam.get("voice-input")`: `record({pause, signal, onTaken})`, a promise of the words heard
+  in one recording, by the same ears as the mic button (Whisper if set up, else the browser's). Nothing is written in the box or sent, no
+  words so far are asked for, and the mic button doesn't look pressed. `pause`: seconds of quiet after speech that end it (none: the mic
+  button's, above). `signal`: an `AbortSignal` that cancels it. `onTaken`: the phrase is taken (the pause was reached), the words are being written. It rejects with an `Error` whose `name` says why and whose `message` can be
+  shown: `NothingHeard`, `NotAllowedError` (the mic was refused), `AbortError` (cancelled: the signal, a later `record()`, the mic button or
+  Conversation took the mic, or the plugin was turned off), `NotSupportedError` (no recognition here), else `Error` (it failed, or the microphone didn't answer in 2 minutes, counted again from when
+  it opens: a permission prompt left open, a recognition that never ends; the words' own limit is the call's). Call it first
+  from a click: WebKit keeps an `AudioContext` made elsewhere silent. It ends a dictation or a conversation that is going on (the words shown
+  stay in the box); typing, changing chat and Escape are the caller's to handle. `onUse(fn)` calls
+  `fn` when the chat's mic button or Conversation button is about to start, so a plugin that listens in a loop (Talk) gets out of the way.
+- `page.mjs` uses only the `coteam` object. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
   is asked through `coteam.get("spoken-summaries")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
   while the mic records, `start()` when Conversation is clicked, `read()` (true once the summary is queued; on false it asks again on a later tick) then `busy()`/`onQuiet(fn)` before listening again, `onStopped(fn)` to end
   the conversation, `lang()` for the mic's default. A call into it that throws counts as "not there" and ends the conversation. The `plugins`

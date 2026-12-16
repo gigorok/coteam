@@ -67,11 +67,17 @@ listed under Voice there.
   why its `timeout` is 80: the old way keeps 60 whatever the kept one did (the page waits 100).
 - `page.mjs` uses only the `coteam` object. Browser storage keeps the old names: `coteam.voiceon` (`1`/`0`), `coteam.voice` (a browser voice's
   `voiceURI`, or `say:Silero <name>`) and `coteam.voicelang`. The default export returns what other plugins get from
-  `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `hush()` (stop what is
-  read; the next waits for `hold(false)`), `hold(bool)` (true while a microphone records: nothing starts), `read()` (a promise, never rejected: true when a feed read that began
+  `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `say(text)` (below),
+  `hush()` (stop what is read and all that `say` was given; the next summary waits for `hold(false)`), `hold(bool)` (true while a microphone
+  records: nothing starts to sound; what is ready, a made Silero clip too, waits), `read()` (a promise, never rejected: true when a feed read that began
   after the call succeeded here and what it brought is queued; false otherwise: the read failed or timed out (the error shows like a poll's, and goes at the next good read), or nothing was asked: off, another window holds the lock), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
   `onStopped(fn)` (Stop voice, Read aloud turned off, another window took the lock, or the plugin turned off). Without the speech API in the
   browser it has no switch and `on()` is false.
+- `say(text)`: speak this now, with the chosen voice (Silero's, or the browser's where that fails), with Read aloud on or off and no name
+  before it. A promise: `true` once it has been played to its end, `false` if it was stopped (`hush()`, Stop voice, the switch turned off,
+  a pause such as a media key), couldn't be played or reported no end (a Silero clip that gets no further for 5 to 10 s is given up too). Texts given one after another play in that order, and Silero makes the next while one plays. A summary being read is cut and read
+  again after them; while a microphone records they wait. `text` is at most 1000 characters for Silero (longer goes to the browser's voice).
+  Call it first after a click on the page, or the browser may refuse the sound.
 - Test: `test_spoken_summaries_page` (a fake `coteam` object and faked speech, audio, Web Locks and clock), and the server tests for the feed and the note.
 
 ## Limits
