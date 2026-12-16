@@ -1294,7 +1294,9 @@ elif call == "audio":
         code, ctype, body = self.call("echo", {"text": "héllo ' \" $(x)"})
         self.assertEqual((code, ctype), (200, "application/json"))
         got = json.loads(body)
-        self.assertEqual(got["req"], {"settings": {"model": "/m.pt", "bin": "python3"}, "args": {"text": "héllo ' \" $(x)"}})
+        data = self.root / "plugin-data" / "prog"
+        self.assertEqual(got["req"], {"settings": {"model": "/m.pt", "bin": "python3"}, "args": {"text": "héllo ' \" $(x)"}, "data": os.path.realpath(data)})
+        self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
         self.assertEqual(got["argv"], ["echo"])  # agent text is on stdin, never in the arguments
         code, ctype, body = self.call("audio")
         self.assertEqual((code, ctype, body[:12]), (200, "audio/wav", b"RIFF....WAVE"))
@@ -9122,6 +9124,205 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         Path(f"{fake}.go").touch()
         held.join(10)
         self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
+
+    FAKE_CLI = """
+import json, sys
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+print("From the cli.")
+"""
+    FAKE_SERVER = """
+import json, os, socketserver, sys, time
+from http.server import BaseHTTPRequestHandler
+a = sys.argv[1:]
+arg = lambda k: a[a.index(k) + 1]
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps([os.getpid(), a]) + "\\n")
+mode = open(__file__ + ".mode").read() if os.path.exists(__file__ + ".mode") else ""
+if mode == "exit":
+    sys.exit(1)
+if mode == "mute":
+    time.sleep(60)
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def answer(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        self.answer(200 if self.path == arg("--request-path") + "/health" else 404, b"{}")
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path != arg("--request-path") + "/inference" or mode == "refuse":
+            return self.answer(400, b"{}")
+        if mode == "crash":
+            os._exit(1)
+        if mode == "hang":
+            time.sleep(60)
+        with open(__file__ + ".heard", "wb") as f:
+            f.write(body)
+        self.answer(200, json.dumps({"text": " [BLANK_AUDIO] From the\\n server.\\n"}).encode())
+socketserver.TCPServer.allow_reuse_address = True
+socketserver.TCPServer(("127.0.0.1", int(arg("--port"))), H).serve_forever()
+"""
+
+    def kept_whisper(self, pid="whisper", run=True, **timers):
+        """voice-input's program with these timers, a fake whisper-cli and whisper-server beside it, switched on."""
+        d = self.tmp / "whisper.cpp"
+        d.mkdir()
+        for name, source in (("whisper-cli", self.FAKE_CLI), ("whisper-server", self.FAKE_SERVER)):
+            (d / name).write_text(f"#!{sys.executable}\n{source}")
+            (d / name).chmod(0o755)
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        source = (ROOT / "plugins" / "voice-input" / "server.py").read_text()
+        for name, value in timers.items():
+            source, n = re.subn(rf"(?m)^{name} = \d+", f"{name} = {value}", source)
+            self.assertEqual(n, 1, name)
+        self.plugin(pid, {"api": 1, "settings": [{"key": "bin", "type": "program"}, {"key": "model", "type": "file"}],
+                          "calls": {"transcribe": {"timeout": 60, "wait": 0}}, **({"run": True} if run else {})}, server_py=source)
+        self.env["COTEAM_RUN_SECOND"] = "0.05"
+        self.background_api()
+        data = self.root / "plugin-data" / pid
+        wav = b"RIFF\x04\0\0\0WAVEdata"
+
+        def switch(on=True, **settings):
+            self.assertEqual(self.web("/api/plugin", {"id": pid, "on": on, "settings": {"bin": str(d / "whisper-cli"), "model": str(model), **settings}})[0], 200)
+
+        def ask():
+            code, _, body = self.call("transcribe", {"audio": base64.b64encode(wav).decode(), "lang": "ru-RU", "prompt": "coteam, саннет"}, pid)
+            self.assertEqual(code, 200, body)
+            return json.loads(body)["text"]
+
+        def lines(name):
+            log = d / f"{name}.log"
+            return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+
+        switch()
+        if run:
+            self.wait_for((data / "whisper.sock").exists, "the program that stays")
+        return types.SimpleNamespace(dir=d, model=model, data=data, wav=wav, ask=ask, switch=switch, starts=lambda: lines("whisper-server"), runs=lambda: lines("whisper-cli"))
+
+    def direct(self, data, *reqs):
+        """What the program that stays replies to these lines, all connected before the first is answered."""
+        socks, here = [], os.getcwd()
+        os.chdir(data)  # as the program's client does: the whole path is too long for a socket
+        try:
+            for _ in reqs:
+                socks.append(socket.socket(socket.AF_UNIX))
+                socks[-1].settimeout(20)
+                socks[-1].connect("whisper.sock")
+        finally:
+            os.chdir(here)
+        replies = []
+        for s, req in zip(socks, reqs):
+            s.sendall(req + b"\n")
+        for s in socks:
+            with s, s.makefile("rb") as f:
+                replies.append(f.read())
+        return replies
+
+    def test_whisper_is_kept_loaded(self):
+        w = self.kept_whisper("whisper-" + "x" * 23)  # a data folder too long for a socket's path
+        self.assertGreater(len(str(w.data / "whisper.sock")), 104)
+        self.assertEqual(stat.S_IMODE(w.data.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((w.data / "whisper.sock").lstat().st_mode) & 0o077, 0)
+        self.assertEqual(w.starts(), [])  # nothing is loaded until the first use
+        self.assertEqual((w.ask(), w.ask()), ("From the server.", "From the server."))
+        (pid, args), = w.starts()
+        self.assertEqual(args, ["-m", str(w.model), "--host", "127.0.0.1", "--port", args[5], "--request-path", args[7], "-bs", "5", "-bo", "5", "-nt"])
+        self.assertRegex(args[7], "^/[0-9a-f]{32}$")
+        heard = (w.dir / "whisper-server.heard").read_bytes()
+        for part in (w.wav, b'name="language"\r\n\r\nru\r\n', 'name="prompt"\r\n\r\ncoteam, саннет\r\n'.encode(), b'name="response_format"\r\n\r\njson\r\n'):
+            self.assertIn(part, heard)
+        self.assertEqual(w.runs(), [])
+        self.assertEqual(sorted(p.name for p in w.data.iterdir()), ["whisper.sock"])  # nothing of a recording is left
+
+        # what reaches the socket names no program to run; junk ends only its own connection; two at once are both answered
+        good = json.dumps({"exe": str(w.dir / "whisper-cli"), "model": str(w.model), "lang": "ru", "prompt": "", "audio": base64.b64encode(w.wav).decode()}).encode()
+        other = good.replace(b"whisper-cli", b"elsewhere/whisper-cli")
+        said = json.dumps({"text": " [BLANK_AUDIO] From the\n server.\n"}).encode()
+        self.assertEqual(self.direct(w.data, other, b"[" * 100000, b"junk", good, good), [b"", b"", b"", said, said])
+        self.assertEqual(len(w.starts()), 1)
+
+        # the model file replaced, and another model in the settings: a new server each time, the old one gone
+        w.model.write_bytes(b"model two")
+        self.assertEqual((w.ask(), len(w.starts())), ("From the server.", 2))
+        self.assertFalse(self.alive(pid))
+        second = self.tmp / "ggml2.bin"
+        second.write_bytes(b"m")
+        w.switch(model=str(second))
+        self.wait_for(lambda: w.ask() and w.starts()[-1][1][1] == str(second), "the new model")
+        self.wait_for(lambda: not self.alive(w.starts()[1][0]), "the old server to go")
+
+    def test_an_idle_whisper_server_is_freed(self):
+        w = self.kept_whisper(IDLE=1)
+        self.assertEqual(w.ask(), "From the server.")
+        pid = w.starts()[0][0]
+        self.wait_for(lambda: not self.alive(pid), "the idle server to be freed")
+        self.assertEqual((w.ask(), len(w.starts())), ("From the server.", 2))
+        # recordings that come around the moment it is freed are answered, by the one or the other
+        for wait in (0.9, 1.0, 1.05, 1.1):
+            time.sleep(wait)
+            self.assertEqual(w.ask(), "From the server.")
+        self.assertEqual(w.runs(), [])
+
+    def test_a_whisper_server_that_fails_leaves_the_recording_to_whisper_cli(self):
+        w = self.kept_whisper(START=2, HEAR=2)
+        mode = w.dir / "whisper-server.mode"
+        for i, how in enumerate(("exit", "mute", "crash", "hang", "refuse")):
+            mode.write_text(how)
+            w.model.write_bytes(b"m" * (i + 2))  # a changed model is tried again at once
+            before, ran = len(w.starts()), len(w.runs())
+            self.assertEqual((w.ask(), w.ask()), ("From the cli.", "From the cli."), how)
+            self.assertEqual((len(w.starts()), len(w.runs())), (before + 1, ran + 2), how)  # no second start: no restart loop
+            if how != "refuse":  # that one is well, it only didn't take this recording
+                self.wait_for(lambda: not self.alive(w.starts()[-1][0]), f"the server to go ({how})")
+        lines = [x for p in self.plugins_api()[0].values() if p["id"] == "whisper" for x in p["run"]["lines"]]
+        self.assertEqual(set(lines), {"whisper-server failed; recordings go to whisper-cli for a while"})  # no text heard, no path
+        mode.write_text("")
+        w.model.write_bytes(b"well again")
+        self.assertEqual(w.ask(), "From the server.")
+        # no whisper-server beside whisper-cli: as before
+        (w.dir / "whisper-server").unlink()
+        self.assertEqual(w.ask(), "From the cli.")
+
+    def test_without_the_program_that_stays_whisper_cli_hears_as_ever(self):
+        w = self.kept_whisper(run=False)
+        self.assertEqual((w.ask(), w.starts()), ("From the cli.", []))
+        w.data.mkdir(parents=True, exist_ok=True)
+        (w.data / "whisper.sock").write_text("")  # a stale file where the socket would be
+        self.assertEqual(w.ask(), "From the cli.")
+
+    def test_no_whisper_server_stays_behind(self):
+        w = self.kept_whisper()
+
+        def loaded():
+            self.wait_for(lambda: w.ask() == "From the server.", "the server to answer")
+            return w.starts()[-1][0]
+
+        def gone(pid, why):
+            self.wait_for(lambda: not self.alive(pid), f"the server to go ({why})")
+
+        pid = loaded()
+        w.switch(on=False)
+        gone(pid, "switched off")
+        w.switch()
+        pid = loaded()
+        w.switch(model=str(self.tmp / "ggml.bin"), bin=str(w.dir / "whisper-cli"))  # a save starts the program again
+        gone(pid, "restarted")
+        pid = loaded()
+        os.kill(int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True).stdout), signal.SIGKILL)
+        gone(pid, "the program that stays was killed")
+        for sig in (signal.SIGTERM, signal.SIGKILL):  # coteam quit, and killed
+            pid = loaded()
+            self.api_server.send_signal(sig)
+            self.api_server.wait(10)
+            gone(pid, sig.name)
+            if sig == signal.SIGTERM:
+                self.background_api()
 
     def test_the_programs_answer_odd_input_with_one_line(self):
         model = self.tmp / "ggml.bin"

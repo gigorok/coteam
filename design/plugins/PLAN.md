@@ -142,7 +142,8 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 ### Server side: a separate program per call
 
 `POST /api/plugin-call {id, call, args}` runs
-`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as one line of JSON on stdin. Its stdout is
+`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …, "data": …}` as one line of JSON on stdin (`data` is the plugin's
+data folder, as a program that stays gets it). Its stdout is
 the reply; a non-zero exit is an error, with the last line of stderr as the text. It runs from `aside` (a thread),
 through `run_group` (own process group, killed at the timeout, and when the program ends, so a worker it left goes too), one call at a time per plugin and call name.
 Each call gets a temp folder of its own as `TMPDIR`, which core removes when the call is over however it ended (done, error, timeout, switched off), after the group is killed and before the call's lock is released; a program needs no timeout or SIGTERM handler for its files.
@@ -155,7 +156,9 @@ Each call gets a temp folder of its own as `TMPDIR`, which core removes when the
 | Secrets, access | secrets come on stdin, not seen in `ps`; acts as the human's user | the same, plus all of coteam's memory |
 | Cost | about 0.05 s to start (measured) | none |
 
-Silero takes about 2 s a call (its note in `views.py`), so 0.05 s does not matter. Both tools already run once per call today.
+Silero takes about 2 s a call, so 0.05 s does not matter. Loading a model is what costs: a plugin that wants to keep one loaded has a program that
+stays (`"run": true`, see Telegram below), which its calls reach over a private Unix socket in `data`, and does the work in the call itself where
+that fails. Voice input does so with `whisper-server`. Core knows nothing of it.
 
 ### Turns: data only
 
