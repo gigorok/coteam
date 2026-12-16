@@ -1,12 +1,26 @@
 # Talk
 
 You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
-team's lead as an order, after you say yes. Off until you switch it on on the Plugins page.
+team's lead as an order, after you say yes or press Send. Off until you switch it on on the Plugins page.
+
+## Using it
+
+Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Then
+press **◉ Talk** in the bottom bar. The panel opens and listens.
+
+- Speak. After 0.8 s of quiet what you said is taken (a short click), answered aloud, and Talk listens again. The quiet is **Pause** (0.3 to 5 s)
+  in Talk's row on the Plugins page.
+- To cut an answer short, press **Stop and listen** or Escape.
+- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+- After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
+- The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
+- **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits.
+errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
+Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
 

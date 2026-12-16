@@ -143,7 +143,7 @@ while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
 A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
 `plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
-three, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
+four, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
 is off until you turn it on from the Plugins page (in the rail, or Cmd+K). Each row there opens on its details and settings, and says why one
 can't run. For a plugin that runs code, the first press of On on a closed row only opens it with the trust text; press again to switch it on.
 
@@ -156,6 +156,9 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
+- **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude Haiku, on the same login) that
+  knows what the teams are doing and answers aloud in a few seconds. It needs Voice input and Spoken summaries on. An order goes to a lead only
+  after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has
   answered, with a short summary of the answer: while it is on, every answer to you is asked to end with one, which costs some tokens. Each team gets a topic of its own in your chat with the bot, and what you write there goes to that team's lead. **So whoever holds your unlocked phone or Telegram account can give your leads orders, and leads run commands on this computer.** Telegram can read what is sent and what you write.
 
@@ -175,8 +178,8 @@ export default function (coteam) {
 ```
 
 `coteam` also has events (`send`, `sent`, `typed`, `tick`, `off` and more), the open chat, a plugin's settings and programs, and a way to add to the
-status bar and to its own row on the Plugins page. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the two
-shipped plugins are working examples.
+status bar and to its own row on the Plugins page. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the shipped
+plugins are working examples.
 
 #### Colour themes
 
