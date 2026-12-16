@@ -43,7 +43,10 @@ def system_prompt(name, m):
         "To message another member run `coteam say <name> \"text\"`. It returns at once; their final answer comes "
         "back to you later as a new message. Your own final answer to a member's message is delivered to them "
         "automatically, so don't `coteam say` your answer back. A [reply from X] needs no acknowledgement; "
-        "only message them again when you need something new. `coteam ls` lists the team.",
+        "only message them again when you need something new. "
+        + ("" if name == "lead" else "Your final answer to a [reply from lead] goes to the lead too, as it may give you work: "
+           "keep it to a line when there is nothing to report. ")
+        + "`coteam ls` lists the team.",
         "When you name a team member in a message, write @name (e.g. @qa); the page highlights it.",
         "When you need the human (not a member) to choose between options, put a ```choice block in your message, one per "
         "question: the question on the first line, then 2+ \"- option\" lines; end at most one with \" (recommended)\" "

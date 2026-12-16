@@ -456,7 +456,7 @@ TURN_IN_LINE = re.compile(r'"turn": "([0-9a-f]{12})"')  # as log() writes it
 def log_marks(name):
     """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
     with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
-    human started (a result's `to` is "you" after a member's reply too)."""
+    human started (a result's `to` is "you" after another member's reply too, not after the lead's)."""
     p = path("logs", f"{name}.jsonl")
     try:
         st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
