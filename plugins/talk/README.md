@@ -18,7 +18,7 @@ errors, the start of each member's last answer) goes to Claude, on the same logi
   the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
 - The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
   then (archived and restored, or made anew under the same id) is not sent.
-- A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see and confirm.
+- A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
 - The talk itself is saved nowhere. Orders and answers are in the leads' chats.
 
 ## The program and its calls (for the page)
@@ -39,8 +39,9 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
-  open (it is described in full). `order`: the id of the order on screen, **only if the page has shown its words** (the read-back item has
-  arrived and is visible). A yes without it sends nothing. Returns at once; the answer comes through `next`.
+  open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
+  read-back was spoken to its end before the recording began, or its words were visible during the whole recording** (a hidden page or
+  a shut card at any moment cancels that). A yes without it sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
   waiting.

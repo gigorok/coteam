@@ -344,7 +344,7 @@ class Talk:
                 return over
             talk, said, self.lang = self.id, phrase(text), lang_of(text)
             order, a = self.take_order()
-            # the yes counts only for an order whose words the page has had and shows: it names it
+            # the yes counts only for an order whose words you have seen or heard: the page says so by naming it
             yes = bool(order) and said in YES and args.get("order") == order["id"] and bool(order["until"]) and time.monotonic() <= order["until"]
             if not yes:
                 if order:
