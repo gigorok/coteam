@@ -113,7 +113,7 @@ and changes any app setting would lose every plugin's switch and paths. The cost
     {"key": "python", "label": "Python", "type": "file", "hint": "Full path to the venv's python"},
     {"key": "model",  "label": "Model",  "type": "file", "hint": "Full path to v5_6_ru.pt"}
   ],
-  "calls": {"speak": {"timeout": 60, "wait": 10, "reply": "audio/wav"}},
+  "calls": {"speak": {"timeout": 80, "wait": 10, "reply": "audio/wav"}},
   "turn": {
     "note": "[coteam: the human also hears a spoken summary … end with <voice>...</voice> … in {lang} …{gender}]",
     "fields": {
@@ -142,7 +142,8 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 ### Server side: a separate program per call
 
 `POST /api/plugin-call {id, call, args}` runs
-`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as one line of JSON on stdin. Its stdout is
+`<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …, "data": …}` as one line of JSON on stdin (`data` is the plugin's
+data folder, as a program that stays gets it). Its stdout is
 the reply; a non-zero exit is an error, with the last line of stderr as the text. It runs from `aside` (a thread),
 through `run_group` (own process group, killed at the timeout, and when the program ends, so a worker it left goes too), one call at a time per plugin and call name.
 Each call gets a temp folder of its own as `TMPDIR`, which core removes when the call is over however it ended (done, error, timeout, switched off), after the group is killed and before the call's lock is released; a program needs no timeout or SIGTERM handler for its files.
@@ -155,7 +156,11 @@ Each call gets a temp folder of its own as `TMPDIR`, which core removes when the
 | Secrets, access | secrets come on stdin, not seen in `ps`; acts as the human's user | the same, plus all of coteam's memory |
 | Cost | about 0.05 s to start (measured) | none |
 
-Silero takes about 2 s a call (its note in `views.py`), so 0.05 s does not matter. Both tools already run once per call today.
+Silero takes about 2 s a call, so 0.05 s does not matter. Loading a model is what costs: a plugin that wants to keep one loaded has a program that
+stays (`"run": true`, see Telegram below), which its calls reach over a private Unix socket in `data`, and does the work in the call itself where
+that fails. Spoken summaries does so with Silero's Python. Core knows nothing of it. Such a call's
+`timeout` is its own way's time plus what it gives the loaded one (20 s for Silero), so a hung one takes nothing from the fallback. A data
+folder that can't be made or opened is left out of the line: the call runs without `data`.
 
 ### Turns: data only
 
@@ -410,7 +415,7 @@ voice, but nothing asks for it.
 - **Check:** the Silero and Whisper tests, now against the programs, with the fake Python and fake Whisper; never the real tools.
   `rg -i 'voice|whisper|silero'` over `coteam_lib` finds nothing.
 - **Done (branch back-plugin-programs). What steps 6 and 7 put in the manifests:**
-  - spoken-summaries: settings `python` (`file`) and `model` (`file`). Calls: `speak` `{timeout: 60, wait: 10, reply: "audio/wav"}`, args
+  - spoken-summaries: settings `python` (`file`) and `model` (`file`). Calls: `speak` `{timeout: 80, wait: 10, reply: "audio/wav"}`, args
     `{voice: "Silero xenia", text}` (text 1 to 1000 characters) -> WAV bytes; `voices` `{timeout: 5}` (wait 0, JSON), args `{}` ->
     `[{name, lang: "ru_RU"}]`, `[]` while not set up (an extra call: the page's voice list comes from it, as `/api/voices` did).
   - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
@@ -444,6 +449,8 @@ to write a plugin with one button, in a scratch home.
 | 3 | Telegram tells you: `secret` settings (S), answers and "needs you" in the feed (S), long-running programs (M), the plugin (M) | M-L | stage 1 |
 | 4 | Telegram writes for you: the "via Telegram" mark (S), the plugin's half that writes (M) | M | stage 3 |
 | 5 | Translation: the function and the loader (M), then five branches, one per page script (S to M each), the first language (M) | L | stage 1 |
+
+A fast voice conversation with a small model in front of the leads has a plan of its own, with measured times: [TALK.md](TALK.md).
 
 This is the recommended order. 2 and 5 depend on nothing but stage 1, so they can change places. Section 6 has the designs.
 Theme comes first as it is the smallest and the first user of "data only". Translation comes last as it costs the most and goes on costing.

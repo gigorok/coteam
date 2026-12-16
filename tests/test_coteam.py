@@ -1282,6 +1282,13 @@ elif call == "audio":
         code, headers, body = self.web("/api/plugin-call", {"id": plugin, "call": name, "args": args})
         return code, headers["Content-Type"], body
 
+    def test_a_plugin_data_folder_that_cant_be_made_blocks_no_call(self):
+        self.calling_plugin()
+        (self.root / "plugin-data").write_text("in the way")
+        code, _, body = self.call("echo", {"text": "x"})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(sorted(json.loads(body)["req"]), ["args", "settings"])
+
     def alive(self, pid):
         try:
             os.kill(pid, 0)
@@ -1294,7 +1301,9 @@ elif call == "audio":
         code, ctype, body = self.call("echo", {"text": "héllo ' \" $(x)"})
         self.assertEqual((code, ctype), (200, "application/json"))
         got = json.loads(body)
-        self.assertEqual(got["req"], {"settings": {"model": "/m.pt", "bin": "python3"}, "args": {"text": "héllo ' \" $(x)"}})
+        data = self.root / "plugin-data" / "prog"
+        self.assertEqual(got["req"], {"settings": {"model": "/m.pt", "bin": "python3"}, "args": {"text": "héllo ' \" $(x)"}, "data": os.path.realpath(data)})
+        self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
         self.assertEqual(got["argv"], ["echo"])  # agent text is on stdin, never in the arguments
         code, ctype, body = self.call("audio")
         self.assertEqual((code, ctype, body[:12]), (200, "audio/wav", b"RIFF....WAVE"))
@@ -5678,7 +5687,7 @@ const out = {};
 {
   const t = setup({ voice: "say:Silero baya" }); const api = await t.start(); t.feedFn = feedOf([item("Slow.")]);
   t.callFn = (name, args, signal) => name === "voices" ? Promise.resolve([]) : new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted"))));
-  await t.fire("tick"); await adv(79000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
+  await t.fire("tick"); await adv(99000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
 }
 // a browser that never says end: over a few seconds after it stops speaking
 {
@@ -8310,7 +8319,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertFalse(os.path.exists(tmpd.read_text().strip()), why)
         self.assertFalse(os.path.exists(last.read_text().strip()), why)
 
-    SILERO = {"speak": {"timeout": 60, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
+    SILERO = {"speak": {"timeout": 80, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
 
     def test_silero_program(self):
         fake, model = self.tmp / "python", self.tmp / "ru.pt"
@@ -9122,6 +9131,261 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         Path(f"{fake}.go").touch()
         held.join(10)
         self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
+
+    def direct(self, data, *reqs, sock="silero.sock"):
+        """What the program that stays replies to these lines, all connected before the first is answered."""
+        socks, here = [], os.getcwd()
+        os.chdir(data)  # as the program's client does: the whole path is too long for a socket
+        try:
+            for _ in reqs:
+                socks.append(socket.socket(socket.AF_UNIX))
+                socks[-1].settimeout(20)
+                socks[-1].connect(sock)
+        finally:
+            os.chdir(here)
+        replies = []
+        for s, req in zip(socks, reqs):
+            s.sendall(req + b"\n")
+        for s in socks:
+            with s, s.makefile("rb") as f:
+                replies.append(f.read())
+        return replies
+
+    def nothing_stays_behind(self, w, use):
+        """`use()` loads the model and gives the loaded process's pid. It must go however the program that stays is ended."""
+        def gone(pid, why):
+            self.wait_for(lambda: not self.alive(pid), f"the loaded one to go ({why})")
+
+        pid = use()
+        w.switch(on=False)
+        gone(pid, "switched off")
+        w.switch()
+        pid = use()
+        w.switch()  # a save starts the program again
+        gone(pid, "restarted")
+        pid = use()
+        os.kill(int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True).stdout), signal.SIGKILL)
+        gone(pid, "the program that stays was killed")
+        for sig in (signal.SIGTERM, signal.SIGKILL):  # coteam quit, and killed
+            pid = use()
+            self.api_server.send_signal(sig)
+            self.api_server.wait(10)
+            gone(pid, sig.name)
+            if sig == signal.SIGTERM:
+                self.background_api()
+
+    # stands in for the Silero venv's Python: runs coteam's real SILERO_PY, both ways, with a torch of its own
+    FAKE_TORCH = """
+import json, os, sys, time, types
+code, argv = sys.argv[3], sys.argv[4:]
+with open(__file__ + ".log", "a") as f:
+    f.write(json.dumps([os.getpid(), argv]) + "\\n")
+kept = len(argv) == 1
+mode = open(__file__ + ".mode").read() if kept and os.path.exists(__file__ + ".mode") else ""
+if mode == "exit":
+    sys.exit(1)
+if mode == "mute":
+    time.sleep(60)
+if not kept and os.path.exists(__file__ + ".sleep"):
+    time.sleep(float(open(__file__ + ".sleep").read()))
+class Audio:
+    def __init__(self, samples):
+        self.samples = samples
+    def clamp(self, lo, hi):
+        return self
+    def __mul__(self, n):
+        return self
+    def short(self):
+        return self
+    def tolist(self):
+        return self.samples
+class Model:
+    def apply_tts(self, text, speaker, sample_rate):
+        if mode == "crash":
+            os._exit(1)
+        if mode == "hang":
+            time.sleep(60)
+        if mode == "refuse":
+            raise ValueError(text)
+        print("torch says something")  # not into the replies
+        os.write(1, b"and so does its C code")
+        return Audio([len(text), len(speaker), sample_rate // 1000])
+torch = sys.modules["torch"] = types.ModuleType("torch")
+torch.package = types.SimpleNamespace(PackageImporter=lambda path: types.SimpleNamespace(load_pickle=lambda *a: Model()))
+sys.argv = ["-c", *argv]
+exec(compile(code, "silero", "exec"), {})
+"""
+
+    def kept_silero(self, run=True, limit=60, **timers):
+        """spoken-summaries' program with these timers and a fake Silero Python, switched on."""
+        python, model = self.tmp / "python", self.tmp / "ru.pt"
+        python.write_text(f"#!{sys.executable}\n{self.FAKE_TORCH}")
+        python.chmod(0o755)
+        model.write_bytes(b"m")
+        source = (ROOT / "plugins" / "spoken-summaries" / "server.py").read_text()
+        for name, value in timers.items():
+            source, n = re.subn(rf"(?m)^{name} = \d+", f"{name} = {value}", source)
+            self.assertEqual(n, 1, name)
+        self.plugin("silero", {"api": 1, "settings": [{"key": "python", "type": "file"}, {"key": "model", "type": "file"}],
+                               "calls": {**self.SILERO, "speak": {**self.SILERO["speak"], "timeout": limit}}, **({"run": True} if run else {})}, server_py=source)
+        self.env["COTEAM_RUN_SECOND"] = "0.05"
+        self.background_api()
+        data = self.root / "plugin-data" / "silero"
+
+        def switch(on=True):
+            self.assertEqual(self.web("/api/plugin", {"id": "silero", "on": on, "settings": {"python": str(python), "model": str(model)}})[0], 200)
+
+        def speak(text="Да. Это тест.", voice="xenia"):
+            code, ctype, body = self.call("speak", {"voice": f"Silero {voice}", "text": text}, "silero")
+            self.assertEqual((code, ctype, body[:4]), (200, "audio/wav", b"RIFF"), body)
+            return body
+
+        starts = lambda: [json.loads(x) for x in Path(f"{python}.log").read_text().splitlines()] if Path(f"{python}.log").exists() else []
+        switch()
+        if run:
+            self.wait_for((data / "silero.sock").exists, "the program that stays")
+        return types.SimpleNamespace(python=python, model=model, data=data, speak=speak, switch=switch, starts=starts,
+                                     loads=lambda: [len(x[1]) for x in starts()])  # 1: kept loaded, 3: loaded for one answer
+
+    def test_silero_is_kept_loaded(self):
+        w = self.kept_silero()
+        self.assertEqual(stat.S_IMODE((w.data / "silero.sock").lstat().st_mode) & 0o077, 0)
+        self.assertEqual(w.starts(), [])  # nothing is loaded until the first use
+        first, other = w.speak(), w.speak(voice="baya")  # another voice needs no new load
+        self.assertEqual((w.speak(), w.loads()), (first, [1]))
+        self.assertNotEqual(first, other)
+        self.assertEqual(sorted(p.name for p in w.data.iterdir()), ["silero.sock"])  # nothing of an answer is left
+        # what reaches the socket names no program to run; junk ends only its own connection; two at once are both answered
+        good = json.dumps({"python": str(w.python), "model": str(w.model), "speaker": "xenia", "lines": ["да.", "это тест."]}).encode()
+        replies = self.direct(w.data, good.replace(str(w.python).encode(), b"/bin/sh"), good.replace(b"xenia", b"nobody"), b"junk", good, good)
+        self.assertEqual(replies, [b"", b"", b"", first, first])
+        self.assertEqual(w.loads(), [1])
+        w.model.write_bytes(b"model two")  # replaced: loaded again, the old one gone
+        self.assertEqual((w.speak(), w.loads()), (first, [1, 1]))
+        self.assertFalse(self.alive(w.starts()[0][0]))
+        # the same words either way
+        (w.data / "silero.sock").unlink()
+        self.assertEqual((w.speak(), w.loads()), (first, [1, 1, 3]))
+
+    def test_half_an_answer_from_the_kept_silero_is_not_taken(self):
+        ask = self.program_module("spoken-summaries").ask
+        data = self.tmp / "d"
+        data.mkdir()
+        here = os.getcwd()
+        with socket.socket(socket.AF_UNIX) as s:
+            os.chdir(data)
+            try:
+                s.bind("silero.sock")
+            finally:
+                os.chdir(here)
+            s.listen(1)
+            wav = b"RIFF" + (92).to_bytes(4, "little") + b"x" * 92
+            for sent, got in ((wav, wav), (wav[:60], None), (b"", None)):
+                def answer(sent=sent):
+                    conn = s.accept()[0]
+                    with conn, conn.makefile("rb") as f:
+                        f.readline()
+                        conn.sendall(sent)
+                t = threading.Thread(target=answer)
+                t.start()
+                self.assertEqual(ask(str(data), {}), got)
+                t.join(5)
+        self.assertEqual(os.getcwd(), here)
+
+    def test_an_idle_silero_is_freed(self):
+        w = self.kept_silero(IDLE=1)
+        first = w.speak()
+        pid = w.starts()[0][0]
+        self.wait_for(lambda: not self.alive(pid), "the idle model to be freed")
+        self.assertEqual((w.speak(), w.loads()), (first, [1, 1]))
+        for wait in (0.9, 1.0, 1.05, 1.1):  # answers that come around the moment it is freed are rendered by the one or the other
+            time.sleep(wait)
+            self.assertEqual(w.speak(), first)
+        self.assertNotIn(3, w.loads())
+
+    def test_a_kept_silero_that_fails_leaves_the_answer_to_a_new_one(self):
+        w = self.kept_silero(START=2, RENDER=2)
+        mode = Path(f"{w.python}.mode")
+        first = None
+        for i, how in enumerate(("exit", "mute", "crash", "hang", "refuse")):
+            mode.write_text(how)
+            w.model.write_bytes(b"m" * (i + 2))  # a changed model is tried again at once
+            before = len(w.starts())
+            got = (w.speak(), w.speak())
+            first = first or got[0]
+            self.assertEqual(got, (first, first), how)
+            self.assertEqual(w.loads()[before:], [1, 3, 3], how)  # one kept load for two answers: no restart loop
+            if how != "refuse":  # that one is well, it only didn't render these
+                self.wait_for(lambda: not self.alive(w.starts()[before][0]), f"the kept one to go ({how})")
+        lines = [x for p in self.plugins_api()[0].values() if p["id"] == "silero" for x in p["run"]["lines"]]
+        self.assertEqual(set(lines), {"the kept Silero failed; it is loaded for each answer for a while"})  # no text, no path
+
+    def test_without_the_program_that_stays_silero_is_loaded_for_each_answer(self):
+        w = self.kept_silero(run=False)
+        self.assertEqual(w.starts(), [])
+        w.speak()
+        self.assertEqual(w.loads(), [3])
+
+    def test_no_silero_stays_behind(self):
+        w = self.kept_silero()
+
+        def use():
+            before = len(w.starts())
+
+            def loaded():  # a call that comes before the program is ready loads the model itself
+                w.speak()
+                return any(len(argv) == 1 for _, argv in w.starts()[before:])
+            self.wait_for(loaded, "a kept one")
+            return next(pid for pid, argv in reversed(w.starts()) if len(argv) == 1)
+
+        self.nothing_stays_behind(w, use)
+
+    # the old way alone takes 4 s of its 5, the hung loaded one takes 2 before it, and the call's timeout is 5 + their limit 4
+    def test_a_hung_silero_leaves_a_new_one_its_whole_time(self):
+        w = self.kept_silero(limit=9, START=2, RENDER=2)
+        Path(f"{w.python}.mode").write_text("hang")
+        Path(f"{w.python}.sleep").write_text("4")
+        w.speak()
+        self.assertEqual(w.loads(), [1, 3])
+
+    def silero_program(self):
+        spec = importlib.util.spec_from_file_location("kept_silero", ROOT / "plugins" / "spoken-summaries" / "server.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_kept_silero_gets_one_time_limit_for_all_of_a_call(self):
+        module = self.silero_program()
+        module.WAIT = 1
+        data, here = self.tmp / "d", os.getcwd()
+        data.mkdir()
+        with socket.socket(socket.AF_UNIX) as server:
+            os.chdir(data)
+            try:
+                server.bind("silero.sock")
+            finally:
+                os.chdir(here)
+            server.listen(1)
+
+            def trickle():  # never silent for as long as the limit, and never done in time
+                conn = server.accept()[0]
+                with conn, contextlib.suppress(OSError):
+                    for _ in range(20):
+                        time.sleep(0.2)
+                        conn.sendall(b" ")
+
+            t = threading.Thread(target=trickle)
+            t.start()
+            started = time.monotonic()
+            self.assertIsNone(module.ask(str(data), {"x": "y"}))
+            self.assertLess(time.monotonic() - started, 3)
+            t.join(10)
+
+    def test_a_spoken_call_and_its_page_leave_room_for_the_loaded_model_and_the_old_way(self):
+        spec = json.loads((ROOT / "plugins" / "spoken-summaries" / "plugin.json").read_text())["calls"]["speak"]
+        self.assertEqual(spec["timeout"], 60 + self.silero_program().WAIT)
+        page = int(re.search(r"SPEAK_WAIT = (\d+)", (ROOT / "plugins" / "spoken-summaries" / "page.mjs").read_text())[1])
+        self.assertGreater(page, (spec["timeout"] + spec["wait"]) * 1000)
 
     def test_the_programs_answer_odd_input_with_one_line(self):
         model = self.tmp / "ggml.bin"

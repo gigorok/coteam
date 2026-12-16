@@ -570,18 +570,24 @@ def _back_off(r):
     r.delay = min(2 * r.delay, RUN_MAX)
 
 
+def _data_dir(pid):
+    """plugin-data/<id>, made if it isn't there, for the user only: what `data` in a program's input names."""
+    data = core.ROOT / "plugin-data" / pid
+    for d in (data.parent, data):
+        fd = dir_fd(d, make=True)
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+    return data
+
+
 def _start(r, pid):
     """The program under watch.py, which ends it when our end of its stdin closes, by us or by our death."""
     program, line, secrets = r.key
     r.started, r.stopping = time.monotonic(), False
     try:
-        data = core.ROOT / "plugin-data" / pid
-        for d in (data.parent, data):
-            fd = dir_fd(d, make=True)
-            try:
-                os.fchmod(fd, 0o700)
-            finally:
-                os.close(fd)
+        data = _data_dir(pid)
         with open_safe(data.with_name(f"{pid}.lock"), "a", 0o600) as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one copy, also with two servers on a root
@@ -998,7 +1004,7 @@ def _call_start(c):
 
 
 def plugin_call(pid, call, args):
-    """POST /api/plugin-call: runs `python -I <folder>/server.py <call>` with {"settings", "args"} as one line of JSON on stdin and
+    """POST /api/plugin-call: runs `python -I <folder>/server.py <call>` with {"settings", "args", "data"} as one line of JSON on stdin and
     gives its stdout back as (body, content type): JSON that parses, or audio/…, never anything else. A plugin that is off, a call
     it doesn't have, a second call while one runs (after `wait` s), a non-zero exit, a timeout and too much output are Err."""
     if not isinstance(pid, str) or not isinstance(call, str):
@@ -1028,7 +1034,12 @@ def plugin_call(pid, call, args):
                 raise Err(f"{pid} was turned off")  # shortcut: a call already running on another server ends at its own timeout, not at the switch
             secrets = secret_state()[0]
             try:  # the settings as they are now, not as they were before the call waited
-                line = json.dumps({"settings": _settings_of(it["m"], pid, now, secrets), "args": args}, allow_nan=False) + "\n"
+                req = {"settings": _settings_of(it["m"], pid, now, secrets), "args": args}
+                try:
+                    req["data"] = str(_data_dir(pid))
+                except (OSError, Err):  # can't be made or opened: only a program that needs it should suffer, so it goes without
+                    pass
+                line = json.dumps(req, allow_nan=False) + "\n"
             except (ValueError, RecursionError):
                 raise Err("the call's arguments are not JSON")
             if len(line) > CALL_IN_MAX:
