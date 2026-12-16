@@ -118,7 +118,7 @@ changes apply to existing members from their next turn.
 
 ### App settings
 
-Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Templates and Plugins have tabs of their own.
+Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Templates has a tab of its own.
 
 - **Theme:** auto, light or dark, for this browser.
 - **Colours:** coteam's own (the default) or a [colour theme](#colour-themes), for every browser.
@@ -144,7 +144,8 @@ while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
 `plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
 two, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
-is off until you turn it on in Settings > Plugins, where each has its own settings and shows why it can't run.
+is off until you turn it on from the Plugins page (in the rail, or Cmd+K). Each row there opens on its details and settings, and says why one
+can't run. For a plugin that runs code, the first press of On on a closed row only opens it with the trust text; press again to switch it on.
 
 A plugin other than a colour theme runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
 trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), then turn that one off.
@@ -172,14 +173,14 @@ export default function (coteam) {
 ```
 
 `coteam` also has events (`send`, `sent`, `typed`, `tick`, `off` and more), the open chat, a plugin's settings and programs, and a way to add to the
-status bar and Settings. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the two
+status bar and to its own row on the Plugins page. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the two
 shipped plugins are working examples.
 
 #### Colour themes
 
 Settings > General > Colours offers coteam's own colours and the themes: **Walnut** (brown and cream), **High contrast** (black
 and white, strong lines) and **Dusk** (soft plum greys, for evenings). Each has a dark and a light half, so Auto, Light and Dark
-work as before. A theme is a plugin that is only colours and runs no code. Its switch is also on Settings > Plugins, one theme is
+work as before. A theme is a plugin that is only colours and runs no code. Its switch is also on the Plugins page, one theme is
 on at a time, and a change applies at once.
 
 For your own, make `$COTEAM_HOME/plugins/<id>/` with only a `plugin.json`, then open Settings > General again:
@@ -255,7 +256,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### The page
 
-- An icon rail (Dashboard, Teams, Activity, Live, Artifacts, Automations; Settings at the bottom) and next to it the
+- An icon rail (Dashboard, Teams, Activity, Live, Artifacts, Automations, Plugins; Settings at the bottom) and next to it the
   Teams tree: every live team, in its folders, with its members under it (state, their plan's count, how long they have
   worked, unread dot for the lead's answers and answers to you, ⛔ for a blocked domain). Click a member to open their
   chat; drag a team onto a folder; drag the tree's right edge to resize it; the button at the bottom of the rail hides it. ‹ › above it (⌘[ and ⌘], Ctrl off Mac) go back
