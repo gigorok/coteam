@@ -284,7 +284,7 @@ async function openAppSettings(sub, name) {  // on opening only: nothing here ch
     $("app-form").inert = true;  // the previous tab's form can't be used under this tab's name while its config loads (app.css dims it after a moment, so a fast load shows no flash)
     await loadCfg();
     if (n !== setOpen || view !== "settings") return;  // another tab or page was opened meanwhile
-    $("app-form").inert = false; drawAppSettings(); hireClis();
+    $("app-form").inert = false; drawAppSettings(); hireClis(); readColours();
   } else if (!editing) poll(drawTplList)();
   else if (!ed || ed.old !== (name === "+new" ? null : name)) await guard(openTpl)(name === "+new" ? null : name);
   else ++tplOpen;  // already open (its own save renamed it, or Back to it): keep it, but a load still on its way must not replace it
@@ -340,10 +340,11 @@ function cliState(k) {  // the block's summary and installed pill
 }
 // ---------- Plugins (#/settings/plugins): a card per plugin, from GET /api/plugins; core's side is app.js ----------
 const PLUG_TRUST = "A plugin can do everything you can: its page part runs inside coteam's page and can call every API, starting agents included, and its program runs as your user. Turn on only plugins you trust.";
+const PLUG_COLOURS = "Only colours, checked by coteam: a theme runs no code.";
 // What the window does with a plugin that is on: nodes for its state line.
 function plugStateNodes(p) {
   const r = plug.run.get(p.id), reload = h("button", { type: "button", class: "small", onclick: () => location.reload() }, "Reload");
-  if (p.error || !p.parts.includes("page")) return p.on ? ["On. It has no page part."] : [];
+  if (p.error || !p.parts.includes("page")) return p.on && !p.parts.includes("theme") ? ["On. It has no page part."] : [];
   if (plug.off) return p.on ? ["Not loaded in this window: it was opened with ?plugins=off."] : [];
   if (r?.state === "failed") return [el("span", "ferr", `Failed to start: ${r.err}`)];
   if (r?.state === "starting") return ["Starting…"];
@@ -376,6 +377,7 @@ function plugCard(p) {
     h("div", { class: "body" },
       p.about && el("div", "", p.about),
       el("div", "muted plug-path", `${p.shipped ? "Shipped with coteam: " : ""}${p.path}`),
+      p.note && el("div", "muted", p.note),
       p.error && el("div", "ferr", p.error),
       h("div", { class: "plug-switch" },
         h("label", { class: "check" }, h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, onchange: guard(async e => {
@@ -387,7 +389,7 @@ function plugCard(p) {
             if (document.activeElement === document.body) box.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
           }
         }) }), h("span", null, "On")),
-        el("small", "plug-trust", PLUG_TRUST)),
+        el("small", "plug-trust", p.parts.includes("theme") ? PLUG_COLOURS : PLUG_TRUST)),
       h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
       ...fields, slot));
 }
@@ -399,14 +401,47 @@ function drawPlugins() {
     ...plug.list.length ? plug.list.map(plugCard) : [el("p", "muted", "No plugins yet. A plugin is a folder with a plugin.json: copy it into the plugins folder of coteam's home (~/coteam, unless COTEAM_HOME says otherwise), then open this tab again.")]].filter(Boolean));
 }
 function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the state lines, so a field being typed in stays
+  paintColours();
   if (!plugsOpen || view !== "settings") return;
   for (const p of plug.list) {
+    const box = $(`plug-on-${p.id}`);  // switching a theme on turns the others off; a disabled box is waiting for its own answer
+    if (box && !box.disabled) { box.checked = p.on; $(`plug-sum-${p.id}`)?.replaceChildren(p.on ? "on" : "off"); }
     $(`plug-state-${p.id}`)?.replaceChildren(...plugStateNodes(p).flat().filter(Boolean));
     const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
     const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
     if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
   }
 }
+// Settings > General, "Colours": coteam's own or a theme plugin, the same switch as on the Plugins tab. No row without a theme.
+let colourQ = Promise.resolve(), colourPicks = 0;  // switches go one at a time; while any is on its way the radios keep what was picked
+function paintColours() {
+  const box = $("colours");  // only while General is drawn
+  if (!box) return;
+  const themes = plug.list.filter(p => p.parts.includes("theme") && !p.error), drawn = JSON.stringify(themes.map(p => [p.id, p.name]));
+  box.hidden = !themes.length;
+  if (box.drawn !== drawn) {  // drawn again only when the themes change, so the focus stays in it
+    box.drawn = drawn;
+    box.replaceChildren(...["Colours",
+      h("small", null, "For every browser, unlike the rest here."),  // the server keeps the switch
+      h("div", { class: "seg", role: "radiogroup", "aria-label": "Colours" }, [["", "coteam's own"], ...themes.map(p => [p.id, p.name])].map(([id, name]) =>
+        h("label", null, h("input", { type: "radio", name: "colours", id: `colours-${id}`, value: id, onchange: () => pickColours(id) }), name))),
+      plug.off && h("small", null, "Themes are off in this window (?plugins=off): a choice here shows in other windows. ", h("a", { href: "/", onclick: plugBack }, "Open it with them"))].filter(Boolean));
+  }
+  if (!colourPicks) for (const i of box.querySelectorAll("input")) i.checked = i.value === (plug.theme || "");
+}
+const pickColours = guard(id => {
+  colourPicks++;
+  const run = colourQ.then(async () => {
+    if (id) return plugSwitch(id, true);  // the server turns the other themes off
+    await plugRead();  // another window may have switched meanwhile
+    while (plug.theme) await plugSwitch(plug.theme, false);  // a hand-edited plugins.json can have a second one on behind it
+  });
+  colourQ = run.catch(() => {});
+  return run.finally(() => { colourPicks--; paintColours(); });
+});
+// Another window may have switched: read again on coming back to this one, and as General opens (a new theme folder shows then).
+const readColours = poll(async () => { if (!document.hidden) { await plugRead(); paintColours(); } });
+addEventListener("focus", readColours); addEventListener("visibilitychange", readColours);
 function drawAppSettings() {
   const pref = document.documentElement.dataset.pref;
   const grp = (title, sum, k, ...body) => h("details", { class: "grp", open: true }, h("summary", null, el("b", "", title), h("span", { class: "muted", id: k ? `cfg-${k}-sum` : null }, sum)), h("div", { class: "body" }, ...body));
@@ -416,7 +451,7 @@ function drawAppSettings() {
   const sizes = (k, name, note, labels) => h("div", { class: "field" }, name, note && el("small", "", note), h("div", { class: "seg", role: "radiogroup", "aria-label": name }, TEXT_SIZES[k].map((v, i) =>
     h("label", null, h("input", { type: "radio", name: `${k}size`, id: `${k}size-${v}`, value: v, checked: v === textSize[k], onchange: () => chooseTextSize(k, v) }), labels[i]))));
   const mod = MAC ? "⌘" : "Ctrl ";
-  const look = [h("div", { class: "field" }, "Theme", theme),
+  const look = [h("div", { class: "field" }, "Theme", theme), h("div", { class: "field", id: "colours", hidden: true }),
     sizes("ui", "Interface size", `The whole page. Also ${mod}+, ${mod}−, ${mod}0.`, ["Small 13", "Medium 14", "Large 15", "Extra large 16"]),
     sizes("chat", "Chat text", "Messages and the box you type in.", TEXT_SIZES.chat.map(String)),
     h("div", { class: "field" }, "Chat background", h("div", { class: "seg", role: "radiogroup", "aria-label": "Chat background" }, [["", "None"], ...Object.entries(CHAT_BGS)].map(([v, n]) =>
@@ -445,6 +480,7 @@ function drawAppSettings() {
   $("app-form").replaceChildren(grp("Appearance", "for this browser", "", ...look), ...cfgErr ? [] : [term],
     ...cfgErr ? [el("p", "ferr", `Can't load the CLI settings: ${cfgErr}`)] : [cli("claude", "Claude Code"), cli("codex", "Codex")]);
   if (!cfgErr) { cliState("claude"); cliState("codex"); }
+  paintColours();
 }
 
 // ---------- templates (#/settings): the list, and an editor for one; a save writes the whole template (/api/template-put) ----------

@@ -1,0 +1,47 @@
+{
+  "api": 1,
+  "name": "High contrast",
+  "about": "Black and white, with strong lines and the clearest text.",
+  "theme": {
+    "dark": {
+      "bg": "#000000",
+      "panel": "#0b0b0b",
+      "raise": "#1a1a1a",
+      "sunk": "#000000",
+      "line": "#757575",
+      "text": "#ffffff",
+      "muted": "#c8c8c8",
+      "work": "#fdca3a",
+      "done": "#62f19f",
+      "block": "#fe8b82",
+      "queue": "#8eb8fe",
+      "idle": "#a8a8a8",
+      "claude": "#8c3d1a",
+      "codex": "#1c4f97",
+      "focus": "#6fe3ff",
+      "on-focus": "#000000",
+      "on-work": "#000000",
+      "on-color": "#ffffff"
+    },
+    "light": {
+      "bg": "#ffffff",
+      "panel": "#ffffff",
+      "raise": "#f3f3f3",
+      "sunk": "#ebebeb",
+      "line": "#7a7a7a",
+      "text": "#000000",
+      "muted": "#3d3d3d",
+      "work": "#784400",
+      "done": "#03432f",
+      "block": "#7c001b",
+      "queue": "#0c3fb2",
+      "idle": "#666666",
+      "claude": "#8c3d1a",
+      "codex": "#1c4f97",
+      "focus": "#0a2bc4",
+      "on-focus": "#ffffff",
+      "on-work": "#ffffff",
+      "on-color": "#ffffff"
+    }
+  }
+}

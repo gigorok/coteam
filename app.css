@@ -4,6 +4,7 @@
     --work: #e3a33c; --done: #5dbb8c; --block: #e66a5c; --queue: #6f9de2; --idle: #5b6577;
     --claude: #c96a43; --codex: #3b78c4; --focus: #8fb5ff; --on-focus: #0d1420;
     --sunk: #10141a;  /* a step below the page: the rail and meter tracks */
+    --on-work: #0d1420; --on-color: #fff;  /* text on --work marks; on the CLI badges */
     /* IBM Plex if it's installed; no web fonts, the page makes no requests outside this machine */
     --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -117,7 +118,7 @@
   .folder-h { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
   /* how many things need you: a count pill, coloured by the worst one */
   #tree .attn { flex: none; display: inline-block; min-width: 18px; margin-left: 7px; padding: 0 5px; border-radius: 9px; font: 700 11px/18px var(--sans); text-align: center; color: var(--on-focus); }
-  #tree .attn.red { background: var(--block); } #tree .attn.amber { background: var(--work); color: #0d1420; }  /* white on the light amber is only 3.7:1 */
+  #tree .attn.red { background: var(--block); } #tree .attn.amber { background: var(--work); color: var(--on-work); }  /* white on the light amber is only 3.7:1 */
   #tree .attn.blue { background: var(--focus); }
 
   main { min-width: 0; padding: 14px 16px calc(14px + var(--limh, 0px)); }  /* --limh: the status bar's height (app.js), so nothing ends under it */
@@ -140,7 +141,7 @@
   .st.idle { border-radius: 50%; border: 1.5px solid var(--idle); }
   .st.queued, .st.unread { border-radius: 2px; background: var(--queue); }
   .st.needs { border-radius: 2px; background: var(--work); transform: rotate(45deg) scale(.85); }
-  .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font: 500 11px/18px var(--sans); color: #fff; white-space: nowrap; vertical-align: 1px; }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font: 500 11px/18px var(--sans); color: var(--on-color); white-space: nowrap; vertical-align: 1px; }
   .perm { display: inline-block; margin-left: 4px; color: var(--muted); vertical-align: -1px; }
   .perm svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
   .badge.claude { background: var(--claude); } .badge.codex { background: var(--codex); }
@@ -199,7 +200,7 @@
   .need .btn { justify-self: end; }
   .capacts { display: flex; justify-content: center; gap: 6px; margin-top: 4px; }
   .need .capacts { grid-column: 3 / -1; justify-content: flex-start; margin: 0 0 2px; }
-  .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: #0d1420; background: var(--work); }
+  .count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 10px; font: 600 12px var(--sans); color: var(--on-work); background: var(--work); }
   .count.bad { color: var(--on-focus); background: var(--block); }  /* something broke or is held; amber when it only waits for an answer */
   .planrow { display: grid; grid-template-columns: 46px 40px minmax(32px, 1fr) auto; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; white-space: nowrap; }
   .planrow .muted { overflow: hidden; text-overflow: ellipsis; }
@@ -285,7 +286,7 @@
   /* a cap nearly used, or real spend with no cap: amber text (the words say it too, for forced colors). Name the element: a bare
      .warn also takes the meter's <i class="warn"> and drops it out of its bar. */
   .facts a.warn { color: color-mix(in srgb, var(--work) 70%, var(--text)); }
-  .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: #0d1420; background: var(--work); }
+  .cli-state.warn { display: inline-block; padding: 0 8px; border-radius: 10px; font-weight: 600; color: var(--on-work); background: var(--work); }
   .thead .actions { flex: none; align-items: center; }
   #t-gear, #t-fav { padding-block: 4px; } #t-gear[aria-current="page"] { border-color: var(--focus); }
   #conv-head .actions { display: contents; }  /* its buttons sit in the line, next to Details */
@@ -311,7 +312,7 @@
   #switcher li .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
   #switcher .sw-team { flex: none; width: 10px; height: 8px; border: 1.5px solid var(--muted); border-radius: 1px 3px 3px 3px; }
   #switcher .sw-page { flex: none; width: 10px; text-align: center; font-size: 12px; line-height: 1; color: var(--muted); }
-  #switcher .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
+  #switcher .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-work); background: var(--work); border-radius: 9px; }
   #switcher .tag:is(.failed, .blocked) { color: var(--on-focus); background: var(--block); }
   #switcher p { margin: 0; padding: 0 10px; }
   #switcher p:not(:empty) { padding-block: 4px; }
@@ -478,7 +479,7 @@
   .sfold .stale { display: flex; min-width: 0; }
   .sfolded .sfold .stale { flex: 0 1 auto; }
   .stale .age { flex: none; white-space: pre; font-weight: 400; }
-  .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; }
+  .sfold .tag { flex: none; padding: 0 8px; font: 600 11px/18px var(--sans); color: var(--on-work); background: var(--work); border-radius: 9px; }
   .sfold .nt { flex: 1 1 0; min-width: 0; overflow: hidden; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
   #lead-status { margin: 0; padding: 6px 16px; } /* Chat tab only, under the chat's header line. No border shorthand: .status's left colour follows the state */
   #tab-chat:not(.docked) #lead-status .sfold::after { content: "Team status"; flex: none; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }  /* told apart from the member's strip below */
@@ -730,7 +731,7 @@
   .entry.block .acts { display: flex; gap: 6px; margin-left: auto; }
   .entry.block.ok { background: color-mix(in srgb, var(--done) 10%, var(--panel)); border-color: color-mix(in srgb, var(--done) 45%, var(--line)); border-left-color: var(--done); }
   .entry.block.quiet { padding: 2px 12px; color: var(--muted); background: none; border-color: transparent; }
-  .mbadge { justify-self: end; padding: 0 7px; font: 600 11px/18px var(--sans); color: #0d1420; background: var(--work); border-radius: 9px; white-space: nowrap; }
+  .mbadge { justify-self: end; padding: 0 7px; font: 600 11px/18px var(--sans); color: var(--on-work); background: var(--work); border-radius: 9px; white-space: nowrap; }
   #tree .mbadge { padding: 0 5px; font-size: 10.5px; line-height: 16px; }
   .sbx { display: inline-block; margin-left: 7px; padding: 0 5px; border: 1px solid var(--line, currentColor); border-radius: 8px; font-size: 10px; font-weight: 400; font-style: normal; color: var(--muted, gray); vertical-align: 1px; white-space: nowrap; }
   #tree .bdot { flex: none; display: inline-block; width: 8px; height: 8px; margin-left: 7px; border-radius: 50%; background: var(--work); vertical-align: 1px; }
@@ -895,7 +896,7 @@
   .ferr { color: var(--block); font-size: 13px; } .ferr:empty { display: none; }
   .tpl-row { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; } .tpl-row .actions { justify-content: space-between; align-items: center; } #e-mems { display: grid; gap: 10px; }
   #tpl-ed { margin-top: 16px; }
-  .seg { display: flex; gap: 16px; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
+  .seg { display: flex; gap: 16px; } #colours .seg { flex-wrap: wrap; } #colours small a { text-decoration: underline; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
 
   @media (max-width: 1000px) {
     body, .folded body { grid-template-columns: minmax(0, 1fr); align-content: start; } /* else a short page stretches the nav row */

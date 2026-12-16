@@ -1,0 +1,47 @@
+{
+  "api": 1,
+  "name": "Dusk",
+  "about": "Soft plum greys with little glare, for evenings.",
+  "theme": {
+    "dark": {
+      "bg": "#2a2732",
+      "panel": "#312d3a",
+      "raise": "#393543",
+      "sunk": "#24212b",
+      "line": "#474252",
+      "text": "#d3ccd9",
+      "muted": "#ada6b7",
+      "work": "#ebbd57",
+      "done": "#85cda8",
+      "block": "#d78f84",
+      "queue": "#90abde",
+      "idle": "#857e92",
+      "claude": "#9b5338",
+      "codex": "#4a6fa3",
+      "focus": "#d4c7f3",
+      "on-focus": "#231f2d",
+      "on-work": "#231f2d",
+      "on-color": "#ffffff"
+    },
+    "light": {
+      "bg": "#dcd7df",
+      "panel": "#e6e2e8",
+      "raise": "#e1dce4",
+      "sunk": "#d1cbd5",
+      "line": "#bfb7c5",
+      "text": "#38323f",
+      "muted": "#544d5d",
+      "work": "#775814",
+      "done": "#285542",
+      "block": "#822516",
+      "queue": "#3f5d90",
+      "idle": "#746b7f",
+      "claude": "#9b5338",
+      "codex": "#4a6fa3",
+      "focus": "#4c3a7a",
+      "on-focus": "#ffffff",
+      "on-work": "#ffffff",
+      "on-color": "#ffffff"
+    }
+  }
+}
