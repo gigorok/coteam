@@ -14,6 +14,7 @@ import importlib.util
 import select
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import http.server
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -268,6 +270,71 @@ const api = async (url, body) => {  // the server's slicing: after, or `limit` l
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
 """ + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + "\n"
+
+
+class FakeTelegram:
+    """Telegram's Bot API on this computer, and a plugin's feed for running its program without coteam."""
+
+    def __init__(self):
+        self.calls, self.sent, self.answers, self.updates, self.items = [], [], [], [], []  # calls: (method, params, token, time)
+        self.polled = self.redirected = 0
+        self.slow, self.closed = False, threading.Event()
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body, headers=()):
+                data = (body if isinstance(body, str) else json.dumps(body)).encode()
+                with contextlib.suppress(OSError):  # the program ended while we held it
+                    self.send_response(status)
+                    for k, v in (*headers, ("Content-Length", str(len(data)))):
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(data)
+
+            def do_GET(self):
+                url = urllib.parse.urlsplit(self.path)
+                if url.path != "/api/plugin-feed":
+                    fake.redirected += 1
+                    return self.reply(200, {"ok": True, "result": {}})
+                q = dict(urllib.parse.parse_qsl(url.query))
+                items, after = list(fake.items), q.get("after")
+                if after is None:
+                    return self.reply(200, {"next": len(items)})
+                new = items[int(after):][:50]
+                fake.polled += 1
+                self.reply(200, {"next": new[-1]["id"] if new else min(int(after), len(items)), "items": new})
+
+            def do_POST(self):
+                _, token, method = self.path.split("/", 2)
+                params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.calls.append((method, params, token[3:], time.monotonic()))
+                if method == "getUpdates":
+                    fake.closed.wait(20 if fake.slow else 0.05)
+                    return self.reply(200, {"ok": True, "result": [u for u in fake.updates if u["update_id"] >= params["offset"]]})
+                answer = fake.answers.pop(0) if fake.answers else None
+                if answer is None:
+                    fake.sent.append(params)
+                    return self.reply(200, {"ok": True, "result": {}})
+                self.reply(*answer, headers=[("Location", "/elsewhere")] if answer[0] == 302 else [])
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def add(self, kind, text, team="web", team_name="Web team", ago=0):
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - ago))
+        self.items.append({"id": len(self.items) + 1, "ts": ts, "kind": kind, "team": team, "team_name": team_name, "member": "lead", "display": "lead", "text": text})
+
+    def method(self, name):
+        return [c for c in self.calls if c[0] == name]
+
+    def close(self):
+        self.closed.set()
+        self.server.shutdown()
+        self.server.server_close()
 
 
 class CoteamTest(unittest.TestCase):
@@ -9702,6 +9769,177 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.background_api()
         got = {k: v["error"] for k, v in self.plugins_api()[0].items()}
         self.assertEqual((got["r1"], got["r2"], got["r3"]), ("run needs a server.py", "run must be true or false", None))
+
+    TG_TOKEN = "123:SeCrEt-token_x"
+
+    def fake_telegram(self):
+        tg = FakeTelegram()
+        self.addCleanup(tg.close)
+        return tg
+
+    def telegram_program(self, tg, **settings):
+        """plugins/telegram's program as coteam runs it, its feed and Telegram both the fake's. Returns (process, its stderr lines)."""
+        data = self.root / "tg-data"
+        data.mkdir(exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-I", str(ROOT / "plugins" / "telegram" / "server.py"), "run"], stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**self.env, "COTEAM_TELEGRAM_API": tg.url, "COTEAM_RUN_SECOND": "0.05"}, encoding="utf-8")
+        lines = []
+
+        def read():
+            for line in p.stderr:
+                lines.append(line.rstrip("\n"))
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        self.addCleanup(lambda: (p.kill(), p.wait(), reader.join(5), p.stdin.close(), p.stderr.close()))
+        p.stdin.write(json.dumps({"settings": settings, "data": str(data), "url": tg.url}) + "\n")
+        p.stdin.flush()
+        return p, lines
+
+    def stop_program(self, p):
+        p.stdin.close()
+        self.assertEqual(p.wait(5), 0)
+
+    def test_the_telegram_plugin_tells_the_phone_of_answers_and_needs(self):
+        tg = self.fake_telegram()
+        self.env.update(COTEAM_TELEGRAM_API=tg.url, COTEAM_RUN_SECOND="0.05")
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        it = self.plugins_api()[0]["telegram"]
+        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"], [(x["key"], x["type"]) for x in it["settings"]]),
+                         (None, None, True, False, ["program"], [("token", "secret"), ("chat", "text"), ("skip", "text")]))
+
+        def lines():
+            return "\n".join(self.plugins_api()[0]["telegram"]["run"]["lines"])
+
+        def set_(**body):
+            self.assertEqual(self.web("/api/plugin", {"id": "telegram", **body})[0], 200)
+
+        set_(on=True)
+        self.wait_for(lambda: "Bot token isn't set" in lines(), "what is missing")
+        # a token and no id: who writes to the bot is shown, a group or channel is not
+        tg.updates = [{"update_id": 7, "message": {"chat": {"type": "group"}, "from": {"id": 9, "first_name": "Gus"}, "text": "hi"}},
+                      {"update_id": 8, "message": {"chat": {"type": "private"}, "from": {"id": 4242, "first_name": "Ann\nX"}, "text": "do a thing"}}]
+        set_(settings={"token": self.TG_TOKEN})
+        self.wait_for(lambda: "Message from Ann X, id 4242: put this id into Your Telegram id" in lines(), "the id")
+        self.wait_for(lambda: any(c[1].get("offset") == 9 for c in tg.method("getUpdates")), "the offset moves on")
+        self.assertEqual([w in lines() for w in ("Gus", "do a thing")], [False, False])
+        set_(settings={"chat": "4242"})
+        self.wait_for(lambda: "Sending to Telegram id 4242." in lines(), "sending")
+        asked = len(tg.method("getUpdates"))
+        self.wait_for(lambda: (self.root / "plugin-data" / "telegram" / "cursor").is_file(), "the start")
+        self.coteam("say", "lead", "STATUS[Needs you: merge it]")
+        self.wait_for(lambda: len(tg.sent) == 2, "two messages")
+        self.coteam("say", "rita", "work")
+        self.wait_for(lambda: len(tg.sent) == 3, "a third")
+        self.assertEqual([(x["chat_id"], x["text"], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
+                         [(4242, t, {"is_disabled": True}, False) for t in ("main, lead: answered", "main, lead needs you: merge it", "main, rita: answered")])
+        self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
+        self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
+
+    def test_the_telegram_program_waits_retries_skips_and_counts(self):
+        tg = self.fake_telegram()
+        tg.add("needs", "from before the start")
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="Secret Team, ops")
+        self.wait_for(lambda: tg.polled > 1, "polling")
+        # busy, then down, then one message Telegram won't have, then fine
+        tg.answers = [(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 10}}),
+                      (502, "bad gateway"), (200, "a hotel's page"),
+                      None, (400, {"ok": False, "description": f"Bad Request: no {self.TG_TOKEN} here"}), None]
+        for text in ("first", "refused", "third"):
+            tg.add("needs", text)
+        tg.add("needs", "hidden", team="secret", team_name="Secret team")
+        tg.add("answer", "hidden too", team="ops", team_name="Operations")
+        tg.add("cut", "not a message")
+        self.wait_for(lambda: len(tg.sent) == 2, "first and third")
+        self.assertEqual([x["text"] for x in tg.sent], ["Web team, lead needs you: first", "Web team, lead needs you: third"])
+        tries = tg.method("sendMessage")
+        self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused", "third"])
+        self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.45)  # retry_after 10, a second being 50 ms here
+        self.assertIn("Telegram refused a message, so it is left out: Bad Request: no ••• here", lines)
+        self.assertNotIn("SeCrEt", "".join(lines))
+        cursor = self.root / "tg-data" / "cursor"
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")
+        # the bot not started yet, or blocked: tried again until it goes
+        tg.answers = [(403, {"ok": False, "description": "Forbidden: bot was blocked by the user"}), (400, {"ok": False, "description": "Bad Request: chat not found"})]
+        tg.add("needs", "later")
+        self.wait_for(lambda: len(tg.sent) == 3, "sent in the end")
+        self.wait_for(lambda: "Telegram takes messages again." in lines, "said so")
+        self.assertIn("press Start", "".join(lines))
+        self.stop_program(p)
+        # a long break: what is old is only counted, over several pages of the feed; nothing is sent twice
+        for n in range(60):
+            tg.add("needs", f"old {n}", ago=7200)
+        tg.add("needs", "hidden", team="ops", ago=7200)
+        tg.add("needs", "new")
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="ops")
+        self.wait_for(lambda: len(tg.sent) == 5, "the count and the new one")
+        self.assertEqual([x["text"] for x in tg.sent[3:]], ["60 older messages not sent", "Web team, lead needs you: new"])
+        tg.add("needs", "one old", ago=7200)
+        self.wait_for(lambda: len(tg.sent) == 6, "a count with nothing after it")
+        self.assertEqual(tg.sent[5]["text"], "1 older message not sent")
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")
+
+    def test_the_telegram_program_stops_at_once_and_does_not_hammer(self):
+        tg = self.fake_telegram()
+        # a wrong token: said once, and nothing more is tried
+        tg.answers = [(401, {"ok": False, "description": "Unauthorized"})]
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: tg.polled > 1, "polling")
+        tg.add("needs", "x")
+        tg.add("needs", "y")
+        self.wait_for(lambda: any("doesn't know this bot token" in x for x in lines), "the line")
+        time.sleep(0.5)
+        self.assertEqual(len(tg.method("sendMessage")), 1)
+        self.stop_program(p)
+        # settings that can't be: nothing at all is asked of Telegram
+        n = len(tg.calls)
+        for settings, said in (({"token": self.TG_TOKEN, "chat": "-1001234"}, "group's"), ({"token": self.TG_TOKEN, "chat": "@ann"}, "positive number"),
+                               ({"token": "123:a/../b"}, "doesn't look like one"), ({"chat": "42"}, "Bot token isn't set")):
+            p, lines = self.telegram_program(tg, **settings)
+            self.wait_for(lambda: any(said in x for x in lines), said)
+            self.stop_program(p)
+        self.assertEqual(len(tg.calls), n)
+        # stdin's end in the middle of a long poll, and of a long wait
+        tg.slow = True
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN)
+        self.wait_for(lambda: len(tg.calls) > n, "the long poll")
+        self.stop_program(p)
+        tg.slow = False
+        tg.answers = [(429, {"ok": False, "parameters": {"retry_after": 3600}})]
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")  # x and y still wait
+        self.wait_for(lambda: len(tg.calls) > n + 1, "the refusal")
+        self.stop_program(p)
+        # a redirect is not followed: the token stays where it was sent
+        tg.answers = [(302, "")]
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: any("HTTP 302" in x for x in lines), "the line")
+        self.wait_for(lambda: tg.sent, "tried again")
+        self.assertEqual(tg.redirected, 0)
+
+    def test_the_telegram_program_checks_certificates_and_cuts_as_telegram_counts(self):
+        def load(api):
+            with unittest.mock.patch.dict(os.environ, {"COTEAM_TELEGRAM_API": api}):
+                spec = importlib.util.spec_from_file_location("telegram_plugin", ROOT / "plugins" / "telegram" / "server.py")
+                m = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(m)
+                return m
+        for elsewhere in ("", "http://127.0.0.1:1@example.invalid", "http://example.invalid:80", "https://127.0.0.1:1"):
+            self.assertEqual(load(elsewhere).TEST_API, "")
+        m = load("")
+        self.assertEqual(m.API, "https://api.telegram.org")
+        for error, said in ((ssl.SSLCertVerificationError(1, "certificate verify failed"), "certificate can't be checked"),
+                            (ConnectionRefusedError(), "can't reach Telegram (ConnectionRefusedError)")):
+            with unittest.mock.patch.object(m.telegram, "open", side_effect=urllib.error.URLError(error)) as opened:
+                with self.assertRaises(m.Failed) as got:
+                    m.call(self.TG_TOKEN, "sendMessage", {}, 1)
+            self.assertEqual(opened.call_args[0][0].full_url, f"https://api.telegram.org/bot{self.TG_TOKEN}/sendMessage")
+            self.assertEqual((got.exception.code, said in got.exception.why, "SeCrEt" in got.exception.why), (0, True, False))
+        units = lambda t: len(t.encode("utf-16-le")) // 2
+        self.assertEqual(m.fit("x" * 4096), "x" * 4096)
+        self.assertEqual(m.fit("x" * 5000), "x" * 4095 + "…")
+        cut = m.fit("x" + "😀" * 3000)  # two units each: the half that would be left goes
+        self.assertEqual((cut, units(cut)), ("x" + "😀" * 2047 + "…", 4096))
+        self.assertEqual(m.fit("a\ud800b"), "a\ufffdb")
 
     def test_only_the_pages_own_message_asks_a_plugin(self):
         """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
