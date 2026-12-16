@@ -1,7 +1,7 @@
 # Spoken summaries
 
 Reads a short spoken summary of each answer aloud, wherever you are in coteam: in another chat, another team, or on another page.
-Off until you switch it on in Settings > Plugins. Then the bottom bar has **Read aloud: On/Off** (and **Stop voice** while something is read
+Off until you switch it on on the Plugins page. Then the bottom bar has **Read aloud: On/Off** (and **Stop voice** while something is read
 or waits). It is off at first even once the plugin is on.
 
 **This code runs with full rights.** A plugin's page code runs in the page with everything the page can do, and its program runs as you.
@@ -15,7 +15,7 @@ Only turn on code you trust. This one ships with coteam.
   own messages to another member and automations don't.
 - The page follows the feed from the moment the window starts reading and reads each summary in turn, wherever you are. The member's name
   comes first (`Web team, Lead. …`) unless that chat is open and in view.
-- The voice is the one picked in this plugin's card (Settings > Plugins): the browser's own voices, or Silero's (below). A voice that fails
+- The voice is the one picked in this plugin's row on the Plugins page: the browser's own voices, or Silero's (below). A voice that fails
   (Silero not set up, a render that takes too long) falls back to the browser's, which is asked for a voice of the saved language (the summary was written in it). If the browser refuses to play Silero's sound before you click the
   page, that is said once. A browser voice that is refused the same way (`not-allowed`) ends without a word and without a message; click in the page, then it reads.
 - Two windows with Read aloud on read one at a time (a Web Lock named `coteam-voice`): the other waits and takes over from "now" when the

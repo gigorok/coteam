@@ -153,6 +153,7 @@
   .danger { color: var(--block); }
   .small { padding: 2px 8px; font-size: 12px; }
   input, textarea, select { width: 100%; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  ::placeholder { color: var(--muted); opacity: 1; }  /* not the browser's fixed grey, hard to read in some themes */
   #toasts { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 340px; max-width: calc(100 * var(--vw) - 32px); }
   .toast { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 12px 12px 14px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
   .toast .go { all: unset; min-width: 0; cursor: pointer; display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; }
@@ -957,9 +958,20 @@
   /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row */
   #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
   .limplug, #plug-composer { display: contents; }
-  /* Settings > Plugins: a card each (settings.js) */
-  .plug-switch { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-  .plug-trust { flex: 1 1 260px; min-width: 0; color: var(--muted); font-size: 12px; }
+  /* the Plugins page (settings.js): Automations' rows, each opening on its details */
+  #v-plugins { transition: opacity .15s .3s; } #v-plugins[inert] { opacity: .5; }
+  #v-plugins .folder-h { margin: 18px 0 4px; } #v-plugins > p { margin: 0 0 8px; } #v-plugins > p a { text-decoration: underline; }
+  .tpl-members li.plug { display: block; padding: 0; }
+  .plug-row { display: flex; align-items: center; }
+  .plug-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; padding: 8px 10px; border: 0; background: none; text-align: left; }
+  .plug-open::before { content: "▸"; width: 10px; flex: none; color: var(--muted); } .plug-open[aria-expanded="true"]::before { content: "▾"; }
+  .plug-open b { flex: 0 1 12em; min-width: 0; overflow-wrap: anywhere; }
+  .plug-about { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plug-sum { flex: none; font-size: 12px; }
+  .plug-row > .check { flex: none; display: flex; align-items: center; gap: 6px; align-self: stretch; padding: 0 12px; }
+  .plug-body { max-width: 760px; padding: 4px 12px 14px 32px; }
+  .plug-trust { color: var(--muted); font-size: 12px; } .plug-trust b { color: var(--text); }
+  @media (max-width: 600px) { .plug-about { display: none; } .plug-open b { flex: 1 1 0; } }
   .plug-path { font-size: 12px; overflow-wrap: anywhere; }
   .plug-set { display: grid; gap: 16px; } .plug-state:empty, .plug-set:empty, .plug-host:empty { display: none; }
   .plug-found { font-weight: 400; color: var(--muted); font-size: 12px; } .plug-found.ferr { color: var(--block); }

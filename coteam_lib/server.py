@@ -251,7 +251,7 @@ def serve(port):
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/plugin":  # only what changes: `on`, `settings`; answers with the whole list
-                    return self.reply(200, plugin_set(b.get("id"), b.get("on"), b.get("settings")))
+                    return self.reply(200, plugin_set(b.get("id"), b.get("on"), b.get("settings"), b.get("theme")))
                 if self.path == "/api/plugin-call":
                     return self.aside(lambda: plugin_call(b.get("id"), b.get("call"), b.get("args")))
                 if self.path == "/api/config":

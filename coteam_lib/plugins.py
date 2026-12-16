@@ -365,12 +365,15 @@ def edit_plugins(change):
         replace_safe(core.ROOT / "plugins.json", text)
 
 
-def plugin_set(pid, on=None, settings=None):
-    """POST /api/plugin: only what changes (`on`, and `settings` as {key: path}, "" or null clears it) -> the whole list."""
+def plugin_set(pid, on=None, settings=None, theme=None):
+    """POST /api/plugin: only what changes (`on`, and `settings` as {key: path}, "" or null clears it) -> the whole list.
+    `theme`: the row that was switched on said it is only colours, so a folder that holds code now is refused."""
     if not isinstance(pid, str):
         raise Err("no plugin id given")
     if on is not None and not isinstance(on, bool):
         raise Err("on must be true or false")
+    if theme is not None and not isinstance(theme, bool):
+        raise Err("theme must be true or false")
     if settings is not None and not isinstance(settings, dict):
         raise Err("settings must be an object")
     items, _, _ = plugin_scan()
@@ -392,6 +395,8 @@ def plugin_set(pid, on=None, settings=None):
             raise Err(f"{k}: give {'the full path of a file' if spec['type'] == 'file' else 'the full path of a program, or its name'}")
 
     def change(entries):
+        if on and theme and it["m"]["theme"] is None:  # the mark saved below comes from this same read, so a later swap is off too
+            raise Err(f"{pid} is not only colours any more, so it was not switched on: read on the Plugins page what it can do first")
         if on:
             cut = (it["m"]["turn"] or {}).get("cut")
             for o in items:  # one tag, one plugin: the turn cuts a block by its tag

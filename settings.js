@@ -266,21 +266,13 @@ $("new-form").onsubmit = guard(async ev => {
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
 // #/settings: General; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
 let setOpen = 0;  // opening number: a load that finds a newer opening draws nothing
-let plugsOpen = false;  // the Plugins tab is the one shown
 async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
   const n = ++setOpen;
-  const tpls = sub === "templates", editing = tpls && name != null, plugs = sub === "plugins";
-  plugsOpen = plugs;
-  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === (tpls || plugs ? `#/settings/${sub}` : "#/settings"))));
+  const tpls = sub === "templates", editing = tpls && name != null;
+  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === (tpls ? "#/settings/templates" : "#/settings"))));
   $("app-form").hidden = tpls; $("set-auto").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
   if (!editing) tplClose();
   if (!tpls) {
-    if (plugs) {  // no CLI settings needed: the list of plugins, read on opening
-      $("app-form").inert = true;
-      try { await plugRead(); } catch (e) { $("err").textContent = e.message; }
-      if (n !== setOpen || view !== "settings") return;
-      $("app-form").inert = false; return drawPlugins();
-    }
     $("app-form").inert = true;  // the previous tab's form can't be used under this tab's name while its config loads (app.css dims it after a moment, so a fast load shows no flash)
     await loadCfg();
     if (n !== setOpen || view !== "settings") return;  // another tab or page was opened meanwhile
@@ -338,7 +330,7 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
-// ---------- Plugins (#/settings/plugins): a card per plugin, from GET /api/plugins; core's side is app.js ----------
+// ---------- Plugins (#/plugins): a row per plugin that opens on its details, from GET /api/plugins; core's side is app.js ----------
 const PLUG_TRUST = "A plugin can do everything you can: its page part runs inside coteam's page and can call every API, starting agents included, and its program runs as your user. Turn on only plugins you trust.";
 const PLUG_COLOURS = "Only colours, checked by coteam: a theme runs no code.";
 // What the window does with a plugin that is on: nodes for its state line.
@@ -351,11 +343,29 @@ function plugStateNodes(p) {
   if (r?.state === "started") return [p.on ? "Running." : ["Turned off elsewhere, still running here. ", reload], r.last && el("span", "ferr", ` Last error: ${r.last}`)];
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
+const plugOpen = new Set(), plugWasBad = new Set();  // ids: rows that are open; plugins last seen on and in trouble
+const plugOpenedAt = new Map();  // id -> when a press on a shut row opened it
+const plugWord = p => p.error ? "can't be used" : p.on && plug.run.get(p.id)?.state === "failed" ? "failed" : "";  // on and off: the box says it
+function plugFold(id, open) {
+  plugOpen[open ? "add" : "delete"](id);
+  $(`plug-body-${id}`).hidden = !open;
+  $(`plug-open-${id}`).setAttribute("aria-expanded", String(open));
+  if (!open) $(`plug-first-${id}`).textContent = "";
+}
+// A row as it should be now: its word, and open when the human opened it or when the plugin, on, has just got into trouble (seen without a click).
+function plugRow(p) {
+  $(`plug-sum-${p.id}`).textContent = plugWord(p);
+  const bad = p.on && !!(plug.run.get(p.id)?.last || p.settings.some(s => s.value && !s.found));
+  if (bad && !plugWasBad.has(p.id)) plugOpen.add(p.id);
+  plugWasBad[bad ? "add" : "delete"](p.id);
+  plugFold(p.id, plugOpen.has(p.id));
+}
 function plugCard(p) {
   const found = (s, v) => !v ? "not set" : s.found ? "found" : "not found";
   const fields = p.settings.map(s => {
+    // the id: a prefix no row part has, and a key holds no "-", so the last one splits id from key
     let sent = s.value;  // the last value sent (or what the server has): a value typed again after another went out is still sent
-    const err = el("span", "ferr", ""), mark = el("span", `plug-found${s.value && !s.found ? " ferr" : ""}`, found(s, s.value)), input = h("input", { id: `plug-${p.id}-${s.key}`, value: s.value, disabled: !!p.error, placeholder: s.default || "",
+    const err = el("span", "ferr", ""), mark = el("span", `plug-found${s.value && !s.found ? " ferr" : ""}`, found(s, s.value)), input = h("input", { id: `plugf-${p.id}-${s.key}`, value: s.value, disabled: !!p.error, placeholder: s.default || "",
       onchange: async e => {
         const v = e.target.value = e.target.value.trim();
         if (v === sent) return;
@@ -373,46 +383,80 @@ function plugCard(p) {
     return h("label", null, h("span", null, s.label, " ", mark), s.hint && el("small", "", s.hint), input, err);
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
-  return h("details", { class: "grp plug", open: true }, h("summary", null, el("b", "", p.name), h("span", { class: "muted", id: `plug-sum-${p.id}` }, p.error ? "can't be used" : p.on ? "on" : "off")),
-    h("div", { class: "body" },
+  const theme = q => q.parts.includes("theme");
+  const box = h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, "aria-label": `On: ${p.name}`, "aria-describedby": `plug-trust-${p.id}`, onchange: guard(async e => {
+    const box = e.target;
+    // code is never switched on with its trust text unseen: on a shut row the first press opens it instead
+    if (box.checked && !theme(p) && !plugOpen.has(p.id)) {
+      box.checked = false; plugFold(p.id, true); plugOpenedAt.set(p.id, e.timeStamp);
+      $(`plug-first-${p.id}`).textContent = "Not switched on yet: press On again to switch it on.";
+      return;
+    }
+    if (box.checked && e.timeStamp - plugOpenedAt.get(p.id) < 500) return void (box.checked = false);  // a double click: no time to read
+    box.disabled = true; $(`plug-first-${p.id}`).textContent = "";
+    try { await plugSwitch(p.id, box.checked, theme(p)); }
+    finally {  // in place from the list (a failed save shows what the server says): the row is not drawn again, so a field being typed in stays
+      const q = plug.list.find(x => x.id === p.id);
+      box.checked = !!q?.on; box.disabled = !!q?.error;
+      if (q && theme(q) !== theme(p)) {  // the folder changed under the row: drawn again for the right trust text and group, code shut
+        if (!theme(q)) plugOpen.delete(q.id);
+        drawPlugins();
+      } else if (q) plugRow(q);
+      if (document.activeElement === document.body) $(`plug-on-${p.id}`)?.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
+    }
+  }) });
+  return h("li", { class: "plug" },
+    h("div", { class: "plug-row" },
+      h("button", { type: "button", class: "plug-open", id: `plug-open-${p.id}`, "aria-expanded": "false", "aria-controls": `plug-body-${p.id}`, onclick: () => plugFold(p.id, !plugOpen.has(p.id)) },
+        el("b", "", p.name), el("span", p.error ? "plug-about ferr" : "plug-about muted", p.error || p.about), h("span", { class: "plug-sum ferr", id: `plug-sum-${p.id}` })),
+      h("label", { class: "check" }, box, "On")),
+    h("form", { class: "grid plug-body", id: `plug-body-${p.id}`, hidden: true, onsubmit: e => e.preventDefault() },
       p.about && el("div", "", p.about),
       el("div", "muted plug-path", `${p.shipped ? "Shipped with coteam: " : ""}${p.path}`),
       p.note && el("div", "muted", p.note),
       p.error && el("div", "ferr", p.error),
-      h("div", { class: "plug-switch" },
-        h("label", { class: "check" }, h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, onchange: guard(async e => {
-          e.target.disabled = true;
-          try { await plugSwitch(p.id, e.target.checked); }
-          finally {  // in place from the list (a failed save shows what the server says): the form is not drawn again, so a field being typed in stays
-            const q = plug.list.find(x => x.id === p.id), box = e.target;
-            box.checked = !!q?.on; box.disabled = !!q?.error; $(`plug-sum-${p.id}`)?.replaceChildren(q?.error ? "can't be used" : q?.on ? "on" : "off");
-            if (document.activeElement === document.body) box.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
-          }
-        }) }), h("span", null, "On")),
-        el("small", "plug-trust", p.parts.includes("theme") ? PLUG_COLOURS : PLUG_TRUST)),
+      h("div", { class: "plug-trust", id: `plug-trust-${p.id}` }, theme(p) ? PLUG_COLOURS : PLUG_TRUST, " ", h("b", { id: `plug-first-${p.id}`, role: "status" })),
       h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
       ...fields, slot));
 }
 function drawPlugins() {
-  if (!plugsOpen || view !== "settings") return;
-  $("app-form").replaceChildren(...[
+  if (view !== "plugins") return;
+  const themes = plug.list.filter(p => p.parts.includes("theme")), code = plug.list.filter(p => !themes.includes(p));
+  const list = ps => ps.length && h("ul", { class: "tpl-members plugs" }, ps.map(plugCard));
+  $("v-plugins").replaceChildren(...[
+    h("div", { class: "head" }, h("div", null, el("h1", "", "Plugins"), el("p", "lede", "For every team. Each is off until you switch it on."))),
     plug.off && h("p", { class: "muted" }, "Plugins are off in this window: it was opened with ?plugins=off. ", h("a", { href: "/", onclick: plugBack }, "Open it with plugins")),
     plug.error && el("p", "ferr", plug.error),
-    ...plug.list.length ? plug.list.map(plugCard) : [el("p", "muted", "No plugins yet. A plugin is a folder with a plugin.json: copy it into the plugins folder of coteam's home (~/coteam, unless COTEAM_HOME says otherwise), then open this tab again.")]].filter(Boolean));
+    !plug.list.length && el("p", "muted", "No plugins yet. A plugin is a folder with a plugin.json: copy it into the plugins folder of coteam's home (~/coteam, unless COTEAM_HOME says otherwise), then open this page again."),
+    list(code),
+    themes.length && el("h2", "folder-h", "Colour themes"),
+    themes.length && h("p", { class: "muted" }, "Colours only. You can also choose one in ", h("a", { href: "#/settings" }, "Settings > General > Colours"), "."),
+    list(themes)].filter(Boolean));
+  plug.list.forEach(plugRow);
 }
-function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the state lines, so a field being typed in stays
+let plugsSeq = 0;
+async function openPlugins() {  // on opening: the list is read again
+  const n = ++plugsSeq, v = $("v-plugins");
+  v.inert = true;  // what was drawn last time can't be typed in meanwhile, only to be drawn over
+  try { await plugRead(); } catch (e) { $("err").textContent = e.message; }
+  if (n !== plugsSeq) return;
+  v.inert = false; drawPlugins();
+}
+function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the rows' words and state lines, so a field being typed in stays
   paintColours();
-  if (!plugsOpen || view !== "settings") return;
+  if (view !== "plugins") return;
   for (const p of plug.list) {
-    const box = $(`plug-on-${p.id}`);  // switching a theme on turns the others off; a disabled box is waiting for its own answer
-    if (box && !box.disabled) { box.checked = p.on; $(`plug-sum-${p.id}`)?.replaceChildren(p.on ? "on" : "off"); }
+    const box = $(`plug-on-${p.id}`);
+    if (!box) continue;  // not drawn yet
+    if (!box.disabled) box.checked = p.on;  // switching a theme on turns the others off; a disabled box is waiting for its own answer
+    plugRow(p);
     $(`plug-state-${p.id}`)?.replaceChildren(...plugStateNodes(p).flat().filter(Boolean));
     const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
     const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
     if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
   }
 }
-// Settings > General, "Colours": coteam's own or a theme plugin, the same switch as on the Plugins tab. No row without a theme.
+// Settings > General, "Colours": coteam's own or a theme plugin, the same switch as on the Plugins page. No row without a theme.
 let colourQ = Promise.resolve(), colourPicks = 0;  // switches go one at a time; while any is on its way the radios keep what was picked
 function paintColours() {
   const box = $("colours");  // only while General is drawn
@@ -432,7 +476,7 @@ function paintColours() {
 const pickColours = guard(id => {
   colourPicks++;
   const run = colourQ.then(async () => {
-    if (id) return plugSwitch(id, true);  // the server turns the other themes off
+    if (id) return plugSwitch(id, true, true);  // the server turns the other themes off
     await plugRead();  // another window may have switched meanwhile
     while (plug.theme) await plugSwitch(plug.theme, false);  // a hand-edited plugins.json can have a second one on behind it
   });
