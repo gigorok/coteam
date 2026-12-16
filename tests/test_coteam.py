@@ -16549,6 +16549,33 @@ console.log(JSON.stringify(out));
         self.assertEqual((reply["sent"], list(talk.out)), (True, []))
         self.assertIn("web was sent", talk.notes[-1])  # Haiku still hears of it
 
+    def test_talk_status_keeps_who_waits_however_big_the_first_team_is(self):
+        m = self.program_module("talk")
+
+        def member(name, state="idle", **more):
+            return {"name": name, "display": name, "state": state, **more}
+
+        def team(tid, *members):
+            return {"id": tid, "name": tid.title(), "members": list(members)}
+
+        busy = {"status": "s" * 100, "answer": {"text": "a" * 400, "ts": "x"}}
+        big = team("big", member("lead"), *(member(f"m{i}", **busy) for i in range(30)))
+        asks = team("asks", member("lead", status_text="Needs you: the database password"))
+        late = team("late", member("lead"), member("tiny"), member("waits", status_text="Needs you: a key", **busy),
+                    member("broke", "failed", error={"text": "it broke", "ts": "x"}, **busy))
+        for focus in (None, "big"):
+            out = m.status_of({"teams": [big, asks, late]}, focus)
+            parts = dict(zip(("big", "asks", "late"), out.split("team id=")[1:]))
+            self.assertIn("Waits for the person: the database password", parts["asks"], focus)
+            self.assertIn("Waits for the person: a key", parts["late"], focus)
+            self.assertIn("Error ? ago: it broke", parts["late"], focus)
+            self.assertIn('  lead "lead"', parts["late"], focus)
+            left = int(re.search(r"\((\d+) more members did not fit\)", parts["big"])[1])
+            self.assertEqual(len(re.findall(r'^  (?:lead|m\d+) "', parts["big"], re.M)) + left, 31, focus)
+            self.assertLessEqual(sum(len(x) for x in out.split("\n") if x.startswith('  ') and '"' in x), m.STATUS_MAX)
+            if not focus:
+                self.assertIn('  tiny "tiny"', parts["late"])  # short enough for what is left
+
     def test_talk_leaves_nothing_behind_when_claude_code_does_not_start(self):
         m = self.program_module("talk")
         program, scratch = self.tmp / "nobin", self.tmp / "scratch"
