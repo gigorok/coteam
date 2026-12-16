@@ -9579,6 +9579,130 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                              ("Needs you: none\nNeeds you: second", "")):
             self.assertEqual(needs_line(status), want, status)
 
+    def run_plugin(self):
+        """The fixture plugin whose program stays, on in no home yet; the supervisor's second is 50 ms."""
+        self.env["COTEAM_RUN_SECOND"] = "0.05"
+        self.plugin("tg", {"api": 1, "run": True, "settings": [{"key": "token", "type": "secret"}, {"key": "mode", "type": "text"}]},
+                    server_py=(ROOT / "tests" / "fake_run.py").read_text())
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        return self.root / "plugin-data" / "tg"
+
+    def run_starts(self):
+        p = self.root / "plugin-data" / "tg" / "starts.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.is_file() else []
+
+    def run_view(self):
+        return self.plugins_api()[0]["tg"]["run"]
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def run_set(self, **body):
+        code, _, data = self.web("/api/plugin", {"id": "tg", **body})
+        self.assertEqual(code, 200, data)
+        return next(i for i in json.loads(data)["plugins"] if i["id"] == "tg")["run"]
+
+    def test_a_plugins_program_stays_while_it_is_on(self):
+        data = Path(os.path.realpath(self.run_plugin()))
+        self.plugin("plain", {"api": 1})
+        self.assertEqual(self.run_view(), {"state": "off", "since": None, "next": None, "lines": []})
+        self.assertIsNone(self.plugins_api()[0]["plain"]["run"])
+        token = "123:SeCrEt-token"
+        self.assertEqual(self.run_set(on=True, settings={"token": token})["state"], "running")
+        self.wait_for(lambda: any(line.startswith("feed ") for line in self.run_view()["lines"]), "the program reading its feed")
+        first = self.run_starts()[0]
+        self.assertEqual(first["start"], {"settings": {"token": token}, "data": str(data), "url": f"http://127.0.0.1:{self.api_port}"})
+        self.assertEqual((first["argv"], first["cwd"], first["in_env"]), (["run"], str(data), []))
+        self.assertEqual([stat.S_IMODE(d.stat().st_mode) for d in (data, data.parent)], [0o700, 0o700])
+        view = self.run_view()
+        self.assertEqual((view["state"], bool(view["since"]), view["next"]), ("running", True, None))
+        self.assertEqual(view["lines"], ["y" * 300, "hello, my token is •••", 'feed {"next": 0}'])
+        self.assertNotIn(token.encode(), self.web("/api/plugins")[2])
+        # a saved setting closes its stdin and starts it again with the new one
+        self.run_set(settings={"mode": "again"})
+        self.wait_for(lambda: len(self.run_starts()) == 2, "the second start")
+        self.assertEqual(self.run_starts()[1]["start"]["settings"], {"token": token, "mode": "again"})
+        self.wait_for(lambda: not self.alive(first["pid"]), "the first one gone")
+        self.assertIn(str(first["pid"]), (data / "stopped").read_text().split())  # told, not killed
+        # off: the same
+        second = self.run_starts()[1]["pid"]
+        self.assertEqual(self.run_set(on=False), {"state": "off", "since": None, "next": None, "lines": []})
+        self.wait_for(lambda: not self.alive(second), "off ends it")
+        time.sleep(1)  # two looks
+        self.assertEqual(len(self.run_starts()), 2)
+
+    def test_a_plugins_program_ends_with_a_killed_server_and_one_that_hangs_is_killed(self):
+        self.run_plugin()
+        for n, mode in enumerate(("hang", "")):
+            self.run_set(on=True, settings={"mode": mode or None})
+            self.wait_for(lambda: len(self.run_starts()) == n + 1 and any(x.startswith("feed ") for x in self.run_view()["lines"]), mode)
+        hung, plain = (x["pid"] for x in self.run_starts())
+        self.wait_for(lambda: not self.alive(hung), "a program that ignores the end and TERM is killed")
+        # one more that hangs, and the server is killed outright
+        self.run_set(settings={"mode": "hang"})
+        self.wait_for(lambda: len(self.run_starts()) == 3, "the third start")
+        last = self.run_starts()[2]["pid"]
+        self.wait_for(lambda: not self.alive(plain), "the second one gone")
+        self.assertTrue(self.alive(last))
+        self.api_server.kill()
+        self.api_server.wait()
+        self.wait_for(lambda: not self.alive(last), "the program outlived its server")
+
+    def test_a_plugins_program_that_crashes_waits_and_another_copy_locks_it_out(self):
+        data = self.run_plugin()
+        self.run_set(on=True, settings={"mode": "crash"})
+        self.wait_for(lambda: len(self.run_starts()) >= 2, "started again")
+        self.wait_for(lambda: self.run_view()["state"] == "waiting", "waiting")
+        view = self.run_view()
+        self.assertTrue(view["next"] and view["since"])
+        self.assertIn("hello, my token is", view["lines"])
+        # off while it waits: nothing more starts
+        self.assertEqual(self.run_set(on=False)["state"], "off")
+        n = len(self.run_starts())
+        time.sleep(1.5)  # longer than the wait it was in
+        self.assertEqual(len(self.run_starts()), n)
+        # another copy, as a second server on this root would hold it
+        with open(data.parent / "tg.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_set(on=True, settings={"mode": None})["state"], "locked")
+            time.sleep(1)
+            self.assertEqual((len(self.run_starts()), self.run_view()["state"]), (n, "locked"))
+        self.wait_for(lambda: self.run_view()["state"] == "running" and len(self.run_starts()) == n + 1, "the lock is free again")
+
+    def test_a_plugins_program_waits_twice_as_long_each_time_up_to_ten_minutes(self):
+        from coteam_lib import core, plugins
+        self.plugin("tg", {"api": 1, "run": True}, server_py="import sys\nsys.exit(1)\n")
+        self.plugins_on({"tg": True})
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(plugins.RUNS, clear=True):
+            plugins.supervise(1)
+            r, waits = plugins.RUNS["tg"], []
+            for n in range(9):
+                r.p.wait(20)
+                if n == 8:
+                    r.started -= 61  # it had run well for a while: from the start again
+                soon = plugins.supervise(1)
+                waits.append(round(r.due - time.monotonic()))
+                self.assertLessEqual(soon, 10)  # it still looks every 10 s
+                self.assertEqual((r.state, r.p), ("waiting", None))
+                r.due = 0
+                plugins.supervise(1)
+            self.assertEqual(waits, [10, 20, 40, 80, 160, 320, 600, 600, 10])
+            r.p.wait(20)
+
+    def test_run_needs_a_program_and_is_a_yes_or_a_no(self):
+        self.plugin("r1", {"api": 1, "run": True})
+        self.plugin("r2", {"api": 1, "run": "yes"}, server_py="")
+        self.plugin("r3", {"api": 1, "run": False})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        got = {k: v["error"] for k, v in self.plugins_api()[0].items()}
+        self.assertEqual((got["r1"], got["r2"], got["r3"]), ("run needs a server.py", "run must be true or false", None))
+
     def test_only_the_pages_own_message_asks_a_plugin(self):
         """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
         self.voice_plugin()
@@ -13698,7 +13822,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
         locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-                  ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds"]
+                  ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", r / "plugin-data"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))

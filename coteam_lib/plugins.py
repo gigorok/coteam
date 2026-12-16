@@ -1,6 +1,8 @@
 """Plugins: folders with a plugin.json (and page.mjs, page.css, server.py), found and checked here, switched on in plugins.json,
 their programs run one call at a time. See design/plugins/PLAN.md."""
+import collections
 import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -14,6 +16,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 
 from . import core
 from .core import *
@@ -21,7 +24,7 @@ from .roster import *
 
 PLUGIN_API = 1  # rises only when something that exists changes its meaning, not when something is added
 PLUGIN_FILES = ("page.mjs", "page.css", "server.py")  # fixed names: no path ever comes from a manifest
-PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme", "events")
+PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme", "events", "run")
 EVENTS = ("answer", "needs")  # what core writes to a plugin's feed when its manifest asks
 # what a theme may set: the colour variables of app.css's :root (a test compares the two)
 THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "focus", "on-focus", "sunk", "on-work", "on-color")
@@ -161,9 +164,9 @@ def check_manifest(m):
         raise Err(f"made for another coteam (api {m['api']}, this one is {PLUGIN_API})")
     if set(m) - set(PLUGIN_KEYS):
         _newer(set(m) - set(PLUGIN_KEYS))
-    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None, "events": []}
+    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None, "events": [], "run": False}
     if "theme" in m:
-        other = [k for k in ("settings", "calls", "turn", "events") if k in m]
+        other = [k for k in ("settings", "calls", "turn", "events", "run") if k in m]
         if other:
             _alone(other)
         out["theme"], out["note"] = _theme(m["theme"])
@@ -236,6 +239,9 @@ def check_manifest(m):
     if set(events) - set(EVENTS):
         _newer(f"event {e}" for e in set(events) - set(EVENTS))
     out["events"] = events
+    out["run"] = m.get("run", False)
+    if not isinstance(out["run"], bool):
+        raise Err("run must be true or false")
     return out
 
 
@@ -281,8 +287,8 @@ def read_plugin(pid, root, shipped):
             os.close(d)
         if m["theme"] is not None and have:
             _alone(have)
-        if m["calls"] and "server.py" not in have:
-            raise Err("calls need a server.py")
+        if (m["calls"] or m["run"]) and "server.py" not in have:
+            raise Err(f"{'calls need' if m['calls'] else 'run needs'} a server.py")
         it.update(name=m["name"] or show, about=m["about"], note=m["note"], m=m, have=have,
                   parts=[p for p, on in (("page", any(f.startswith("page.") for f in have)), ("turn", m["turn"] is not None), ("program", "server.py" in have),
                                          ("theme", m["theme"] is not None)) if on])
@@ -394,6 +400,7 @@ def plugins_view():
                            **({"value": "", "set": bool(v)} if s["type"] == "secret" else {"value": v}),  # a secret never leaves the root
                            **({"default": s["default"]} if "default" in s else {})}
                           for s in (m["settings"] if m else []) for v in [_setting_value(s, e, secret)]]
+        it["run"] = _run_view(it["id"], it["on"]) if m and m["run"] else None
         out.append(it)
     return {"plugins": out, "error": "; ".join(filter(None, (why, secrets_why))) or None}
 
@@ -486,9 +493,145 @@ def plugin_set(pid, on=None, settings=None, theme=None):
             edit_secrets(lambda secrets: secrets.__setitem__(pid, put(secrets.get(pid), new_secret)))
 
     edit_plugins(change)
+    if settings and pid in RUNS:
+        RUNS[pid].key = ()  # a saved setting starts the program again
     if on is False:
         stop_calls(pid)  # a call that began before the switch ends with it
     return plugins_view()
+
+
+# A program that stays (`"run": true`): the server loop calls supervise(); times are in units of a second (tests shorten them)
+RUN_LOOK, RUN_GRACE, RUN_FIRST, RUN_MAX, RUN_GOOD = 10, 5, 10, 600, 60  # look; TERM, then KILL; restart after 10 s, 20 s ... 10 min; "ran well"
+RUNS = {}  # plugin id -> _Run, this server's
+
+
+def _unit():
+    """The supervisor's second. Only the tests set COTEAM_RUN_SECOND."""
+    try:
+        unit = float(os.environ.get("COTEAM_RUN_SECOND") or 1)
+    except ValueError:
+        return 1
+    return unit if 0 < unit <= 1 else 1
+
+
+class _Run:
+    p = None  # watch.py, while there is one
+    key = None  # (server.py, the first stdin line, its secrets) it was started with; (): start it again
+    state, since, next = "off", None, None  # as the page gets them
+    started, due, delay = 0, 0, 0  # monotonic times of the last and the next start; the next wait after a crash, in units
+    stopping = False
+
+    def __init__(self):
+        self.lines = collections.deque(maxlen=5)
+
+    def become(self, state, wait=None):
+        if state != self.state:
+            self.state, self.since = state, now()
+        self.next = None if wait is None else (datetime.now(timezone.utc) + timedelta(seconds=wait)).isoformat(timespec="seconds")
+
+
+def _run_view(pid, on):
+    r = RUNS.get(pid)
+    if not on or r is None:
+        return {"state": "off", "since": None, "next": None, "lines": []}
+    return {"state": r.state, "since": r.since, "next": r.next, "lines": list(r.lines)}
+
+
+def _tail(f, lines, secrets):
+    """A program's stderr into `lines`, as the page shows them."""
+    whole = True
+    with f, contextlib.suppress(OSError, ValueError):
+        for chunk in iter(lambda: f.readline(TAIL_MAX), b""):
+            line = _line(chunk.decode("utf-8", "replace"), secrets) if whole else ""  # the rest of an overlong line is dropped: it could be half a secret
+            if line:
+                lines.append(line)
+            whole = chunk.endswith(b"\n")
+
+
+def _back_off(r):
+    """It ended, or couldn't start, while it should run."""
+    u = _unit()
+    if not r.delay or time.monotonic() - r.started >= RUN_GOOD * u:
+        r.delay = RUN_FIRST
+    r.due = time.monotonic() + r.delay * u
+    r.become("waiting", r.delay * u)
+    r.delay = min(2 * r.delay, RUN_MAX)
+
+
+def _start(r, pid):
+    """The program under watch.py, which ends it when our end of its stdin closes, by us or by our death."""
+    program, line, secrets = r.key
+    r.started, r.stopping = time.monotonic(), False
+    try:
+        data = core.ROOT / "plugin-data" / pid
+        for d in (data.parent, data):
+            fd = dir_fd(d, make=True)
+            try:
+                os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
+        with open_safe(data.with_name(f"{pid}.lock"), "a", 0o600) as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one copy, also with two servers on a root
+            except BlockingIOError:
+                return r.become("locked")
+            # the lock goes with the file descriptor to the program, so closing ours here keeps it held
+            r.p = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("watch.py")), str(RUN_GRACE * _unit()), str(lock.fileno()),
+                                    sys.executable, "-I", program, "run"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   cwd=str(data), env={**os.environ, "PATH": turn_path()}, pass_fds=(lock.fileno(),), start_new_session=True)
+    except (Err, OSError) as e:
+        r.lines.append(_line(f"can't start the program: {e}", secrets))
+        return _back_off(r)
+    threading.Thread(target=_tail, args=(r.p.stderr, r.lines, secrets), daemon=True).start()
+    r.become("running")
+    with contextlib.suppress(OSError):  # watch.py is gone already: the next look sees it
+        r.p.stdin.write(line)  # it reads this first of all, so the write doesn't wait for the program
+        r.p.stdin.flush()
+
+
+def supervise(port):
+    """Starts, stops and restarts the programs of the plugins that are on and have `"run": true`; never waits for one.
+    Returns the seconds until it wants to be called again. shortcut: a program that ends is seen at the next look, so
+    up to 10 s late; wait for it in a thread if that matters."""
+    items, entries, _ = plugin_scan()
+    secrets = secret_state()[0]
+    want = {}
+    for it in items:
+        if it["on"] and it["m"]["run"]:
+            pid = it["id"]
+            line = json.dumps({"settings": _settings_of(it["m"], pid, entries, secrets), "data": str(core.ROOT / "plugin-data" / pid),
+                               "url": f"http://127.0.0.1:{port}"}) + "\n"
+            want[pid] = (str(it["dir"] / pid / "server.py"), line.encode(), _entry(secrets, pid))
+    u, soon = _unit(), RUN_LOOK
+    for pid in {*RUNS, *want}:
+        r, key = RUNS.get(pid), want.get(pid)
+        if r and r.p:
+            running = r.p.poll() is None
+            if not running or r.key != key and not r.stopping:
+                with contextlib.suppress(OSError):
+                    r.p.stdin.close()  # "stop": watch.py does the rest
+            if running:
+                r.stopping = r.stopping or r.key != key
+                if r.stopping:
+                    soon = min(soon, 0.5)
+                continue
+            r.p = None
+            if r.stopping:  # as asked: nothing to wait for
+                r.due = r.delay = 0
+            else:
+                _back_off(r)
+        if key is None:
+            RUNS.pop(pid, None)
+            continue
+        if r is None:
+            r = RUNS[pid] = _Run()
+        if r.key != key:  # new settings are tried at once
+            r.key, r.due, r.delay = key, 0, 0
+        if time.monotonic() >= r.due:
+            _start(r, pid)
+        if r.state == "waiting":
+            soon = min(soon, (r.due - time.monotonic()) / u)
+    return max(0, soon * u)
 
 
 def theme_css():
