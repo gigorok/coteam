@@ -21,7 +21,8 @@ from .roster import *
 
 PLUGIN_API = 1  # rises only when something that exists changes its meaning, not when something is added
 PLUGIN_FILES = ("page.mjs", "page.css", "server.py")  # fixed names: no path ever comes from a manifest
-PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme")
+PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme", "events")
+EVENTS = ("answer", "needs")  # what core writes to a plugin's feed when its manifest asks
 # what a theme may set: the colour variables of app.css's :root (a test compares the two)
 THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "focus", "on-focus", "sunk", "on-work", "on-color")
 # half -> its selector. Dark is "not light": under a plain :root, light would get the dark colours app.css doesn't set again (claude, codex).
@@ -160,9 +161,9 @@ def check_manifest(m):
         raise Err(f"made for another coteam (api {m['api']}, this one is {PLUGIN_API})")
     if set(m) - set(PLUGIN_KEYS):
         _newer(set(m) - set(PLUGIN_KEYS))
-    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None}
+    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None, "events": []}
     if "theme" in m:
-        other = [k for k in ("settings", "calls", "turn") if k in m]
+        other = [k for k in ("settings", "calls", "turn", "events") if k in m]
         if other:
             _alone(other)
         out["theme"], out["note"] = _theme(m["theme"])
@@ -229,6 +230,12 @@ def check_manifest(m):
                 raise Err("turn.cut must be a tag name: a-z, 0-9 and '-', starting with a letter, and not one core uses")
             turn["cut"] = t["cut"]
         out["turn"] = turn
+    events = m.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(e, str) for e in events):
+        raise Err("events must be a list of names")
+    if set(events) - set(EVENTS):
+        _newer(f"event {e}" for e in set(events) - set(EVENTS))
+    out["events"] = events
     return out
 
 
@@ -517,6 +524,7 @@ FEED_PAGE = 50  # items a read gives at most
 FEED_WAIT = 1.0  # seconds a turn waits for a feed's lock before it gives its item up
 FEED_KEYS = ("ts", "team", "team_name", "member", "display", "topic", "turn")
 CUT_MAX = 1000  # characters of a cut block that go on
+EVENT_MAX = 16_000  # characters of an `answer` or `needs` item that go on
 NOTE_MAX = 4000  # characters of a finished note; a longer one is no note
 
 
@@ -526,6 +534,11 @@ def turn_plugins():
         return {i["id"]: i["m"]["turn"] for i in plugin_scan()[0] if i["on"] and i["m"] and i["m"]["turn"]}
     except Exception:
         return {}
+
+
+def event_plugins(kind):
+    """The ids of the plugins that are on and ask for this kind of event."""
+    return [i["id"] for i in plugin_scan()[0] if i["on"] and i["m"] and kind in i["m"]["events"]]
 
 
 def asked_plugins(raw, parts):

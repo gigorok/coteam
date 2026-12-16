@@ -742,7 +742,7 @@ class CoteamTest(unittest.TestCase):
             "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y"}}, "cut": "voice"}}
         self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
         self.plugin("css-only", {"api": 1}, page_css="a{}")
-        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "events": [], "strings": {}},
+        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "hooks": [], "strings": {}}, "newer-event": {"api": 1, "events": ["answer", "boot"]}, "bad-events": {"api": 1, "events": "answer"},
                "newer-type": {"api": 1, "settings": [{"key": "k", "type": "colour"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
                "run-call": {"api": 1, "calls": {"run": {}}}, "bool-timeout": {"api": 1, "calls": {"a": {"timeout": True}}},
                "long-timeout": {"api": 1, "calls": {"a": {"timeout": 121}}}, "html-reply": {"api": 1, "calls": {"a": {"reply": "text/html"}}},
@@ -779,7 +779,7 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual([(s["key"], s["type"], s["value"], s["found"]) for s in by["good"]["settings"]], [("model", "file", "", False), ("bin", "program", "python3", True)])
         errors = {p: x["error"] for p, x in by.items()}
         for pid, text in {"bad-api": "made for another coteam (api 2", "bool-api": "api must be a number", "no-api": "api must be a number",
-                          "newer": "needs a newer coteam: `events`, `strings`", "newer-type": "needs a newer coteam: `type colour`",
+                          "newer": "needs a newer coteam: `hooks`, `strings`", "newer-event": "needs a newer coteam: `event boot`", "bad-events": "events must be a list of names", "newer-type": "needs a newer coteam: `type colour`",
                           "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
                           "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
                           "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
@@ -9508,6 +9508,76 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 th.join()
             self.assertLess(took, 0.9)  # not 2 * 0.5 + more
             self.assertGreaterEqual(took, 0.45)
+
+    def feed_file(self, pid):
+        """[(kind, member, text)] of a plugin's feed, as written."""
+        p = self.root / "feeds" / f"{pid}.jsonl"
+        return [(i["kind"], i["member"], i["text"]) for i in map(json.loads, p.read_text().splitlines())] if p.is_file() else []
+
+    def test_plugin_events_tell_the_feed_of_answers_and_of_what_the_lead_needs(self):
+        self.plugin("tell", {"api": 1, "events": ["answer", "needs"]})
+        self.plugin("asks", {"api": 1, "events": ["needs"]})
+        self.plugin("off", {"api": 1, "events": ["answer", "needs"]})
+        self.plugins_on({"tell": True, "asks": True})
+        self.coteam("hire", "rita", "--role", "r")
+
+        def turn(name, text, sender="you"):
+            seen = len(self.log(name))
+            self.coteam("say", name, text, COTEAM_MEMBER=sender)
+            self.wait_for(lambda: any(e["kind"] in ("result", "error") for e in self.log(name)[seen:]), text[:60])
+            self.wait_idle(name)
+
+        turn("lead", "STATUS[working: x\nNeeds you: merge **the** `branch`] one")
+        items = self.feed_file("tell")
+        self.assertEqual([i[:2] for i in items], [("answer", "lead"), ("needs", "lead")])
+        self.assertEqual((items[0][2].startswith("echo: STATUS["), items[1][2]), (True, "merge the branch"))
+        self.assertEqual(self.feed_file("asks"), [("needs", "lead", "merge the branch")])
+        raw = [json.loads(line) for line in (self.root / "feeds" / "tell.jsonl").read_text().splitlines()]
+        self.assertEqual([(i["team"], i["team_name"], i["display"], i["topic"]) for i in raw], [("main", "main", "lead", None)] * 2)
+        # the same line again, then none, says nothing; a new one does; only the lead's counts
+        turn("lead", "STATUS[Needs you: merge the branch] two")
+        turn("lead", "STATUS[Needs you: none (all done)] three")
+        self.assertEqual(self.feed_file("asks"), [("needs", "lead", "merge the branch")])
+        turn("lead", "STATUS[- **Needs you**: look] four")
+        self.assertEqual(self.feed_file("asks")[1:], [("needs", "lead", "look")])
+        turn("rita", "STATUS[Needs you: me] five")
+        self.assertEqual(len(self.feed_file("asks")), 2)
+        self.assertEqual(self.feed_file("tell")[-1][:2], ("answer", "rita"))
+        # an answer for a member is none of the human's, and a failed turn has none
+        n = len(self.feed_file("tell"))
+        turn("rita", "six", sender="lead")
+        self.wait_idle("lead")
+        turn("rita", "seven\nFAIL")
+        self.assertEqual([i for i in self.feed_file("tell")[n:] if i[1] == "rita"], [])
+        # a long answer is cut at the item's limit, and a feed that can't be written fails no turn
+        turn("rita", "long " + "y" * 20000)
+        self.assertEqual(len(self.feed_file("tell")[-1][2]), 16000)
+        (self.root / "feeds" / "tell.jsonl").unlink()
+        (self.root / "feeds" / "tell.jsonl").mkdir()
+        turn("rita", "eight")
+        self.assertEqual(self.log("rita")[-1]["kind"], "result")
+        self.assertEqual(self.feed_file("off"), [])
+
+    def test_an_answer_event_has_no_cut_block(self):
+        self.voice_plugin()
+        self.plugin("tell", {"api": 1, "events": ["answer"]})
+        self.plugins_on({"tell": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK hi", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: self.feed_file("tell"), "the answer item")
+        text = self.feed_file("tell")[0][2]
+        self.assertIn("VOICEBLOCK hi", text)
+        self.assertNotIn("<voice>\nAll", text)
+        self.assertNotIn("</voice>\n", text)
+
+    def test_needs_line_is_read_as_the_page_reads_it(self):
+        from coteam_lib.turns import needs_line
+        for status, want in (("done\nNeeds you: merge it", "merge it"), ("needs you : **now**", "now"), ("- **Needs you:** a `b`", "a b"),
+                             ("Needs you: none", ""), ("Needs you: Nothing right now", ""), ("Needs you: -", ""), ("Needs you: —.", ""),
+                             ("Needs you:", ""), ("Needs you: nonesuch", "nonesuch"), ("It needs you: no", ""), ("idle", ""),
+                             ("Needs you: none\nNeeds you: second", "")):
+            self.assertEqual(needs_line(status), want, status)
 
     def test_only_the_pages_own_message_asks_a_plugin(self):
         """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
