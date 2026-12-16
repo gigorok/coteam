@@ -1,7 +1,8 @@
 // Voice input (README.md here): a mic button in the message box, and, where Spoken summaries is on too, a Conversation button.
 // What is heard goes into the box after what was typed and is sent once the speaker stops. The browser hears, unless Whisper is set up in this
 // plugin's settings: then this page records and the plugin's program (the `transcribe` call) writes the text.
-// Other plugins get `record({pause, signal})` from the default function (coteam.get("voice-input")): the same ears, nothing written or sent.
+// Other plugins get `record({pause, signal, onTaken})` and `onUse(fn)` from the default function (coteam.get("voice-input")): the same ears,
+// nothing written or sent; onUse tells them when the chat's own mic or Conversation button starts.
 // Only the `coteam` object is used. Spoken summaries is reached through coteam.get("spoken-summaries"), each time anew and never while starting:
 // it may be off, not loaded yet, or broken, and then the mic works alone and a conversation ends.
 // shortcut: a Whisper set up or turned off in another window is seen after a reload (the settings event comes from this window's own list).
@@ -37,8 +38,9 @@ export default function (coteam) {
     ["path", { d: "M1.5 1.5h8v6H5L2.5 9.5v-2h-1z" }], ["path", { d: "M12.5 5v5.5h-1v2L9 10.5H6" }]);
   coteam.add("composer", note); coteam.add("composer", micbtn); coteam.add("composer", talkbtn);
 
+  const uses = [], used = () => uses.forEach(f => { try { f(); } catch (e) {} });
   // {r, before, capturing, lent?}: the recognition or recording going on (r.abort() drops it), the box as it was, and whether it still hears;
-  // lent: it is another plugin's record(), {ms, resolve, reject}: nothing of it shows here, and what ends a dictation leaves it alone
+  // lent: it is another plugin's record(), {ms, taken, resolve, reject}: nothing of it shows here, and what ends a dictation leaves it alone
   let mic = null;
   let talk = null;  // while a conversation is on: {send: the last one, until the mic is back: {member, at: once posted, asking, read}}
   let posting = 0, dead = false, ears = null, asking = null, wired = null;  // posting: when a send began and had no answer yet
@@ -154,6 +156,7 @@ export default function (coteam) {
         if (!wanted) return lost();
         me.capturing = false;  // a summary may be read while the words are written
         if (!loud) return heard(me, "");  // silence isn't sent: whisper makes words up
+        me.lent?.taken?.();
         drawMic("Transcribing…");
         try {
           // "busy:" here is another window's recording: ask again, for as long as one may take
@@ -234,7 +237,9 @@ export default function (coteam) {
     };
     r.onend = () => {
       clearTimeout(quiet);
-      if (mic === me) heard(me, final);
+      if (mic !== me) return;
+      if (final) me.lent?.taken?.();
+      heard(me, final);
     };
     mic = me; drawMic();
     r.lang = micLang();
@@ -244,16 +249,16 @@ export default function (coteam) {
     wait(8000);  // nothing said at all
   }
   const dictating = () => !!mic && !mic.lent;
-  micbtn.onclick = guard(() => dictating() ? unmic() : listen());
+  micbtn.onclick = guard(() => { if (dictating()) return unmic(); used(); return listen(); });
   // For another plugin: listen once and resolve with the words; nothing is written in the box or sent. pause: seconds of quiet after speech that
-  // end it (none: the mic button's). signal: aborting it lets the mic go. Rejects with an Error whose name says why: NothingHeard,
+  // end it (none: the mic button's). signal: aborting it lets the mic go. onTaken: the pause after speech was reached, the words are being written. Rejects with an Error whose name says why: NothingHeard,
   // NotAllowedError (the mic was refused), AbortError (cancelled, or another recording took the mic), NotSupportedError, else Error.
-  function record({ pause, signal } = {}) {
+  function record({ pause, signal, onTaken } = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(fault("AbortError", "The recording was cancelled."));
       if (dead || !(Recognition || whisperOn())) return reject(fault("NotSupportedError", "There is no speech recognition here: see Voice input on the Plugins page."));
       unmic(true);  // a dictation or a conversation gives way; the words shown so far stay in the box
-      const lent = { ms: pause ? pause * 1000 : undefined, resolve, reject };
+      const lent = { ms: pause ? pause * 1000 : undefined, taken: onTaken, resolve, reject };
       signal?.addEventListener("abort", () => { if (mic?.lent === lent) unlend(); }, { once: true });
       listen(lent).catch(e => { if (mic?.lent === lent) unlend(e); reject(e); });  // the second for one that threw before it had the mic
     });
@@ -294,6 +299,7 @@ export default function (coteam) {
   talkbtn.onclick = guard(async () => {
     if (talk) return stopVoice();
     if (sending()) return;
+    used();
     const mine = talk = {}; drawTalk();
     try {
       const started = dictating() || listen();  // at once, from the click
@@ -350,5 +356,5 @@ export default function (coteam) {
     if (window.speechSynthesis) window.speechSynthesis.removeEventListener?.("voiceschanged", fillLangs);
   });
   draw();
-  return { record };
+  return { record, onUse: fn => { uses.push(fn); } };
 }
