@@ -400,7 +400,7 @@ function plugCard(p) {
         if (secret) {
           if (!v) return;  // emptying the field is not Clear
           await save(v);
-          if (e.target.value.trim() === v) e.target.value = "";  // not over what was typed meanwhile
+          if (!err.textContent && e.target.value.trim() === v) e.target.value = "";  // a refused one stays; not over what was typed meanwhile
           return;
         }
         e.target.value = v;

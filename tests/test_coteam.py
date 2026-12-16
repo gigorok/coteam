@@ -5211,7 +5211,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         ph = "Paste a new one to replace it"
         self.assertEqual(o["set"], [[{"token": "123:abc"}], "", "set", False, ph])
         self.assertEqual(o["empty"], 0)  # leaving it empty doesn't clear it
-        self.assertEqual(o["refused"], [1, "", "set", ["refused"]])
+        self.assertEqual(o["refused"], [1, "nope", "set", ["refused"]])  # kept: not to be pasted again
         self.assertEqual(o["cleared"], [[{"token": ""}], "not set", True, "", 1])
         self.assertEqual(o["text"], [[{"chat": "7"}], "7"])
         self.assertEqual(o["waiting"], ["stopped", True, "Its program stopped. Starts again at T(N).", "one\n<b>two</b>", "typing", True])
