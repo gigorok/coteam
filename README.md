@@ -121,6 +121,7 @@ changes apply to existing members from their next turn.
 Settings in the side list applies to every team and saves as you change it. Its General tab (`#/settings`) holds the items below; Templates and Plugins have tabs of their own.
 
 - **Theme:** auto, light or dark, for this browser.
+- **Colours:** coteam's own (the default) or a [colour theme](#colour-themes), for every browser.
 - **Interface size** (the whole page; also ⌘+, ⌘− and ⌘0, Ctrl off Mac) and **Chat text** (messages and the message
   box), for this browser.
 - **Chat background:** none (the default), dots, grid, plus or fade behind the messages, for this browser.
@@ -132,7 +133,7 @@ Settings in the side list applies to every team and saves as you change it. Its 
   **Your models** for that CLI (kept in `config.json`).
 - **Terminal** (macOS): the app the Terminal button in a member's chat opens (Auto by default).
 - The CLI and Terminal settings are stored in `config.json` in the data folder; the theme, text sizes and
-  chat background in the browser.
+  chat background in the browser; the choice of colours in `plugins.json` there.
 
 **Keep computer awake** is set from the ☾ Awake item in the page's bottom status bar, not on this page, and is stored in
 `config.json` too (`awake`): `off` (default), `agent` (no idle sleep while a member is working) or `on` (no idle sleep
@@ -142,10 +143,10 @@ while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
 A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
 `plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
-two, in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
+two, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
 is off until you turn it on in Settings > Plugins, where each has its own settings and shows why it can't run.
 
-A plugin runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
+A plugin other than a colour theme runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
 trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), then turn that one off.
 
 - **[Spoken summaries](plugins/spoken-summaries/README.md)** reads a short summary of each answer aloud, wherever you are in coteam. It asks the
@@ -173,6 +174,26 @@ export default function (coteam) {
 `coteam` also has events (`send`, `sent`, `typed`, `tick`, `off` and more), the open chat, a plugin's settings and programs, and a way to add to the
 status bar and Settings. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the two
 shipped plugins are working examples.
+
+#### Colour themes
+
+Settings > General > Colours offers coteam's own colours and the themes: **Walnut** (brown and cream), **High contrast** (black
+and white, strong lines) and **Dusk** (soft plum greys, for evenings). Each has a dark and a light half, so Auto, Light and Dark
+work as before. A theme is a plugin that is only colours and runs no code. Its switch is also on Settings > Plugins, one theme is
+on at a time, and a change applies at once.
+
+For your own, make `$COTEAM_HOME/plugins/<id>/` with only a `plugin.json`, then open Settings > General again:
+
+```json
+{"api": 1, "name": "Forest", "about": "Deep greens.",
+ "theme": {"dark": {"bg": "#121a15", "panel": "#1a241d", "focus": "#8fd6a3"},
+           "light": {"bg": "#f4f8f4", "focus": "#1f7a3f"}}}
+```
+
+A value is `#rgb` or `#rrggbb`, and a colour you leave out stays coteam's own. The names are `bg`, `panel`, `raise`, `line`,
+`text`, `muted`, `work`, `done`, `block`, `queue`, `idle`, `claude`, `codex`, `focus`, `on-focus`, `sunk`, `on-work` and
+`on-color`; `:root` in [app.css](app.css) shows what they are for. If a theme leaves the page unreadable, open `/?plugins=off`
+and pick coteam's own.
 
 ### Sandbox
 
