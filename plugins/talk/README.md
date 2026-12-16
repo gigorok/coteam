@@ -52,7 +52,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 |---|---|
 | `{}` | nothing yet, call again |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
-| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back: show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. Keep `id` for `say`/`order` |
+| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
@@ -62,5 +62,4 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   program stops giving the old answer's items at once; this is for one already on its way.
 - **Interrupting** (button or Escape) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
   No call is needed. A waiting order stays.
-- Don't play or hold back anything while recording; keep calling `next` or not, as suits you: nothing is lost by waiting to call it.
-  Speak `result` items once nobody speaks.
+- While you record, play nothing; you may also stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
