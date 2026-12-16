@@ -344,6 +344,7 @@ function plugStateNodes(p) {
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
 const plugOpen = new Set(), plugWasBad = new Set();  // ids: rows that are open; plugins last seen on and in trouble
+const plugOpenedAt = new Map();  // id -> when a press on a shut row opened it
 const plugWord = p => p.error ? "can't be used" : p.on && plug.run.get(p.id)?.state === "failed" ? "failed" : "";  // on and off: the box says it
 function plugFold(id, open) {
   plugOpen[open ? "add" : "delete"](id);
@@ -385,17 +386,22 @@ function plugCard(p) {
   const box = h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, "aria-label": `On: ${p.name}`, "aria-describedby": `plug-trust-${p.id}`, onchange: guard(async e => {
     const box = e.target;
     // code is never switched on with its trust text unseen: on a shut row the first press opens it instead
-    if (box.checked && !theme(plug.list.find(q => q.id === p.id) || p) && !plugOpen.has(p.id)) {
-      box.checked = false; plugFold(p.id, true);
+    if (box.checked && !theme(p) && !plugOpen.has(p.id)) {
+      box.checked = false; plugFold(p.id, true); plugOpenedAt.set(p.id, e.timeStamp);
       $(`plug-first-${p.id}`).textContent = "Not switched on yet: press On again to switch it on.";
       return;
     }
+    if (box.checked && e.timeStamp - plugOpenedAt.get(p.id) < 500) return void (box.checked = false);  // a double click: no time to read
     box.disabled = true; $(`plug-first-${p.id}`).textContent = "";
-    try { await plugSwitch(p.id, box.checked); }
+    try { await plugSwitch(p.id, box.checked, theme(p)); }
     finally {  // in place from the list (a failed save shows what the server says): the row is not drawn again, so a field being typed in stays
       const q = plug.list.find(x => x.id === p.id);
-      box.checked = !!q?.on; box.disabled = !!q?.error; if (q) plugRow(q);
-      if (document.activeElement === document.body) box.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
+      box.checked = !!q?.on; box.disabled = !!q?.error;
+      if (q && theme(q) !== theme(p)) {  // the folder changed under the row: drawn again for the right trust text and group, code shut
+        if (!theme(q)) plugOpen.delete(q.id);
+        drawPlugins();
+      } else if (q) plugRow(q);
+      if (document.activeElement === document.body) $(`plug-on-${p.id}`)?.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
     }
   }) });
   return h("li", { class: "plug" },
@@ -469,7 +475,7 @@ function paintColours() {
 const pickColours = guard(id => {
   colourPicks++;
   const run = colourQ.then(async () => {
-    if (id) return plugSwitch(id, true);  // the server turns the other themes off
+    if (id) return plugSwitch(id, true, true);  // the server turns the other themes off
     await plugRead();  // another window may have switched meanwhile
     while (plug.theme) await plugSwitch(plug.theme, false);  // a hand-edited plugins.json can have a second one on behind it
   });

@@ -468,7 +468,7 @@ The logo stays too. The Mac app sets no colours, so its title bar follows macOS;
 - A theme has no other part: with `settings`, `calls`, `turn`, `page.mjs`, `page.css` or `server.py` it is refused, naming them.
 - `GET /api/plugins`: a theme is an entry with `parts: ["theme"]`; a picker needs its `id`, `name`, `on` and `note` (`note` is null when there is nothing to say).
 - `POST /api/plugin` turning a theme on turns every other theme off in the same save, also one whose folder is broken or gone just then: the entry of a theme that was
-  switched on carries `"theme": true`. Two switched on by hand: the first folder wins, and the list says the same. Older versions keep the entry and the mark as they are.
+  switched on carries `"theme": true`. Two switched on by hand: the first folder wins, and the list says the same. Older versions keep the entry and the mark as they are. With `theme: true` (sent by a switch-on where the row said "only colours", on the Plugins page or in Settings > General > Colours) a folder that holds code now is refused and nothing is saved; switching off is never refused.
 - `GET /theme.css` is written by core from the checked values: `:root:not([data-theme=light])` for dark and `:root[data-theme=light]` for light (each with `accent-color: var(--focus)`, so radios and checkboxes follow), so a colour that
   isn't given stays coteam's own. (A plain `:root` would give light the dark colours `app.css` doesn't set again, such as `claude`.) Empty without a theme; `no-store`.
 - The page links it (`#theme-css`) right after `app.css`, so it is there before the first paint; `/?plugins=off` removes the link, for a theme nobody can read.

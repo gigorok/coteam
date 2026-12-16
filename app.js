@@ -741,9 +741,9 @@ function plugAsk(url, body) {
   return run;
 }
 const plugRead = () => plugAsk("/api/plugins", null);
-async function plugSwitch(id, on) {
+async function plugSwitch(id, on, theme) {  // theme: what was pressed said "only colours"; the server refuses a folder that holds code now
   let err = null;
-  try { await plugAsk("/api/plugin", { id, on }); }
+  try { await plugAsk("/api/plugin", { id, on, theme }); }
   catch (e) { try { await plugRead(); } catch (x) { throw e; } err = e; }  // the switch goes back to what the server says (a call that timed out may have landed); no list, no change here
   const p = plug.list.find(x => x.id === id), rec = plug.run.get(id);
   const now = err ? !!p?.on : on;  // after a failed call, what the list says

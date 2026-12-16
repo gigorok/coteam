@@ -980,6 +980,17 @@ class CoteamTest(unittest.TestCase):
         self.plugin("talk", code, server_py="print('{}')")
         switch("talk")  # shown as off, so its tag is free
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)
+        # pressed on a row that still said "only colours": refused, nothing saved, the theme that is on stays; off is never refused
+        self.plugin("cool", {"api": 1, "theme": {"dark": {"bg": "#111"}}})
+        switch("cool")
+        saved = (self.root / "plugins.json").read_text()
+        status, _, body = self.web("/api/plugin", {"id": "warm", "on": True, "theme": True})
+        self.assertEqual(status, 400)
+        self.assertIn("warm is not only colours any more", json.loads(body)["error"])
+        self.assertEqual(((self.root / "plugins.json").read_text(), self.plugins_api()[0]["cool"]["on"], on()), (saved, True, False))
+        self.assertEqual(self.web("/api/plugin", {"id": "cool", "on": True, "theme": "yes"})[0], 400)
+        self.assertEqual(self.web("/api/plugin", {"id": "cool", "on": True, "theme": True})[0], 200)  # still a theme
+        self.assertEqual(self.web("/api/plugin", {"id": "warm", "on": False, "theme": True})[0], 200)
         (d / "plugin.json").write_text("{")  # a broken manifest beside the mark is only an error entry
         self.assertFalse(on())
         (d / "plugin.json").write_text(json.dumps(code))
@@ -4974,10 +4985,11 @@ const listed = () => true, fit = () => {};
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
 const poll = fn => async () => { try { await fn(); } catch (e) { $("err").textContent = e.message; } };
 const theme = (id, extra) => ({ id, name: "N-" + id, about: "", path: "/p/" + id, shipped: false, parts: ["theme"], on: false, error: null, note: null, settings: [], ...extra });
-let LIST = [], down = false, refuse = false, held = null; const posts = [];
+let LIST = [], down = false, refuse = false, held = null, sent; const posts = [];
 const api = async (url, body) => {
   if (down) throw new Error("down");
   if (body) {
+    sent = body;
     posts.push([body.id, body.on]);
     const g = held; held = null; if (g) await g;
     if (refuse) throw new Error("refused");
@@ -5001,7 +5013,7 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
   LIST.push(theme("warm"), theme("pale"), theme("broken", { parts: [], error: "bad" }));
   await readColours(); out.list = [box.hidden, radios(), box.all(n => n.tag === "label").map(text), box.all(n => n.props.role === "radiogroup").map(n => n.props["aria-label"]), href()];
   const first = box.querySelectorAll()[0];
-  await pick("warm"); out.warm = [posts.splice(0), href(), picked(), box.querySelectorAll()[0] === first];
+  await pick("warm"); out.warm = [posts.splice(0), href(), picked(), box.querySelectorAll()[0] === first]; out.flag = sent.theme;
   await pick(""); out.own = [posts.splice(0), href(), picked()];
   // another window switched: the next return here takes it, and nothing changes while this one is hidden
   LIST[2].on = true; document.hidden = true; await on.visibilitychange(); const unseen = [href(), picked()];
@@ -5033,6 +5045,7 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             self.assertEqual(o["none"], [True, url(2)])
             self.assertEqual(o["list"], [False, [["", True], ["warm", False], ["pale", False]], [" coteam's own", " N-warm", " N-pale"], ["Colours"], url(2)])
             self.assertEqual(o["warm"], [[["warm", True]], url(3), ["warm"], True])  # the same radios: the focus stays
+            self.assertEqual(o["flag"], True)  # the server refuses a theme folder that holds code by now
             self.assertEqual(o["own"], [[["warm", False]], url(4), [""]])
             self.assertEqual(o["back"], [[url(4), [""]], url(5), ["pale"], 0])
             self.assertEqual(o["row"], [[["warm", True], ["warm", False]], [""], [""], [""], 0])
@@ -5078,10 +5091,16 @@ const file = (value, found) => [{ key: "k", label: "K", type: "file", value, fou
 let LIST = [plugin("off", { settings: file("", false) }), plugin("broke", { on: true }), plugin("fine", { on: true }),
   plugin("bad", { about: "", parts: [], error: "needs a newer coteam" }), plugin("lost", { on: true, settings: file("/gone", false) }),
   plugin("kept", { settings: file("/gone", false) }), plugin("warm", { parts: ["theme"] })], down = false;
-const posts = [];
+const posts = [], said = [], gates = []; let holding = false;
 const api = async (url, body) => {
   if (down) throw new Error("down");
-  if (body) { posts.push([body.id, body.on]); LIST.find(x => x.id === body.id).on = body.on; }
+  if (holding && !body) await new Promise(r => gates.push(r));
+  if (body) {
+    const p = LIST.find(x => x.id === body.id);
+    posts.push([body.id, body.on]); said.push(body.theme);
+    if (body.on && body.theme && !p.parts.includes("theme")) throw new Error("not only colours");
+    p.on = body.on;
+  }
   return { plugins: LIST.map(p => ({ ...p })), error: null };
 };
 """ + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index('// Settings > General, "Colours"')] + r"""
@@ -5090,11 +5109,12 @@ for (const id of ["broke", "fine"]) plug.run.set(id, { id, name: id, state: "sta
 Object.assign(plug.run.get("broke"), { state: "failed", err: "boom", last: "failed to start: boom" });
 const page = () => $("v-plugins"), ids = () => page().all(n => n.props.class === "plug-row").map(r => r.kids[0].props.id.slice(10));
 const open = () => ids().filter(id => !$("plug-body-" + id).hidden), word = id => $("plug-sum-" + id).textContent;
-const press = id => { const box = $("plug-on-" + id); box.checked = !box.checked; return box.props.onchange({ target: box }); };
+const press = (id, at) => { const box = $("plug-on-" + id); box.checked = !box.checked; return box.props.onchange({ target: box, timeStamp: at }); };
 const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-first-" + id).textContent, out = {};
 (async () => {
   await openPlugins();
   out.drawn = [ids(), open(), ids().map(word)];
+  out.field = [$("plug-lost-k").props.value, $("plug-lost-k").props.disabled];
   out.groups = page().kids.map(k => k.tag === "ul" ? k.all(n => n.props.class === "plug").length : k.tag === "div" ? "head" : k.textContent);
   out.about = [$("plug-open-off").textContent, $("plug-open-bad").textContent];
   click("off"); const shown = [open(), $("plug-open-off").props["aria-expanded"]]; click("off"); out.click = [shown, open(), $("plug-open-off").props["aria-expanded"]];
@@ -5108,6 +5128,28 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
   await press("fine"); posts.splice(0); click("fine");  // that press only opened the row: shut it, still off
   LIST[2].on = true; await plugRead(); plugPaint(); const before = open();
   plugBad(plug.run.get("fine"), new Error("bang"), "tick"); const broke = open(); click("fine"); plugPaint(); out.later = [before, broke, open(), word("fine"), $("plug-off-k") === field && field.value];
+  // a double click on a shut row of code: the second press is too soon to have read anything
+  posts.splice(0); await press("kept", 1000); await press("kept", 1400); out.double = [posts.splice(0), $("plug-on-kept").checked, open().includes("kept")];
+  await press("kept", 1600); out.read = posts.splice(0); await press("kept", 1700); out.quickOff = posts.splice(0);
+  // a theme whose folder holds code now, under a row that still says "only colours": refused, drawn again as code, shut
+  const warm = LIST[6], trust = () => $("plug-trust-warm").textContent.startsWith(PLUG_TRUST), groups = () => page().all(n => n.tag === "h2").length;
+  const became = () => [posts.splice(0), $("plug-on-warm").checked, open().includes("warm"), trust(), groups(), $("err").textContent];
+  const guarded = fn => fn().catch(e => { $("err").textContent = e.message; });
+  await press("warm"); posts.splice(0); said.length = 0;  // it was on
+  Object.assign(warm, { parts: ["page"] }); await guarded(() => press("warm")); out.shutTheme = [became(), said.splice(0)];
+  await press("warm", 5000); out.thenGate = [posts.splice(0), open().includes("warm")];
+  // the same with the row open and the list read again since (the window got the focus)
+  $("err").textContent = ""; click("warm"); warm.parts = ["theme"]; await openPlugins(); click("warm");
+  warm.parts = ["page"]; await plugRead(); plugPaint(); const stale = trust(); await guarded(() => press("warm")); out.openTheme = [stale, ...became()];
+  // drawn as code, a theme by now: a press still switches it on
+  LIST[5].parts = ["theme"]; click("kept"); await plugRead(); said.length = 0; await press("kept", 8000); await press("kept", 9000);
+  out.nowTheme = [posts.splice(0), said.splice(0), $("plug-on-kept").checked, groups(), $("plug-trust-kept").textContent.startsWith(PLUG_COLOURS)];
+  // left and opened again while the list loads: the first answer draws nothing and leaves the page inert, a plugin's own settings stay
+  const host = el("div"), mine = el("input"), was = $("plug-on-fine"), tick = () => new Promise(r => setTimeout(r, 5));
+  plug.run.set("off", { id: "off", name: "off", state: "started", on: {}, nodes: [], host, settings: {}, found: {}, err: "", last: "" });
+  host.append(mine); plugPaint(); holding = true; const a = openPlugins(), b = openPlugins(); await tick(); gates.shift()(); await a;
+  const early = [$("v-plugins").inert, $("plug-on-fine") === was]; await tick(); gates.shift()(); await b; holding = false;
+  out.reopen = [early, $("v-plugins").inert, $("plug-on-fine") === was, $("plug-set-off").kids[0] === host, host.kids[0] === mine];
   plug.error = "plugins.json is damaged"; down = true; await openPlugins(); out.down = [$("err").textContent, ids().length];
   console.log(JSON.stringify(out));
 })();
@@ -5117,6 +5159,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         o = json.loads(r.stdout)
         rows = ["off", "broke", "fine", "bad", "lost", "kept", "warm"]
         self.assertEqual(o["drawn"], [rows, ["broke", "lost"], ["", "failed", "", "can't be used", "", "", ""]])
+        self.assertEqual(o["field"], ["/gone", False])  # what is saved is in the field
         self.assertEqual(o["groups"][:4], ["head", 6, "Colour themes", "Colours only. You can also choose one in Settings > General > Colours."])
         self.assertEqual(o["groups"][4], 1)
         self.assertEqual(o["about"], ["N-offdoes off", "N-badneeds a newer coteamcan't be used"])  # why it can't be used shows shut
@@ -5126,6 +5169,13 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(o["shutOff"], [[["fine", False]], ["off", "broke", "lost"]])  # switching off needs no reading
         self.assertEqual(o["theme"], [[["warm", True]], "", ["off", "broke", "lost"]])  # colours only: straight on
         self.assertEqual(o["later"], [["off", "broke", "lost"], ["off", "broke", "fine", "lost"], ["off", "broke", "lost"], "", "typing"])
+        self.assertEqual(o["double"], [[], False, True])
+        self.assertEqual((o["read"], o["quickOff"]), ([["kept", True]], [["kept", False]]))  # the wait is for switching on only
+        self.assertEqual(o["shutTheme"], [[[["warm", True]], False, False, True, 0, "not only colours"], [True]])
+        self.assertEqual(o["thenGate"], [[], True])
+        self.assertEqual(o["openTheme"], [False, [["warm", True]], False, False, True, 0, "not only colours"])
+        self.assertEqual(o["nowTheme"], [[["kept", True]], [False], True, 1, True])
+        self.assertEqual(o["reopen"], [[True, True], False, False, True, True])
         self.assertEqual(o["down"], ["down", 7])
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
