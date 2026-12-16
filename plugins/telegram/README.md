@@ -8,7 +8,9 @@ anybody else writes to the bot reaches coteam. Off until you switch it on on the
 ## What is sent, and who can read it
 
 - `<Team>, <member> needs you: <line>`: the lead's `Needs you:` line, as it is written.
-- `<Team>, <member>: answered`: that there is an answer, not its text.
+- `<Team>, <member>: <gist>`: **the beginning of each answer**, as one plain line of about 200 characters. It is the answer's first prose: a
+  report's first lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images are passed over, and no model is asked. An answer with
+  no prose (only code, say) is `<Team>, <member>: answered`.
 
 That goes to Telegram's servers, and **Telegram can read it**: chats with a bot are not end-to-end encrypted. It is plain text with link
 previews off, so Telegram opens no link in it; a message is cut at Telegram's 4096 characters. Files and pictures are not sent. Teams named in

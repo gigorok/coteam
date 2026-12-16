@@ -582,7 +582,7 @@ cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,*
 - A program that ends is noticed at the next look, up to 10 s later. Its data folder is `plugin-data/<id>` in the root: sandboxed members can't write it, but can read it. So a program keeps no secret there.
 - Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Claude's is checked with one real run on macOS; Codex's is not.
 - `set` of a secret is all a page learns. Programs' stderr lines and errors have secret values replaced; a call's own reply is not looked at.
-- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: answered", without its text. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
+- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: <gist>", about 200 characters of its first prose, picked without a model ("answered" where there is none). The human decided this later: the gist on the phone says what the answer is about, and Telegram can read it. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
 
 ## 7. Risks, costs and decisions
 

@@ -9893,7 +9893,8 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.coteam("say", "rita", "work")
         self.wait_for(lambda: len(tg.sent) == 3, "a third")
         self.assertEqual([(x["chat_id"], x["text"], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
-                         [(4242, t, {"is_disabled": True}, False) for t in ("main, lead: answered", "main, lead needs you: merge it", "main, rita: answered")])
+                         [(4242, t, {"is_disabled": True}, False) for t in
+                          ("main, lead: echo: STATUS[Needs you: merge it]", "main, lead needs you: merge it", "main, rita: echo: work")])
         self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
 
@@ -9986,6 +9987,43 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             m = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(m)
             return m
+
+    def test_the_telegram_message_has_the_beginning_of_the_answer(self):
+        m = self.telegram_module()
+        long = "word " * 39 + "🙂" * 8 + " tail" * 10  # the emoji word doesn't fit: left out whole
+        cases = [
+            # a report: its first lines are passed over, however they are marked up, and a heading with prose after it
+            ("Branch: coteam/x\nCommit: abc1234\n- **Tests:** 9 OK\nScreenshots: /tmp/a.png\nNot checked: Linux.\n\n## Done\n\n"
+             "The `say` command now takes **--topic**, see [the README](https://example.com/a_(b)). Nothing else changed.",
+             "The say command now takes --topic, see the README. Nothing else changed."),
+            ("Готово.\n\nЧаты теперь открываются быстрее 🙂.", "Готово. Чаты теперь открываются быстрее 🙂."),
+            ("- first thing\n* [x] second thing:\n2) third", "first thing; second thing: third"),
+            ("```choice\nMerge?\n- yes\n- no\n```\n~~~\n```\n~~~", "answered"),
+            ("````\n```\nstill code\n````\nAfter the code.", "After the code."),
+            ("```code``` on one line is prose", "code on one line is prose"),
+            ("| a | b |\n|---|---|\n| 1 | 2 |\n> quoted\n---\n* * *\n![shot](/tmp/a.png)\nOnly this is said.", "Only this is said."),
+            ("Here is the fix:\n```\nunclosed\nmore", "Here is the fix:"),
+            ("## Summary\n```\ncode\n```", "Summary"),
+            ("#42 is fixed", "#42 is fixed"),
+            # a long one: whole sentences while they fit; a very short first one takes the next along
+            ("The first sentence is long enough. " + "X " * 200, "The first sentence is long enough."),
+            ("Done. " + "y " * 200, "Done. " + "y " * 96 + "y…"),
+            # no sentence ends inside a name, a version or before a small letter
+            ("See example.com, v0.4.0 and server.py, e.g. " + "z " * 200, "See example.com, v0.4.0 and server.py, e.g. " + "z " * 77 + "z…"),
+            (long, "word " * 38 + "word…"),
+            ("я" * 300, "я" * 200 + "…"),
+            ("", "answered"),
+            (None, "answered"),
+            (["not a text"], "answered"),
+        ]
+        for text, said in cases:
+            with self.subTest(text=str(text)[:40]):
+                got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": text})
+                self.assertEqual(got, "Web, Rita: " + said)
+        started = time.monotonic()
+        for odd in ("[" * 16000, "[a](" * 4000, "[a](()" * 2600, "![" * 8000, "." * 16000, "a." * 8000, "- " * 8000):
+            m.gist(odd)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_the_telegram_program_saves_its_place_before_and_after_each_message(self):
         tg = self.fake_telegram()

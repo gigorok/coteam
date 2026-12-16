@@ -24,6 +24,12 @@ CHAT = re.compile(r"[1-9]\d{0,19}")
 OLD = 3600  # seconds: a message older than this is only counted
 TEXT_MAX = 4096  # Telegram's limit, in UTF-16 units
 ANSWER_MAX = 1024 * 1024
+GIST = 200  # characters of an answer that go to the phone
+SHORT = 20  # a sentence shorter than this ("Done.") takes the next one along
+REPORT = ("Branch:", "Commit:", "Tests:", "Screenshots:", "Not checked:")  # the lines a member's report starts with
+LINK = re.compile(r"(!?)\[([^\[\]]*)\]\((?:[^()\[]|\([^()\[]*\))*\)")  # an image or a link; leaving out "[" keeps it linear
+LIST_MARK = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?")
+SENTENCE_END = re.compile(r"""[.!?…]["'»”)]*(?= )""")  # no space after it, as in server.py or v0.4.0: no end
 try:
     UNIT = min(1.0, float(os.environ.get("COTEAM_RUN_SECOND") or 1))  # the supervisor's second, short in the tests
 except ValueError:
@@ -142,13 +148,60 @@ def find_id(token):
         wait(1)
 
 
+def gist(text):
+    """The beginning of an answer's prose as one plain line of about GIST characters, "" if it has none. Passed over: a report's
+    first lines, code blocks, tables, quotes, rules and images; a heading is taken only when there is no prose."""
+    prose, heading, fence, block = "", "", "", False
+    for line in text.splitlines():
+        s = line.strip()
+        if fence:
+            if s.startswith(fence) and not s.strip(fence[0]):
+                fence = ""
+            continue
+        if s.startswith(("```", "~~~")):
+            marks = s[:len(s) - len(s.lstrip(s[0]))]
+            if s[0] == "~" or "`" not in s[len(marks):]:  # ```x``` on one line is inline code
+                fence, block = marks, True
+                continue
+        # shortcut: a table is known by its leading "|", parse the delimiter row if members write them without
+        if not s or s[0] in "|>" or len(s) > 2 and s[0] in "-*_=" and not s.replace(s[0], "").strip():
+            block = True
+            continue
+        mark = LIST_MARK.match(s)
+        if mark:
+            s = s[mark.end():]
+        words = " ".join(LINK.sub(lambda m: "" if m[1] else m[2], s).replace("**", "").replace("`", "").split())
+        title = words.lstrip("#")
+        if title != words and title[:1] in ("", " "):
+            heading, block = heading or title.strip(), True
+            continue
+        if not words or not prose and words.startswith(REPORT):
+            continue
+        if prose:
+            prose += "; " if (block or mark) and prose[-1] not in ".!?…:;," else " "
+        prose, block = prose + words, False
+        if len(prose) > GIST:
+            break
+    prose = prose or heading
+    if len(prose) <= GIST:
+        return prose
+    end = 0
+    for m in SENTENCE_END.finditer(prose[:GIST + 1]):
+        if not prose[m.end() + 1].islower():  # "e.g. this" ends nothing
+            end = m.end()
+    if end >= SHORT:
+        return prose[:end]
+    return prose[:GIST + 1].rsplit(" ", 1)[0][:GIST].rstrip(" ,;:-–—") + "…"
+
+
 def message(item):
     """What goes to the phone for one feed item, None for nothing. The one place for the wording."""
     who = f"{item.get('team_name') or item.get('team')}, {item.get('display') or item.get('member')}"
     if item.get("kind") == "needs":
         return f"{who} needs you: {item.get('text')}"
     if item.get("kind") == "answer":
-        return f"{who}: answered"
+        text = item.get("text")
+        return f"{who}: {isinstance(text, str) and gist(text) or 'answered'}"
     return None
 
 
