@@ -4987,9 +4987,10 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             self.assertNotIn("no page part", " ".join(warm + pale))  # pale is on
             self.assertTrue(plain)
             self.assertEqual(o["synced"], [True, False, ["warm"]])
-            self.assertEqual(o["note"] != [], off)
+            self.assertEqual(o["note"][0], "For every browser, unlike the rest here.")  # Appearance says "for this browser"
+            self.assertEqual(len(o["note"]), 2 if off else 1)
             if off:
-                self.assertIn("Themes are off in this window", o["note"][0])
+                self.assertIn("Themes are off in this window", o["note"][1])
         self.assertIn('h("div", { class: "field", id: "colours", hidden: true })', st)
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):

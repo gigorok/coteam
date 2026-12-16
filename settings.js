@@ -422,6 +422,7 @@ function paintColours() {
   if (box.drawn !== drawn) {  // drawn again only when the themes change, so the focus stays in it
     box.drawn = drawn;
     box.replaceChildren(...["Colours",
+      h("small", null, "For every browser, unlike the rest here."),  // the server keeps the switch
       h("div", { class: "seg", role: "radiogroup", "aria-label": "Colours" }, [["", "coteam's own"], ...themes.map(p => [p.id, p.name])].map(([id, name]) =>
         h("label", null, h("input", { type: "radio", name: "colours", id: `colours-${id}`, value: id, onchange: () => pickColours(id) }), name))),
       plug.off && h("small", null, "Themes are off in this window (?plugins=off): a choice here shows in other windows. ", h("a", { href: "/", onclick: plugBack }, "Open it with them"))].filter(Boolean));
