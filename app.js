@@ -651,7 +651,7 @@ function plugList(d) {  // the server's whole list (GET /api/plugins, POST /api/
 function plugTheme() {
   const id = plug.list.find(p => p.on && p.parts.includes("theme"))?.id || "", was = plug.theme;
   plug.theme = id;
-  if (was === undefined || id === was) return;  // the first list is what the page was painted with
+  if (id === was) return;  // the first list reads it too: the theme may have changed since the page was painted
   const link = $("theme-css");
   if (link) link.href = `/theme.css?${++plug.themeReads}`;
   plugRedraw();

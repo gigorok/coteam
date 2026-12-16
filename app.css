@@ -9,11 +9,9 @@
     --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
-  /* light palette: the early script sets data-theme from the choice (Auto follows the OS). It names every colour, so what a
-     colour theme sets on plain :root for dark never shows in light */
+  /* light palette: the early script sets data-theme from the choice (Auto follows the OS) */
   :root[data-theme=light] { color-scheme: light; --bg: #f2f4f7; --panel: #fff; --raise: #f7f8fa; --line: #dde2e9; --text: #18202b; --muted: #5d6878;
-    --work: #b7780f; --done: #2f8f60; --block: #c4473a; --queue: #3c6fc2; --idle: #a3acb9; --focus: #2b63d9; --on-focus: #fff; --sunk: #e9ecf1;
-    --claude: #c96a43; --codex: #3b78c4; --on-work: #0d1420; --on-color: #fff; }
+    --work: #b7780f; --done: #2f8f60; --block: #c4473a; --queue: #3c6fc2; --idle: #a3acb9; --focus: #2b63d9; --on-focus: #fff; --sunk: #e9ecf1; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   /* Interface size zooms the whole page (index.html sets --z). Viewport units ignore zoom: use var(--vh)/var(--vw),

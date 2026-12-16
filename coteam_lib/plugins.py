@@ -299,6 +299,11 @@ def _entry(entries, pid):
     return e if isinstance(e, dict) else {}
 
 
+def _is_on(e, m):
+    """`on` in the entry, and not one given to a theme by a folder that holds code now: the human never saw its trust note."""
+    return e.get("on") is True and (e.get("theme") is not True or m["theme"] is not None)
+
+
 def _setting_value(spec, e):
     s = e.get("settings")
     v = s.get(spec["key"]) if isinstance(s, dict) else None
@@ -319,7 +324,7 @@ def plugin_scan():
     items, themed = [], False
     for pid, root, shipped in plugin_folders():
         it = read_plugin(pid, root, shipped)
-        it["on"] = bool(not why and not it["error"] and _entry(entries, pid).get("on") is True)
+        it["on"] = bool(not why and not it["error"] and _is_on(_entry(entries, pid), it["m"]))
         if it["on"] and it["m"]["theme"] is not None:  # a hand-edited file may switch on two: the first one is the theme
             it["on"], themed = not themed, True
         items.append(it)
@@ -390,7 +395,7 @@ def plugin_set(pid, on=None, settings=None):
         if on:
             cut = (it["m"]["turn"] or {}).get("cut")
             for o in items:  # one tag, one plugin: the turn cuts a block by its tag
-                if cut and o["id"] != pid and not o["error"] and (o["m"]["turn"] or {}).get("cut") == cut and _entry(entries, o["id"]).get("on") is True:
+                if cut and o["id"] != pid and not o["error"] and (o["m"]["turn"] or {}).get("cut") == cut and _is_on(_entry(entries, o["id"]), o["m"]):
                     raise Err(f"the tag <{cut}> is already used by {o['id']}; turn that one off first")
         e = dict(_entry(entries, pid))
         if on is not None:
@@ -766,7 +771,7 @@ def plugin_call(pid, call, args):
         kind = "json" if spec["reply"] == "application/json" else "audio"
         try:
             now, why = plugin_state()
-            if c.dead or why or _entry(now, pid).get("on") is not True:  # turned off while it waited, here or by another server on this root
+            if c.dead or why or not _is_on(_entry(now, pid), it["m"]):  # turned off while it waited, here or by another server on this root
                 raise Err(f"{pid} was turned off")  # shortcut: a call already running on another server ends at its own timeout, not at the switch
             e = _entry(now, pid)  # the settings as they are now, not as they were before the call waited
             try:

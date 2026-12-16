@@ -434,7 +434,7 @@ const pickColours = guard(id => {
   const run = colourQ.then(async () => {
     if (id) return plugSwitch(id, true);  // the server turns the other themes off
     await plugRead();  // another window may have switched meanwhile
-    if (plug.theme) await plugSwitch(plug.theme, false);
+    while (plug.theme) await plugSwitch(plug.theme, false);  // a hand-edited plugins.json can have a second one on behind it
   });
   colourQ = run.catch(() => {});
   return run.finally(() => { colourPicks--; paintColours(); });

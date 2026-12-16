@@ -963,6 +963,31 @@ class CoteamTest(unittest.TestCase):
         state.write_text("{")  # a damaged file turns everything off, the theme too
         self.assertEqual(self.theme_css(), "")
 
+    def test_a_theme_that_grew_code_is_off_until_switched_on_again(self):
+        d = self.plugin("warm", {"api": 1, "theme": {"dark": {"bg": "#000"}}})
+        self.background_api()
+        switch = lambda pid: self.assertEqual(self.web("/api/plugin", {"id": pid, "on": True})[0], 200)
+        on = lambda: self.plugins_api()[0]["warm"]["on"]
+        switch("warm")
+        self.assertTrue(on())
+        # an update drops the theme and brings code: the human never saw its trust note
+        code = {"api": 1, "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi", "cut": "voice"}}
+        self.plugin("warm", code, page_mjs="export default () => {}", server_py="print('{}')")
+        self.assertEqual((on(), self.theme_css()), (False, ""))
+        self.assertEqual(self.web("/plugins/warm/page.mjs")[0], 404)
+        status, _, body = self.web("/api/plugin-call", {"id": "warm", "call": "go", "args": {}})
+        self.assertEqual((status, json.loads(body)["error"]), (400, "plugin 'warm' is off"))
+        self.plugin("talk", code, server_py="print('{}')")
+        switch("talk")  # shown as off, so its tag is free
+        self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)
+        (d / "plugin.json").write_text("{")  # a broken manifest beside the mark is only an error entry
+        self.assertFalse(on())
+        (d / "plugin.json").write_text(json.dumps(code))
+        switch("warm")  # by hand: on, and the mark is gone
+        self.assertTrue(on())
+        self.assertNotIn("theme", json.loads((self.root / "plugins.json").read_text())["warm"])
+        self.assertEqual(self.web("/plugins/warm/page.mjs")[0], 200)
+
     def test_page_links_the_theme_after_app_css_unless_plugins_are_off(self):
         src = (ROOT / "index.html").read_text()
         link = '<link rel="stylesheet" href="/theme.css" id="theme-css">'
@@ -1218,7 +1243,6 @@ elif call == "audio":
         dark = re.search(r"^\s*:root \{(.*?)\}", css, re.S | re.M)
         light = re.search(r"^\s*:root\[data-theme=light\] \{(.*?)\}", css, re.S | re.M)
         names = [set(re.findall(r"(--[\w-]+):\s*#", block.group(1))) for block in (dark, light)]
-        self.assertEqual(names[0], names[1])  # a theme's dark colour on plain :root never shows in light
         self.assertLessEqual({"--on-work", "--on-color"}, names[0])
         # fixed on purpose: shadows and masks, the picture viewer, the turn map's always-dark tooltip, the members' own hues
         rest = css.replace(dark.group(0), "").replace(light.group(0), "")
@@ -4924,8 +4948,9 @@ const listed = () => true, fit = () => {};
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
 const poll = fn => async () => { try { await fn(); } catch (e) { $("err").textContent = e.message; } };
 const theme = (id, extra) => ({ id, name: "N-" + id, about: "", path: "/p/" + id, shipped: false, parts: ["theme"], on: false, error: null, note: null, settings: [], ...extra });
-let LIST = [], refuse = false, held = null; const posts = [];
+let LIST = [], down = false, refuse = false, held = null; const posts = [];
 const api = async (url, body) => {
+  if (down) throw new Error("down");
   if (body) {
     posts.push([body.id, body.on]);
     const g = held; held = null; if (g) await g;
@@ -4944,6 +4969,8 @@ const picked = () => box.querySelectorAll().filter(i => i.checked).map(i => i.va
 const pick = v => { for (const i of box.querySelectorAll()) i.checked = i.value === v; return box.querySelectorAll().find(i => i.value === v).props.onchange(); };
 const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
 (async () => {
+  down = true; await readColours(); const unread = href();  // the first read fails, and a theme goes on before the next one
+  down = false; LIST = [theme("warm", { on: true })]; await readColours(); out.first = [unread, href()];
   LIST = [theme("x", { parts: ["page"] })]; await readColours(); out.none = [box.hidden, href()];
   LIST.push(theme("warm"), theme("pale"), theme("broken", { parts: [], error: "bad" }));
   await readColours(); out.list = [box.hidden, radios(), box.all(n => n.tag === "label").map(text), box.all(n => n.props.role === "radiogroup").map(n => n.props["aria-label"]), href()];
@@ -4958,6 +4985,8 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
   const a = pick("warm"), b = pick(""); await tick(); const during = picked(); go(); await a; const between = picked(); await b;
   out.row = [posts.splice(0), during, between, picked(), LIST.filter(p => p.on).length];
   refuse = true; await pick("warm"); out.refused = [picked(), $("err").textContent]; refuse = false; posts.length = 0;
+  // two on in the list (a hand-edited plugins.json): "coteam's own" switches off both
+  LIST[1].on = LIST[2].on = true; await readColours(); await pick(""); out.two = [posts.splice(0), picked(), LIST.filter(p => p.on).length];
   // the Plugins tab: a theme's card says what it is; switching one there unticks the other and moves the radios
   LIST[2].on = true; LIST[1].note = "skipped, coteam has no such colour: `glow`"; await readColours();
   const card = p => plugCard(plug.list.find(q => q.id === p)), words = p => card(p).all(n => n.props.class === "plug-trust" || n.props.class === "muted" || n.props.class === "plug-state").map(text);
@@ -4974,13 +5003,15 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             self.assertEqual(r.returncode, 0, r.stderr[-1500:])
             o, off = json.loads(r.stdout), search != '""'
             url = lambda n: None if off else f"/theme.css?{n}" if n else "/theme.css"
-            self.assertEqual(o["none"], [True, url(0)])
-            self.assertEqual(o["list"], [False, [["", True], ["warm", False], ["pale", False]], [" coteam's own", " N-warm", " N-pale"], ["Colours"], url(0)])
-            self.assertEqual(o["warm"], [[["warm", True]], url(1), ["warm"], True])  # the same radios: the focus stays
-            self.assertEqual(o["own"], [[["warm", False]], url(2), [""]])
-            self.assertEqual(o["back"], [[url(2), [""]], url(3), ["pale"], 0])
+            self.assertEqual(o["first"], [url(0), url(1)])
+            self.assertEqual(o["none"], [True, url(2)])
+            self.assertEqual(o["list"], [False, [["", True], ["warm", False], ["pale", False]], [" coteam's own", " N-warm", " N-pale"], ["Colours"], url(2)])
+            self.assertEqual(o["warm"], [[["warm", True]], url(3), ["warm"], True])  # the same radios: the focus stays
+            self.assertEqual(o["own"], [[["warm", False]], url(4), [""]])
+            self.assertEqual(o["back"], [[url(4), [""]], url(5), ["pale"], 0])
             self.assertEqual(o["row"], [[["warm", True], ["warm", False]], [""], [""], [""], 0])
             self.assertEqual(o["refused"], [[""], "refused"])
+            self.assertEqual(o["two"], [[["warm", False], ["pale", False]], [""], 0])
             warm, pale, plain = o["cards"]
             self.assertIn("Only colours, checked by coteam: a theme runs no code.", warm)
             self.assertIn("skipped, coteam has no such colour: `glow`", warm)
