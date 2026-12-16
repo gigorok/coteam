@@ -4,7 +4,7 @@
     --work: #e3a33c; --done: #5dbb8c; --block: #e66a5c; --queue: #6f9de2; --idle: #5b6577;
     --claude: #c96a43; --codex: #3b78c4; --focus: #8fb5ff; --on-focus: #0d1420;
     --sunk: #10141a;  /* a step below the page: the rail and meter tracks */
-    --on-work: #0d1420; --on-color: #fff;  /* text on --work marks; on the other solid ones (CLI badges, a plugin's pressed button) */
+    --on-work: #0d1420; --on-color: #fff;  /* text on --work marks; on the CLI badges */
     /* IBM Plex if it's installed; no web fonts, the page makes no requests outside this machine */
     --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
