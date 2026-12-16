@@ -26,6 +26,7 @@
       "timeout": 5
     }
   },
+  "run": true,
   "turn": {
     "note": "[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, numbers, lists or markdown.{gender}]",
     "fields": {

@@ -158,7 +158,7 @@ Each call gets a temp folder of its own as `TMPDIR`, which core removes when the
 
 Silero takes about 2 s a call, so 0.05 s does not matter. Loading a model is what costs: a plugin that wants to keep one loaded has a program that
 stays (`"run": true`, see Telegram below), which its calls reach over a private Unix socket in `data`, and does the work in the call itself where
-that fails. Voice input does so with `whisper-server`. Core knows nothing of it.
+that fails. Voice input does so with `whisper-server`, Spoken summaries with Silero's Python. Core knows nothing of it.
 
 ### Turns: data only
 
