@@ -16500,6 +16500,55 @@ console.log(JSON.stringify(out));
         talk.poll(tid, talk.cursor)
         self.assertEqual([j["result"] for j in talk.results], ["api"])
 
+    def test_talk_reads_the_feed_from_before_its_first_order(self):
+        def overview():
+            return {"teams": [{"id": t, "members": [{"name": "lead"}]} for t in ("web", "api")]}
+
+        def order(team):
+            return {"team": team, "lead": None, "text": "go", "heard": "go", "lang": "en"}
+
+        for when in ("baseline", "post"):  # where the second order overlaps the first
+            end, asked = [3], []
+
+            def api(path, body=None):
+                if path == "/api/overview":
+                    return overview()
+                if body:
+                    end[0] += 1  # that team's lead has answered at once
+                    if when == "post" and body["team"] == "web":
+                        talk.send(order("api"), 2, tid)
+                    return {}
+                if when == "baseline" and not asked:
+                    asked.append(True)
+                    talk.send(order("api"), 2, tid)
+                return {"next": end[0]}
+            _, talk, tid = self.talk_module(api)
+            self.assertTrue(talk.send(order("web"), 1, tid))
+            self.assertEqual((talk.handed, talk.cursor), ({"web", "api"}, 3), when)
+
+        def reopened(path, body=None):
+            if path == "/api/overview" or body:
+                return overview()
+            talk.call("open", {})  # another page has opened Talk while the order was out
+            return {"next": 9}
+        _, talk, tid = self.talk_module(reopened)
+        talk.send(order("web"), 1, tid)
+        self.assertIsNone(talk.cursor)
+
+    def test_talk_says_nothing_about_an_order_once_something_newer_is_asked(self):
+        def api(path, body=None):
+            if path == "/api/overview":
+                return {"teams": [{"id": "web", "members": [{"name": "lead"}]}]}
+            if body:
+                talk.call("say", {"talk": tid, "text": "hello"})  # said while the order was out
+                return {}
+            return {"next": 1}
+        m, talk, tid = self.talk_module(api)
+        talk.order = {"id": "o", "team": "web", "lead": None, "text": "go", "heard": "go", "lang": "en", "until": None}
+        reply = talk.call("order", {"talk": tid, "order": "o", "send": True})
+        self.assertEqual((reply["sent"], list(talk.out)), (True, []))
+        self.assertIn("web was sent", talk.notes[-1])  # Haiku still hears of it
+
     def test_talk_leaves_nothing_behind_when_claude_code_does_not_start(self):
         m = self.program_module("talk")
         program, scratch = self.tmp / "nobin", self.tmp / "scratch"

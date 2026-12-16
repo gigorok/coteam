@@ -60,8 +60,9 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
 
-- `a` numbers the answers. **Drop any item without `result` whose `a` is below the `a` of your latest `say` or `order` reply.** The
-  program stops giving the old answer's items at once; this is for one already on its way.
+- `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
+  and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one
+  already on its way.
 - **Interrupting** (button or Escape) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
   No call is needed. A waiting order stays.
 - While you record, play nothing; you may also stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.

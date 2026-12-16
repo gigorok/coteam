@@ -270,7 +270,7 @@ class Talk:
         self.question, self.results = None, deque()  # jobs for the worker
         self.answering = False  # the worker is on a question
         self.order = None  # the one waiting for its yes
-        self.handed, self.cursor, self.polled = set(), 0, 0  # teams given work, and where their feed was read to
+        self.handed, self.cursor, self.polled = set(), None, 0  # teams given work, and where their feed is read from (None: no order yet)
         self.history, self.notes = deque(maxlen=KEEP), []
         self.lang = "en"
 
@@ -318,8 +318,8 @@ class Talk:
         return {}
 
     def answer(self, a, talk, key, end=True, **words):
-        """A fixed sentence of coteam's own as (part of) answer `a`. Under cv."""
-        if talk == self.id:
+        """A fixed sentence of coteam's own as (part of) answer `a`, while nothing newer has been asked. Under cv."""
+        if talk == self.id and a == self.asked:
             self.out.append({"a": a, "say": SAY[self.lang][key].format(**words)})
             if end:
                 self.out.append({"a": a, "end": True})
@@ -386,11 +386,16 @@ class Talk:
             self.sending += 1  # the lead's answer can be in the feed before coteam has replied, and its team not yet in `handed`
         try:
             team = live(self.api("/api/overview")).get(order["team"])
+            # shortcut: the lead can still be a fresh one by /api/say (archived and restored in those milliseconds); the session sent
+            # along to /api/say and checked there under the roster lock would close it
             if not team or lead_of(team) != order["lead"]:
                 key = "gone"
             else:
-                if not self.handed:  # what the lead answers from here on is told
-                    self.cursor = self.api("/api/plugin-feed?id=talk")["next"]
+                if self.cursor is None:  # once for each Talk, before its first order: what a lead answers from here on is told
+                    start = self.api("/api/plugin-feed?id=talk")["next"]
+                    with self.cv:
+                        if talk == self.id and self.cursor is None:  # not set meanwhile, and not another Talk's
+                            self.cursor = start
                 self.api("/api/say", {"team": order["team"], "name": "lead", "text": order["text"], "via": "talk"})  # no word more than read back
         except Exception as e:  # whatever it was: `sending` must come down, or no result is ever told
             key, why = "fail", str(e)
