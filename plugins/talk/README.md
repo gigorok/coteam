@@ -19,7 +19,8 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits.
+errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
+Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
 
