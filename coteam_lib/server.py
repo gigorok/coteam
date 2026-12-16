@@ -68,6 +68,16 @@ def open_upload(p):
 def serve(port):
     allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
     core.version()  # fill the cache now: the page shows the version the server started with
+    due = float("-inf")  # when the plugins' programs that stay want their next look
+
+    def tend():
+        """Those programs started, stopped or started again, as the settings are now."""
+        nonlocal due
+        try:
+            due = time.monotonic() + supervise(port)
+        except Exception as e:  # never take the server down
+            due = time.monotonic() + 10
+            print(f"plugins: {type(e).__name__}: {e}", flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 1  # a browser's idle preconnect socket would otherwise block this single-threaded server
@@ -251,7 +261,9 @@ def serve(port):
                     tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
                     return self.reply(200, {"ok": True, "id": tid, "moved": moved})
                 if self.path == "/api/plugin":  # only what changes: `on`, `settings`; answers with the whole list
-                    return self.reply(200, plugin_set(b.get("id"), b.get("on"), b.get("settings"), b.get("theme")))
+                    plugin_set(b.get("id"), b.get("on"), b.get("settings"), b.get("theme"))
+                    tend()  # an Off or a saved setting acts now
+                    return self.reply(200, plugins_view())
                 if self.path == "/api/plugin-call":
                     return self.aside(lambda: plugin_call(b.get("id"), b.get("call"), b.get("args")))
                 if self.path == "/api/config":
@@ -355,8 +367,10 @@ def serve(port):
             if time.monotonic() - awoke >= 10:
                 awoke = time.monotonic()
                 keep_awake()
+            if time.monotonic() >= due:
+                tend()
             # handle_request() returns by the next keep-awake check, so checks stay ~10 s apart
-            server.timeout = max(0.1, min(10, awoke + 10 - time.monotonic()))
+            server.timeout = max(0.1, min(10, awoke + 10 - time.monotonic(), due - time.monotonic()))
             server.handle_request()
             if time.monotonic() - checked >= 60:
                 checked = time.monotonic()

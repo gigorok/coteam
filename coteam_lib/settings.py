@@ -164,6 +164,11 @@ def git_dirs(m):
 CONFIG_FILES = (".git", ".claude", ".mcp.json", ".codex")
 
 
+def secret_files():
+    """The plugins' secrets, with the files a save makes: a sandboxed member may neither write nor read them."""
+    return [core.ROOT / f"plugin-secrets.json{x}" for x in ("", ".tmp", ".lock")]
+
+
 def sandbox_locked(git):
     """Paths a sandboxed member may not write though they sit in a writable folder: the team's settings, roster and spend
     (or the member could switch the sandbox off or skip the cap), and CLI and git config the next turn or an unsandboxed git
@@ -177,7 +182,7 @@ def sandbox_locked(git):
               *(d / f for d in (h, h / "worktrees", h / "worktrees" / "*") for f in CONFIG_FILES),
               r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
               r / "automations.json", r / "automations.json.tmp", r / "automations.json.lock",
-              core.SELF.parent / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", *others]
+              core.SELF.parent / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", r / "plugin-data", *secret_files(), *others]
     if git:
         locked += [git[1] / "hooks", git[1] / "config", *(git[1] / "worktrees" / "*" / f for f in ("gitdir", "commondir", "config.worktree"))]
     return locked

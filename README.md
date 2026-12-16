@@ -143,7 +143,7 @@ while `coteam ui` runs). It works on macOS, and on Linux with `systemd-inhibit`.
 
 A plugin adds something to the page, such as a button, a setting or a spoken answer. It is a folder with a
 `plugin.json` and, optionally, `page.mjs` and `page.css` (run in the page) and `server.py` (a program the page can call). coteam ships
-two, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
+three, and three colour themes (below), in its own `plugins/` folder; to add another, copy its folder into `plugins/` in the data folder (`~/coteam` unless `COTEAM_HOME` says otherwise). Every plugin
 is off until you turn it on from the Plugins page (in the rail, or Cmd+K). Each row there opens on its details and settings, and says why one
 can't run. For a plugin that runs code, the first press of On on a closed row only opens it with the trust text; press again to switch it on.
 
@@ -156,6 +156,8 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
+- **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has
+  answered. It only sends: nothing written to the bot reaches coteam. Telegram can read what is sent.
 
 To write one, make `$COTEAM_HOME/plugins/hello/` with these two files (the folder name is the id), then reload and turn it on:
 

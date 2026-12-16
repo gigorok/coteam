@@ -1,6 +1,8 @@
 """Plugins: folders with a plugin.json (and page.mjs, page.css, server.py), found and checked here, switched on in plugins.json,
 their programs run one call at a time. See design/plugins/PLAN.md."""
+import collections
 import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -13,6 +15,9 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from . import core
 from .core import *
@@ -20,14 +25,16 @@ from .roster import *
 
 PLUGIN_API = 1  # rises only when something that exists changes its meaning, not when something is added
 PLUGIN_FILES = ("page.mjs", "page.css", "server.py")  # fixed names: no path ever comes from a manifest
-PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme")
+PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme", "events", "run")
+EVENTS = ("answer", "needs")  # what core writes to a plugin's feed when its manifest asks
 # what a theme may set: the colour variables of app.css's :root (a test compares the two)
 THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "focus", "on-focus", "sunk", "on-work", "on-color")
 # half -> its selector. Dark is "not light": under a plain :root, light would get the dark colours app.css doesn't set again (claude, codex).
 THEME_HALVES = {"dark": ":root:not([data-theme=light])", "light": ":root[data-theme=light]"}
 THEME_VALUE = re.compile(r"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?")  # no url(), names or functions: nothing to load, nothing to escape the rule
 SETTING_KEYS = ("key", "label", "type", "hint", "default")
-SETTING_TYPES = ("file", "program")
+SETTING_TYPES = ("file", "program", "text", "secret")
+TEXT_MAX = 500  # characters of a `text` or `secret` setting
 CALL_KEYS = ("timeout", "wait", "reply")
 TURN_KEYS = ("note", "fields", "cut")
 PAGE_TYPES = {"page.mjs": "text/javascript; charset=utf-8", "page.css": "text/css; charset=utf-8"}
@@ -35,6 +42,7 @@ SETTING_KEY = re.compile(r"[a-z][a-z0-9_]{0,30}")
 FIELD_VALUE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 REPLY = re.compile(r"application/json|audio/[a-z0-9.+-]{1,40}")
 MANIFEST_MAX = 64 * 1024
+TAIL_MAX = 4096  # bytes of a call's stderr kept
 STATE_MAX = 1024 * 1024
 PAGE_MAX = 1024 * 1024
 CALL_IN_MAX = 8 * 1024 * 1024  # the page's args (a recording, base64), as the server's own upload limit allows
@@ -110,8 +118,17 @@ def _newer(found):
     raise Err("needs a newer coteam: " + ", ".join(f"`{str(x)[:40]}`" for x in sorted(found, key=str)))
 
 
-def _path_ok(t, v):
-    return isinstance(v, str) and v != "" and good_path(v) and (t == "program" or v.startswith("/"))
+def _value_ok(t, v):
+    """A setting's value: a path (a program's bare name too), or one line without control characters for `text` and `secret`."""
+    if not isinstance(v, str) or v == "":
+        return False
+    if t in ("text", "secret"):
+        return len(v) <= TEXT_MAX and not any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in v)
+    return good_path(v) and (t == "program" or v.startswith("/"))
+
+
+def _value_kind(t):
+    return {"file": "the full path of a file", "program": "the full path of a program, or its name"}.get(t, f"one line of at most {TEXT_MAX} characters")
 
 
 def _alone(found):
@@ -148,9 +165,9 @@ def check_manifest(m):
         raise Err(f"made for another coteam (api {m['api']}, this one is {PLUGIN_API})")
     if set(m) - set(PLUGIN_KEYS):
         _newer(set(m) - set(PLUGIN_KEYS))
-    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None}
+    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None, "events": [], "run": False}
     if "theme" in m:
-        other = [k for k in ("settings", "calls", "turn") if k in m]
+        other = [k for k in ("settings", "calls", "turn", "events", "run") if k in m]
         if other:
             _alone(other)
         out["theme"], out["note"] = _theme(m["theme"])
@@ -171,8 +188,10 @@ def check_manifest(m):
         if not isinstance(k, str) or not SETTING_KEY.fullmatch(k) or any(x["key"] == k for x in out["settings"]):
             raise Err(f"settings[{i}].key must be a-z, 0-9 and _, starting with a letter, and not repeated")
         d = s.get("default")
-        if "default" in s and not _path_ok(t, d):
-            raise Err(f"settings[{i}].default must be {'an absolute path' if t == 'file' else 'an absolute path or a program name'}")
+        if "default" in s and t == "secret":
+            raise Err(f"settings[{i}]: a secret has no default")
+        if "default" in s and not _value_ok(t, d):
+            raise Err(f"settings[{i}].default must be " + {"file": "an absolute path", "program": "an absolute path or a program name"}.get(t, _value_kind(t)))
         out["settings"].append({"key": k, "label": _text(s.get("label", k), f"settings[{i}].label", 60), "type": t,
                                 "hint": _text(s.get("hint", ""), f"settings[{i}].hint", 200), **({"default": d} if "default" in s else {})})
     calls = m.get("calls", {})
@@ -215,6 +234,15 @@ def check_manifest(m):
                 raise Err("turn.cut must be a tag name: a-z, 0-9 and '-', starting with a letter, and not one core uses")
             turn["cut"] = t["cut"]
         out["turn"] = turn
+    events = m.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(e, str) for e in events):
+        raise Err("events must be a list of names")
+    if set(events) - set(EVENTS):
+        _newer(f"event {e}" for e in set(events) - set(EVENTS))
+    out["events"] = events
+    out["run"] = m.get("run", False)
+    if not isinstance(out["run"], bool):
+        raise Err("run must be true or false")
     return out
 
 
@@ -260,8 +288,8 @@ def read_plugin(pid, root, shipped):
             os.close(d)
         if m["theme"] is not None and have:
             _alone(have)
-        if m["calls"] and "server.py" not in have:
-            raise Err("calls need a server.py")
+        if (m["calls"] or m["run"]) and "server.py" not in have:
+            raise Err(f"{'calls need' if m['calls'] else 'run needs'} a server.py")
         it.update(name=m["name"] or show, about=m["about"], note=m["note"], m=m, have=have,
                   parts=[p for p, on in (("page", any(f.startswith("page.") for f in have)), ("turn", m["turn"] is not None), ("program", "server.py" in have),
                                          ("theme", m["theme"] is not None)) if on])
@@ -272,17 +300,16 @@ def read_plugin(pid, root, shipped):
     return it
 
 
-def plugin_state():
-    """(entries of plugins.json, why): why is None, or what is wrong with the file, then every plugin is off and no save
-    goes through. A missing file is no entries."""
-    p = core.ROOT / "plugins.json"
+def _state(name):
+    """(entries of a JSON file in the root, why): why is None, or what is wrong with the file. A missing file is no entries."""
+    p = core.ROOT / name
     try:
         with open_safe(p, "rb") as f:
             raw = f.read(STATE_MAX + 1)
     except FileNotFoundError:
         return {}, None
     except (Err, OSError) as e:
-        return {}, f"plugins.json can't be read ({e})"
+        return {}, f"{name} can't be read ({e})"
     try:
         if len(raw) > STATE_MAX:
             raise ValueError("over 1 MB")
@@ -290,8 +317,18 @@ def plugin_state():
         if not isinstance(entries, dict):
             raise ValueError("not a JSON object")
     except (ValueError, RecursionError) as e:
-        return {}, f"plugins.json is damaged ({e or 'too deeply nested'})"
+        return {}, f"{name} is damaged ({e or 'too deeply nested'})"
     return entries, None
+
+
+def plugin_state():
+    """plugins.json: when it is damaged, every plugin is off and no save goes through."""
+    return _state("plugins.json")
+
+
+def secret_state():
+    """plugin-secrets.json, {id: {key: value}} of the `secret` settings: the one place they are kept."""
+    return _state("plugin-secrets.json")
 
 
 def _entry(entries, pid):
@@ -304,15 +341,40 @@ def _is_on(e, m):
     return e.get("on") is True and (e.get("theme") is not True or m["theme"] is not None)
 
 
-def _setting_value(spec, e):
-    s = e.get("settings")
+def _setting_value(spec, e, secret):
+    """e: the plugin's entry of plugins.json; secret: its entry of plugin-secrets.json."""
+    s = secret if spec["type"] == "secret" else e.get("settings")
     v = s.get(spec["key"]) if isinstance(s, dict) else None
-    return v if _path_ok(spec["type"], v) else spec.get("default", "")
+    return v if _value_ok(spec["type"], v) else spec.get("default", "")
+
+
+def _settings_of(m, pid, entries, secrets):
+    """{key: value} of the settings that have one, as a program gets them."""
+    return {s["key"]: v for s in m["settings"] for v in [_setting_value(s, _entry(entries, pid), _entry(secrets, pid))] if v}
+
+
+def _scrub(text, secrets):
+    """Hides the secrets a program was given in what core passes on from it (an error, a stderr line): each as it is, as
+    quote(v, safe="") writes it and as JSON escapes it. No other form is looked for."""
+    forms = {f for v in secrets.values() if isinstance(v, str) and v
+             for f in (v, quote(v, safe="", errors="replace"), json.dumps(v)[1:-1])}  # replace: a hand-edited lone surrogate
+    for f in sorted(forms, key=len, reverse=True):
+        text = text.replace(f, "•••")
+    return text
+
+
+def _line(text, secrets):
+    """A program's stderr line, fit to show: no control characters (first: one inside a secret would hide it from the scrub), its
+    secrets out (before the cut, which could leave half of one), 300 at most."""
+    text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cs", "Zl", "Zp"))  # what no secret can hold
+    return _scrub(text.strip(), secrets)[:300]
 
 
 def _found(spec, v):
-    if not v:
-        return False
+    if spec["type"] == "text":
+        return True
+    if spec["type"] == "secret" or not v:
+        return bool(v)
     if spec["type"] == "program" and "/" not in v:
         return shutil.which(v, path=turn_path()) is not None
     return os.path.isfile(v) and (spec["type"] == "file" or os.access(v, os.X_OK))
@@ -333,40 +395,51 @@ def plugin_scan():
 
 def plugins_view():
     items, entries, why = plugin_scan()
+    secrets, secrets_why = secret_state()
     out = []
     for it in items:
         m = it.pop("m")
         del it["dir"]
         it.pop("have", None)
-        e = _entry(entries, it["id"])
-        it["settings"] = [{"key": s["key"], "label": s["label"], "type": s["type"], "hint": s["hint"], "value": v, "found": _found(s, v),
+        e, secret = _entry(entries, it["id"]), _entry(secrets, it["id"])
+        it["settings"] = [{"key": s["key"], "label": s["label"], "type": s["type"], "hint": s["hint"], "found": _found(s, v),
+                           **({"value": "", "set": bool(v)} if s["type"] == "secret" else {"value": v}),  # a secret never leaves the root
                            **({"default": s["default"]} if "default" in s else {})}
-                          for s in (m["settings"] if m else []) for v in [_setting_value(s, e)]]
+                          for s in (m["settings"] if m else []) for v in [_setting_value(s, e, secret)]]
+        it["run"] = _run_view(it["id"], it["on"]) if m and m["run"] else None
         out.append(it)
-    return {"plugins": out, "error": why}
+    return {"plugins": out, "error": "; ".join(filter(None, (why, secrets_why))) or None}
 
 
-def edit_plugins(change):
-    """plugins.json read, `change(entries)`, written whole (a crash leaves the old file), under a lock of its own. Entries and keys
-    core doesn't know stay as they are. A damaged file is refused, never written over: fix or delete it by hand."""
-    with locked(None, block=False, wait=1, at=core.ROOT / "plugins.json.lock") as ok:  # two servers can share a root
+def _edit(name, change, perm=None):
+    """A JSON file in the root read, `change(entries)`, written whole (a crash leaves the old file), under a lock of its own. Entries
+    and keys core doesn't know stay as they are. A damaged file is refused, never written over: fix or delete it by hand."""
+    with locked(None, block=False, wait=1, at=core.ROOT / f"{name}.lock") as ok:  # two servers can share a root
         if not ok:
             raise Err("the plugin settings are being saved elsewhere; try again")
-        entries, why = plugin_state()
+        entries, why = _state(name)
         if why:
-            raise Err(f"{why}; fix or delete {core.ROOT / 'plugins.json'}, nothing was saved")
+            raise Err(f"{why}; fix or delete {core.ROOT / name}, nothing was saved")
         change(entries)
         try:  # what the next read would refuse is not written
             text = json.dumps(entries, indent=2, allow_nan=False) + "\n"
         except (ValueError, RecursionError):
             raise Err("the plugin settings can't be saved as JSON, nothing was saved")
         if len(text) > STATE_MAX:  # ASCII: characters are bytes
-            raise Err("plugins.json would be over 1 MB, nothing was saved")
-        replace_safe(core.ROOT / "plugins.json", text)
+            raise Err(f"{name} would be over 1 MB, nothing was saved")
+        replace_safe(core.ROOT / name, text, perm=perm)
+
+
+def edit_plugins(change):
+    _edit("plugins.json", change)
+
+
+def edit_secrets(change):
+    _edit("plugin-secrets.json", change, 0o600)
 
 
 def plugin_set(pid, on=None, settings=None, theme=None):
-    """POST /api/plugin: only what changes (`on`, and `settings` as {key: path}, "" or null clears it) -> the whole list.
+    """POST /api/plugin: only what changes (`on`, and `settings` as {key: value}, "" or null clears it) -> the whole list.
     `theme`: the row that was switched on said it is only colours, so a folder that holds code now is refused."""
     if not isinstance(pid, str):
         raise Err("no plugin id given")
@@ -382,17 +455,20 @@ def plugin_set(pid, on=None, settings=None, theme=None):
         raise Err(f"no plugin {pid[:40]!r}")
     if (on or settings) and it["error"]:
         raise Err(f"{pid}: {it['error']}")
-    new = {}
+    new, new_secret = {}, {}
     for k, v in (settings or {}).items():
         spec = next((s for s in it["m"]["settings"] if s["key"] == k), None) if it["m"] else None
         if spec is None:
             raise Err(f"{pid} has no setting {str(k)[:40]!r}")
-        if v is None or v == "":
-            new[k] = None
-        elif _path_ok(spec["type"], v):
-            new[k] = v
-        else:
-            raise Err(f"{k}: give {'the full path of a file' if spec['type'] == 'file' else 'the full path of a program, or its name'}")
+        if v is not None and v != "" and not _value_ok(spec["type"], v):
+            raise Err(f"{k}: give {_value_kind(spec['type'])}")  # never the value: it may be a secret
+        (new_secret if spec["type"] == "secret" else new)[k] = None if v == "" else v
+
+    def put(old, changes):
+        s = dict(old) if isinstance(old, dict) else {}
+        for k, v in changes.items():
+            s.pop(k, None) if v is None else s.__setitem__(k, v)
+        return s
 
     def change(entries):
         if on and theme and it["m"]["theme"] is None:  # the mark saved below comes from this same read, so a later swap is off too
@@ -414,17 +490,156 @@ def plugin_set(pid, on=None, settings=None, theme=None):
                     if other != pid and isinstance(o, dict) and (other in themes or o.get("theme") is True):
                         o["on"] = False
                 e["theme"] = True
-        if new:
-            s = dict(e["settings"]) if isinstance(e.get("settings"), dict) else {}
-            for k, v in new.items():
-                s.pop(k, None) if v is None else s.__setitem__(k, v)
-            e["settings"] = s
+        if new or new_secret:  # a key that was plain text once and is a secret now leaves plugins.json
+            s = put(e.get("settings"), {**new, **dict.fromkeys(new_secret)})
+            if s or "settings" in e:
+                e["settings"] = s
         entries[pid] = e
+        if new_secret:  # last: nothing above can refuse any more, and a damaged secrets file keeps plugins.json as it was
+            # shortcut: if writing plugins.json then fails, the reply is an error but the secret is stored (saving again repairs it);
+            # stage both files if that ever bites
+            edit_secrets(lambda secrets: secrets.__setitem__(pid, put(secrets.get(pid), new_secret)))
 
     edit_plugins(change)
+    if settings and pid in RUNS:
+        RUNS[pid].key = ()  # a saved setting starts the program again
     if on is False:
         stop_calls(pid)  # a call that began before the switch ends with it
     return plugins_view()
+
+
+# A program that stays (`"run": true`): the server loop calls supervise(); times are in units of a second (tests shorten them)
+RUN_LOOK, RUN_GRACE, RUN_FIRST, RUN_MAX, RUN_GOOD = 10, 5, 10, 600, 60  # look; TERM, then KILL; restart after 10 s, 20 s ... 10 min; "ran well"
+RUNS = {}  # plugin id -> _Run, this server's
+
+
+def _unit():
+    """The supervisor's second. Only the tests set COTEAM_RUN_SECOND."""
+    try:
+        unit = float(os.environ.get("COTEAM_RUN_SECOND") or 1)
+    except ValueError:
+        return 1
+    return unit if 0 < unit <= 1 else 1
+
+
+class _Run:
+    p = None  # watch.py, while there is one
+    key = None  # (server.py, the first stdin line, its secrets) it was started with; (): start it again
+    state, since, next = "off", None, None  # as the page gets them
+    started, due, delay = 0, 0, 0  # monotonic times of the last and the next start; the next wait after a crash, in units
+    stopping = False
+
+    def __init__(self):
+        self.lines = collections.deque(maxlen=5)
+
+    def become(self, state, wait=None):
+        if state != self.state:
+            self.state, self.since = state, now()
+        self.next = None if wait is None else (datetime.now(timezone.utc) + timedelta(seconds=wait)).isoformat(timespec="seconds")
+
+
+def _run_view(pid, on):
+    r = RUNS.get(pid)
+    if not on or r is None:
+        return {"state": "off", "since": None, "next": None, "lines": []}
+    return {"state": r.state, "since": r.since, "next": r.next, "lines": list(r.lines)}
+
+
+def _tail(f, lines, secrets):
+    """A program's stderr into `lines`, as the page shows them."""
+    whole = True
+    with f, contextlib.suppress(OSError, ValueError):
+        for chunk in iter(lambda: f.readline(TAIL_MAX), b""):
+            line = _line(chunk.decode("utf-8", "replace"), secrets) if whole else ""  # the rest of an overlong line is dropped: it could be half a secret
+            if line:
+                lines.append(line)
+            whole = chunk.endswith(b"\n")
+
+
+def _back_off(r):
+    """It ended, or couldn't start, while it should run."""
+    u = _unit()
+    if not r.delay or time.monotonic() - r.started >= RUN_GOOD * u:
+        r.delay = RUN_FIRST
+    r.due = time.monotonic() + r.delay * u
+    r.become("waiting", r.delay * u)
+    r.delay = min(2 * r.delay, RUN_MAX)
+
+
+def _start(r, pid):
+    """The program under watch.py, which ends it when our end of its stdin closes, by us or by our death."""
+    program, line, secrets = r.key
+    r.started, r.stopping = time.monotonic(), False
+    try:
+        data = core.ROOT / "plugin-data" / pid
+        for d in (data.parent, data):
+            fd = dir_fd(d, make=True)
+            try:
+                os.fchmod(fd, 0o700)
+            finally:
+                os.close(fd)
+        with open_safe(data.with_name(f"{pid}.lock"), "a", 0o600) as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one copy, also with two servers on a root
+            except BlockingIOError:
+                return r.become("locked")
+            # the lock goes with the file descriptor to the program, so closing ours here keeps it held
+            r.p = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("watch.py")), str(RUN_GRACE * _unit()), str(lock.fileno()),
+                                    sys.executable, "-I", program, "run"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   cwd=str(data), env={**os.environ, "PATH": turn_path()}, pass_fds=(lock.fileno(),), start_new_session=True)
+    except (Err, OSError) as e:
+        r.lines.append(_line(f"can't start the program: {e}", secrets))
+        return _back_off(r)
+    threading.Thread(target=_tail, args=(r.p.stderr, r.lines, secrets), daemon=True).start()
+    r.become("running")
+    with contextlib.suppress(OSError):  # watch.py is gone already: the next look sees it
+        r.p.stdin.write(line)  # it reads this first of all, so the write doesn't wait for the program
+        r.p.stdin.flush()
+
+
+def supervise(port):
+    """Starts, stops and restarts the programs of the plugins that are on and have `"run": true`; never waits for one.
+    Returns the seconds until it wants to be called again. shortcut: a program that ends is seen at the next look, so
+    up to 10 s late; wait for it in a thread if that matters."""
+    items, entries, _ = plugin_scan()
+    secrets = secret_state()[0]
+    want = {}
+    for it in items:
+        if it["on"] and it["m"]["run"]:
+            pid = it["id"]
+            line = json.dumps({"settings": _settings_of(it["m"], pid, entries, secrets), "data": str(core.ROOT / "plugin-data" / pid),
+                               "url": f"http://127.0.0.1:{port}"}) + "\n"
+            want[pid] = (str(it["dir"] / pid / "server.py"), line.encode(), _entry(secrets, pid))
+    u, soon = _unit(), RUN_LOOK
+    for pid in {*RUNS, *want}:
+        r, key = RUNS.get(pid), want.get(pid)
+        if r and r.p:
+            running = r.p.poll() is None
+            if not running or r.key != key and not r.stopping:
+                with contextlib.suppress(OSError):
+                    r.p.stdin.close()  # "stop": watch.py does the rest
+            if running:
+                r.stopping = r.stopping or r.key != key
+                if r.stopping:
+                    soon = min(soon, 0.5)
+                continue
+            r.p = None
+            if r.stopping:  # as asked: nothing to wait for
+                r.due = r.delay = 0
+            else:
+                _back_off(r)
+        if key is None:
+            RUNS.pop(pid, None)
+            continue
+        if r is None:
+            r = RUNS[pid] = _Run()
+        if r.key != key:  # new settings are tried at once
+            r.key, r.due, r.delay = key, 0, 0
+        if time.monotonic() >= r.due:
+            _start(r, pid)
+        if r.state == "waiting":
+            soon = min(soon, (r.due - time.monotonic()) / u)
+    return max(0, soon * u)
 
 
 def theme_css():
@@ -455,11 +670,12 @@ def plugin_page(pid, name):
 
 # What a plugin's `turn` part does to a turn (design/plugins/PLAN.md, section 2): a note added to the prompt of a page message
 # that asked for it, a tag whose block is cut from the answer, and a feed the block's text goes to. Nothing here may fail or delay a turn.
-FEED_MAX = 128 * 1024  # bytes of a feed: the newest half stays when it grows past this
+FEED_MAX = 1024 * 1024  # bytes of a feed: the newest half stays when it grows past this
 FEED_PAGE = 50  # items a read gives at most
 FEED_WAIT = 1.0  # seconds a turn waits for a feed's lock before it gives its item up
 FEED_KEYS = ("ts", "team", "team_name", "member", "display", "topic", "turn")
 CUT_MAX = 1000  # characters of a cut block that go on
+EVENT_MAX = 16_000  # characters of an `answer` or `needs` item that go on
 NOTE_MAX = 4000  # characters of a finished note; a longer one is no note
 
 
@@ -469,6 +685,11 @@ def turn_plugins():
         return {i["id"]: i["m"]["turn"] for i in plugin_scan()[0] if i["on"] and i["m"] and i["m"]["turn"]}
     except Exception:
         return {}
+
+
+def event_plugins(kind):
+    """The ids of the plugins that are on and ask for this kind of event."""
+    return [i["id"] for i in plugin_scan()[0] if i["on"] and i["m"] and kind in i["m"]["events"]]
 
 
 def asked_plugins(raw, parts):
@@ -642,7 +863,7 @@ def _capture(p, timeout, limit):
 
     def grab_err(b):
         tail.extend(b)
-        del tail[:-4096]
+        del tail[:-TAIL_MAX]
 
     ts = [threading.Thread(target=drain, args=(p.stdout, grab_out), daemon=True), threading.Thread(target=drain, args=(p.stderr, grab_err), daemon=True)]
     for t in ts:
@@ -778,9 +999,9 @@ def plugin_call(pid, call, args):
             now, why = plugin_state()
             if c.dead or why or not _is_on(_entry(now, pid), it["m"]):  # turned off while it waited, here or by another server on this root
                 raise Err(f"{pid} was turned off")  # shortcut: a call already running on another server ends at its own timeout, not at the switch
-            e = _entry(now, pid)  # the settings as they are now, not as they were before the call waited
-            try:
-                line = json.dumps({"settings": {s["key"]: v for s in it["m"]["settings"] for v in [_setting_value(s, e)] if v}, "args": args}, allow_nan=False) + "\n"
+            secrets = secret_state()[0]
+            try:  # the settings as they are now, not as they were before the call waited
+                line = json.dumps({"settings": _settings_of(it["m"], pid, now, secrets), "args": args}, allow_nan=False) + "\n"
             except (ValueError, RecursionError):
                 raise Err("the call's arguments are not JSON")
             if len(line) > CALL_IN_MAX:
@@ -796,8 +1017,10 @@ def plugin_call(pid, call, args):
         except subprocess.CalledProcessError as x:
             if c.dead:  # killed by the switch
                 raise Err(f"{pid} was turned off")
-            last = [l for l in bytes(x.stderr or b"").decode("utf-8", "replace").splitlines() if l.strip()]
-            raise Err("".join(ch for ch in (last[-1].strip() if last else f"{call} failed (exit {x.returncode})")[:300] if ch >= " " and ch != "\x7f"))
+            tail = bytes(x.stderr or b"")
+            lines = re.split("[\r\n]", tail.decode("utf-8", "replace"))[len(tail) >= TAIL_MAX:]  # a full tail begins mid-line, maybe mid-secret
+            last = [l for l in (_line(l, _entry(secrets, pid)) for l in lines) if l]  # not splitlines: a \f inside a secret is no line end; \r ends a progress bar's
+            raise Err(last[-1] if last else f"{call} failed (exit {x.returncode})")
         except OSError as x:
             raise Err(f"can't start the program: {x.strerror}")
         finally:

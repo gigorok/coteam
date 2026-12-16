@@ -1,0 +1,45 @@
+# Telegram
+
+Tells you on your phone when a lead needs you or a member has answered, through a Telegram bot of your own. It only sends: nothing you or
+anybody else writes to the bot reaches coteam. Off until you switch it on on the Plugins page.
+
+**This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
+
+## What is sent, and who can read it
+
+- `<Team>, <member> needs you: <line>`: the lead's `Needs you:` line, as it is written.
+- `<Team>, <member>: answered`: that there is an answer, not its text.
+
+That goes to Telegram's servers, and **Telegram can read it**: chats with a bot are not end-to-end encrypted. It is plain text with link
+previews off, so Telegram opens no link in it; a message is cut at Telegram's 4096 characters. Files and pictures are not sent. Teams named in
+**Leave out teams** send nothing.
+
+## Set up
+
+1. In Telegram, open **@BotFather**, send `/newbot` and answer its two questions. It gives you a token.
+2. On the Plugins page, turn Telegram on, paste the token into **Bot token** and save it.
+3. In Telegram, open your new bot, press **Start** and write anything to it.
+4. The Plugins page shows `Id <number> wrote to the bot: "<your name>"`. Put that number into **Your Telegram id** and save. Anyone who finds a
+   bot can write to it, so take the line with your own name; if two ids show your name, don't guess: make a new bot. Messages go to a private
+   chat only: a group's negative id is refused.
+
+Once the id is set the program only sends, and reads nothing from Telegram. To see your id again, empty the field.
+
+## The token
+
+coteam keeps it in `plugin-secrets.json` in the data folder (`~/coteam`), readable by your user only; the page is only told that it is set. The
+program gets it on its standard input, not on its command line. It is not encrypted: a program running as you can read it, and so can an agent
+whose team has the sandbox off. Sandboxed members are denied reading the file (not checked with a real Claude or Codex run). Whoever has the
+token can write to you as your bot and read what is written to it. If it gets out, send `/revoke` to @BotFather and save the new one.
+
+## When something is wrong
+
+The Plugins page shows the program's last lines: a setting that is missing, a token Telegram doesn't know, a bot you haven't pressed Start in,
+no connection. It waits and tries again, longer each time (as long as Telegram says when it says so); with a token Telegram doesn't know it
+stops trying until a setting is saved. "Certificate can't be checked" with python.org's Python means running "Install Certificates.command" in
+its folder.
+
+After the Mac has slept or coteam was closed, what is over an hour old comes as one line, `N older messages not sent`.
+
+Limits: stopped between sending a message and noting it, that one is sent again, as is one that Telegram took but whose answer was lost; after a very long break with a lot of news the oldest may be
+gone without being counted; while coteam is closed nothing is sent.

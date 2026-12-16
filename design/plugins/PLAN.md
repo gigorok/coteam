@@ -74,7 +74,7 @@ A plugin has one or more of these parts. It doesn't name its kind: core reads it
 | Program per call | `server.py` and `calls` | a process per call | stage 1 |
 | Theme | `theme` in the manifest | no: checked colours | stage 2 |
 | Translation | `strings` in the manifest, and `strings.json` | no: checked texts | later |
-| Long-running program | `server.py` and `run` | a process that stays | later |
+| Long-running program | `server.py` and `run` | a process that stays | stage 3 |
 
 **Does a data-only plugin need less trust?** A theme, yes: core checks every value, so the worst it can do is make the page hard or impossible to read.
 A translation, partly: it can't run or load anything, but it can lie, for example by swapping the words on Allow and Dismiss. A turn part alone, no: it
@@ -574,6 +574,15 @@ Text goes as plain text with link previews off, or Telegram would open the links
 
 A separate program is the cheapest way to have it soon, and possible now. The plugin is better for everybody else, and most of its core work (the feed, the supervisor, secrets) also serves a
 cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,** first the half that only tells, then the half that writes.
+
+**As built (the core half of stage 3).** Where it differs from the text above:
+- A hung program does not outlive a killed server: it runs under `coteam_lib/watch.py`, which holds the server's pipe and sends TERM, then KILL. Its lock is held only as long as it lives.
+- `needs` is written after each result of the lead's turn and at its end, so a background task doesn't hold it back.
+- `answer` is every result marked for the human, also a member's on another member's reply (the chat's badge skips those). Its text is cut at 16,000 characters.
+- A program that ends is noticed at the next look, up to 10 s later. Its data folder is `plugin-data/<id>` in the root: sandboxed members can't write it, but can read it. So a program keeps no secret there.
+- Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Neither is checked in a real run.
+- `set` of a secret is all a page learns. Programs' stderr lines and errors have secret values replaced; a call's own reply is not looked at.
+- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: answered" for now. The wording is one function; whether an answer's text goes along, and only while the window isn't in view, is not decided.
 
 ## 7. Risks, costs and decisions
 

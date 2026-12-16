@@ -28,6 +28,9 @@ with open(os.environ["FAKE_CALLS"], "a") as f:
                         "member": os.environ.get("COTEAM_MEMBER"), "topic": os.environ.get("COTEAM_TOPIC")}) + "\n")
 while "HOLDTAG" in prompt and not os.path.exists(os.environ["FAKE_HOLD"]):  # a test makes the file once the human has moved the message
     time.sleep(0.05)
+if status := re.search(r"STATUS\[(.*?)\]", prompt, re.S):  # the member writes its status file during the turn
+    with open(os.path.join(os.environ["COTEAM_HOME"], "teams", os.environ["COTEAM_TEAM"], "status", os.environ["COTEAM_MEMBER"] + ".md"), "w") as f:
+        f.write(status[1])
 if "DELEGATE" in prompt:  # the member asks bob from inside its turn
     subprocess.run(["coteam", "say", "bob", "sub task"], check=True, capture_output=True)
 if prompt.startswith("SLOW"):  # a long turn, for stopping it; "SLOW stubborn" also ignores SIGTERM

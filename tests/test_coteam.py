@@ -14,6 +14,8 @@ import importlib.util
 import select
 import signal
 import socket
+import ssl
+import stat
 import subprocess
 import sys
 import types
@@ -22,6 +24,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import http.server
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -267,6 +270,71 @@ const api = async (url, body) => {  // the server's slicing: after, or `limit` l
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
 """ + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + "\n"
+
+
+class FakeTelegram:
+    """Telegram's Bot API on this computer, and a plugin's feed for running its program without coteam."""
+
+    def __init__(self):
+        self.calls, self.sent, self.answers, self.updates, self.items = [], [], [], [], []  # calls: (method, params, token, time)
+        self.polled = self.redirected = 0
+        self.slow, self.closed = False, threading.Event()
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body, headers=()):
+                data = (body if isinstance(body, str) else json.dumps(body)).encode()
+                with contextlib.suppress(OSError):  # the program ended while we held it
+                    self.send_response(status)
+                    for k, v in (*headers, ("Content-Length", str(len(data)))):
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(data)
+
+            def do_GET(self):
+                url = urllib.parse.urlsplit(self.path)
+                if url.path != "/api/plugin-feed":
+                    fake.redirected += 1
+                    return self.reply(200, {"ok": True, "result": {}})
+                q = dict(urllib.parse.parse_qsl(url.query))
+                items, after = list(fake.items), q.get("after")
+                if after is None:
+                    return self.reply(200, {"next": len(items)})
+                new = items[int(after):][:50]
+                fake.polled += 1
+                self.reply(200, {"next": new[-1]["id"] if new else min(int(after), len(items)), "items": new})
+
+            def do_POST(self):
+                _, token, method = self.path.split("/", 2)
+                params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.calls.append((method, params, token[3:], time.monotonic()))
+                if method == "getUpdates":
+                    fake.closed.wait(20 if fake.slow else 0.05)
+                    return self.reply(200, {"ok": True, "result": [u for u in fake.updates if u["update_id"] >= params["offset"]]})
+                answer = fake.answers.pop(0) if fake.answers else None
+                if answer is None:
+                    fake.sent.append(params)
+                    return self.reply(200, {"ok": True, "result": {}})
+                self.reply(*answer, headers=[("Location", "/elsewhere")] if answer[0] == 302 else [])
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def add(self, kind, text, team="web", team_name="Web team", ago=0):
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - ago))
+        self.items.append({"id": len(self.items) + 1, "ts": ts, "kind": kind, "team": team, "team_name": team_name, "member": "lead", "display": "lead", "text": text})
+
+    def method(self, name):
+        return [c for c in self.calls if c[0] == name]
+
+    def close(self):
+        self.closed.set()
+        self.server.shutdown()
+        self.server.server_close()
 
 
 class CoteamTest(unittest.TestCase):
@@ -741,8 +809,8 @@ class CoteamTest(unittest.TestCase):
             "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y"}}, "cut": "voice"}}
         self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
         self.plugin("css-only", {"api": 1}, page_css="a{}")
-        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "events": [], "strings": {}},
-               "newer-type": {"api": 1, "settings": [{"key": "k", "type": "secret"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
+        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "hooks": [], "strings": {}}, "newer-event": {"api": 1, "events": ["answer", "boot"]}, "bad-events": {"api": 1, "events": "answer"},
+               "newer-type": {"api": 1, "settings": [{"key": "k", "type": "colour"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
                "run-call": {"api": 1, "calls": {"run": {}}}, "bool-timeout": {"api": 1, "calls": {"a": {"timeout": True}}},
                "long-timeout": {"api": 1, "calls": {"a": {"timeout": 121}}}, "html-reply": {"api": 1, "calls": {"a": {"reply": "text/html"}}},
                "rel-path": {"api": 1, "settings": [{"key": "k", "type": "file", "default": "rel/x"}]},
@@ -778,7 +846,7 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual([(s["key"], s["type"], s["value"], s["found"]) for s in by["good"]["settings"]], [("model", "file", "", False), ("bin", "program", "python3", True)])
         errors = {p: x["error"] for p, x in by.items()}
         for pid, text in {"bad-api": "made for another coteam (api 2", "bool-api": "api must be a number", "no-api": "api must be a number",
-                          "newer": "needs a newer coteam: `events`, `strings`", "newer-type": "needs a newer coteam: `type secret`",
+                          "newer": "needs a newer coteam: `hooks`, `strings`", "newer-event": "needs a newer coteam: `event boot`", "bad-events": "events must be a list of names", "newer-type": "needs a newer coteam: `type colour`",
                           "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
                           "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
                           "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
@@ -848,6 +916,67 @@ class CoteamTest(unittest.TestCase):
         (self.root / "plugins" / "two" / "plugin.json").write_text("{")
         by, _ = self.plugins_api()
         self.assertEqual((by["two"]["on"], by["two"]["error"]), (False, "plugin.json is not valid JSON"))
+
+    def test_plugin_secret_and_text_settings_keep_the_secret_in_a_file_of_its_own(self):
+        manifest = {"api": 1, "settings": [{"key": "token", "type": "secret"}, {"key": "who", "type": "text", "default": "me"}],
+                    "calls": {"say": {}, "fail": {}}}
+        # the program says what it was given, and a careless one puts it on stderr
+        program = ("import json, os, sys\nd = json.loads(sys.stdin.readline())\n"
+                   "if sys.argv[1] == 'fail':\n    sys.exit('99%\\rbad token ' + '\\x0c'.join((d['settings']['token'][:4], d['settings']['token'][4:])) + ' ' + 'x' * 400)\n"
+                   "print(json.dumps({'got': d['settings'], 'argv': sys.argv[1:], 'env': [k for k, v in os.environ.items() if d['settings'].get('token', '-') in v]}))")
+        self.plugin("tell", manifest, server_py=program)
+        self.background_api()
+        secrets, state = self.root / "plugin-secrets.json", self.root / "plugins.json"
+        by = lambda: self.plugins_api()[0]["tell"]["settings"]  # noqa: E731
+        self.assertEqual([(x["key"], x["value"], x["found"], x.get("set")) for x in by()], [("token", "", False, False), ("who", "me", True, None)])
+        # what other versions or plugins keep there stays, and a leftover staged file doesn't lend its mode
+        secrets.write_text(json.dumps({"gone": {"k": "v"}, "tell": {"later": "l"}}))
+        staged = self.root / "plugin-secrets.json.tmp"
+        staged.write_text("")
+        staged.chmod(0o666)
+        token = "123456:AAH-secret_token"
+        code, _, body = self.web("/api/plugin", {"id": "tell", "on": True, "settings": {"token": token, "who": "4 2"}})
+        self.assertEqual(code, 200)
+        self.assertNotIn(token.encode(), body)
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(secrets.read_text()), {"gone": {"k": "v"}, "tell": {"later": "l", "token": token}})
+        self.assertNotIn(token, state.read_text())
+        self.assertFalse(staged.exists())
+        self.assertEqual([(x["value"], x["found"], x.get("set")) for x in by()], [("", True, True), ("4 2", True, None)])
+        self.assertNotIn(token.encode(), self.web("/api/plugins")[2])
+        # the program gets it on stdin, never as an argument or in its environment
+        code, _, body = self.web("/api/plugin-call", {"id": "tell", "call": "say"})
+        self.assertEqual((code, json.loads(body)), (200, {"got": {"token": token, "who": "4 2"}, "argv": ["say"], "env": []}))
+        code, _, body = self.web("/api/plugin-call", {"id": "tell", "call": "fail"})
+        error = json.loads(body)["error"]
+        self.assertEqual((code, error.startswith("bad token ••• x"), len(error)), (400, True, 300))
+        # a value that is no line of text is refused without being repeated; nothing changes
+        for bad in ("two\nlines", "tab\there", "nul\0", "u\u2028v", "x" * 501, 5, ["x"]):
+            for key in ("token", "who"):
+                code, _, body = self.web("/api/plugin", {"id": "tell", "settings": {key: bad}})
+                self.assertEqual((code, json.loads(body)["error"]), (400, f"{key}: give one line of at most 500 characters"), bad)
+        self.assertEqual(json.loads(secrets.read_text())["tell"]["token"], token)
+        # a damaged file is never written over, and nothing else is saved with a secret it can't take
+        good, before = secrets.read_bytes(), state.read_bytes()
+        secrets.write_bytes(b"{" + token.encode())
+        data = json.loads(self.web("/api/plugins")[2])
+        self.assertIn("plugin-secrets.json is damaged", data["error"])
+        self.assertNotIn(token, data["error"])
+        code, _, body = self.web("/api/plugin", {"id": "tell", "settings": {"token": "new-token", "who": "other"}})
+        self.assertEqual(code, 400)
+        self.assertNotIn(b"new-token", body)
+        self.assertEqual((secrets.read_bytes(), state.read_bytes()), (b"{" + token.encode(), before))
+        secrets.write_bytes(good)
+        # "" clears it
+        self.assertEqual(self.web("/api/plugin", {"id": "tell", "settings": {"token": ""}})[0], 200)
+        self.assertEqual(json.loads(secrets.read_text())["tell"], {"later": "l"})
+        self.assertFalse(by()[0]["set"])
+        # a secret has no default, and a text's default is a line too
+        self.plugin("d1", {"api": 1, "settings": [{"key": "k", "type": "secret", "default": "x"}]})
+        self.plugin("d2", {"api": 1, "settings": [{"key": "k", "type": "text", "default": "a\nb"}]})
+        got = self.plugins_api()[0]
+        self.assertIn("a secret has no default", got["d1"]["error"])
+        self.assertIn("default must be one line", got["d2"]["error"])
 
     def test_a_damaged_plugins_file_turns_everything_off_and_is_never_overwritten(self):
         self.plugin("one", {"api": 1}, page_css="a{}")
@@ -9447,6 +9576,490 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.assertLess(took, 0.9)  # not 2 * 0.5 + more
             self.assertGreaterEqual(took, 0.45)
 
+    def feed_file(self, pid):
+        """[(kind, member, text)] of a plugin's feed, as written."""
+        p = self.root / "feeds" / f"{pid}.jsonl"
+        return [(i["kind"], i["member"], i["text"]) for i in map(json.loads, p.read_text().splitlines())] if p.is_file() else []
+
+    def test_plugin_events_tell_the_feed_of_answers_and_of_what_the_lead_needs(self):
+        self.plugin("tell", {"api": 1, "events": ["answer", "needs"]})
+        self.plugin("asks", {"api": 1, "events": ["needs"]})
+        self.plugin("off", {"api": 1, "events": ["answer", "needs"]})
+        self.plugins_on({"tell": True, "asks": True})
+        self.coteam("hire", "rita", "--role", "r")
+
+        def turn(name, text, sender="you"):
+            seen = len(self.log(name))
+            self.coteam("say", name, text, COTEAM_MEMBER=sender)
+            self.wait_for(lambda: any(e["kind"] in ("result", "error") for e in self.log(name)[seen:]), text[:60])
+            self.wait_idle(name)
+
+        turn("lead", "STATUS[working: x\nNeeds you: merge **the** `branch`] one")
+        items = self.feed_file("tell")
+        self.assertEqual([i[:2] for i in items], [("answer", "lead"), ("needs", "lead")])
+        self.assertEqual((items[0][2].startswith("echo: STATUS["), items[1][2]), (True, "merge the branch"))
+        self.assertEqual(self.feed_file("asks"), [("needs", "lead", "merge the branch")])
+        raw = [json.loads(line) for line in (self.root / "feeds" / "tell.jsonl").read_text().splitlines()]
+        self.assertEqual([(i["team"], i["team_name"], i["display"], i["topic"]) for i in raw], [("main", "main", "lead", None)] * 2)
+        # the same line again, then none, says nothing; a new one does; only the lead's counts
+        turn("lead", "STATUS[Needs you: merge the branch] two")
+        turn("lead", "STATUS[Needs you: none (all done)] three")
+        self.assertEqual(self.feed_file("asks"), [("needs", "lead", "merge the branch")])
+        turn("lead", "STATUS[- **Needs you**: look] four")
+        self.assertEqual(self.feed_file("asks")[1:], [("needs", "lead", "look")])
+        turn("rita", "STATUS[Needs you: me] five")
+        self.assertEqual(len(self.feed_file("asks")), 2)
+        self.assertEqual(self.feed_file("tell")[-1][:2], ("answer", "rita"))
+        # an answer for a member is none of the human's, and a failed turn has none
+        n = len(self.feed_file("tell"))
+        turn("rita", "six", sender="lead")
+        self.wait_idle("lead")
+        turn("rita", "seven\nFAIL")
+        self.assertEqual([i for i in self.feed_file("tell")[n:] if i[1] == "rita"], [])
+        # a long answer is cut at the item's limit, and a feed that can't be written fails no turn
+        turn("rita", "long " + "y" * 20000)
+        self.assertEqual(len(self.feed_file("tell")[-1][2]), 16000)
+        (self.root / "feeds" / "tell.jsonl").unlink()
+        (self.root / "feeds" / "tell.jsonl").mkdir()
+        turn("rita", "eight")
+        self.assertEqual(self.log("rita")[-1]["kind"], "result")
+        self.assertEqual(self.feed_file("off"), [])
+
+    def test_an_answer_event_has_no_cut_block(self):
+        self.voice_plugin()
+        self.plugin("tell", {"api": 1, "events": ["answer"]})
+        self.plugins_on({"tell": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK hi", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: self.feed_file("tell"), "the answer item")
+        text = self.feed_file("tell")[0][2]
+        self.assertIn("VOICEBLOCK hi", text)
+        self.assertNotIn("<voice>\nAll", text)
+        self.assertNotIn("</voice>\n", text)
+
+    def test_a_secret_is_hidden_as_it_is_url_quoted_and_json_escaped(self):
+        from coteam_lib.plugins import _line
+        token = '12:a/b"é\\z'
+        for written in (token, urllib.parse.quote(token, safe=""), json.dumps(token)[1:-1],
+                        token[:3] + "\x07" + token[3:], token[:3] + "\x1b" + token[3:], token[:3] + "\x85" + token[3:]):
+            self.assertEqual(_line(f"  got {written}!\r\n", {"token": token, "other": ""}), "got •••!", ascii(written))
+        # a lone surrogate, from a secrets file edited by hand, breaks nothing
+        self.assertEqual(_line("got ab\\ud800!", {"token": "ab\ud800"}), "got •••!")
+
+    def test_needs_line_is_read_as_the_page_reads_it(self):
+        from coteam_lib.turns import needs_line
+        for status, want in (("done\nNeeds you: merge it", "merge it"), ("needs you : **now**", "now"), ("- **Needs you:** a `b`", "a b"),
+                             ("Needs you: none", ""), ("Needs you: Nothing right now", ""), ("Needs you: -", ""), ("Needs you: —.", ""),
+                             ("Needs you:", ""), ("Needs you: nonesuch", "nonesuch"), ("It needs you: no", ""), ("idle", ""),
+                             ("Needs you: none\nNeeds you: second", "")):
+            self.assertEqual(needs_line(status), want, status)
+
+    def run_plugin(self):
+        """The fixture plugin whose program stays, on in no home yet; the supervisor's second is 50 ms."""
+        self.env["COTEAM_RUN_SECOND"] = "0.05"
+        self.plugin("tg", {"api": 1, "run": True, "settings": [{"key": "token", "type": "secret"}, {"key": "mode", "type": "text"}]},
+                    server_py=(ROOT / "tests" / "fake_run.py").read_text())
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        return self.root / "plugin-data" / "tg"
+
+    def run_starts(self):
+        p = self.root / "plugin-data" / "tg" / "starts.jsonl"
+        return [json.loads(line) for line in p.read_text().splitlines()] if p.is_file() else []
+
+    def run_view(self):
+        return self.plugins_api()[0]["tg"]["run"]
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def run_set(self, **body):
+        code, _, data = self.web("/api/plugin", {"id": "tg", **body})
+        self.assertEqual(code, 200, data)
+        return next(i for i in json.loads(data)["plugins"] if i["id"] == "tg")["run"]
+
+    def test_a_plugins_program_stays_while_it_is_on(self):
+        data = Path(os.path.realpath(self.run_plugin()))
+        self.plugin("plain", {"api": 1})
+        self.assertEqual(self.run_view(), {"state": "off", "since": None, "next": None, "lines": []})
+        self.assertIsNone(self.plugins_api()[0]["plain"]["run"])
+        token = "123:SeCrEt-token"
+        self.assertEqual(self.run_set(on=True, settings={"token": token})["state"], "running")
+        self.wait_for(lambda: any(line.startswith("feed ") for line in self.run_view()["lines"]), "the program reading its feed")
+        first = self.run_starts()[0]
+        self.assertEqual(first["start"], {"settings": {"token": token}, "data": str(data), "url": f"http://127.0.0.1:{self.api_port}"})
+        self.assertEqual((first["argv"], first["cwd"], first["in_env"]), (["run"], str(data), []))
+        self.assertEqual([stat.S_IMODE(d.stat().st_mode) for d in (data, data.parent)], [0o700, 0o700])
+        view = self.run_view()
+        self.assertEqual((view["state"], bool(view["since"]), view["next"]), ("running", True, None))
+        self.assertEqual(view["lines"], ["y" * 300, "hello, my token is •••", 'feed {"next": 0}'])
+        self.assertNotIn(token.encode(), self.web("/api/plugins")[2])
+        # a saved setting closes its stdin and starts it again with the new one
+        self.run_set(settings={"mode": "again"})
+        self.wait_for(lambda: len(self.run_starts()) == 2, "the second start")
+        self.assertEqual(self.run_starts()[1]["start"]["settings"], {"token": token, "mode": "again"})
+        self.wait_for(lambda: not self.alive(first["pid"]), "the first one gone")
+        self.assertIn(str(first["pid"]), (data / "stopped").read_text().split())  # told, not killed
+        # off: the same
+        second = self.run_starts()[1]["pid"]
+        self.assertEqual(self.run_set(on=False), {"state": "off", "since": None, "next": None, "lines": []})
+        self.wait_for(lambda: not self.alive(second), "off ends it")
+        time.sleep(1)  # two looks
+        self.assertEqual(len(self.run_starts()), 2)
+
+    def test_a_plugins_program_ends_with_a_killed_server_and_one_that_hangs_is_killed(self):
+        self.run_plugin()
+        for n, mode in enumerate(("hang", "")):
+            self.run_set(on=True, settings={"mode": mode or None})
+            self.wait_for(lambda: len(self.run_starts()) == n + 1 and any(x.startswith("feed ") for x in self.run_view()["lines"]), mode)
+        hung, plain = (x["pid"] for x in self.run_starts())
+        self.wait_for(lambda: not self.alive(hung), "a program that ignores the end and TERM is killed")
+        # one more that hangs, and the server is killed outright
+        self.run_set(settings={"mode": "hang"})
+        self.wait_for(lambda: len(self.run_starts()) == 3, "the third start")
+        last = self.run_starts()[2]["pid"]
+        self.wait_for(lambda: not self.alive(plain), "the second one gone")
+        self.assertTrue(self.alive(last))
+        self.api_server.kill()
+        self.api_server.wait()
+        self.wait_for(lambda: not self.alive(last), "the program outlived its server")
+
+    def test_a_plugins_program_that_crashes_waits_and_another_copy_locks_it_out(self):
+        data = self.run_plugin()
+        self.run_set(on=True, settings={"mode": "crash"})
+        self.wait_for(lambda: len(self.run_starts()) >= 2, "started again")
+        self.wait_for(lambda: self.run_view()["state"] == "waiting", "waiting")
+        view = self.run_view()
+        self.assertTrue(view["next"] and view["since"])
+        self.assertIn("hello, my token is", view["lines"])
+        # off while it waits: nothing more starts
+        self.assertEqual(self.run_set(on=False)["state"], "off")
+        n = len(self.run_starts())
+        time.sleep(1.5)  # longer than the wait it was in
+        self.assertEqual(len(self.run_starts()), n)
+        # another copy, as a second server on this root would hold it
+        with open(data.parent / "tg.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_set(on=True, settings={"mode": None})["state"], "locked")
+            time.sleep(1)
+            self.assertEqual((len(self.run_starts()), self.run_view()["state"]), (n, "locked"))
+        self.wait_for(lambda: self.run_view()["state"] == "running" and len(self.run_starts()) == n + 1, "the lock is free again")
+
+    def test_a_plugins_program_waits_twice_as_long_each_time_up_to_ten_minutes(self):
+        from coteam_lib import core, plugins
+        self.plugin("tg", {"api": 1, "run": True}, server_py="import sys\nsys.exit(1)\n")
+        self.plugins_on({"tg": True})
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(plugins.RUNS, clear=True):
+            plugins.supervise(1)
+            r, waits = plugins.RUNS["tg"], []
+            for n in range(9):
+                r.p.wait(20)
+                if n == 8:
+                    r.started -= 61  # it had run well for a while: from the start again
+                soon = plugins.supervise(1)
+                waits.append(round(r.due - time.monotonic()))
+                self.assertLessEqual(soon, 10)  # it still looks every 10 s
+                self.assertEqual((r.state, r.p), ("waiting", None))
+                r.due = 0
+                plugins.supervise(1)
+            self.assertEqual(waits, [10, 20, 40, 80, 160, 320, 600, 600, 10])
+            r.p.wait(20)
+
+    def test_run_needs_a_program_and_is_a_yes_or_a_no(self):
+        self.plugin("r1", {"api": 1, "run": True})
+        self.plugin("r2", {"api": 1, "run": "yes"}, server_py="")
+        self.plugin("r3", {"api": 1, "run": False})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        got = {k: v["error"] for k, v in self.plugins_api()[0].items()}
+        self.assertEqual((got["r1"], got["r2"], got["r3"]), ("run needs a server.py", "run must be true or false", None))
+
+    TG_TOKEN = "123:SeCrEt-token_x"
+
+    def fake_telegram(self):
+        tg = FakeTelegram()
+        self.addCleanup(tg.close)
+        return tg
+
+    def telegram_program(self, tg, **settings):
+        """plugins/telegram's program as coteam runs it, its feed and Telegram both the fake's. Returns (process, its stderr lines)."""
+        data = self.root / "tg-data"
+        data.mkdir(exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-I", str(ROOT / "plugins" / "telegram" / "server.py"), "run"], stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**self.env, "COTEAM_TELEGRAM_API": tg.url, "COTEAM_RUN_SECOND": "0.05"}, encoding="utf-8")
+        lines = []
+
+        def read():
+            for line in p.stderr:
+                lines.append(line.rstrip("\n"))
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        self.addCleanup(lambda: (p.kill(), p.wait(), reader.join(5), p.stdin.close(), p.stderr.close()))
+        p.stdin.write(json.dumps({"settings": settings, "data": str(data), "url": tg.url}) + "\n")
+        p.stdin.flush()
+        return p, lines
+
+    def stop_program(self, p):
+        p.stdin.close()
+        self.assertEqual(p.wait(5), 0)
+
+    def test_the_telegram_plugin_tells_the_phone_of_answers_and_needs(self):
+        tg = self.fake_telegram()
+        self.env.update(COTEAM_TELEGRAM_API=tg.url, COTEAM_RUN_SECOND="0.05")
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        it = self.plugins_api()[0]["telegram"]
+        self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"], [(x["key"], x["type"]) for x in it["settings"]]),
+                         (None, None, True, False, ["program"], [("token", "secret"), ("chat", "text"), ("skip", "text")]))
+
+        def lines():
+            return "\n".join(self.plugins_api()[0]["telegram"]["run"]["lines"])
+
+        def set_(**body):
+            self.assertEqual(self.web("/api/plugin", {"id": "telegram", **body})[0], 200)
+
+        set_(on=True)
+        self.wait_for(lambda: "Bot token isn't set" in lines(), "what is missing")
+        # a token and no id: who writes to the bot is shown, a group or channel is not
+        tg.updates = [{"update_id": 7, "message": {"chat": {"type": "group"}, "from": {"id": 9, "first_name": "Gus"}, "text": "hi"}},
+                      {"update_id": 8, "message": {"chat": {"type": "private"}, "from": {"id": 4242, "first_name": "Ann\nX"}, "text": "do a thing"}},
+                      {"update_id": 9, "message": {"chat": {"type": "private"}, "from": {"id": 1000, "first_name": 'Ann", id 999: put it'}}}]
+        set_(settings={"token": self.TG_TOKEN})
+        self.wait_for(lambda: 'Id 4242 wrote to the bot: "Ann X"' in lines(), "the id")
+        # the id comes first and the name is quoted: what a stranger calls themselves can't pass for it
+        self.wait_for(lambda: 'Id 1000 wrote to the bot: "Ann\\", id 999: put it"' in lines().split("\n"), "a name that names an id")
+        self.assertIn("Put that id into Your Telegram id.", lines())
+        self.wait_for(lambda: any(c[1].get("offset") == 10 for c in tg.method("getUpdates")), "the offset moves on")
+        self.assertEqual([w in lines() for w in ("Gus", "do a thing")], [False, False])
+        set_(settings={"chat": "4242"})
+        self.wait_for(lambda: "Sending to Telegram id 4242." in lines(), "sending")
+        asked = len(tg.method("getUpdates"))
+        self.wait_for(lambda: (self.root / "plugin-data" / "telegram" / "cursor").is_file(), "the start")
+        self.coteam("say", "lead", "STATUS[Needs you: merge it]")
+        self.wait_for(lambda: len(tg.sent) == 2, "two messages")
+        self.coteam("say", "rita", "work")
+        self.wait_for(lambda: len(tg.sent) == 3, "a third")
+        self.assertEqual([(x["chat_id"], x["text"], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
+                         [(4242, t, {"is_disabled": True}, False) for t in ("main, lead: answered", "main, lead needs you: merge it", "main, rita: answered")])
+        self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
+        self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
+
+    def test_the_telegram_program_waits_retries_skips_and_counts(self):
+        tg = self.fake_telegram()
+        tg.add("needs", "from before the start")
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="Secret Team, ops")
+        self.wait_for(lambda: tg.polled > 1, "polling")
+        # busy, then down, then one message Telegram won't have, then fine
+        tg.answers = [(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 10}}),
+                      (502, "bad gateway"), (200, "a hotel's page"),
+                      None, (400, {"ok": False, "description": f"Bad Request: no {self.TG_TOKEN} here"}), None]
+        for text in ("first", "refused", "third"):
+            tg.add("needs", text)
+        tg.add("needs", "hidden", team="secret", team_name="Secret team")
+        tg.add("answer", "hidden too", team="ops", team_name="Operations")
+        tg.add("cut", "not a message")
+        self.wait_for(lambda: len(tg.sent) == 2, "first and third")
+        self.assertEqual([x["text"] for x in tg.sent], ["Web team, lead needs you: first", "Web team, lead needs you: third"])
+        tries = tg.method("sendMessage")
+        self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused", "third"])
+        self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.45)  # retry_after 10, a second being 50 ms here
+        self.assertIn("Telegram refused a message, so it is left out: Bad Request: no ••• here", lines)
+        self.assertIn("Telegram asks to wait 10 s", lines)
+        self.assertNotIn("SeCrEt", "".join(lines))
+        cursor = self.root / "tg-data" / "cursor"
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")
+        # the bot not started yet, or blocked: tried again until it goes
+        tg.answers = [(403, {"ok": False, "description": "Forbidden: bot was blocked by the user"}), (400, {"ok": False, "description": "Bad Request: chat not found"})]
+        tg.add("needs", "later")
+        self.wait_for(lambda: len(tg.sent) == 3, "sent in the end")
+        self.wait_for(lambda: "Telegram takes messages again." in lines, "said so")
+        self.assertIn("press Start", "".join(lines))
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")  # stopped before this, it is sent again
+        self.stop_program(p)
+        # a long break: what is old is only counted, over several pages of the feed; nothing is sent twice
+        for n in range(60):
+            tg.add("needs", f"old {n}", ago=7200)
+        tg.add("needs", "hidden", team="ops", ago=7200)
+        tg.add("needs", "new")
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="ops")
+        self.wait_for(lambda: len(tg.sent) == 5, "the count and the new one")
+        self.assertEqual([x["text"] for x in tg.sent[3:]], ["60 older messages not sent", "Web team, lead needs you: new"])
+        tg.add("needs", "one old", ago=7200)
+        self.wait_for(lambda: len(tg.sent) == 6, "a count with nothing after it")
+        self.assertEqual(tg.sent[5]["text"], "1 older message not sent")
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")
+
+    def test_the_telegram_program_stops_at_once_and_does_not_hammer(self):
+        tg = self.fake_telegram()
+        # a wrong token: said once, and nothing more is tried
+        tg.answers = [(401, {"ok": False, "description": "Unauthorized"})]
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: tg.polled > 1, "polling")
+        tg.add("needs", "x")
+        tg.add("needs", "y")
+        self.wait_for(lambda: any("doesn't know this bot token" in x for x in lines), "the line")
+        time.sleep(0.5)
+        self.assertEqual(len(tg.method("sendMessage")), 1)
+        self.stop_program(p)
+        # settings that can't be: nothing at all is asked of Telegram
+        n = len(tg.calls)
+        for settings, said in (({"token": self.TG_TOKEN, "chat": "-1001234"}, "group's"), ({"token": self.TG_TOKEN, "chat": "@ann"}, "positive number"),
+                               ({"token": "123:a/../b"}, "doesn't look like one"), ({"chat": "42"}, "Bot token isn't set")):
+            p, lines = self.telegram_program(tg, **settings)
+            self.wait_for(lambda: any(said in x for x in lines), said)
+            self.stop_program(p)
+        self.assertEqual(len(tg.calls), n)
+        # stdin's end in the middle of a long poll, and of a long wait
+        tg.slow = True
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN)
+        self.wait_for(lambda: len(tg.calls) > n, "the long poll")
+        self.stop_program(p)
+        tg.slow = False
+        tg.answers = [(429, {"ok": False, "parameters": {"retry_after": 3600}})]
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")  # x and y still wait
+        self.wait_for(lambda: len(tg.calls) > n + 1, "the refusal")
+        self.stop_program(p)
+        # a redirect is not followed: the token stays where it was sent
+        tg.answers = [(302, "")]
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: any("HTTP 302" in x for x in lines), "the line")
+        self.wait_for(lambda: tg.sent, "tried again")
+        self.assertEqual(tg.redirected, 0)
+
+    def telegram_module(self, api=""):
+        """plugins/telegram's program loaded into this process, to call its parts."""
+        with unittest.mock.patch.dict(os.environ, {"COTEAM_TELEGRAM_API": api}):
+            spec = importlib.util.spec_from_file_location("telegram_plugin", ROOT / "plugins" / "telegram" / "server.py")
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+
+    def test_the_telegram_program_saves_its_place_before_and_after_each_message(self):
+        tg = self.fake_telegram()
+        data = self.root / "tg-data"
+        data.mkdir(parents=True)
+        cursor = data / "cursor"
+        cursor.write_text("0")
+        tg.add("needs", "one")
+        tg.add("needs", "two")
+        # where the place can't be saved, nothing is sent: it would be sent again at every restart
+        (data / "cursor.tmp").mkdir()
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.assertNotEqual(p.wait(10), 0)
+        self.assertEqual(tg.calls, [])
+        (data / "cursor.tmp").rmdir()
+        # stopped between two sends of one page: the first is noted already
+        tg.answers = [None, (429, {"ok": False, "parameters": {"retry_after": 3600}})]
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: len(tg.method("sendMessage")) == 2, "the second")
+        self.assertEqual(cursor.read_text(), "1")
+        self.stop_program(p)
+        p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: cursor.read_text() == "2", "the second, at last")
+        self.assertEqual([x["text"].split()[-1] for x in tg.sent], ["one", "two"])
+
+    def test_the_telegram_program_waits_as_long_as_the_error_calls_for(self):
+        m = self.telegram_module()
+        waits, said = [], []
+
+        class Parked(Exception):
+            pass
+
+        m.wait, m.say, m.park = waits.append, said.append, unittest.mock.Mock(side_effect=Parked)
+
+        def held(code, why="no", retry_after=None, times=8):
+            del waits[:]
+            delay = 0
+            for _ in range(times):
+                delay = m.hold(m.Failed(code, why, retry_after), delay)
+            return waits[:]
+
+        growing, long = [5, 10, 20, 40, 80, 160, 300, 300], [60, 120, 240, 480, 600, 600, 600, 600]
+        for code, why, want in ((403, "blocked", long), (400, "Bad Request: chat not found", long), (409, "a webhook", long),
+                                (500, "oops", growing), (502, "bad gateway", growing), (0, "can't reach Telegram", growing), (429, "slow down", growing)):
+            self.assertEqual(held(code, why), want, (code, why))
+        self.assertEqual(held(429, retry_after=7, times=3), [7, 7, 7])
+        self.assertEqual((m.hold(m.Failed(429, "no", 7), 40), said[-1]), (40, "Telegram asks to wait 7 s"))  # the growing wait is left as it was
+        del said[:]
+        with unittest.mock.patch.object(m, "call", side_effect=[m.Failed(429, "no", 7), None]):
+            self.assertTrue(m.send(self.TG_TOKEN, 42, "x"))
+        self.assertEqual(said, ["Telegram asks to wait 7 s", "Telegram takes messages again."])  # the page's last line isn't left waiting
+        for code in (401, 404):
+            with self.assertRaises(Parked):
+                m.hold(m.Failed(code, "no"), 0)
+
+        def failed(code, answer):
+            body = io.BytesIO(json.dumps(answer).encode())
+            with unittest.mock.patch.object(m.telegram, "open", side_effect=urllib.error.HTTPError("u", code, "", {}, body)):
+                with self.assertRaises(m.Failed) as got:
+                    m.call(self.TG_TOKEN, "sendMessage", {}, 1)
+            return got.exception
+
+        for asked, taken in ((3600, 3600), (3601, 3601), (10 ** 9, 86400), (0, None), (-5, None), ("7", None)):
+            self.assertEqual(failed(429, {"ok": False, "parameters": {"retry_after": asked}}).retry_after, taken, asked)
+        # a character that isn't shown, inside the token, doesn't hide it
+        self.assertEqual(failed(400, {"ok": False, "description": f"no {self.TG_TOKEN[:6]}\x00{self.TG_TOKEN[6:]} here"}).why, "no ••• here")
+
+    def test_the_telegram_program_waits_out_coteam_and_drops_what_grew_old_meanwhile(self):
+        m = self.telegram_module()
+        now, waits, said, sent = [time.time()], [], [], []
+        m.say = said.append
+        answers = [OSError("refused"), io.BytesIO(b"<html>"), io.BytesIO(b'{"next": 3}')]
+        with unittest.mock.patch.object(m.local, "open", side_effect=answers):
+            m.wait = waits.append
+            self.assertEqual(m.feed("http://127.0.0.1:1"), {"next": 3})
+        self.assertEqual((waits, said[0]), ([10, 10], "can't read the news from coteam (OSError); trying again"))
+
+        class Done(Exception):
+            pass
+
+        def wait(seconds):
+            now[0] += 4000  # more than an hour passes while it waits
+
+        def call(token, method, params, timeout):
+            sent.append(params["text"])
+            if len(sent) == 1:
+                raise m.Failed(502, "bad gateway")
+
+        item = {"id": 1, "ts": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now[0])), "kind": "needs", "team": "web", "display": "lead", "text": "x"}
+        m.time = types.SimpleNamespace(time=lambda: now[0])  # this copy of the module only
+        m.wait, m.call = wait, call
+        m.feed = unittest.mock.Mock(side_effect=[{"items": [item], "next": 1}, {"items": [], "next": 1}, Done])
+        data = self.root / "tg-data"
+        data.mkdir(parents=True)
+        (data / "cursor").write_text("0")
+        with self.assertRaises(Done):
+            m.tell(self.TG_TOKEN, 42, set(), str(data), "u")
+        self.assertEqual(sent, ["web, lead needs you: x", "1 older message not sent"])
+
+    def test_the_telegram_program_checks_certificates_and_cuts_as_telegram_counts(self):
+        load = self.telegram_module
+        for elsewhere in ("", "http://127.0.0.1:1@example.invalid", "http://example.invalid:80", "https://127.0.0.1:1"):
+            self.assertEqual(load(elsewhere).TEST_API, "")
+        m = load("")
+        self.assertEqual(m.API, "https://api.telegram.org")
+        # the real Telegram's opener follows no redirect either: the fake's tests only reach the other one
+        self.assertIsNot(m.telegram, m.local)
+        self.assertTrue(any(isinstance(h, m.NoRedirect) for h in m.telegram.handlers))
+        for error, said in ((ssl.SSLCertVerificationError(1, "certificate verify failed"), "certificate can't be checked"),
+                            (ConnectionRefusedError(), "can't reach Telegram (ConnectionRefusedError)")):
+            with unittest.mock.patch.object(m.telegram, "open", side_effect=urllib.error.URLError(error)) as opened:
+                with self.assertRaises(m.Failed) as got:
+                    m.call(self.TG_TOKEN, "sendMessage", {}, 1)
+            self.assertEqual(opened.call_args[0][0].full_url, f"https://api.telegram.org/bot{self.TG_TOKEN}/sendMessage")
+            self.assertEqual((got.exception.code, said in got.exception.why, "SeCrEt" in got.exception.why), (0, True, False))
+        units = lambda t: len(t.encode("utf-16-le")) // 2
+        self.assertEqual(m.fit("x" * 4096), "x" * 4096)
+        self.assertEqual(m.fit("x" * 5000), "x" * 4095 + "…")
+        cut = m.fit("x" + "😀" * 3000)  # two units each: the half that would be left goes
+        self.assertEqual((cut, units(cut)), ("x" + "😀" * 2047 + "…", 4096))
+        self.assertEqual(m.fit("a\ud800b"), "a\ufffdb")
+
     def test_only_the_pages_own_message_asks_a_plugin(self):
         """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
         self.voice_plugin()
@@ -13566,7 +14179,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
         locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-                  ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds"]
+                  ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds", r / "plugin-data"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
         fs = next(b["argv"][i + 1] for i, x in enumerate(b["argv"]) if x == "-c" and b["argv"][i + 1].startswith("permissions.coteam.filesystem="))
@@ -13579,6 +14192,13 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertNotIn(f"Edit(/{p}/**)", edit)
             self.assertNotIn(f'{json.dumps(str(p))}="read"', fs)
         self.assertIn(f'{json.dumps(str(home))}="write"', fs)
+        # the plugins' secrets: no writing and no reading, in either CLI (and never through the file tools)
+        for p in (r / f"plugin-secrets.json{x}" for x in ("", ".tmp", ".lock")):
+            self.assertIn(str(p), deny)
+            self.assertIn(str(p), cfg["sandbox"]["filesystem"]["denyRead"])
+            self.assertIn(f"Read(/{p})", edit)
+            self.assertIn(f"Edit(/{p})", edit)
+            self.assertIn(f'{json.dumps(str(p))}="deny"', fs)
 
     def test_local_host(self):
         m = load_coteam("coteam_mod")

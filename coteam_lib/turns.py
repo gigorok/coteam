@@ -172,11 +172,42 @@ DRAFT_EVERY = 0.3  # seconds between writes of a member's draft
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # a slash command: anything added to it would become its arguments
 
 
+def turn_fields(name, m, msg=None):
+    """What a feed item says about where it came from, as of this turn. The topic is the turn's now (a filing counts);
+    without `msg` the item is about the member, not one of its turns."""
+    return {"team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM), "member": name, "display": m.get("display", name),
+            **({} if msg is None else {"topic": turn_topic(name), "turn": turn_tag(msg).get("turn")})}
+
+
 def feed_cut(pid, name, m, msg, text, until=None):
-    """One block's text to the plugin's feed, with the names as of this turn. The topic is the turn's now (a filing counts)."""
+    """One block's text to the plugin's feed."""
     with contextlib.suppress(Err, OSError, ValueError):  # best effort: a feed never fails the turn
-        feed_add(pid, {"team": core.TEAM, "team_name": team_info(core.HOME).get("name", core.TEAM), "member": name,
-                       "display": m.get("display", name), "topic": turn_topic(name), "turn": turn_tag(msg).get("turn")}, text, until=until)
+        feed_add(pid, turn_fields(name, m, msg), text, until=until)
+
+
+def feed_event(kind, name, m, msg, text, until=None):
+    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it."""
+    with contextlib.suppress(Exception):  # nothing in a plugin or its feed may fail a turn
+        pids = event_plugins(kind)
+        if pids:
+            fields, until = turn_fields(name, m, msg), until or time.monotonic() + FEED_WAIT  # one wait for all of them
+            for pid in pids:
+                feed_add(pid, fields, text[:EVENT_MAX], kind, until)
+
+
+# the lead's `Needs you:` status line, read as the page reads it (needsOf in app.js)
+NEEDS_LINE = re.compile(r"\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)", re.I)
+NEEDS_NOTHING = re.compile(r"(?:(?:none|nothing)(?![A-Za-z0-9_]).*|[-—]?\.?)", re.I)
+
+
+def needs_line(status):
+    """What the first `Needs you:` line asks for, "" for none."""
+    for line in status.split("\n"):
+        m = NEEDS_LINE.match(line)
+        if m:
+            t = re.sub(r"\*\*|`", "", m[1]).strip()
+            return "" if NEEDS_NOTHING.fullmatch(t) else t
+    return ""
 
 
 # Added to the prompt of a page message sent into a chat that has open topics: the member files it, in its answer's first words
@@ -250,6 +281,17 @@ def run_turn(name, msg):
     env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
            **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
            "PATH": turn_path()}
+    needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
+
+    def tell_needs():
+        """The lead's `Needs you:` line to the feeds, when this turn changed it: after each result, and at the turn's end."""
+        nonlocal needed
+        if name == "lead":
+            line = needs_line(read("status", f"{name}.md"))
+            if line != needed:
+                needed = line
+                if line:
+                    feed_event("needs", name, m, None, line)
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
     unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
 
@@ -436,6 +478,9 @@ def run_turn(name, msg):
                             tlog(name, first_line(text.strip())[:200], "result", to=to)
                         except (Err, OSError):
                             pass  # a lost feed row must not fail a turn whose answer is already out
+                        if to == "you":
+                            feed_event("answer", name, m, msg, text, until)
+                    tell_needs()
             elif kind == "error":
                 draft = ""
                 drop_draft()
@@ -495,6 +540,7 @@ def run_turn(name, msg):
                 usages += 1
     record_files(name, m["workdir"], written, answer)
     rc = proc.wait()
+    tell_needs()  # stopped or failed too: the line is in the status file, and the next turn won't see it change
     unlink_safe(bgfile)
     drop_draft()
     for f in (planfile, tokensfile, compactfile):
