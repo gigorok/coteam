@@ -10661,7 +10661,9 @@ exec(compile(code, "silero", "exec"), {})
             return p, lines
 
         def handled(n):
-            self.wait_for(lambda: json.loads((data / "offset").read_text())["next"] == n + 1, f"update {n}")
+            # the place is saved before the mark is made: the program asks for more only once it is done with the message
+            self.wait_for(lambda: json.loads((data / "offset").read_text())["next"] == n + 1
+                          and any(c[1]["offset"] == n + 1 for c in tg.method("getUpdates")), f"update {n}")
 
         def write(*args, **more):
             """(what /api/say took, the answers as (to, topic, text), the messages marked) for one written message."""
