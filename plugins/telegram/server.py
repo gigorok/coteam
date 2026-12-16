@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Telegram: a program that stays, run by coteam as `python -I server.py run` while the plugin is on. It reads the plugin's feed
-from coteam and sends it to the human through their own bot. It only sends: the one thing ever read from Telegram, and only
-while no id is set, is who wrote to the bot, to show the human their id. stderr lines are what the Plugins page shows; the end
+from coteam and sends it to the human through their own bot, each team's messages in a topic of its own (it turns the bot's topic
+mode on for that, and makes and renames the topics). Nothing written to the bot is read, except while no id is set: who wrote,
+to show the human their id. stderr lines are what the Plugins page shows; the end
 of stdin means stop. Imports nothing from coteam. The token is in every Telegram URL: no URL or exception text is ever printed."""
 import http.client
 import json
@@ -23,6 +24,7 @@ TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
 CHAT = re.compile(r"[1-9]\d{0,19}")
 OLD = 3600  # seconds: a message older than this is only counted
 TEXT_MAX = 4096  # Telegram's limit, in UTF-16 units
+NAME_MAX = 128  # characters of a topic's name, Telegram's limit
 ANSWER_MAX = 1024 * 1024
 GIST = 200  # characters of an answer that go to the phone
 SHORT = 20  # a sentence shorter than this ("Done.") takes the next one along
@@ -212,9 +214,11 @@ def gist(text):
     return prose[:GIST + 1].rsplit(" ", 1)[0][:GIST].rstrip(" ,;:-–—") + "…"
 
 
-def message(item):
-    """What goes to the phone for one feed item, None for nothing. The one place for the wording."""
-    who = f"{item.get('team_name') or item.get('team')}, {item.get('display') or item.get('member')}"
+def message(item, in_topic=False):
+    """What goes to the phone for one feed item, None for nothing. The one place for the wording. A team's topic names the team."""
+    who = str(item.get("display") or item.get("member"))
+    if not in_topic:
+        who = f"{item.get('team_name') or item.get('team')}, {who}"
     if item.get("kind") == "needs":
         return f"{who} needs you: {item.get('text')}"
     if item.get("kind") == "answer":
@@ -224,11 +228,11 @@ def message(item):
     return None
 
 
-def fit(text):
-    """At most TEXT_MAX UTF-16 units, and no half of a surrogate pair."""
+def fit(text, most=TEXT_MAX):
+    """At most `most` UTF-16 units, and no half of a surrogate pair."""
     text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     units = text.encode("utf-16-le")
-    return text if len(units) <= 2 * TEXT_MAX else units[:2 * (TEXT_MAX - 1)].decode("utf-16-le", "ignore") + "…"
+    return text if len(units) <= 2 * most else units[:2 * (most - 1)].decode("utf-16-le", "ignore") + "…"
 
 
 def stale(item):
@@ -238,14 +242,109 @@ def stale(item):
         return False
 
 
-def send(token, chat, text, too_old=lambda: False):
-    """One message, tried until Telegram takes or refuses it; False if it grew too old while waiting."""
+def refused(e):
+    """Telegram said no to this very request (a chat it can't write to is waited out instead)."""
+    return e.code == 400 and "chat not found" not in e.why.lower()
+
+
+def bot_topics(token):
+    """The bot's id, for keeping its topics; its private chats' topics are turned on here if need be, asked once. Only getMe is
+    waited for. None: getMe's answer makes no sense, so everything goes without topics."""
+    delay = 0
+    while True:
+        try:
+            me = call(token, "getMe", {}, 30)
+            break
+        except Failed as e:
+            delay = hold(e, delay)
+    if delay:
+        say("Telegram answers again.")
+    if not isinstance(me, dict) or not isinstance(me.get("id"), int):
+        say("Telegram's answer about the bot makes no sense, so all teams share one chat.")
+        return None
+    if not me.get("has_topics_enabled"):
+        try:
+            call(token, "setMySettings", {"has_topics_enabled": True}, 30)
+        except Failed as e:  # the topics are still asked for: they work once the human turns them on
+            say(f"Telegram didn't turn topics on. Turn them on for your bot in @BotFather. Telegram says: {e.why}")
+    return me["id"]
+
+
+class Topics:
+    """A topic per team in the private chat, team id -> (message_thread_id, name). Kept in the data folder for one bot and chat:
+    another's ids mean nothing. No token there: members can read the folder."""
+
+    def __init__(self, token, chat, bot, data):
+        self.token, self.chat, self.bot, self.path = token, chat, bot, os.path.join(data, "topics.json")
+        self.teams = {}
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                saved = json.load(f)
+            if (saved["bot"], saved["chat"]) == (bot, chat):
+                self.teams = {k: (int(thread), str(name)) for k, (thread, name) in saved["teams"].items()}
+        except Exception:  # missing or damaged, in whatever way: the topics are made again
+            pass
+
+    def keep(self, team, thread, name):
+        self.teams[team] = (thread, name)
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"bot": self.bot, "chat": self.chat, "teams": self.teams}, f)
+            os.replace(self.path + ".tmp", self.path)
+        except OSError as e:  # not worth ending for: each new start would make a topic and end again
+            say(f"can't save the topics, so they are made anew at the next start ({type(e).__name__})")
+
+    def thread(self, item):
+        """The id of the item's team's topic, made at its first message and renamed with the team; None: send without."""
+        team = str(item.get("team") or "")
+        if team not in self.teams:
+            return self.make(item)
+        thread, old = self.teams[team]
+        name = topic_name(item)
+        if name != old:
+            try:
+                call(self.token, "editForumTopic", {"chat_id": self.chat, "message_thread_id": thread, "name": name}, 30)
+            except Failed as e:
+                if "not_modified" not in e.why.lower():  # that one: renamed already, and the answer was lost
+                    return thread  # shortcut: the old name stays until the try of a later message works
+            self.keep(team, thread, name)
+        return thread
+
+    def make(self, item):
+        """A new topic for the item's team, asked for once; None: the message goes without one."""
+        team, name = str(item.get("team") or ""), topic_name(item)
+        if not team:
+            return None
+        try:
+            made = call(self.token, "createForumTopic", {"chat_id": self.chat, "name": name}, 30)
+            thread = made.get("message_thread_id") if isinstance(made, dict) else None
+            if not isinstance(thread, int):
+                raise Failed(0, "nothing that makes sense")
+        except Failed as e:  # what to do is in every such line: the page keeps only the last few
+            say(f"No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: {e.why}")
+            return None
+        self.keep(team, thread, name)
+        return thread
+
+
+def topic_name(item):
+    return fit(str(item.get("team_name") or item.get("team")), NAME_MAX)
+
+
+def send(token, chat, text, too_old=lambda: False, thread=None):
+    """One message, tried until Telegram takes or refuses it; False if it grew too old while waiting. A refusal of one for a
+    topic is raised: it may be the topic's fault."""
     delay, held = 0, False
+    params = {"chat_id": chat, "text": fit(text), "link_preview_options": {"is_disabled": True}}
+    if thread:
+        params["message_thread_id"] = thread
     while not too_old():
         try:
-            call(token, "sendMessage", {"chat_id": chat, "text": fit(text), "link_preview_options": {"is_disabled": True}}, 30)
+            call(token, "sendMessage", params, 30)
         except Failed as e:
-            if e.code == 400 and "chat not found" not in e.why.lower():
+            if refused(e):
+                if thread:
+                    raise
                 say(f"Telegram refused a message, so it is left out: {e.why}")
                 return True
             delay, held = hold(e, delay), True
@@ -254,6 +353,20 @@ def send(token, chat, text, too_old=lambda: False):
             say("Telegram takes messages again.")
         return True
     return False
+
+
+def deliver(token, chat, topics, item, too_old):
+    """The item into its team's topic, else without one: a topic never costs a message. False as for send()."""
+    thread = topics.thread(item) if topics else None
+    for again in (True, False):
+        if not thread:
+            break
+        try:
+            return send(token, chat, message(item, True), too_old, thread)
+        except Failed as e:
+            why = e.why.lower()  # "message thread not found": the human deleted the topic. Matched loosely
+            thread = topics.make(item) if again and ("thread" in why or "topic" in why) else None
+    return send(token, chat, message(item), too_old)
 
 
 def feed(url, after=None):
@@ -288,6 +401,8 @@ def tell(token, chat, skip, data, url):
 
     saved = None
     save()  # written at every start, before anything is sent: where it can't be, sending would repeat for ever
+    bot = bot_topics(token)
+    topics = Topics(token, chat, bot, data) if bot else None
     old = 0  # items passed over as too old, not yet told
 
     def tell_old():
@@ -299,16 +414,14 @@ def tell(token, chat, skip, data, url):
     while True:
         page = feed(url, after)
         for item in page.get("items", []):
-            text = message(item)
-            if {str(item.get(k)).casefold() for k in ("team", "team_name")} & skip:
-                text = None
-            if text is not None and not stale(item):
+            wanted = message(item) is not None and not {str(item.get(k)).casefold() for k in ("team", "team_name")} & skip
+            if wanted and not stale(item):
                 tell_old()
-                if send(token, chat, text, lambda: stale(item)):
+                if deliver(token, chat, topics, item, lambda: stale(item)):
                     after = item["id"]
                     save()
                     continue
-            old += text is not None
+            old += wanted
             after = item["id"]
         if not page.get("items"):
             tell_old()

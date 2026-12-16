@@ -277,7 +277,8 @@ class FakeTelegram:
 
     def __init__(self):
         self.calls, self.sent, self.answers, self.updates, self.items = [], [], [], [], []  # calls: (method, params, token, time)
-        self.polled = self.redirected = 0
+        self.polled = self.redirected = self.threads = 0
+        self.bot, self.topics, self.other = 111, True, {}  # getMe's id and has_topics_enabled; answers of the other methods
         self.slow, self.closed = False, threading.Event()
         fake = self
 
@@ -314,10 +315,23 @@ class FakeTelegram:
                 if method == "getUpdates":
                     fake.closed.wait(20 if fake.slow else 0.05)
                     return self.reply(200, {"ok": True, "result": [u for u in fake.updates if u["update_id"] >= params["offset"]]})
-                answer = fake.answers.pop(0) if fake.answers else None
+                queue = fake.answers if method == "sendMessage" else fake.other.get(method)  # answers: sendMessage's
+                answer = queue.pop(0) if queue else None
+                if answer is None and method == "createForumTopic" and not fake.topics:
+                    answer = (400, {"ok": False, "description": "Bad Request: the chat is not a forum"})
                 if answer is None:
-                    fake.sent.append(params)
-                    return self.reply(200, {"ok": True, "result": {}})
+                    result = True
+                    if method == "sendMessage":
+                        fake.sent.append(params)
+                        result = {}
+                    elif method == "getMe":
+                        result = {"id": fake.bot, "is_bot": True, "has_topics_enabled": fake.topics}
+                    elif method == "setMySettings":
+                        fake.topics = params["has_topics_enabled"]
+                    elif method == "createForumTopic":
+                        fake.threads += 1
+                        result = {"message_thread_id": fake.threads, "name": params["name"]}
+                    return self.reply(200, {"ok": True, "result": result})
                 self.reply(*answer, headers=[("Location", "/elsewhere")] if answer[0] == 302 else [])
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -9932,7 +9946,8 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         # the fake's answer repeats its prompt, so here its beginning goes on into the note that asks for a summary
         self.assertEqual([(x["chat_id"], x["text"].split("; [coteam:")[0], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
                          [(4242, t, {"is_disabled": True}, False) for t in
-                          ("main, lead: echo: STATUS[Needs you: merge it]", "main, lead needs you: merge it", "main, rita: echo: work")])
+                          ("lead: echo: STATUS[Needs you: merge it]", "lead needs you: merge it", "rita: echo: work")])
+        self.assertEqual(([c[1]["name"] for c in tg.method("createForumTopic")], {x["message_thread_id"] for x in tg.sent}), (["main"], {1}))
         self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
         # with Spoken summaries on, the phone gets the summary that is made to be read aloud
@@ -9941,12 +9956,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_idle("rita")
         self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK more", "plugins": self.ASK})[0], 200)
         self.wait_for(lambda: len(tg.sent) == 4, "a fourth")
-        self.assertEqual(tg.sent[3]["text"], "main, rita: All done.")
+        self.assertEqual(tg.sent[3]["text"], "rita: All done.")
         # without them, the summary that Telegram's own note asked for
         self.wait_idle("rita")
         self.coteam("say", "rita", "SUMBLOCK again")
         self.wait_for(lambda: len(tg.sent) == 5, "a fifth")
-        self.assertEqual(tg.sent[4]["text"], "main, rita: Short one.")
+        self.assertEqual(tg.sent[4]["text"], "rita: Short one.")
 
     def test_an_always_note_goes_with_every_answer_for_the_human(self):
         """Telegram's own turn part, as shipped: asked for on every turn that answers the human, never on another."""
@@ -10027,16 +10042,16 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         # busy, then down, then one message Telegram won't have, then fine
         tg.answers = [(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 10}}),
                       (502, "bad gateway"), (200, "a hotel's page"),
-                      None, (400, {"ok": False, "description": f"Bad Request: no {self.TG_TOKEN} here"}), None]
+                      None, *[(400, {"ok": False, "description": f"Bad Request: no {self.TG_TOKEN} here"})] * 2, None]  # in the topic and out of it
         for text in ("first", "refused", "third"):
             tg.add("needs", text)
         tg.add("needs", "hidden", team="secret", team_name="Secret team")
         tg.add("answer", "hidden too", team="ops", team_name="Operations")
         tg.add("cut", "not a message")
         self.wait_for(lambda: len(tg.sent) == 2, "first and third")
-        self.assertEqual([x["text"] for x in tg.sent], ["Web team, lead needs you: first", "Web team, lead needs you: third"])
+        self.assertEqual([x["text"] for x in tg.sent], ["lead needs you: first", "lead needs you: third"])
         tries = tg.method("sendMessage")
-        self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused", "third"])
+        self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused"] * 2 + ["third"])
         self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.45)  # retry_after 10, a second being 50 ms here
         self.assertIn("Telegram refused a message, so it is left out: Bad Request: no ••• here", lines)
         self.assertIn("Telegram asks to wait 10 s", lines)
@@ -10058,7 +10073,8 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         tg.add("needs", "new")
         p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="ops")
         self.wait_for(lambda: len(tg.sent) == 5, "the count and the new one")
-        self.assertEqual([x["text"] for x in tg.sent[3:]], ["60 older messages not sent", "Web team, lead needs you: new"])
+        self.assertEqual([(x["text"], x.get("message_thread_id")) for x in tg.sent[3:]], [("60 older messages not sent", None), ("lead needs you: new", 1)])
+        self.assertEqual([c[1]["name"] for c in tg.method("createForumTopic")], ["Web team"])  # the teams left out get none
         tg.add("needs", "one old", ago=7200)
         self.wait_for(lambda: len(tg.sent) == 6, "a count with nothing after it")
         self.assertEqual(tg.sent[5]["text"], "1 older message not sent")
@@ -10092,7 +10108,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         tg.slow = False
         tg.answers = [(429, {"ok": False, "parameters": {"retry_after": 3600}})]
         p, _ = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")  # x and y still wait
-        self.wait_for(lambda: len(tg.calls) > n + 1, "the refusal")
+        self.wait_for(lambda: len(tg.method("sendMessage")) == 2, "the refusal")
         self.stop_program(p)
         # a redirect is not followed: the token stays where it was sent
         tg.answers = [(302, "")]
@@ -10100,6 +10116,171 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: any("HTTP 302" in x for x in lines), "the line")
         self.wait_for(lambda: tg.sent, "tried again")
         self.assertEqual(tg.redirected, 0)
+
+    def test_the_telegram_program_turns_the_bots_topics_on(self):
+        tg = self.fake_telegram()
+
+        def run():
+            del tg.calls[:], tg.sent[:]
+            n = tg.polled
+            p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+            self.wait_for(lambda: tg.polled > n + 1, "polling")
+            return p, lines
+
+        def told(text):
+            tg.add("needs", text)
+            cursor = self.root / "tg-data" / "cursor"
+            self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), text)  # stopped before this, it is sent again
+            return tg.sent[0]["text"], tg.sent[0].get("message_thread_id")
+
+        p, _ = run()
+        self.assertEqual([c[0] for c in tg.calls], ["getMe"])  # on already: nothing is changed
+        self.stop_program(p)
+        tg.topics = False
+        p, lines = run()
+        self.assertEqual(told("one"), ("lead needs you: one", 1))
+        self.assertEqual([c[0] for c in tg.calls], ["getMe", "setMySettings", "createForumTopic", "sendMessage"])
+        self.assertEqual(tg.method("setMySettings")[0][1], {"has_topics_enabled": True})  # that one setting
+        self.stop_program(p)
+        # busy, down, an old API, a refusal: asked once, and messages go without topics until the human turns them on
+        for code, why, more in ((429, "Too Many Requests", {"retry_after": 3600}), (500, "oops", {}), (404, "Not Found", {}), (400, "Bad Request: no", {})):
+            (self.root / "tg-data" / "topics.json").unlink()
+            tg.topics, tg.other["setMySettings"] = False, [(code, {"ok": False, "description": why, "parameters": more})]
+            p, lines = run()
+            for text in ("a", "b", "c"):
+                self.assertEqual(told(f"{why} {text}"), (f"Web team, lead needs you: {why} {text}", None))
+                del tg.sent[:]
+            self.assertEqual([c[0] for c in tg.calls], ["getMe", "setMySettings"] + ["createForumTopic", "sendMessage"] * 3, why)
+            # what to do is in each line about it, and a line a message doesn't push them off the page
+            self.assertEqual([("@BotFather" in x, x.partition("Telegram says: ")[2]) for x in lines[1:]],  # after "Sending to …"
+                             [(True, why), (True, "Bad Request: the chat is not a forum")])
+            tg.topics = True  # no restart needed
+            made = tg.threads + 1
+            self.assertEqual(told(f"{why} d"), (f"lead needs you: {why} d", made))
+            self.stop_program(p)
+        # a getMe answer of another shape: no topics, and the program goes on
+        for result in (None, [], {}, {"id": "111"}):
+            tg.other["getMe"] = [(200, {"ok": True, "result": result})]
+            p, lines = run()
+            self.assertEqual(told(str(result)), (f"Web team, lead needs you: {result}", None))
+            self.assertEqual([c[0] for c in tg.calls], ["getMe", "sendMessage"], result)
+            self.assertIn("Telegram's answer about the bot makes no sense, so all teams share one chat.", lines)
+            self.stop_program(p)
+        # getMe is waited for, and a wrong token is found here now
+        tg.other["getMe"] = [(502, "bad gateway")]
+        p, lines = run()
+        self.assertEqual([c[0] for c in tg.calls], ["getMe", "getMe"])
+        self.assertIn("Telegram answers again.", lines)
+        self.stop_program(p)
+        tg.other["getMe"] = [(401, {"ok": False, "description": "Unauthorized"})]
+        del tg.calls[:]
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: any("doesn't know this bot token" in x for x in lines), "the line")
+        tg.add("needs", "x")
+        time.sleep(0.3)
+        self.assertEqual([c[0] for c in tg.calls], ["getMe"])
+
+    def test_the_telegram_program_keeps_a_topic_for_each_team(self):
+        tg = self.fake_telegram()
+        data = self.root / "tg-data"
+        saved = data / "topics.json"
+
+        def run(chat="42", skip="ops"):
+            n = tg.polled
+            p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat=chat, skip=skip)
+            self.wait_for(lambda: tg.polled > n + 1, "polling")
+            return p, lines
+
+        def told(text, **team):
+            n = len(tg.sent)
+            tg.add("needs", text, **team)
+            self.wait_for(lambda: (data / "cursor").read_text() == str(len(tg.items)), text)  # stopped before this, it is sent again
+            return tg.sent[n].get("message_thread_id")
+
+        made = lambda: [c[1]["name"] for c in tg.method("createForumTopic")]
+        p, _ = run()
+        # two teams of one name are two topics
+        self.assertEqual([told("a"), told("b", team="web2"), told("c")], [1, 2, 1])
+        self.assertEqual(tg.method("createForumTopic")[0][1], {"chat_id": 42, "name": "Web team"})
+        self.assertEqual(made(), ["Web team"] * 2)
+        self.assertEqual(json.loads(saved.read_text()), {"bot": 111, "chat": 42, "teams": {"web": [1, "Web team"], "web2": [2, "Web team"]}})
+        self.assertNotIn("SeCrEt", saved.read_text())
+        self.stop_program(p)
+        p, _ = run()
+        self.assertEqual((told("d"), told("e", team="web2"), len(made())), (1, 2, 2))  # after a restart
+        # a renamed team's topic is renamed; a refused rename is tried again, and the message goes into the topic
+        self.assertEqual(told("f", team_name="Web two"), 1)
+        self.assertEqual(tg.method("editForumTopic")[0][1], {"chat_id": 42, "message_thread_id": 1, "name": "Web two"})
+        tg.other["editForumTopic"] = [(400, {"ok": False, "description": "Bad Request: no"})]
+        self.assertEqual(told("g", team_name="Third"), 1)
+        self.assertEqual(json.loads(saved.read_text())["teams"]["web"], [1, "Web two"])
+        self.assertEqual((told("h", team_name="Third"), len(tg.method("editForumTopic")), len(made())), (1, 3, 2))
+        self.assertEqual(json.loads(saved.read_text())["teams"]["web"], [1, "Third"])
+        # one that had happened, its answer lost: taken as done, not asked for again
+        tg.other["editForumTopic"] = [(400, {"ok": False, "description": "Bad Request: TOPIC_NOT_MODIFIED"})]
+        self.assertEqual((told("h2", team_name="Fourth"), told("h3", team_name="Fourth"), len(tg.method("editForumTopic"))), (1, 1, 4))
+        self.assertEqual(json.loads(saved.read_text())["teams"]["web"], [1, "Fourth"])
+        # Telegram's limit on a name, and a team with none
+        told("i", team="long", team_name="x" * 200)
+        told("j", team="bare", team_name=None)
+        self.assertEqual(made()[2:], ["x" * 127 + "…", "bare"])
+        self.stop_program(p)
+        # another id, another bot: the old topics are not theirs. A damaged file, too
+        for n, (chat, bot, damage) in enumerate((("43", 111, None), ("43", 222, None), ("43", 222, "{"),
+                                                 ("43", 222, '{"bot": 222, "chat": 43, "teams": {"web": 1}}'))):
+            tg.bot = bot
+            if damage:
+                saved.write_text(damage)
+            before = len(made())
+            p, _ = run(chat=chat)
+            self.assertEqual((told(str(n)), len(made())), (tg.threads, before + 1), (chat, bot, damage))
+            self.stop_program(p)
+        # a file that can't be written: the topics last as long as the program
+        saved.unlink()
+        saved.mkdir()
+        p, lines = run(chat="43")
+        self.assertEqual(told("k"), told("l"))
+        self.assertIsNotNone(tg.sent[-1]["message_thread_id"])
+        self.assertTrue(any("can't save the topics" in x for x in lines), lines)
+
+    def test_the_telegram_program_never_loses_a_message_over_a_topic(self):
+        tg = self.fake_telegram()
+        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+        self.wait_for(lambda: tg.polled > 1, "polling")
+
+        def told(text, **team):
+            n = len(tg.sent)
+            tg.add("needs", text, **team)
+            self.wait_for(lambda: len(tg.sent) > n, text)
+            return tg.sent[n]["text"], tg.sent[n].get("message_thread_id")
+
+        def refusal(why):
+            return (400, {"ok": False, "description": f"Bad Request: {why}"})
+
+        made = lambda: len(tg.method("createForumTopic"))
+        gone = refusal("message thread not found")
+        self.assertEqual(told("one"), ("lead needs you: one", 1))
+        # the human deleted the topic: made again, once
+        tg.answers = [gone]
+        self.assertEqual((told("two"), made()), (("lead needs you: two", 2), 2))
+        tg.answers = [gone, gone]
+        self.assertEqual((told("three"), made()), (("Web team, lead needs you: three", None), 3))
+        tg.answers, tg.other["createForumTopic"] = [gone], [refusal("not enough rights")]
+        self.assertEqual((told("four"), made()), (("Web team, lead needs you: four", None), 4))
+        # a topic that isn't made, whatever the answer: asked for once, the message goes without, the next one gets the topic
+        answers = [(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 3600}}), (500, "oops"),
+                   (403, {"ok": False, "description": "Forbidden"}), (404, {"ok": False, "description": "Not Found"}),
+                   (200, "a hotel's page"), refusal("not a forum"),
+                   *[(200, {"ok": True, "result": r}) for r in (True, None, [], {}, {"message_thread_id": "7"})]]
+        for n, answer in enumerate(answers):
+            tg.other["createForumTopic"] = [answer]
+            before, sends = made(), len(tg.method("sendMessage"))
+            team = {"team": f"t{n}", "team_name": f"T{n}"}
+            self.assertEqual(told("five", **team), (f"T{n}, lead needs you: five", None), answer)
+            self.assertEqual((made(), len(tg.method("sendMessage"))), (before + 1, sends + 1), answer)
+            self.assertEqual(told("six", **team), ("lead needs you: six", tg.threads), answer)
+        self.assertIn("No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: Bad Request: not a forum", lines)
+        self.assertFalse([x for x in lines if "left out" in x or "wait" in x or "bot token" in x])
 
     def telegram_module(self, api=""):
         """plugins/telegram's program loaded into this process, to call its parts."""
@@ -10250,7 +10431,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
 
         item = {"id": 1, "ts": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now[0])), "kind": "needs", "team": "web", "display": "lead", "text": "x"}
         m.time = types.SimpleNamespace(time=lambda: now[0])  # this copy of the module only
-        m.wait, m.call = wait, call
+        m.wait, m.call, m.bot_topics = wait, call, lambda token: None
         m.feed = unittest.mock.Mock(side_effect=[{"items": [item], "next": 1}, {"items": [], "next": 1}, Done])
         data = self.root / "tg-data"
         data.mkdir(parents=True)
