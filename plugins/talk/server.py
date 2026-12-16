@@ -66,6 +66,8 @@ nothing yourself and never say it is sent or done: the person is asked first.
 
 A message with <result> holds what a lead has answered: tell it to the person in at most two sentences, with no order."""
 TAG = re.compile(r'<order\s+team="([^"<>]*)"\s*>(.*?)</order>\s*\Z', re.S)
+NEEDS_LINE = re.compile(r"\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)", re.I)
+NEEDS_NOTHING = re.compile(r"(?:(?:none|nothing)(?![A-Za-z0-9_]).*|[-—]?\.?)", re.I)
 SENTENCE = re.compile(r"\s*.*?[.!?…]+[»\")\]]*(?=\s)", re.S)
 
 
@@ -117,9 +119,13 @@ def ago(ts, now):
 
 
 def needs(status):
-    """The lead's `Needs you:` line, "" for none. shortcut: simpler than core's needs_line; a "none" is left for Haiku to read."""
-    m = re.search(r"^\W*needs you\W*:\W*(.+)$", status or "", re.I | re.M)
-    return m[1] if m else ""
+    """What the lead's first `Needs you:` line asks for, "" for none: coteam's needs_line, copied (nothing is imported from it)."""
+    for line in (status or "").split("\n"):
+        m = NEEDS_LINE.match(line)
+        if m:
+            t = re.sub(r"\*\*|`", "", m[1]).strip()
+            return "" if NEEDS_NOTHING.fullmatch(t) else t
+    return ""
 
 
 def member_line(m, now, full):
@@ -147,29 +153,37 @@ def member_line(m, now, full):
     return line
 
 
+def left_out(n):
+    return f"  ({n} more member{'s' * (n > 1)} did not fit)"
+
+
 def status_of(overview, focus):
-    """The teams as data for one question, by team with the open chat's first and in full, the others shorter. Member lines are
-    taken by importance across all teams while they fit STATUS_MAX: the open chat's lead, leads that wait for the person, the
-    other leads, members that wait or failed, the open chat's others, the rest. Every team is named and says how many didn't fit."""
-    now, teams, lines = overview.get("now"), [], []
+    """The teams as data for one question, by team with the open chat's first and in full, the others shorter, STATUS_MAX in all.
+    Every team is named and says how many members didn't fit; member lines take the room left, by importance across all teams: the
+    open chat's lead, leads that wait for the person, the other leads, members that are blocked or failed, the open chat's others,
+    the rest."""
+    # shortcut: very many teams (their headings and notes alone) can still pass STATUS_MAX; name several on a line if that shows
+    now, teams, lines, room = overview.get("now"), [], [], STATUS_MAX
     for tid, t in sorted(live(overview).items(), key=lambda kv: kv[0] != focus):
         members = sorted(t["members"], key=lambda m: m["name"] != "lead")
         for i, m in enumerate(members):
             here, waits = tid == focus, bool(needs(m.get("status_text")))
-            rank = (0 if here else 1 if waits else 2) if m["name"] == "lead" else 3 if waits or m["state"] == "failed" else 4 if here else 5
+            # only the lead's status_text is served: another member that waits shows as blocked
+            rank = (0 if here else 1 if waits else 2) if m["name"] == "lead" else 3 if m["state"] in ("blocked", "failed") else 4 if here else 5
             lines.append((rank, len(teams), i, member_line(m, now, here)))
         head = f'team id={tid} name="{clip(t.get("name", tid), 60)}"' + (" (its chat is open)" if tid == focus else "")
         teams.append((head, len(members)))
-    taken, size = [[] for _ in teams], 0
+        room -= len(head) + len(left_out(len(members))) + 2  # set aside with their newlines, whether or not the note is needed
+    taken = [[] for _ in teams]
     for _, team, i, line in sorted(lines):
-        if size + len(line) <= STATUS_MAX:  # one too long doesn't stop the shorter ones after it
+        if len(line) < room:  # one too long doesn't stop the shorter ones after it
             taken[team].append((i, line))
-            size += len(line)
+            room -= len(line) + 1
     out = []
     for (head, n), got in zip(teams, taken):
         out += [head, *(line for _, line in sorted(got))]
         if left := n - len(got):
-            out.append(f"  ({left} more member{'s' * (left > 1)} did not fit)")
+            out.append(left_out(left))
     return "\n".join(out) or "no teams"
 
 

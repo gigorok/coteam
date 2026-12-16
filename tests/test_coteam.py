@@ -16561,20 +16561,41 @@ console.log(JSON.stringify(out));
         busy = {"status": "s" * 100, "answer": {"text": "a" * 400, "ts": "x"}}
         big = team("big", member("lead"), *(member(f"m{i}", **busy) for i in range(30)))
         asks = team("asks", member("lead", status_text="Needs you: the database password"))
-        late = team("late", member("lead"), member("tiny"), member("waits", status_text="Needs you: a key", **busy),
+        late = team("late", member("lead"), member("tiny"), member("waits", "blocked", **{**busy, "status": "blocked: a key"}),
                     member("broke", "failed", error={"text": "it broke", "ts": "x"}, **busy))
         for focus in (None, "big"):
             out = m.status_of({"teams": [big, asks, late]}, focus)
             parts = dict(zip(("big", "asks", "late"), out.split("team id=")[1:]))
             self.assertIn("Waits for the person: the database password", parts["asks"], focus)
-            self.assertIn("Waits for the person: a key", parts["late"], focus)
+            self.assertIn("Status: blocked: a key", parts["late"], focus)
             self.assertIn("Error ? ago: it broke", parts["late"], focus)
             self.assertIn('  lead "lead"', parts["late"], focus)
             left = int(re.search(r"\((\d+) more members did not fit\)", parts["big"])[1])
             self.assertEqual(len(re.findall(r'^  (?:lead|m\d+) "', parts["big"], re.M)) + left, 31, focus)
-            self.assertLessEqual(sum(len(x) for x in out.split("\n") if x.startswith('  ') and '"' in x), m.STATUS_MAX)
+            self.assertLessEqual(len(out), m.STATUS_MAX, focus)
             if not focus:
                 self.assertIn('  tiny "tiny"', parts["late"])  # short enough for what is left
+
+    def test_talk_status_stays_within_its_limit_and_none_needs_nothing(self):
+        m = self.program_module("talk")
+        busy = {"status": "s" * 100, "answer": {"text": "a" * 400, "ts": "x"}}
+
+        def team(tid, needs):
+            members = [{"name": name, "display": name, "state": "idle", **busy} for name in ("lead", "dev", "qa", "doc")]
+            members[0]["status_text"] = needs
+            return {"id": tid, "name": f"The {tid} team", "members": members}
+
+        quiet = [team(f"t{i}", "Needs you: none") for i in range(29)]
+        out = m.status_of({"teams": [*quiet, team("last", "- **Needs you:** the key")]}, None)
+        self.assertLessEqual(len(out), m.STATUS_MAX)
+        self.assertEqual(out.count("team id="), 30)
+        self.assertIn("Waits for the person: the key", out)
+
+        from coteam_lib.turns import needs_line
+        for status, asks in (("Needs you:\nOpen: x", ""), ("Needs you: none", ""), ("needs you: Nothing right now.", ""), ("Needs you: —", ""),
+                             ("- **Needs you:** x", "x"), ("**Needs you**: `x`", "x"), ("done\n  NEEDS YOU : pick one", "pick one"),
+                             ("Needs you: nonessential files", "nonessential files"), ("Nobody needs you: x", ""), ("", "")):
+            self.assertEqual((m.needs(status), needs_line(status)), (asks, asks), status)
 
     def test_talk_leaves_nothing_behind_when_claude_code_does_not_start(self):
         m = self.program_module("talk")
