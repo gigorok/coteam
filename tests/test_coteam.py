@@ -5170,6 +5170,11 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
   await change(token, " 123:abc "); out.set = [saved.splice(0), token.value, ...mark()];
   await change(token, "  "); out.empty = saved.length;
   refuse = true; await change(token, "nope"); refuse = false; out.refused = [saved.splice(0).length, token.value, mark()[0], page().all(n => n.props.class === "field" && n.kids.includes(named))[0].all(n => n.className === "ferr").map(n => n.textContent)];
+  // the cause gone, Enter tries the same text again: once, not while held down, and not a second time while on its way
+  let stopped = 0; const enter = repeat => token.props.onkeydown({ key: "Enter", repeat, target: token, preventDefault: () => stopped++ });
+  refuse = true; await change(token, "nope"); saved.length = 0; await enter(); await enter(true); out.again = [saved.splice(0).length, token.value, stopped];
+  refuse = false; await Promise.all([enter(), enter(), change(token, "nope")]); out.retried = [saved.splice(0), token.value, stopped];
+  await enter(); out.quiet = [saved.length, stopped];  // nothing refused: the key is the browser's
   let focused = 0; token.focus = () => focused++; document.activeElement = clear; await clear.props.onclick(); document.activeElement = null;
   out.cleared = [saved.splice(0), ...mark(), focused];
   await change(chat, " 7 "); out.text = [saved.splice(0), chat.value];
@@ -5212,6 +5217,8 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(o["set"], [[{"token": "123:abc"}], "", "set", False, ph])
         self.assertEqual(o["empty"], 0)  # leaving it empty doesn't clear it
         self.assertEqual(o["refused"], [1, "nope", "set", ["refused"]])  # kept: not to be pasted again
+        self.assertEqual(o["again"], [1, "nope", 2])  # the held key is swallowed too
+        self.assertEqual((o["retried"], o["quiet"]), ([[{"token": "nope"}], "", 3], [0, 3]))
         self.assertEqual(o["cleared"], [[{"token": ""}], "not set", True, "", 1])
         self.assertEqual(o["text"], [[{"chat": "7"}], "7"])
         self.assertEqual(o["waiting"], ["stopped", True, "Its program stopped. Starts again at T(N).", "one\n<b>two</b>", "typing", True])

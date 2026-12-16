@@ -392,17 +392,27 @@ function plugCard(p) {
       }
       paint(have()); plugRedraw();  // the program starts again after a save
     };
+    let sending = null;  // the secret on its way: not sent twice
+    const sendSecret = async box => {
+      const v = box.value.trim();
+      if (!v || v === sending) return;  // emptying the field is not Clear
+      sending = v;
+      await save(v);
+      if (sending === v) sending = null;
+      if (!err.textContent && box.value.trim() === v) box.value = "";  // a refused one stays; not over what was typed meanwhile
+    };
     const input = h("input", { id, value: secret ? null : s.value, disabled: !!p.error, placeholder: s.default || "", maxlength: s.type === "text" ? "500" : null,
       // a secret: not filled by the browser, nor offered to a password manager (the last four are theirs)
-      ...secret && { type: "password", autocomplete: "new-password", spellcheck: "false", "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other" },
+      ...secret && { type: "password", autocomplete: "new-password", spellcheck: "false", "data-1p-ignore": true, "data-lpignore": "true", "data-bwignore": true, "data-form-type": "other",
+        // `change` comes only for an edit: after a refusal Enter tries the same text again (and stands in for the browser's own `change`)
+        onkeydown: e => {
+          if (e.key !== "Enter" || !err.textContent) return;
+          e.preventDefault();
+          if (!e.repeat) return sendSecret(e.target);
+        } },
       onchange: async e => {
+        if (secret) return sendSecret(e.target);
         const v = e.target.value.trim();
-        if (secret) {
-          if (!v) return;  // emptying the field is not Clear
-          await save(v);
-          if (!err.textContent && e.target.value.trim() === v) e.target.value = "";  // a refused one stays; not over what was typed meanwhile
-          return;
-        }
         e.target.value = v;
         if (v === sent) return;
         sent = v;
