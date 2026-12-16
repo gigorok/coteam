@@ -153,6 +153,8 @@
   .danger { color: var(--block); }
   .small { padding: 2px 8px; font-size: 12px; }
   input, textarea, select { width: 100%; padding: 5px 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  /* a box or a radio is not a text field: at width 100% WebKit shrinks it to nothing in a flex row */
+  input[type=checkbox], input[type=radio] { width: auto; }
   ::placeholder { color: var(--muted); opacity: 1; }  /* not the browser's fixed grey, hard to read in some themes */
   #toasts { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 340px; max-width: calc(100 * var(--vw) - 32px); }
   .toast { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 12px 12px 14px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
@@ -846,7 +848,6 @@
   :is(#app-form, #new-form, #tab-hire, #tab-settings, #tpl-ed) { max-width: 760px; }  /* fields as wide as the window are hard to scan */
   form.grid label { display: grid; gap: 6px; font-weight: 500; }
   form.grid label.check { display: flex; align-items: center; gap: 8px; }
-  form.grid label.check input { width: auto; }
   form.grid label.check.hint { align-items: flex-start; }
   form.grid label.check.hint input { margin-top: 3px; }
   form.grid label.check.hint small { display: block; margin-top: 6px; }
@@ -897,7 +898,7 @@
   .ferr { color: var(--block); font-size: 13px; } .ferr:empty { display: none; }
   .tpl-row { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; } .tpl-row .actions { justify-content: space-between; align-items: center; } #e-mems { display: grid; gap: 10px; }
   #tpl-ed { margin-top: 16px; }
-  .seg { display: flex; gap: 16px; } #colours .seg { flex-wrap: wrap; } #colours small a { text-decoration: underline; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; } .seg input { width: auto; }
+  .seg { display: flex; gap: 16px; } #colours .seg { flex-wrap: wrap; } #colours small a { text-decoration: underline; } form.grid .seg label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 
   @media (max-width: 1000px) {
     body, .folded body { grid-template-columns: minmax(0, 1fr); align-content: start; } /* else a short page stretches the nav row */
@@ -1024,7 +1025,7 @@
   .lv-count[aria-pressed=true] { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 16%, var(--panel)); }
   .lv-stale { padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--block); background: color-mix(in srgb, var(--block) 10%, var(--panel)); }
   .lv-stale:empty { display: none; }
-  #lv-all { width: auto; margin: 0 6px 0 0; }
+  #lv-all { margin: 0 6px 0 0; }
   .lv-box { --nw: clamp(200px, 26%, 320px); position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }  /* --nw: the Now column; drawLive knows these widths */
   .lv-row { display: grid; grid-template-columns: 150px var(--nw) minmax(0, 1fr); height: 40px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
   .lv-row.lv-axis { position: sticky; top: var(--pin, 0px); z-index: 3; height: 28px; border-top: 0; border-radius: 8px 8px 0 0; background: var(--panel); }

@@ -1402,6 +1402,11 @@ elif call == "audio":
         self.assertEqual(codes, [200, 400])  # the one already running finishes; the one waiting never starts
         self.assertEqual(json.loads([r for r in res if r[0] == 400][0][2])["error"], "prog was turned off")
 
+    def test_page_checkboxes_and_radios_keep_their_own_width(self):
+        css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
+        # the text fields' width: 100% makes a box vanish in a flex row in WebKit (the app); Chrome hides it
+        self.assertLess(css.index("input, textarea, select { width: 100%;"), css.index("input[type=checkbox], input[type=radio] { width: auto; }"))
+
     def test_page_colours_are_variables_a_theme_can_set(self):
         css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
         dark = re.search(r"^\s*:root \{(.*?)\}", css, re.S | re.M)
