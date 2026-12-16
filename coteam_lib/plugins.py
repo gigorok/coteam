@@ -420,7 +420,8 @@ def plugin_set(pid, on=None, settings=None):
 def theme_css():
     """GET /theme.css: the colours of the theme that is on, written here from checked values only; empty without one."""
     theme = next((i["m"]["theme"] for i in plugin_scan()[0] if i["on"] and i["m"]["theme"] is not None), {})
-    return "".join(f"{sel} {{ {' '.join(f'--{k}: {v};' for k, v in theme[half].items())} }}\n" for half, sel in THEME_HALVES.items() if theme.get(half))
+    # accent-color: radios and checkboxes follow the theme's --focus. Only in a half the theme has, so the other stays coteam's own
+    return "".join(f"{sel} {{ {' '.join(f'--{k}: {v};' for k, v in theme[half].items())} accent-color: var(--focus); }}\n" for half, sel in THEME_HALVES.items() if theme.get(half))
 
 
 def plugin_page(pid, name):

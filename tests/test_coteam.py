@@ -933,12 +933,13 @@ class CoteamTest(unittest.TestCase):
         switch("other")
         switch("warm")
         dark, light = ":root:not([data-theme=light])", ":root[data-theme=light]"
-        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #1d1916; --claude: #A1B2C3; }}\n{light} {{ --bg: #f7f3ec; --on-focus: #fff; }}\n")
+        accent = "accent-color: var(--focus);"  # radios and checkboxes follow, in the halves the theme has only
+        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #1d1916; --claude: #A1B2C3; {accent} }}\n{light} {{ --bg: #f7f3ec; --on-focus: #fff; {accent} }}\n")
         switch("night")  # in the same save: the other theme goes off, other plugins stay
         self.assertEqual(ons(), ["night", "other"])
-        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #000; }}\n")  # dark only: nothing for light to pick up
+        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #000; {accent} }}\n")  # dark only: nothing for light to pick up
         switch("paper")
-        self.assertEqual((ons(), self.theme_css()), (["other", "paper"], f"{light} {{ --bg: #fff; }}\n"))
+        self.assertEqual((ons(), self.theme_css()), (["other", "paper"], f"{light} {{ --bg: #fff; {accent} }}\n"))
         # a theme whose folder is broken for now goes off too, and doesn't come back on with its folder
         (self.root / "plugins" / "paper" / "plugin.json").write_text("{")
         switch("warm")
@@ -954,7 +955,7 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual((saved["gone"], saved["night"]["later"], saved["warm"]["on"]), ({"on": True, "later": 1}, [2], False))
         # two switched on by hand: one theme, and the list says the same one
         state.write_text(json.dumps({"night": {"on": True}, "warm": {"on": True}}))
-        self.assertEqual((ons(), self.theme_css()), (["night"], f"{dark} {{ --bg: #000; }}\n"))
+        self.assertEqual((ons(), self.theme_css()), (["night"], f"{dark} {{ --bg: #000; {accent} }}\n"))
         switch("night", False)
         switch("warm", False)
         self.assertEqual((ons(), self.theme_css()), ([], ""))
