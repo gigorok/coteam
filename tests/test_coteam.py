@@ -9865,6 +9865,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: len(tg.sent) == 3, "sent in the end")
         self.wait_for(lambda: "Telegram takes messages again." in lines, "said so")
         self.assertIn("press Start", "".join(lines))
+        self.wait_for(lambda: cursor.read_text() == str(len(tg.items)), "the cursor")  # stopped before this, it is sent again
         self.stop_program(p)
         # a long break: what is old is only counted, over several pages of the feed; nothing is sent twice
         for n in range(60):
