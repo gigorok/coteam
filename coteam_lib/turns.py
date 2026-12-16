@@ -242,14 +242,23 @@ def run_turn(name, msg):
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
-    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines); each adds
-    # its note, and the tags the member was ever asked for (`cuts`) stay cut from every answer, as its session may go on writing
-    # them (a later message from the lead, the plugin turned off or gone).
+    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
+    # from itself (after a `coteam say` to itself) is the member's own business
+    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
+    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
+    # turn that answers the human has the `always` ones too; each adds its note, and the tags the member was ever asked for
+    # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
+    # turned off or gone).
     parts, asked = {}, {}
-    if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg" and not SLASH.match(msg["text"]):  # only what page_say writes
+    if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
         try:
             parts = turn_plugins()
-            asked = asked_plugins(msg.get("plugins"), parts)
+            if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
+                asked = asked_plugins(msg.get("plugins"), parts)
+            if to == "you":
+                asked = with_always(asked, parts)
         except Exception:  # nothing in a plugin may fail a turn
             parts, asked = {}, {}
     new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
@@ -259,8 +268,6 @@ def run_turn(name, msg):
             r[name]["cuts"] = cuts = list(dict.fromkeys([*cut_tags(r[name].get("cuts")), *new]))
         else:
             cuts = cut_tags(r[name].get("cuts"))
-    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
-    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
     offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
@@ -373,9 +380,6 @@ def run_turn(name, msg):
         return text
 
     reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
-    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
-    # from itself (after a `coteam say` to itself) is the member's own business
-    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None

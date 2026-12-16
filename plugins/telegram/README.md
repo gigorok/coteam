@@ -8,11 +8,16 @@ anybody else writes to the bot reaches coteam. Off until you switch it on on the
 ## What is sent, and who can read it
 
 - `<Team>, <member> needs you: <line>`: the lead's `Needs you:` line, as it is written.
-- `<Team>, <member>: <summary>`: **the spoken summary of an answer** (up to 1,000 characters), when there is one: usually an answer to a message
-  you sent with [Spoken summaries](../spoken-summaries/README.md) on. Telegram never asks for one itself, which would cost tokens on every turn.
-- `<Team>, <member>: <gist>`: else **the beginning of the answer**, as one plain line of about 200 characters. It is the answer's first prose: a
-  report's lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images are passed over, and no model is asked. An answer with
-  neither (only code, say) is `<Team>, <member>: answered`.
+- `<Team>, <member>: <summary>`: **a short summary of an answer** (up to 1,000 characters), which the member writes for the phone. An answer to
+  a message you sent with [Spoken summaries](../spoken-summaries/README.md) reading aloud has the spoken one instead: one summary, not two.
+- `<Team>, <member>: <gist>`: where an answer has no summary (the member left it out), **the beginning of the answer**, as one plain line of about
+  200 characters: its first prose, passing over a report's lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images. With
+  neither (only code, say) it is `<Team>, <member>: answered`.
+
+**Turning Telegram on makes every answer to you a little longer and costs some tokens**, also for teams named in **Leave out teams**. Each
+turn that answers you gets a note asking the member to end its answer with the summary (about 80 tokens: 321 characters at some four
+to a token), and the summary is a few dozen words of output. Both stay in the member's session. The chat doesn't show them. A turn that answers
+another member gets no note, nor does a slash command. No extra model call is made.
 
 That goes to Telegram's servers, and **Telegram can read it**: chats with a bot are not end-to-end encrypted. It is plain text with link
 previews off, so Telegram opens no link in it; a message is cut at Telegram's 4096 characters. Files and pictures are not sent. Teams named in

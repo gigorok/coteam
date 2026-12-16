@@ -167,6 +167,10 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 2. `run_turn` checks all of it again, as members can write queue lines, and only for messages from the page that
    aren't slash commands. Then it adds `note`, each `{field}` replaced by the text listed for that value (`*` is any
    other word, `""` is none). So only words from the manifest reach the prompt, plus one checked word.
+   With `"always": true` in the `turn` part, the note needs no asking: while the plugin is on it goes to every turn whose
+   answer goes to the human (page, `coteam say`, a turn on a member's reply, an automation), never to one that answers
+   another member or to a slash command. Where another plugin's `cut` is already asked for in that turn, an `always`
+   plugin with a `cut` is left out (one summary per answer); of two such, the first by id is taken.
 3. `cut` names a tag. Its block at the very end of the answer is cut from the log, the reply and the draft, and the
    text goes to the plugin's feed, with the fields `add_spoken` writes today, when a result is delivered.
 4. The roster remembers the tags a member was ever asked for (`cuts`), since its session may go on writing them,
@@ -561,7 +565,7 @@ were refused. The plugin offers only "send a message": no hiring, no settings, n
 - With the sandbox off, any agent can read it. With the token an agent can read what the human sends to the bot, and write to the human as the bot.
   It can't write to the teams as the human that way, but such an agent can already do that on this Mac.
 
-**What leaves the machine:** every answer meant for the human, in full, with the names of team and member. Bot chats are not end-to-end encrypted, so Telegram can read them. A setting "short" sends only "Web team, lead: answered".
+**What leaves the machine** (as first designed; see "As built" for what is sent now): every answer meant for the human, in full, with the names of team and member. Bot chats are not end-to-end encrypted, so Telegram can read them. A setting "short" sends only "Web team, lead: answered".
 Text goes as plain text with link previews off, or Telegram would open the links in it. Nothing is sent from teams the human leaves out in the plugin's settings. Pictures and files are not sent.
 
 **Plugin, or a program of its own?**
@@ -584,7 +588,7 @@ cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,*
 - A program that ends is noticed at the next look, up to 10 s later. Its data folder is `plugin-data/<id>` in the root: sandboxed members can't write it, but can read it. So a program keeps no secret there.
 - Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Claude's is checked with one real run on macOS; Codex's is not.
 - `set` of a secret is all a page learns. Programs' stderr lines and errors have secret values replaced; a call's own reply is not looked at.
-- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: <summary>", the item's spoken summary (at most the 1,000 characters of a cut block), else "<Team>, <member>: <gist>", about 200 characters of its first prose, picked without a model ("answered" where there is neither). The human decided this later: the phone says what the answer is about, and Telegram can read it. Telegram asks for no summary, which would cost tokens on every turn. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
+- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: <summary>", the item's summary, spoken or its own (at most the 1,000 characters of a cut block), else "<Team>, <member>: <gist>", about 200 characters of its first prose, picked without a model ("answered" where there is neither). The human decided this later: the phone says what the answer is about, and Telegram can read it. The human then decided that the phone always gets a short summary: Telegram's `turn` part is `always`, with its own tag `<summary>`, so no separate model call is made. It costs the note (about 80 tokens) and a few dozen words of output on every turn that answers the human, and both stay in the member's session. The beginning is left for an answer without a block (a member that left it out). Messages are sent always, also while the window is in view (the human's decision). The wording is one function.
 
 ## 7. Risks, costs and decisions
 

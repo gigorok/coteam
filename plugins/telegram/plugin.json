@@ -1,12 +1,17 @@
 {
   "api": 1,
   "name": "Telegram",
-  "about": "Tells you on your phone, through a Telegram bot of your own, when a lead needs you or a member has answered, with the answer's spoken summary or else its beginning, which Telegram can read. It only sends: nothing written to the bot reaches coteam.",
+  "about": "Tells your phone, through your own Telegram bot, when a lead needs you or a member answered, with a short summary Telegram can read. While on, every answer to you is asked to end with one (some extra tokens). It only sends: nothing written to the bot reaches coteam.",
   "settings": [
     {"key": "token", "label": "Bot token", "type": "secret", "hint": "From @BotFather."},
     {"key": "chat", "label": "Your Telegram id", "type": "text", "hint": "A positive number. Empty: write to your bot, and your id shows here."},
     {"key": "skip", "label": "Leave out teams", "type": "text", "hint": "Team names or ids, comma separated."}
   ],
+  "turn": {
+    "always": true,
+    "note": "[coteam: the human also gets a short summary of this answer on the phone. Write the answer as usual, then end it with <summary>...</summary>: 1-3 short sentences in plain words, in the language of the answer: what was done or found, and what is needed from the human, if anything. No code, paths, ids, lists or markdown.]",
+    "cut": "summary"
+  },
   "run": true,
   "events": ["answer", "needs"]
 }
