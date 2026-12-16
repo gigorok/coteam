@@ -354,9 +354,10 @@ def _settings_of(m, pid, entries, secrets):
 
 
 def _scrub(text, secrets):
-    """What core passes on from a program (an error, a stderr line) never holds a secret it was given: not as it is, not as a URL
-    carries it, not as JSON writes it."""
-    forms = {f for v in secrets.values() if isinstance(v, str) and v for f in (v, quote(v, safe=""), json.dumps(v)[1:-1])}
+    """Hides the secrets a program was given in what core passes on from it (an error, a stderr line): each as it is, as
+    quote(v, safe="") writes it and as JSON escapes it. No other form is looked for."""
+    forms = {f for v in secrets.values() if isinstance(v, str) and v
+             for f in (v, quote(v, safe="", errors="replace"), json.dumps(v)[1:-1])}  # replace: a hand-edited lone surrogate
     for f in sorted(forms, key=len, reverse=True):
         text = text.replace(f, "•••")
     return text
@@ -1017,8 +1018,8 @@ def plugin_call(pid, call, args):
             if c.dead:  # killed by the switch
                 raise Err(f"{pid} was turned off")
             tail = bytes(x.stderr or b"")
-            lines = tail.decode("utf-8", "replace").split("\n")[len(tail) >= TAIL_MAX:]  # a full tail begins mid-line, maybe mid-secret
-            last = [l for l in (_line(l, _entry(secrets, pid)) for l in lines) if l]  # not splitlines: a \f inside a secret is no line end
+            lines = re.split("[\r\n]", tail.decode("utf-8", "replace"))[len(tail) >= TAIL_MAX:]  # a full tail begins mid-line, maybe mid-secret
+            last = [l for l in (_line(l, _entry(secrets, pid)) for l in lines) if l]  # not splitlines: a \f inside a secret is no line end; \r ends a progress bar's
             raise Err(last[-1] if last else f"{call} failed (exit {x.returncode})")
         except OSError as x:
             raise Err(f"can't start the program: {x.strerror}")
