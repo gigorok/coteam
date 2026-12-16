@@ -241,7 +241,7 @@ def run_turn(name, msg):
     cli = m.get("cli", "claude")
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
-    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
+    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply

@@ -531,6 +531,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
             continue
         if not is_entry(e) or e["kind"] == "result":  # result: the feed's mark, the text is in the chat already
             continue
+        if "via" in e and not (e.get("incoming") and via_tag(e)):
+            del e["via"]
         mv, was = moves.get(e.get("turn")), topic_id(e.get("topic"))
         now_in = eff_topic(e, moves)
         if mv:  # the turn was moved: where it is now; the incoming line also says by whom and from where

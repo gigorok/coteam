@@ -691,6 +691,14 @@ def turn_plugins():
         return {}
 
 
+def on_plugin(pid):
+    """pid if it is a plugin that is on, else None, as on any trouble: a message is worth more than its mark."""
+    try:
+        return pid if any(i["id"] == pid and i["on"] and i["m"] for i in plugin_scan()[0]) else None
+    except Exception:
+        return None
+
+
 def event_plugins(kind):
     """The ids of the plugins that are on and ask for this kind of event."""
     return [i["id"] for i in plugin_scan()[0] if i["on"] and i["m"] and kind in i["m"]["events"]]
