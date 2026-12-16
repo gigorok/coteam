@@ -1,0 +1,66 @@
+# Talk
+
+You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
+team's lead as an order, after you say yes. Off until you switch it on on the Plugins page.
+
+**This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
+
+**What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
+errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits.
+
+## What the talker can and can't do
+
+- Claude Code runs with no tools, no MCP servers, no settings, hooks or slash commands, saves no session, and starts in an empty folder.
+  Where it says it has a tool anyway, it is ended and not used.
+- Its only way out is an **order**: words for one team's lead. Only an answer to something you said can make one (never the telling of a
+  result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
+  (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
+  the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+- A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see and confirm.
+- The talk itself is saved nowhere. Orders and answers are in the leads' chats.
+
+## The program and its calls (for the page)
+
+`server.py run` stays while the plugin is on. Each call is `POST /api/plugin-call {"id": "talk", "call": …, "args": {…}}`.
+An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't running yet" right after switching it on: try again.
+
+| Call | Args | Reply |
+|---|---|---|
+| `open` | `{}` | `{"talk": "<id>"}` |
+| `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
+| `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
+| `next` | `{"talk"}` | one item, or `{}` |
+| `close` | `{"talk"}` | `{}` |
+
+Any call with a `talk` that is no longer the current one replies `{"over": "taken"}` (another page opened Talk) or `{"over": "closed"}`
+(closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
+
+- **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+- **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
+  open (it is described in full). `order`: the id of the order on screen, **only if the page has shown its words** (the read-back item has
+  arrived and is visible). A yes without it sends nothing. Returns at once; the answer comes through `next`.
+- **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
+- A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
+  waiting.
+- **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
+  for while a `next` is waiting.
+- **`close`**: when the panel closes. Haiku ends; what a lead answers later waits in its chat.
+
+### Items from `next`
+
+| Item | What to do |
+|---|---|
+| `{}` | nothing yet, call again |
+| `{"a", "say": "…"}` | one sentence: show it and speak it |
+| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back: show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. Keep `id` for `say`/`order` |
+| `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
+| `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
+| `{"a", "end": true}` | answer `a` is finished: listen again |
+| any of these with `"result": true, "team": "<id>"` | a lead's answer being told, not an answer to you |
+
+- `a` numbers the answers. **Drop any item without `result` whose `a` is below the `a` of your latest `say` or `order` reply.** The
+  program stops giving the old answer's items at once; this is for one already on its way.
+- **Interrupting** (button or Escape) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
+  No call is needed. A waiting order stays.
+- Don't play or hold back anything while recording; keep calling `next` or not, as suits you: nothing is lost by waiting to call it.
+  Speak `result` items once nobody speaks.
