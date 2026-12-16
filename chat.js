@@ -505,6 +505,15 @@ async function showThumbs() {
 let queueOpen = false, qAll = new Set(), qBusy = false;
 let queuedMine = [];  // your messages waiting for the member shown, {text, topic}: one that quotes a question of its topic answers it
 try { queueOpen = localStorage.getItem("coteam.queueopen") === "1"; } catch (e) {}
+// Where a message of yours came from, when not this page: `via` is a plugin's id, text from outside.
+function viaMark(e) {
+  if (e.from !== "you" || typeof e.via !== "string" || !e.via || e.via.length > 40) return null;
+  const mark = h("span", { class: "via", "data-via": e.via });
+  paintVia(mark);
+  return mark;
+}
+// "via <name>" on it; the plugin's id where the page doesn't know its name.
+function paintVia(n) { n.textContent = n.title = `via ${plug.list.find(p => p.id === n.dataset.via)?.name || n.dataset.via}`; }
 function drawQueue(items) {
   const m = members.find(x => x.name === current), here = topic ? items.filter(e => e.topic === topic) : items;
   const open = topic ? tpQueueOpen : queueOpen, running = m?.topics?.find(x => x.running), one = new Set(items.map(e => e.topic)).size === 1 && topicOf(items[0]?.topic);
@@ -524,8 +533,8 @@ function drawQueue(items) {
   } }, el("span", "chev", open ? "▾" : "▸"), `${here.length} queued${topic ? " here" : ""}`, why ? el("span", "qwhy", why) : null);
   box.replaceChildren(fold, ...(open ? [h("ol", null, ...here.map(e => {
     const [words, paths] = attached(e.text), key = `${e.ts}|${e.text}`, all = qAll.has(key), long = words.length > 200 || words.split("\n").length > 3;
-    const into = !topic && !one && topicOf(e.topic);
-    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`, into ? ` · in ${into.name}` : null),
+    const into = !topic && !one && topicOf(e.topic), via = viaMark(e);
+    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`, via && " · ", via, into ? ` · in ${into.name}` : null),
       words && el("div", `qt${all ? " all" : ""}`, words), paths.length > 0 && h("div", { class: "thumbs" }, ...paths.map(attachment)),
       long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
       h("button", { class: "small", type: "button", onclick: guard(async () => {
@@ -780,8 +789,9 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const parts = e.from === "you" ? quoteParts(words) : [words], asks = [];
     const asking = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && asks;  // an agent's own words
     if (report) report.asks = asks;
+    const via = viaMark(e);
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
-      h("div", { class: "meta" }, el("span", "who", who), time(e.ts)),
+      h("div", { class: "meta" }, h("span", { class: "who" }, who, via && " ", via), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
         e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a topic", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),

@@ -2942,6 +2942,41 @@ const b64 = async () => { if (unreadable) throw new Error("unreadable"); return 
         self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
         self.assertEqual(posted, 1)
 
+    def test_page_chat_marks_a_message_that_came_through_a_plugin(self):
+        # `via` (a plugin's id) on a message of yours, sent or queued; one that arrives in an open chat is another window's, not this page's
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        js = chat_log_js(page_text()) + r"""
+const plug = { list: [] };
+Object.defineProperty(N.prototype, "dataset", { get() { return this.ds ||= { via: this.props["data-via"] }; }, set(v) { this.ds = v; } });
+const you = (ts, text, via) => ({ ts, from: "you", kind: "msg", text, incoming: true, ...via !== undefined && { via } });
+const who = () => boxes().filter(b => b.cls.includes("entry")).map(b => b.querySelector(".who").textContent);
+(async () => {
+  LOG = [you("1", "a", "telegram"), you("2", "b"), you("3", "c", 7), you("4", "d", { a: 1 }), you("5", "e", "x".repeat(41)), you("6", "f", ""), { ts: "7", from: "lead", kind: "msg", text: "g", via: "telegram" }];
+  await loadLog();
+  const out = [who()];
+  plug.list = [{ id: "telegram", name: "Telegram" }];  // the names come after the first draw
+  boxes()[0].querySelector(".who").children.forEach(paintVia);
+  out.push(who()[0]);
+  // one more from the phone while you read further up, with words in the box
+  LOG = [...LOG, ...Array.from({ length: 20 }, (_, i) => you(`8${i}`, "old"))]; await loadLog();
+  log.scrollTop = 0; pinned = false; $("msg").value = "half typed";
+  LOG = [...LOG, you("9", "from the phone", "telegram")]; await loadLog();
+  out.push([who().at(-1), log.scrollTop, pinned, unseen, $("msg").value, sentBodies.length]);
+  const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
+  queueOpen = true; drawQueue([{ from: "you", ts: "1", text: "x", via: "telegram" }, { from: "you", ts: "2", text: "y" }]);
+  out.push(els.queue.kids[1].kids.map(li => text(li.kids[0])));
+  console.log(JSON.stringify(out));
+})();
+"""
+        first, named, live, queued = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(first, ["you via telegram", "you", "you", "you", "you", "you", "lead"])
+        self.assertEqual(named, "you via Telegram")
+        self.assertEqual(live, ["you via Telegram", 0, False, True, "half typed", 0])
+        self.assertEqual(queued, ["you · T · via Telegram", "you · T"])
+        self.assertIn('document.querySelectorAll?.(".via").forEach(paintVia)', (ROOT / "app.js").read_text())
+
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
         if not shutil.which("node"):

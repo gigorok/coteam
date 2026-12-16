@@ -644,6 +644,7 @@ function plugList(d) {  // the server's whole list (GET /api/plugins, POST /api/
   plug.list = d.plugins; plug.error = d.error;
   for (const p of d.plugins) { const rec = plug.run.get(p.id); if (rec && plugFill(rec, p)) plugEmit("settings", undefined, rec); }
   plugTheme();
+  document.querySelectorAll?.(".via").forEach(paintVia);  // a chat drawn before the names were known (tests run this without a DOM)
 }
 // The colour theme that is on ("" none). A change since the last list takes the colours at once: /theme.css is read again under a new
 // address, the old sheet staying until the new one is in (no flash). With ?plugins=off the page has no theme link.
