@@ -27,10 +27,11 @@ Once the id is set the program only sends, and reads nothing from Telegram. To s
 
 ## The token
 
-coteam keeps it in `plugin-secrets.json` in the data folder (`~/coteam`), readable by your user only; the page is only told that it is set. The
-program gets it on its standard input, not on its command line. It is not encrypted: a program running as you can read it, and so can an agent
-whose team has the sandbox off. Sandboxed members are denied reading the file (not checked with a real Claude or Codex run). Whoever has the
-token can write to you as your bot and read what is written to it. If it gets out, send `/revoke` to @BotFather and save the new one.
+**A team's sandbox is off by default, and members of a team with it off can read the token**, as any program running as you can. It is not
+encrypted: coteam keeps it in `plugin-secrets.json` in the data folder (`~/coteam`), readable by your user only; the page is only told that it
+is set, and the program gets it on its standard input, not on its command line. Sandboxed members are denied reading the file: checked with a
+real Claude run on macOS, not with Codex or on Linux. Whoever has the token can write to you as your bot and read what is written to it. If it
+gets out, send `/revoke` to @BotFather and save the new one.
 
 ## When something is wrong
 
