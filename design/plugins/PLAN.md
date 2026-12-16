@@ -175,7 +175,8 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
 One file per plugin, so a busy one can't push out another's items. Each item has a `kind`, in stage 1 always `"cut"`; readers skip kinds they don't know. Stage 3 adds `answer` and `needs` for plugins with `events`;
-an `answer` item whose answer had a cut block carries the first one with words as `summary` (a string, capped as a cut block is; no key without one).
+an `answer` item whose answer had a cut block carries the first one with words as `summary` (a string, capped as a cut block is; no key without one). It is the
+result's own block; one said earlier in the turn counts only when the result itself is empty.
 Any error in all this (a bad manifest, no `plugins.json`) means no note. The turn goes on; the Plugins page lists a broken plugin with its reason.
 
 ### Page side
@@ -583,7 +584,7 @@ cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,*
 - A program that ends is noticed at the next look, up to 10 s later. Its data folder is `plugin-data/<id>` in the root: sandboxed members can't write it, but can read it. So a program keeps no secret there.
 - Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Claude's is checked with one real run on macOS; Codex's is not.
 - `set` of a secret is all a page learns. Programs' stderr lines and errors have secret values replaced; a call's own reply is not looked at.
-- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: <summary>", the item's spoken summary whole, else "<Team>, <member>: <gist>", about 200 characters of its first prose, picked without a model ("answered" where there is neither). The human decided this later: the phone says what the answer is about, and Telegram can read it. Telegram asks for no summary, which would cost tokens on every turn. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
+- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: <summary>", the item's spoken summary (at most the 1,000 characters of a cut block), else "<Team>, <member>: <gist>", about 200 characters of its first prose, picked without a model ("answered" where there is neither). The human decided this later: the phone says what the answer is about, and Telegram can read it. Telegram asks for no summary, which would cost tokens on every turn. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
 
 ## 7. Risks, costs and decisions
 

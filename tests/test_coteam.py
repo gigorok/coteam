@@ -9696,6 +9696,24 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual([i.get("summary") for i in items], ["All done.", "All done.", None, None])
         self.assertEqual((items[2]["text"], "summary" in items[3]), ("second report", False))
         self.assertEqual(["summary" in i for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]], [False, False])
+        # a block said on the way is the cut feed's, not the summary of a result that has a text of its own without one
+        self.voice_plugin(pid="other-voice", cut="aside")
+        both = {**self.ASK, "other-voice": {}}
+
+        def summaries(text, name, results):
+            seen = len(self.feed_file("tell"))
+            self.assertEqual(self.post("/api/say", {"name": name, "text": text, "plugins": both})[0], 200)
+            self.wait_for(lambda: len(self.feed_file("tell")) == seen + results, text)
+            self.wait_idle(name)  # nothing of this turn may land in the next one's count
+            return [i.get("summary") for i in self.get_api("/api/plugin-feed?id=tell&after=0")["items"][seen:]]
+
+        self.assertEqual(summaries("VOICEBLOCK VOICELOST starting", "rita", 3), ["All done.", None, None])
+        self.assertIn(("cut", "rita", "Lost."), self.feed_file(self.VOICE))
+        # nor does an earlier block of another tag win over the result's own
+        self.assertEqual(summaries("VOICELOST ASIDELOST VOICELATER order", "rita", 3), [None, "Later.", None])
+        # an empty result, as Codex's is: the block of what was said
+        self.coteam("hire", "cdx", "--role", "r", "--cli", "codex")
+        self.assertEqual(summaries("VOICEBLOCK six", "cdx", 1), ["Codex said."])
 
     def test_a_secret_is_hidden_as_it_is_url_quoted_and_json_escaped(self):
         from coteam_lib.plugins import _line
@@ -10019,6 +10037,15 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             ("```choice\nMerge?\n- yes\n- no\n```\n~~~\n```\n~~~", "answered"),
             ("````\n```\nstill code\n````\nAfter the code.", "After the code."),
             ("```code``` on one line is prose", "code on one line is prose"),
+            # a fence may open in a list item; its closing one must not swallow what follows
+            ("Two steps:\n1. ```sh\nrm -rf build\nexport TOKEN=abc\n```\n2. Then run the tests.\nAll is fine now.",
+             "Two steps: Then run the tests. All is fine now."),
+            # a report's lines go up to the next blank line, also after prose: values below a label, a wrapped one
+            ("Screenshots:\n/tmp/a.png\n/tmp/b.png\nNot checked: the real API,\nand Linux.\n\nMerged.", "Merged."),
+            ("Готово, отчёт ниже.\nBranch: x\nCommit: abc1234\nмелочь\n\nОсталось проверить.", "Готово, отчёт ниже. Осталось проверить."),
+            # between backticks nothing is taken for markup
+            ("Use `x**2` on `src/**/*.py` via `handlers[name](event)`, see [`a.py`](u) and **bold**.",
+             "Use x**2 on src/**/*.py via handlers[name](event), see a.py and bold."),
             ("| a | b |\n|---|---|\n| 1 | 2 |\n> quoted\n---\n* * *\n![shot](/tmp/a.png)\nOnly this is said.", "Only this is said."),
             ("Here is the fix:\n```\nunclosed\nmore", "Here is the fix:"),
             ("## Summary\n```\ncode\n```", "Summary"),
@@ -10045,7 +10072,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": "The answer.", "summary": summary})
                 self.assertEqual(got, "Web, Rita: " + said)
         started = time.monotonic()
-        for odd in ("[" * 16000, "[a](" * 4000, "[a](()" * 2600, "![" * 8000, "." * 16000, "a." * 8000, "- " * 8000):
+        for odd in ("[" * 16000, "[a](" * 4000, "[a](()" * 2600, "![" * 8000, "." * 16000, "a." * 8000, "- " * 8000, "`[" * 8000):
             m.gist(odd)
         self.assertLess(time.monotonic() - started, 2)
 

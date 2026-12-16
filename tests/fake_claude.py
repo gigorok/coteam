@@ -161,7 +161,7 @@ for event in (
        {"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "r1", "status": "completed"},
        {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
        {"type": "system", "subtype": "init", "slash_commands": ["compact"]}] if bg else []),
-    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<aside>Earlier.</aside>" if "ASIDELOST" in prompt else "") + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
        result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt),
        *([result("third report", False)] if "VOICELOST" in prompt else [])]
       if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER", "VOICELOST")) else []),

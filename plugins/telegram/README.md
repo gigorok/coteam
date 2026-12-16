@@ -8,10 +8,10 @@ anybody else writes to the bot reaches coteam. Off until you switch it on on the
 ## What is sent, and who can read it
 
 - `<Team>, <member> needs you: <line>`: the lead's `Needs you:` line, as it is written.
-- `<Team>, <member>: <summary>`: **the spoken summary of an answer**, whole, when there is one: an answer to a message you sent with
-  [Spoken summaries](../spoken-summaries/README.md) on. Telegram never asks for one itself, which would cost tokens on every turn.
+- `<Team>, <member>: <summary>`: **the spoken summary of an answer** (up to 1,000 characters), when there is one: usually an answer to a message
+  you sent with [Spoken summaries](../spoken-summaries/README.md) on. Telegram never asks for one itself, which would cost tokens on every turn.
 - `<Team>, <member>: <gist>`: else **the beginning of the answer**, as one plain line of about 200 characters. It is the answer's first prose: a
-  report's first lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images are passed over, and no model is asked. An answer with
+  report's lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images are passed over, and no model is asked. An answer with
   neither (only code, say) is `<Team>, <member>: answered`.
 
 That goes to Telegram's servers, and **Telegram can read it**: chats with a bot are not end-to-end encrypted. It is plain text with link

@@ -460,7 +460,9 @@ def run_turn(name, msg):
                     value = file_turn(value)
                 value, said = split_cuts(value, cuts)
                 text = value or answer
-                feed, pending = {**pending, **{t: v for t, v in said.items() if v}}, {}  # whatever becomes of this result, its blocks are not the next one's
+                said = {t: v for t, v in said.items() if v}
+                own = said if value.strip() else pending  # the answer's summary: its own blocks; only an empty result has those said before
+                feed, pending = {**pending, **said}, {}  # whatever becomes of this result, its blocks are not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
@@ -480,7 +482,7 @@ def run_turn(name, msg):
                             pass  # a lost feed row must not fail a turn whose answer is already out
                         if to == "you":
                             # the blocks were found from the end, so the last is the first in the answer
-                            feed_event("answer", name, m, msg, text, until, next(reversed(list(feed.values())), ""))
+                            feed_event("answer", name, m, msg, text, until, next(reversed(list(own.values())), ""))
                     tell_needs()
             elif kind == "error":
                 draft = ""
