@@ -32,11 +32,15 @@ Write in a team's topic and the team's lead gets your words, as if you had typed
 Telegram. Its answer comes back into the topic.
 
 - **👀 on your message** means coteam has it. Not that the lead has read it: a busy lead takes it next, and a team over its spend cap keeps it
-  until the cap is raised.
+  until the cap is raised. **No 👀 doesn't always mean it wasn't sent** (the mark is tried once): look in the lead's chat before you send it
+  again.
 - **It always goes to the lead**, also when you reply to another member's message. A reply takes nothing of the quoted message along, so
   say what you mean: `merge rita's branch`, not `yes`.
-- **Text only.** For a photo, voice, sticker or file the bot answers `Only text can be sent to coteam for now.`; a caption is not sent either.
-  What a bot or a channel wrote, forwarded by you or made through a bot, is not sent.
+- **Plain text only.** For a photo, voice, sticker, file or a message with formatting only Telegram's rich editor makes, the bot answers
+  `Only plain text can be sent to coteam for now.`; a caption is not sent either. What a bot or a channel wrote, forwarded by you or made through
+  a bot, is not sent.
+- **What you forward from a person goes to the lead as your own words**, with nothing saying who wrote it. A word with a hidden link arrives
+  without its address. Telegram's apps split a text over 4096 characters into several messages, and each is a separate order.
 - Outside a team's topic, in a topic you made yourself, and for `/start`, the bot answers `Write in a team's topic; a team's topic appears with
   its first message.` Other slash commands go to the lead as from the page. An edited message changes nothing.
 - **Over an hour old** when coteam gets to it (the Mac slept): not sent, and the bot replies `Too old, so it was not sent to the lead.` Telegram
@@ -84,9 +88,11 @@ Once the id is set, what is written to the bot is read as under [Writing to a le
 **A team's sandbox is off by default, and members of a team with it off can read the token**, as any program running as you can. It is not
 encrypted: coteam keeps it in `plugin-secrets.json` in the data folder (`~/coteam`), readable by your user only; the page is only told that it
 is set, and the program gets it on its standard input, not on its command line. Sandboxed members are denied reading the file: checked with a
-real Claude run on macOS, not with Codex or on Linux. Whoever has the token can write to you as your bot and read what you write to it, also taking it away
-before coteam gets it. It can't write to a lead as you: Telegram lets no bot send in your name. (An unsandboxed agent can do that on this
-computer without any token.) If the token gets out, send `/revoke` to @BotFather and save the new one.
+real Claude run and a real sandboxed Codex on macOS (`cat`, `cp`, `python` and `nvim` were refused), not with a Codex member escalating, nor on
+Linux. Whoever has the token can write to you as your bot and read what you write to it, also taking it away before coteam gets it. Telegram
+lets no bot send in your name, but they can trick you into it: show you a button that sends its text as yours when you tap it, or swap the
+topics' names so that you write to another team than you mean. (An unsandboxed agent can write to a lead on this computer without any token.)
+If the token gets out, send `/revoke` to @BotFather and save the new one.
 
 ## When something is wrong
 
@@ -102,6 +108,7 @@ Limits: stopped between sending a message and noting it, that one is sent again,
 gone without being counted; while coteam is closed nothing is sent. A topic that Telegram made but whose answer was lost is made again, leaving
 an empty one behind.
 
-Writing: a message can reach the lead twice. Stopped after coteam took it and before that
-was noted, or coteam's answer lost, it is sent again (over an hour later, you get `Too old` for one the lead already has). A team you renamed and
+Writing: a message can reach the lead twice. Stopped in the moment after coteam took it and before
+that was noted, or the connection to coteam lost just then, it is sent again (over an hour later, you get `Too old` for one the lead already
+has). A team you renamed and
 then left out by its new name can be written to until it has news again.

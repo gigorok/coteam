@@ -281,6 +281,7 @@ class FakeTelegram:
         self.polled = self.redirected = self.threads = 0
         self.bot, self.topics, self.other = 111, True, {}  # getMe's id and has_topics_enabled; answers of the other methods
         self.slow, self.closed = False, threading.Event()
+        self.hang = ""  # a method that is not answered
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -321,13 +322,15 @@ class FakeTelegram:
                     return self.reply(*answer)
                 _, token, method = self.path.split("/", 2)
                 fake.calls.append((method, params, token[3:], time.monotonic()))
+                if method == fake.hang:
+                    fake.closed.wait(20)
                 if method == "getUpdates":
                     fake.closed.wait(20 if fake.slow else 0.05)
                     if fake.other.get(method):
                         return self.reply(*fake.other[method].pop(0))
                     got = list(fake.updates)
                     got = got[params["offset"]:] if params["offset"] < 0 else [u for u in got if u["update_id"] >= params["offset"]]
-                    return self.reply(200, {"ok": True, "result": got})
+                    return self.reply(200, {"ok": True, "result": got[:params.get("limit", 100)]})
                 queue = fake.answers if method == "sendMessage" else fake.other.get(method)  # answers: sendMessage's
                 answer = queue.pop(0) if queue else None
                 if answer is None and method == "createForumTopic" and not fake.topics:
@@ -10361,9 +10364,9 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         for text, thread in (("hi", None), ("hi", 99), ("/start", None), ("/start", 1), ("/start@x_bot go", 2)):
             said, answers, marked = write(text, thread=thread)
             self.assertEqual((said, [a[1:] for a in answers], marked), ([], [(thread, elsewhere)], []), (text, thread))
-        for more in ({"photo": [{}], "caption": "see this"}, {"voice": {}}, {"sticker": {}}, {"document": {}}):
+        for more in ({"photo": [{}], "caption": "see this"}, {"voice": {}}, {"sticker": {}}, {"document": {}}, {"rich_message": {"blocks": []}}, {"widget": {}}):
             said, answers, _ = write(thread=1, **more)
-            self.assertEqual((said, [a[1:] for a in answers]), ([], [(1, "Only text can be sent to coteam for now.")]), more)
+            self.assertEqual((said, [a[1:] for a in answers]), ([], [(1, "Only plain text can be sent to coteam for now.")]), more)
         for more in ({"forward_origin": {"type": "channel"}}, {"forward_origin": {"type": "user", "sender_user": {"is_bot": True}}},
                      {"via_bot": {"id": 5}}, {"sender_chat": {"id": -5}}):
             said, answers, _ = write("do this", thread=1, **more)
@@ -10399,6 +10402,10 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         said, answers, _ = write("psst", thread=3)
         self.assertEqual((said, [a[2] for a in answers]), ([], ["This team is left out in coteam's settings, so it was not sent."]))
         self.stop_program(p)
+        p, lines = run(skip="ops")  # by its id
+        said, answers, _ = write("psst", thread=3)
+        self.assertEqual((said, [a[2] for a in answers]), ([], ["This team is left out in coteam's settings, so it was not sent."]))
+        self.stop_program(p)
         # after a quiet week Telegram's numbers may start lower: all that waits is asked for
         (data / "offset").write_text(json.dumps({"bot": "123", "next": 10 ** 9, "at": 0}))
         del tg.says[:], tg.updates[:]
@@ -10406,6 +10413,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         p, lines = run()
         self.wait_for(lambda: tg.says == [to("web", "after a week")], "delivered")
         handled(tg.updates[-1]["update_id"])
+        self.assertLess(time.time() - json.loads((data / "offset").read_text())["at"], 60)  # the week counts from the last one read
         self.stop_program(p)
         # another bot's place means nothing to this one: it starts anew
         (data / "offset").write_text(json.dumps({"bot": "999", "next": 1, "at": time.time()}))
@@ -10422,6 +10430,88 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: tg.sent, "sent")
         self.assertEqual(len(tg.method("getUpdates")), n)  # reading is over until the next start
         self.stop_program(p)
+
+    def test_the_telegram_program_keeps_reading_what_you_write(self):
+        tg = self.fake_telegram()
+        data = self.root / "tg-data"
+        data.mkdir(parents=True)
+        (data / "topics.json").write_text(json.dumps({"bot": 111, "chat": 42, "teams": {"web": [1, "Web"]}}))
+        offset = data / "offset"
+        offset.write_text(json.dumps({"bot": "123", "next": 0, "at": time.time()}))
+        said = lambda: [x["text"] for x in tg.says]
+        saved = lambda: json.loads(offset.read_text())["next"]
+
+        def run():
+            return self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
+
+        # long messages, more than one answer of Telegram's should be read at once: a few are asked for, and a big answer is read
+        tg.write("x", user=7, reply_to_message={"text": "я" * 200000})
+        for _ in range(12):
+            tg.write("я" * 4096, user=7)
+        tg.write("after the pile", thread=1)
+        p, lines = run()
+        self.wait_for(lambda: said() == ["after the pile"], "the pile")
+        self.assertEqual({c[1]["limit"] for c in tg.method("getUpdates")}, {10})
+        self.assertFalse([x for x in lines if "damaged" in x], lines)
+        # the place can't be saved: said, reading goes on, nothing twice; nor does an odd update end it
+        (data / "offset.tmp").mkdir()
+        tg.write("one", thread=1)
+        self.wait_for(lambda: said()[-1] == "one", "one")
+        tg.write("odd", thread=1, date="x")
+        tg.other["getUpdates"] = [(200, {"ok": True, "result": [{"message": {}}]})]
+        tg.write("two", thread=1)
+        self.wait_for(lambda: said()[-1] == "two", "two")
+        (data / "offset.tmp").rmdir()
+        last = tg.write("three", thread=1)
+        self.wait_for(lambda: saved() == last + 1, "saved again")
+        self.assertEqual(said(), ["after the pile", "one", "two", "three"])
+        for line in ("can't save how far", "couldn't be handled", "without a number"):
+            self.assertTrue([x for x in lines if line in x], (line, lines))
+        # the topic is gone by the time of an answer: it goes outside it
+        del tg.sent[:]
+        tg.answers = [(400, {"ok": False, "description": "Bad Request: message thread not found"})]
+        photo = tg.write(thread=1, photo=[{}])
+        self.wait_for(lambda: tg.sent, "the answer")
+        self.assertEqual([(x.get("message_thread_id"), x["reply_parameters"]["message_id"]) for x in tg.sent], [(None, photo)])
+        # stopped while the mark is being set: coteam has it, so it is not sent again
+        tg.hang, marks = "setMessageReaction", len(tg.method("setMessageReaction"))
+        last = tg.write("once", thread=1)
+        self.wait_for(lambda: len(tg.method("setMessageReaction")) > marks, "the mark")
+        self.assertEqual(saved(), last + 1)
+        self.stop_program(p)
+        # stopped while a refusal is being answered: tried again, so it isn't lost without a word
+        tg.hang, tries = "sendMessage", len(tg.method("sendMessage"))
+        tg.say_answers = [(400, {"error": "no"})]
+        p, lines = run()
+        refused = tg.write("refused", thread=1)
+        self.wait_for(lambda: len(tg.method("sendMessage")) > tries, "the answer")
+        self.assertEqual(saved(), refused)
+        self.stop_program(p)
+        tg.hang = ""
+        offset.write_text("{")
+        p, lines = run()
+        self.wait_for(lambda: any("is damaged" in x for x in lines), "damaged")
+        self.wait_for(lambda: offset.read_text() != "{" and saved() == refused + 1, "what waited is passed over")
+        self.assertEqual(said()[-1], "once")
+        self.stop_program(p)
+
+    def test_the_telegram_program_waits_for_coteam_and_goes_on_after_any_error(self):
+        m = self.telegram_module()
+        m.local.open = unittest.mock.MagicMock()
+        self.assertEqual(m.post("http://127.0.0.1:1", "web", "x", time.time()), "")
+        self.assertEqual(m.local.open.call_args.kwargs, {"timeout": m.OLD})  # a try given up would still be carried out
+
+        class Stop(BaseException):
+            pass
+
+        (self.root / "offset").write_text(json.dumps({"bot": "123", "next": 5, "at": time.time()}))
+        said = []
+        m.say, m.wait, m.take = said.append, lambda s: None, unittest.mock.Mock(return_value=True)
+        m.updates = unittest.mock.Mock(side_effect=[[{"update_id": 5, "message": {}}], RuntimeError(), [], Stop()])
+        with self.assertRaises(Stop):
+            m.listen(self.TG_TOKEN, 42, set(), str(self.root), "", None)
+        self.assertEqual([c.args[1] for c in m.updates.call_args_list], [5, 6, 6, 6])
+        self.assertEqual(said, ["Reading what you write failed (RuntimeError); trying again."])
 
     def test_a_message_says_which_plugin_it_came_in_through(self):
         self.plugin("phone")
