@@ -580,9 +580,9 @@ cloud voice, a mail or a chat plugin. **Recommended: the plugin, in two stages,*
 - `needs` is written after each result of the lead's turn and at its end, so a background task doesn't hold it back.
 - `answer` is every result marked for the human, also a member's on another member's reply (the chat's badge skips those). Its text is cut at 16,000 characters.
 - A program that ends is noticed at the next look, up to 10 s later. Its data folder is `plugin-data/<id>` in the root: sandboxed members can't write it, but can read it. So a program keeps no secret there.
-- Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Neither is checked in a real run.
+- Both CLIs have a read denial (Claude `sandbox.filesystem.denyRead` and a `Read` deny rule, Codex `"deny"` in the permission profile). Claude's is checked with one real run on macOS; Codex's is not.
 - `set` of a secret is all a page learns. Programs' stderr lines and errors have secret values replaced; a call's own reply is not looked at.
-- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: answered" for now. The wording is one function; whether an answer's text goes along, and only while the window isn't in view, is not decided.
+- The plugin (`plugins/telegram/`) only sends: `needs` in full, an `answer` as "<Team>, <member>: answered", without its text. Both are sent always, also while the window is in view (the human's decision). The wording is one function.
 
 ## 7. Risks, costs and decisions
 
