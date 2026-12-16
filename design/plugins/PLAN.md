@@ -445,6 +445,8 @@ to write a plugin with one button, in a scratch home.
 | 4 | Telegram writes for you: the "via Telegram" mark (S), the plugin's half that writes (M) | M | stage 3 |
 | 5 | Translation: the function and the loader (M), then five branches, one per page script (S to M each), the first language (M) | L | stage 1 |
 
+A fast voice conversation with a small model in front of the leads has a plan of its own, with measured times: [TALK.md](TALK.md).
+
 This is the recommended order. 2 and 5 depend on nothing but stage 1, so they can change places. Section 6 has the designs.
 Theme comes first as it is the smallest and the first user of "data only". Translation comes last as it costs the most and goes on costing.
 
