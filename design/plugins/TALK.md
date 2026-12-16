@@ -58,7 +58,7 @@ without Whisper or Silero it uses the browser's own recognition and voice.
 **What the plugin API lacks: one thing.** A page's call starts a new program, which can't reach the one that stays. The call's input gets `data`, the plugin's folder,
 as a staying program's has; the two then talk over a private socket there (0.025 s a hop, tried). Core needs no streaming: the page asks `next`, which waits until there is a sentence to say.
 
-`whisper-server` is a web server on this Mac without a password, and can be told to load another model. So: a random port and a random `--request-path`.
+`whisper-server` is a web server on this Mac without a password, and can be told to load another model. So: only over its Unix socket (whisper-server 1.9.6+) in the private data folder, never a port.
 
 ## 3. How it works
 
@@ -90,7 +90,7 @@ and a live audio connection, which nothing in coteam has yet. Nothing is prepare
 
 | Step | What | Size |
 |---|---|---|
-| 1 | `data` in a call's input (core); Whisper stays loaded. Left out for now: it saves only about 0.3 s and needs whisper-server 1.9.6 or newer for its Unix socket (not the port below); the code is in f7f34fe | S |
+| 1 | `data` in a call's input (core); Whisper stays loaded. Left out for now: it saves only about 0.3 s and needs whisper-server 1.9.6 or newer for its Unix socket (see section 2); the code is in f7f34fe (it still uses a port) | S |
 | 2 | Silero stays loaded; `say(text)` | S |
 | 3 | `voice-input` gives `record({pause})` | S |
 | 4 | `talk`'s program: Haiku, the data, orders with a yes, results. Tests with a fake `claude` | M |
