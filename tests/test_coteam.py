@@ -277,6 +277,7 @@ class FakeTelegram:
 
     def __init__(self):
         self.calls, self.sent, self.answers, self.updates, self.items = [], [], [], [], []  # calls: (method, params, token, time)
+        self.says, self.say_answers = [], []  # what was taken by /api/say; answers to give first, None: the connection drops
         self.polled = self.redirected = self.threads = 0
         self.bot, self.topics, self.other = 111, True, {}  # getMe's id and has_topics_enabled; answers of the other methods
         self.slow, self.closed = False, threading.Event()
@@ -309,12 +310,24 @@ class FakeTelegram:
                 self.reply(200, {"next": new[-1]["id"] if new else min(int(after), len(items)), "items": new})
 
             def do_POST(self):
-                _, token, method = self.path.split("/", 2)
                 params = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/say":
+                    answer = fake.say_answers.pop(0) if fake.say_answers else (200, {"ok": True})
+                    if answer is None:
+                        self.close_connection = True
+                        return
+                    if answer[0] == 200:
+                        fake.says.append(params)
+                    return self.reply(*answer)
+                _, token, method = self.path.split("/", 2)
                 fake.calls.append((method, params, token[3:], time.monotonic()))
                 if method == "getUpdates":
                     fake.closed.wait(20 if fake.slow else 0.05)
-                    return self.reply(200, {"ok": True, "result": [u for u in fake.updates if u["update_id"] >= params["offset"]]})
+                    if fake.other.get(method):
+                        return self.reply(*fake.other[method].pop(0))
+                    got = list(fake.updates)
+                    got = got[params["offset"]:] if params["offset"] < 0 else [u for u in got if u["update_id"] >= params["offset"]]
+                    return self.reply(200, {"ok": True, "result": got})
                 queue = fake.answers if method == "sendMessage" else fake.other.get(method)  # answers: sendMessage's
                 answer = queue.pop(0) if queue else None
                 if answer is None and method == "createForumTopic" and not fake.topics:
@@ -344,6 +357,14 @@ class FakeTelegram:
 
     def method(self, name):
         return [c for c in self.calls if c[0] == name]
+
+    def write(self, text=None, thread=None, user=42, chat=None, group=False, age=0, key="message", **more):
+        """A message written to the bot, as getUpdates gives it. Returns its id (the update's and the message's)."""
+        n = self.updates[-1]["update_id"] + 1 if self.updates else 100
+        message = {"message_id": n, "date": int(time.time()) - age, "chat": {"id": chat or user, "type": "group" if group else "private"},
+                   "from": {"id": user, "first_name": "Ann"}, **({} if text is None else {"text": text}), **({"message_thread_id": thread} if thread else {}), **more}
+        self.updates.append({"update_id": n, key: message})
+        return n
 
     def close(self):
         self.closed.set()
@@ -9937,7 +9958,6 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual([w in lines() for w in ("Gus", "do a thing")], [False, False])
         set_(settings={"chat": "4242"})
         self.wait_for(lambda: "Sending to Telegram id 4242." in lines(), "sending")
-        asked = len(tg.method("getUpdates"))
         self.wait_for(lambda: (self.root / "plugin-data" / "telegram" / "cursor").is_file(), "the start")
         self.coteam("say", "lead", "STATUS[Needs you: merge it]")
         self.wait_for(lambda: len(tg.sent) == 2, "two messages")
@@ -9948,7 +9968,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                          [(4242, t, {"is_disabled": True}, False) for t in
                           ("lead: echo: STATUS[Needs you: merge it]", "lead needs you: merge it", "rita: echo: work")])
         self.assertEqual(([c[1]["name"] for c in tg.method("createForumTopic")], {x["message_thread_id"] for x in tg.sent}), (["main"], {1}))
-        self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
+        self.assertEqual({c[2] for c in tg.calls}, {self.TG_TOKEN})
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
         # with Spoken summaries on, the phone gets the summary that is made to be read aloud
         self.voice_plugin(on=False)
@@ -9962,6 +9982,15 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.coteam("say", "rita", "SUMBLOCK again")
         self.wait_for(lambda: len(tg.sent) == 5, "a fifth")
         self.assertEqual(tg.sent[4]["text"], "rita: Short one.")
+        # written in the team's topic: the lead has it as the human's, and the answer comes back into the topic
+        self.wait_for(lambda: (self.root / "plugin-data" / "telegram" / "offset").is_file(), "reading")
+        self.wait_idle("lead")
+        written = tg.write("from the phone", thread=1, user=4242)
+        self.wait_for(lambda: len(tg.sent) == 6, "the lead's answer")
+        self.assertEqual((tg.sent[5]["message_thread_id"], tg.sent[5]["text"].split("; [coteam:")[0]), (1, "lead: echo: from the phone"))
+        self.assertEqual([c[1]["message_id"] for c in tg.method("setMessageReaction")], [written])
+        got = [e for e in self.get_api("/api/log/lead")["entries"] if e.get("via")]
+        self.assertEqual([(e["from"], e["text"], e["via"], e["incoming"]) for e in got], [("you", "from the phone", "telegram", True)])
 
     def test_an_always_note_goes_with_every_answer_for_the_human(self):
         """Telegram's own turn part, as shipped: asked for on every turn that answers the human, never on another."""
@@ -10120,6 +10149,9 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
     def test_the_telegram_program_turns_the_bots_topics_on(self):
         tg = self.fake_telegram()
 
+        def asked():  # without the other thread's reading
+            return [c[0] for c in tg.calls if c[0] != "getUpdates"]
+
         def run():
             del tg.calls[:], tg.sent[:]
             n = tg.polled
@@ -10134,12 +10166,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             return tg.sent[0]["text"], tg.sent[0].get("message_thread_id")
 
         p, _ = run()
-        self.assertEqual([c[0] for c in tg.calls], ["getMe"])  # on already: nothing is changed
+        self.assertEqual(asked(), ["getMe"])  # on already: nothing is changed
         self.stop_program(p)
         tg.topics = False
         p, lines = run()
         self.assertEqual(told("one"), ("lead needs you: one", 1))
-        self.assertEqual([c[0] for c in tg.calls], ["getMe", "setMySettings", "createForumTopic", "sendMessage"])
+        self.assertEqual(asked(), ["getMe", "setMySettings", "createForumTopic", "sendMessage"])
         self.assertEqual(tg.method("setMySettings")[0][1], {"has_topics_enabled": True})  # that one setting
         self.stop_program(p)
         # busy, down, an old API, a refusal: asked once, and messages go without topics until the human turns them on
@@ -10150,7 +10182,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             for text in ("a", "b", "c"):
                 self.assertEqual(told(f"{why} {text}"), (f"Web team, lead needs you: {why} {text}", None))
                 del tg.sent[:]
-            self.assertEqual([c[0] for c in tg.calls], ["getMe", "setMySettings"] + ["createForumTopic", "sendMessage"] * 3, why)
+            self.assertEqual(asked(), ["getMe", "setMySettings"] + ["createForumTopic", "sendMessage"] * 3, why)
             # what to do is in each line about it, and a line a message doesn't push them off the page
             self.assertEqual([("@BotFather" in x, x.partition("Telegram says: ")[2]) for x in lines[1:]],  # after "Sending to …"
                              [(True, why), (True, "Bad Request: the chat is not a forum")])
@@ -10163,13 +10195,13 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             tg.other["getMe"] = [(200, {"ok": True, "result": result})]
             p, lines = run()
             self.assertEqual(told(str(result)), (f"Web team, lead needs you: {result}", None))
-            self.assertEqual([c[0] for c in tg.calls], ["getMe", "sendMessage"], result)
+            self.assertEqual(asked(), ["getMe", "sendMessage"], result)
             self.assertIn("Telegram's answer about the bot makes no sense, so all teams share one chat.", lines)
             self.stop_program(p)
         # getMe is waited for, and a wrong token is found here now
         tg.other["getMe"] = [(502, "bad gateway")]
         p, lines = run()
-        self.assertEqual([c[0] for c in tg.calls], ["getMe", "getMe"])
+        self.assertEqual(asked(), ["getMe", "getMe"])
         self.assertIn("Telegram answers again.", lines)
         self.stop_program(p)
         tg.other["getMe"] = [(401, {"ok": False, "description": "Unauthorized"})]
@@ -10178,7 +10210,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: any("doesn't know this bot token" in x for x in lines), "the line")
         tg.add("needs", "x")
         time.sleep(0.3)
-        self.assertEqual([c[0] for c in tg.calls], ["getMe"])
+        self.assertEqual(asked(), ["getMe"])
 
     def test_the_telegram_program_keeps_a_topic_for_each_team(self):
         tg = self.fake_telegram()
@@ -10281,6 +10313,150 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.assertEqual(told("six", **team), ("lead needs you: six", tg.threads), answer)
         self.assertIn("No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: Bad Request: not a forum", lines)
         self.assertFalse([x for x in lines if "left out" in x or "wait" in x or "bot token" in x])
+
+    def test_the_telegram_program_takes_the_humans_text_in_a_teams_topic_to_its_lead(self):
+        tg = self.fake_telegram()
+        data = self.root / "tg-data"
+        tg.write("waited from before", thread=1)
+
+        def run(skip=""):
+            n = tg.polled
+            p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip=skip)
+            self.wait_for(lambda: tg.polled > n + 1 and (data / "offset").is_file(), "started")
+            return p, lines
+
+        def handled(n):
+            self.wait_for(lambda: json.loads((data / "offset").read_text())["next"] == n + 1, f"update {n}")
+
+        def write(*args, **more):
+            """(what /api/say took, the answers as (to, topic, text), the messages marked) for one written message."""
+            del tg.says[:], tg.calls[:], tg.sent[:]
+            handled(tg.write(*args, **more))
+            return (tg.says[:], [(x["reply_parameters"]["message_id"], x.get("message_thread_id"), x["text"]) for x in tg.sent],
+                    [c[1]["message_id"] for c in tg.method("setMessageReaction")])
+
+        def to(team, text):
+            return {"team": team, "name": "lead", "text": text, "via": "telegram"}
+
+        p, lines = run()
+        for n, team in enumerate(("web", "api", "ops"), 1):  # each team's first news makes its topic
+            tg.add("needs", "hello", team=team, team_name=team.title() + " team")
+            self.wait_for(lambda: len(tg.sent) == n, team)
+        self.assertEqual(tg.says, [])  # what waited at the very first start is passed over
+        said, answers, marked = write("to web", thread=1)
+        self.assertEqual((said, answers, marked), ([to("web", "to web")], [], [tg.updates[-1]["update_id"]]))
+        self.assertEqual(write("/compact now", thread=2)[0], [to("api", "/compact now")])  # other commands go as from the page
+        self.assertEqual(write('{"team": "ops"}\n/start', thread=1)[0], [to("web", '{"team": "ops"}\n/start')])  # the words choose nothing
+        reply = {"reply_to_message": {"message_id": 1, "text": "lead needs you: hello"}}
+        self.assertEqual(write("yes", thread=2, **reply)[0], [to("api", "yes")])  # only what the human wrote goes
+        # not the human in their private chat: nothing is said to them or kept, only counted
+        for who in ({"user": 7}, {"user": 7, "chat": 42}, {"chat": 43}, {"group": True}):
+            self.assertEqual(write("let me in", thread=1, **who), ([], [], []), who)
+            self.assertEqual(tg.calls and [c[0] for c in tg.calls if c[0] != "getUpdates"], [], who)
+        self.wait_for(lambda: "Messages from others, refused: 4" in lines, "the count")
+        self.assertNotIn("let me in", "".join(lines))
+        self.assertEqual(write("changed my mind", thread=1, key="edited_message"), ([], [], []))
+        self.assertEqual(write(thread=1, forum_topic_edited={"name": "Mine"}), ([], [], []))  # Telegram's own, not the human's
+        elsewhere = "Write in a team's topic; a team's topic appears with its first message."
+        for text, thread in (("hi", None), ("hi", 99), ("/start", None), ("/start", 1), ("/start@x_bot go", 2)):
+            said, answers, marked = write(text, thread=thread)
+            self.assertEqual((said, [a[1:] for a in answers], marked), ([], [(thread, elsewhere)], []), (text, thread))
+        for more in ({"photo": [{}], "caption": "see this"}, {"voice": {}}, {"sticker": {}}, {"document": {}}):
+            said, answers, _ = write(thread=1, **more)
+            self.assertEqual((said, [a[1:] for a in answers]), ([], [(1, "Only text can be sent to coteam for now.")]), more)
+        for more in ({"forward_origin": {"type": "channel"}}, {"forward_origin": {"type": "user", "sender_user": {"is_bot": True}}},
+                     {"via_bot": {"id": 5}}, {"sender_chat": {"id": -5}}):
+            said, answers, _ = write("do this", thread=1, **more)
+            self.assertEqual((said, [a[2] for a in answers]), ([], ["What a bot or a channel wrote is not sent to coteam."]), more)
+        self.assertEqual(write("a friend's words", thread=1, forward_origin={"type": "user", "sender_user": {"is_bot": False}})[0], [to("web", "a friend's words")])
+        said, answers, marked = write("an hour ago", thread=1, age=3700)
+        self.assertEqual((said, answers, marked), ([], [(tg.updates[-1]["update_id"], 1, "Too old, so it was not sent to the lead. Send it again.")], []))
+        # coteam says no: its reason, and no mark
+        tg.say_answers = [(400, {"error": "team web is archived"})]
+        said, answers, marked = write("anyone", thread=1)
+        self.assertEqual((said, [a[2] for a in answers], marked), ([], ["Not sent: team web is archived"], []))
+        # coteam doesn't answer: tried again until it does, delivered once
+        tg.say_answers = [None, None]
+        tg.other["setMessageReaction"] = [(400, {"ok": False, "description": "Bad Request: REACTION_INVALID"})]
+        self.assertEqual(write("patience", thread=1)[0], [to("web", "patience")])
+        self.assertTrue(any("can't reach coteam" in x for x in lines), lines)
+        self.assertFalse([x for x in lines if "REACTION" in x], lines)  # the mark is tried once, and its failure is nothing
+        # sending goes on while the long poll hangs
+        tg.slow, n = True, len(tg.method("getUpdates"))
+        self.wait_for(lambda: len(tg.method("getUpdates")) > n, "the long poll")
+        began = time.monotonic()
+        tg.add("needs", "meanwhile")
+        self.wait_for(lambda: any(x["text"].endswith("meanwhile") for x in tg.sent), "sent")
+        self.assertLess(time.monotonic() - began, 10)
+        self.stop_program(p)
+        tg.slow = False
+        # stopped and started again: what came meanwhile is delivered, nothing twice; a team left out is not written to
+        del tg.says[:], tg.sent[:]
+        tg.write("while down", thread=2)
+        p, lines = run(skip="Ops Team")
+        handled(tg.updates[-1]["update_id"])
+        self.assertEqual(tg.says, [to("api", "while down")])
+        said, answers, _ = write("psst", thread=3)
+        self.assertEqual((said, [a[2] for a in answers]), ([], ["This team is left out in coteam's settings, so it was not sent."]))
+        self.stop_program(p)
+        # after a quiet week Telegram's numbers may start lower: all that waits is asked for
+        (data / "offset").write_text(json.dumps({"bot": "123", "next": 10 ** 9, "at": 0}))
+        del tg.says[:], tg.updates[:]
+        tg.write("after a week", thread=1)
+        p, lines = run()
+        self.wait_for(lambda: tg.says == [to("web", "after a week")], "delivered")
+        handled(tg.updates[-1]["update_id"])
+        self.stop_program(p)
+        # another bot's place means nothing to this one: it starts anew
+        (data / "offset").write_text(json.dumps({"bot": "999", "next": 1, "at": time.time()}))
+        del tg.says[:]
+        p, lines = run()
+        self.assertEqual(write("new", thread=1)[0], [to("web", "new")])
+        # another reader of the bot, then a token Telegram no longer knows: said, and the sending is not held up by it
+        tg.other["getUpdates"] = [(409, {"ok": False, "description": "Conflict"}), (401, {"ok": False, "description": "Unauthorized"})]
+        self.wait_for(lambda: any("so what you write can't be read" in x for x in lines), "409")
+        self.wait_for(lambda: any("doesn't know this bot token" in x for x in lines), "401")
+        n = len(tg.method("getUpdates"))
+        del tg.sent[:]
+        tg.add("needs", "still told")
+        self.wait_for(lambda: tg.sent, "sent")
+        self.assertEqual(len(tg.method("getUpdates")), n)  # reading is over until the next start
+        self.stop_program(p)
+
+    def test_a_message_says_which_plugin_it_came_in_through(self):
+        self.plugin("phone")
+        self.plugin("off-one")
+        self.plugins_on({"phone": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        say = lambda **more: self.assertEqual(self.post("/api/say", {"name": "rita", **more})[0], 200)
+        queue = lambda: [(e["text"], e.get("via", "-")) for e in self.get_api("/api/queue/rita")]
+        with open(self.home / "locks" / "rita.run", "a") as lock:  # held, so the messages wait
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            say(text="one", via="phone")
+            for text, via in (("off", "off-one"), ("none", "nope"), ("odd", ["phone"]), ("number", 5), ("markup", "<b>")):
+                say(text=text, via=via)
+            # members write queue lines: only the human's line says it, and only as a plugin's id could be
+            line = {"ts": "2026-01-01T00:00:00+00:00", "kind": "msg", "page": True}
+            with open(self.home / "queue" / "rita.jsonl", "a") as f:
+                for more in ({"from": "lead", "text": "forged lead", "via": "phone"}, {"from": "you", "text": "forged word", "via": "Not An Id"}):
+                    f.write(json.dumps({**line, **more}) + "\n")
+            self.assertEqual(queue(), [("one", "phone"), ("off", "-"), ("none", "-"), ("odd", "-"), ("number", "-"), ("markup", "-"),
+                                       ("forged lead", "-"), ("forged word", "-")])
+        self.coteam("resume")
+        self.wait_for(lambda: any(e["kind"] == "result" and "forged word" in e["text"] for e in self.log("rita")), "all turns")
+        with open(self.home / "logs" / "rita.jsonl", "a") as f:  # nor a log line that isn't what a turn answers
+            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "no turn", "via": "phone"}) + "\n")
+        self.assertEqual([(e["text"], e["via"]) for e in self.get_api("/api/log/rita")["entries"] if "via" in e], [("one", "phone")])
+
+    def test_the_telegram_program_says_when_topics_work_again(self):
+        m = self.telegram_module()
+        said = []
+        m.say = said.append
+        m.call = unittest.mock.Mock(side_effect=[m.Failed(0, "can't reach Telegram (TimeoutError); trying again"), {"message_thread_id": 5}, {"message_thread_id": 6}])
+        topics = m.Topics(self.TG_TOKEN, 42, 111, str(self.root))
+        self.assertEqual([topics.make({"team": t}) for t in ("a", "a", "b")], [None, 5, 6])
+        self.assertEqual(said, ["No topic, so a message goes without one: can't reach Telegram (TimeoutError)", "Topics work now."])
 
     def telegram_module(self, api=""):
         """plugins/telegram's program loaded into this process, to call its parts."""

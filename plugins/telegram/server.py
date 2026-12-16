@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Telegram: a program that stays, run by coteam as `python -I server.py run` while the plugin is on. It reads the plugin's feed
 from coteam and sends it to the human through their own bot, each team's messages in a topic of its own (it turns the bot's topic
-mode on for that, and makes and renames the topics). Nothing written to the bot is read, except while no id is set: who wrote,
-to show the human their id. stderr lines are what the Plugins page shows; the end
-of stdin means stop. Imports nothing from coteam. The token is in every Telegram URL: no URL or exception text is ever printed."""
+mode on for that, and makes and renames the topics). A second thread reads what is written to the bot: only the human's text in a
+team's topic goes to coteam, to that team's lead. While no id is set, only who wrote is read, to show the human their id. stderr
+lines are what the Plugins page shows; the end of stdin means stop. Imports nothing from coteam. The token is in every Telegram
+URL: no URL or exception text is ever printed."""
 import http.client
 import json
 import os
@@ -22,7 +23,15 @@ if not re.fullmatch(r"http://127\.0\.0\.1:\d+", TEST_API):
     TEST_API = ""
 TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
 CHAT = re.compile(r"[1-9]\d{0,19}")
-OLD = 3600  # seconds: a message older than this is only counted
+OLD = 3600  # seconds: a message older than this is only counted, or, written to the bot, not delivered
+# seconds without an update after which all that waits is asked for: after a quiet week Telegram numbers updates anew, maybe lower
+NEW_IDS = 6 * 86400
+ELSEWHERE = "Write in a team's topic; a team's topic appears with its first message."
+ONLY_TEXT = "Only text can be sent to coteam for now."
+TOO_OLD = "Too old, so it was not sent to the lead. Send it again."
+# what a message carries instead of text; one with none of these (a renamed topic, a pin) is Telegram's own and gets no answer
+NOT_TEXT = {"photo", "animation", "audio", "document", "video", "video_note", "voice", "sticker", "contact", "location", "venue",
+            "poll", "dice", "game", "story", "paid_media", "checklist"}
 TEXT_MAX = 4096  # Telegram's limit, in UTF-16 units
 NAME_MAX = 128  # characters of a topic's name, Telegram's limit
 ANSWER_MAX = 1024 * 1024
@@ -39,6 +48,7 @@ try:
 except ValueError:
     UNIT = 1.0
 last_line = None
+said = threading.Lock()  # both threads print
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -61,9 +71,10 @@ class Failed(Exception):
 def say(line):
     """A line for the Plugins page; the same one again is not repeated."""
     global last_line
-    if line != last_line:
-        print(line, file=sys.stderr, flush=True)
-        last_line = line
+    with said:
+        if line != last_line:
+            print(line, file=sys.stderr, flush=True)
+            last_line = line
 
 
 def wait(seconds):
@@ -106,7 +117,7 @@ def call(token, method, params, timeout):
     raise Failed(code if code != 200 else 0, why, min(after, 86400) if isinstance(after, int) and after > 0 else None)
 
 
-def hold(e, delay):
+def hold(e, delay, cannot="what you write can't be read"):
     """Says what went wrong and waits as long as it calls for; returns the delay to pass back next time."""
     if e.code == 429 and e.retry_after:
         say(f"Telegram asks to wait {e.retry_after} s")
@@ -119,7 +130,7 @@ def hold(e, delay):
         say(f"The bot can't write to you: open it in Telegram, press Start, and check Your Telegram id. Telegram says: {e.why}")
         delay = min(max(2 * delay, 60), 600)
     elif e.code == 409:
-        say(f"Something else reads this bot's messages (a webhook or another program), so your id can't be shown. Telegram says: {e.why}")
+        say(f"Something else reads this bot's messages (a webhook or another program), so {cannot}. Telegram says: {e.why}")
         delay = min(max(2 * delay, 60), 600)
     else:
         say(f"Telegram: {e.why}; trying again" if e.code else e.why)
@@ -128,19 +139,27 @@ def hold(e, delay):
     return delay
 
 
+def updates(token, offset, timeout, cannot="what you write can't be read"):
+    """getUpdates from offset, tried until Telegram answers."""
+    delay = 0
+    while True:
+        try:
+            got = call(token, "getUpdates", {"offset": offset, "timeout": timeout, "allowed_updates": ["message"]}, timeout + 15)
+        except Failed as e:
+            delay = hold(e, delay, cannot)
+            continue
+        if delay:
+            say("Telegram answers again.")
+        return got if isinstance(got, list) else []
+
+
 def find_id(token):
     """No id is set: show who writes to the bot, their first name and id and nothing else."""
     say("Your Telegram id isn't set: open your bot in Telegram, press Start and write to it; a line with your id and name will show "
         "here. Put that id into Your Telegram id.")
-    offset, delay = 0, 0
+    offset = 0
     while True:
-        try:
-            updates = call(token, "getUpdates", {"offset": offset, "timeout": 50, "allowed_updates": ["message"]}, 65)
-        except Failed as e:
-            delay = hold(e, delay)
-            continue
-        delay = 0
-        for u in updates if isinstance(updates, list) else []:
+        for u in updates(token, offset, 50, "your id can't be shown"):
             try:
                 offset = max(offset, u["update_id"] + 1)
                 who = u["message"]["from"]
@@ -276,7 +295,8 @@ class Topics:
 
     def __init__(self, token, chat, bot, data):
         self.token, self.chat, self.bot, self.path = token, chat, bot, os.path.join(data, "topics.json")
-        self.teams = {}
+        self.teams = {}  # the other thread reads a copy of it, to know whose topic was written in
+        self.failed = False  # the last topic asked for wasn't made
         try:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
@@ -321,8 +341,13 @@ class Topics:
             if not isinstance(thread, int):
                 raise Failed(0, "nothing that makes sense")
         except Failed as e:  # what to do is in every such line: the page keeps only the last few
-            say(f"No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: {e.why}")
+            self.failed = True
+            say(f"No topic, so a message goes without one. If this stays, turn topics on for your bot in @BotFather. Telegram says: {e.why}"
+                if e.code else f"No topic, so a message goes without one: {e.why.removesuffix('; trying again')}")
             return None
+        if self.failed:
+            self.failed = False
+            say("Topics work now.")
         self.keep(team, thread, name)
         return thread
 
@@ -331,13 +356,15 @@ def topic_name(item):
     return fit(str(item.get("team_name") or item.get("team")), NAME_MAX)
 
 
-def send(token, chat, text, too_old=lambda: False, thread=None):
+def send(token, chat, text, too_old=lambda: False, thread=None, reply_to=None):
     """One message, tried until Telegram takes or refuses it; False if it grew too old while waiting. A refusal of one for a
     topic is raised: it may be the topic's fault."""
     delay, held = 0, False
     params = {"chat_id": chat, "text": fit(text), "link_preview_options": {"is_disabled": True}}
     if thread:
         params["message_thread_id"] = thread
+    if reply_to:
+        params["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
     while not too_old():
         try:
             call(token, "sendMessage", params, 30)
@@ -380,6 +407,109 @@ def feed(url, after=None):
             wait(10)
 
 
+def post(url, team, text, written):
+    """The text to the team's lead, as the page sends it. "" once coteam has it, else what to answer; a coteam that can't be
+    reached is waited for. shortcut: an answer lost after coteam took the text sends it twice; /api/say needs an id for that."""
+    body = json.dumps({"team": team, "name": "lead", "text": text, "via": "telegram"}).encode()
+    req = urllib.request.Request(f"{url}/api/say", body, {"Content-Type": "application/json"})
+    while time.time() - written < OLD:
+        try:
+            with local.open(req, timeout=30):
+                return ""
+        except urllib.error.HTTPError as e:  # coteam said no; its reason is for the human
+            try:
+                why = str(json.loads(e.read(ANSWER_MAX))["error"])
+            except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError):
+                why = f"HTTP {e.code}"
+            return f"Not sent: {why}"
+        except (OSError, http.client.HTTPException) as e:
+            say(f"can't reach coteam ({type(e).__name__}); trying again")
+            wait(10)
+    return TOO_OLD
+
+
+def take(token, chat, skip, url, topics, msg):
+    """One message written to the bot. False: not from the human, so nothing is answered or kept."""
+    who, where = msg.get("from") or {}, msg.get("chat") or {}
+    if not (where.get("type") == "private" and where.get("id") == chat and who.get("id") == chat):
+        return False
+    thread = msg.get("message_thread_id")
+
+    def answer(text):
+        try:
+            send(token, chat, text, thread=thread, reply_to=msg["message_id"])
+        except Failed as e:
+            say(f"Telegram refused an answer to you: {e.why}")
+
+    # not the human's own words, though they sent it: a bot's or a channel's, forwarded or made through a bot
+    origin = msg.get("forward_origin") or {}
+    if msg.get("sender_chat") or msg.get("via_bot") or origin.get("type") in ("chat", "channel") or (origin.get("sender_user") or {}).get("is_bot"):
+        answer("What a bot or a channel wrote is not sent to coteam.")
+        return True
+    text = msg.get("text")
+    if not isinstance(text, str):
+        if NOT_TEXT & msg.keys():
+            answer(ONLY_TEXT)
+        return True
+    teams = dict(topics.teams)
+    team = next((t for t, (topic, _) in teams.items() if topic == thread), None)
+    if team is None or (text.split() or [""])[0].split("@")[0] == "/start":
+        answer(ELSEWHERE)
+    # shortcut: by name, only the topic's last known one is checked: a team renamed, then left out by the new name, is written to
+    # until it has news again. List ids there, or have coteam say the names, if that bites
+    elif {team.casefold(), teams[team][1].casefold()} & skip:
+        answer("This team is left out in coteam's settings, so it was not sent.")
+    else:
+        why = post(url, team, text, msg["date"])
+        if why:
+            answer(why)
+        else:
+            try:  # the sign that coteam has it; tried once
+                call(token, "setMessageReaction", {"chat_id": chat, "message_id": msg["message_id"], "reaction": [{"type": "emoji", "emoji": "👀"}]}, 30)
+            except Failed:
+                pass
+    return True
+
+
+def listen(token, chat, skip, data, url, topics):
+    """What is written to the bot, one update after another. The place is saved after each was dealt with, so a stop in between
+    repeats that one and loses none; at the very first start what already waits is passed over."""
+    path, bot = os.path.join(data, "offset"), token.split(":")[0]  # another bot numbers its updates its own way
+
+    def save():
+        with open(path + ".tmp", "w") as f:
+            json.dump({"bot": bot, "next": offset, "at": at}, f)
+        os.replace(path + ".tmp", path)
+
+    try:
+        try:
+            with open(path) as f:
+                saved = json.load(f)
+            if saved["bot"] != bot:
+                raise ValueError
+            offset, at = int(saved["next"]), float(saved["at"])
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            last = updates(token, -1, 0)  # only the newest; asking so drops the ones before it
+            offset, at = last[-1]["update_id"] + 1 if last else 0, time.time()
+            save()
+        refused = told = 0
+        while True:
+            for u in updates(token, offset if time.time() - at < NEW_IDS else 0, 50):
+                try:
+                    if "message" in u and not take(token, chat, skip, url, topics, u["message"]):
+                        refused += 1
+                except Exception as e:  # one odd update must not stop the rest, or come back for ever
+                    say(f"Something written to the bot couldn't be handled, so it was not sent ({type(e).__name__}).")
+                offset, at = u["update_id"] + 1, time.time()
+                save()
+            if refused != told:
+                say(f"Messages from others, refused: {refused}")
+                told = refused
+            wait(1)
+    except Exception as e:
+        say(f"What you write isn't read any more ({type(e).__name__}); switch Telegram off and on.")
+
+
 def tell(token, chat, skip, data, url):
     """Every item of the feed once, the cursor saved after each one sent. shortcut: stopped between a send and its save, that one
     is sent again; a feed trimmed while we were away loses its oldest without a word."""
@@ -403,6 +533,8 @@ def tell(token, chat, skip, data, url):
     save()  # written at every start, before anything is sent: where it can't be, sending would repeat for ever
     bot = bot_topics(token)
     topics = Topics(token, chat, bot, data) if bot else None
+    if topics:  # without topics there is nowhere to write from
+        threading.Thread(target=listen, args=(token, chat, skip, data, url, topics), daemon=True).start()
     old = 0  # items passed over as too old, not yet told
 
     def tell_old():

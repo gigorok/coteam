@@ -97,6 +97,13 @@ def turn_tag(msg):
     return {"turn": msg["id"]} if msg.get("from") == "you" and turn_id(msg.get("id")) else {}
 
 
+def via_tag(msg):
+    """The `via` key of a queue or log line of the human's: the plugin the message came in through ("telegram"). A note for the
+    page, not a proof: members write both files, so only the shape is checked."""
+    v = msg.get("via")
+    return {"via": v} if msg.get("from") == "you" and isinstance(v, str) and NAME.fullmatch(v) else {}
+
+
 def read_moves(name, strict=False):
     """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
     to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
@@ -167,19 +174,20 @@ def turn_lines(name, turn):
     return out
 
 
-def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None):
+def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None, via=None):
     """The human's message from the page, optionally inside one of this chat's topics. fixed: it stays in that topic (a Reply
     or a choice's answer), so the member isn't asked to file it. mid: its queue id. plugins: {id: {field: word}}, the plugins
     that ask something of this turn (a spoken summary, say); only plugins that are on and have a turn part, and only what their
-    manifest names, go on the queue line, and anything else is dropped (the message is worth more than the extras)."""
+    manifest names, go on the queue line, and anything else is dropped (the message is worth more than the extras). via: the
+    plugin that sends it for the human (see via_tag); only one that is on."""
     if topic is not None:  # both checks before attach() saves anything
         found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
         if not found:
             raise Err("no such topic in this chat")
         if found.get("closed"):
             raise Err("reopen the topic first")
-    from .plugins import asked_plugins, turn_plugins  # plugins sits above messages
-    return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()))
+    from .plugins import asked_plugins, on_plugin, turn_plugins  # plugins sits above messages
+    return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=on_plugin(via))
 
 
 def attach(name, text, files):
@@ -222,7 +230,7 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, fixed=False, mid=None, plugins=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, fixed=False, mid=None, plugins=None, via=None):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
     topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page."""
@@ -240,7 +248,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
             from .turns import run_file
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"plugins": plugins} if plugins else {})}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {})}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:
@@ -320,7 +328,7 @@ def queue_list(name):
     for line in lines:
         try:
             e = json.loads(line)
-            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves))})
+            out.append({"id": line_str(e, "id"), "from": str(e["from"]), "ts": line_str(e, "ts"), "text": str(e["text"]), **topic_tag(line_topic(line, moves)), **via_tag(e)})
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue  # a damaged line is skipped here; pop() drops it with an error in the log
     return out
