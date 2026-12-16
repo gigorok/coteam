@@ -5824,6 +5824,43 @@ const out = {};
   t.stop().focus(); synth.spoken[0].onend(); await flush();
   assert.equal(document.activeElement, t.sw());
 }
+// say(): spoken now with the switch off, no name before it, in the order given; the promise says whether the sound ended
+{
+  const t = setup({ on: false }); const api = await t.start(); const got = [];
+  api.say("One.").then(v => got.push(["one", v])); api.say("Two.").then(v => got.push(["two", v])); await flush();
+  assert.deepEqual(synth.spoken.map(u => u.text), ["One."]); assert.equal(api.busy(), true); assert.equal(t.stop().text(), "Stop voice"); assert.deepEqual(got, []);
+  synth.spoken[0].onend(); await flush(); assert.deepEqual(got, [["one", true]]); assert.equal(synth.spoken[1].text, "Two.");
+  synth.spoken[1].onerror(); await flush(); assert.deepEqual(got, [["one", true], ["two", false]]); assert.equal(api.busy(), false); assert.equal(t.feeds.length, 0);
+  // Stop voice; a recording holds it; turned off
+  const r = api.say("Three."); await flush(); t.stop().click(); assert.equal(await r, false);
+  api.hold(true); const h1 = api.say("Held."); await flush(); assert.equal(synth.spoken.length, 3); api.hold(false); assert.equal(synth.spoken.length, 4); synth.spoken[3].onend(); assert.equal(await h1, true);
+  const o = api.say("Off."); await t.fire("off"); assert.equal(await o, false); assert.equal(await api.say("After."), false); assert.equal(synth.spoken.length, 5);
+  const s = setup({ speech: false }); assert.equal(await (await s.start()).say("x"), false);
+}
+// say() with Silero: one render at a time, the next made while the one before plays; hush drops them all and what comes after isn't held up
+{
+  const t = setup({ on: false, voice: "say:Silero xenia" }); const api = await t.start(); const renders = [], got = [];
+  t.callFn = (name, args) => name === "voices" ? Promise.resolve([{ name: "Silero xenia" }]) : new Promise(ok => renders.push([args.text, ok]));
+  const texts = () => renders.map(r => r[0]), say = x => api.say(x).then(v => got.push([x, v]));
+  say("A."); say("B."); say("C."); await flush(); assert.deepEqual(texts(), ["A."]);
+  renders[0][1]("WAV"); await flush(); const p = players[0]; assert.equal(p.src, "blob:0"); assert.deepEqual(texts(), ["A.", "B."]);  // B while A plays
+  renders[1][1]("WAV"); await flush(); assert.deepEqual(texts(), ["A.", "B.", "C."]); assert.equal(p.src, "blob:0");
+  p.paused = false; p.ended = true; p.onended(); await flush(); assert.equal(p.src, "blob:1"); assert.deepEqual(got, [["A.", true]]); p.ended = false;
+  api.hush(); await flush(); assert.equal(p.paused, true); assert.deepEqual(got, [["A.", true], ["B.", false], ["C.", false]]); assert.equal(api.busy(), false);
+  say("D."); say("E."); await flush(); assert.deepEqual(texts(), ["A.", "B.", "C.", "D."]);  // C's render hangs: D doesn't wait for it
+  api.hush(); renders[3][1]("WAV"); await flush(); assert.deepEqual(texts(), ["A.", "B.", "C.", "D."]); assert.equal(p.src, "blob:1"); assert.equal(revoked.includes("blob:2"), true);  // E was never made
+  say("F."); await flush(); renders[4][1](Promise.reject(new Error("no"))); await flush(); assert.equal(synth.spoken.at(-1).text, "F.");  // the browser's voice
+  synth.spoken.at(-1).onend(); await flush(); assert.deepEqual(got.at(-1), ["F.", true]);
+  p.refuse = "NotAllowedError"; say("G."); await flush(); renders[5][1]("WAV"); await flush(); assert.deepEqual(got.at(-1), ["G.", false]);
+}
+// say() cuts a summary being read, which is read again after it
+{
+  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Long one."), item("Next.")]); await t.fire("tick");
+  const r = api.say("Now."); await flush(); assert.equal(synth.cancelled, 1); assert.equal(synth.spoken[1].text, "Now.");
+  synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 2);  // the cut one's late end is nobody's
+  synth.spoken[1].onend(); assert.equal(await r, true); assert.equal(synth.spoken[2].text, "Web, Lead. Long one.");
+  synth.spoken[2].onend(); await flush(); assert.equal(synth.spoken[3].text, "Web, Lead. Next.");
+}
 console.log(JSON.stringify(out));
 """],
                              capture_output=True, text=True, env={**os.environ, "MOD": str(ROOT / "plugins" / "spoken-summaries" / "page.mjs")})
@@ -8719,6 +8756,62 @@ console.log(JSON.stringify(out));
          'timeout': [1, 'typed half', 'The transcription timed out.', '', False, 0],
          'hung': [0, 1, ['kept new']],
          'off': ['Transcribing…', True, False, '', True, 'kept', None, False, 0, 'kept']})
+
+    def test_voice_input_record(self):
+        # record() for other plugins: the words with nothing written or sent, its own pause, each way it rejects, and what does and doesn't cancel it
+        out = self.voice_page(r"""
+const out = {};
+const pressed = () => node("micbtn").attrs["aria-pressed"] === "true", note = () => node("micnote").textContent, click = () => node("micbtn").onclick();
+const got = p => p.then(text => ["ok", text], e => [e.name, e.message.slice(0, 24)]);
+const done = async () => { await recs.at(-1).done; await wait(); };
+let api = fresh({ MediaRecorder }); mods["spoken-summaries"] = stub(); emit("plugins"); holds.length = 0; box = "typed";
+// Whisper: a pause of its own, no words so far, nothing in the box, the buttons or the note; the reading is held while it records
+let r = got(api.record({ pause: 0.8 })); await settle();
+out.on = [pressed(), note(), [...holds], mods["spoken-summaries"].log.includes("hush")];
+run(0.2, 500); recs.at(-1).ondataavailable({ data: new Blob(["more"]) }); await settle(); out.live = calls.length;
+for (const f of ["leave", "typed", "plugins"]) emit(f); coteam.submit(); sentOk(); submits.length = 0; keydown({ key: "Escape", preventDefault() {} });  // what ends a dictation leaves it
+run(0, 800); out.pause = [!!tick]; run(0, 100); out.pause.push(!!tick); await done(); box = "typed";
+out.text = [await r, box, submits.length, note(), holds.at(-1)];
+// nothing heard; an empty transcription; the program failing
+r = got(api.record()); await settle(); run(0, 8100); await done(); out.silence = await r;
+reply = async () => ({ text: " " }); r = got(api.record()); await settle(); run(0.2, 100); run(0, 2000); await done(); out.empty = await r;
+reply = async () => { throw new Error("whisper failed: OSError"); }; r = got(api.record()); await settle(); run(0.2, 100); run(0, 2000); await done(); out.broken = [await r, errNode.textContent];
+// the mic refused
+gum = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; out.denied = [await got(api.record()), errNode.textContent];
+gum = async () => stream; reply = async () => ({ text: "hello" });
+// cancelled by the caller: before, while recording, while transcribing
+const ctl = () => new AbortController();
+let c = ctl(); c.abort(); const n = recs.length; out.aborted = [await got(api.record({ signal: c.signal })), recs.length - n];
+c = ctl(); track.stopped = 0; r = got(api.record({ signal: c.signal })); await settle(); c.abort(); out.cancel = [await r, track.stopped > 0, tick];
+let free; c = ctl(); reply = () => new Promise(ok => free = ok); r = got(api.record({ signal: c.signal })); await settle(); run(0.2, 100); run(0, 2000); await settle(); c.abort(); out.late = [await r]; free({ text: "late" }); await done(); out.late.push(box, submits.length);
+reply = async () => ({ text: "hello" });
+// one mic: a later record() takes it, so does the mic button (which then dictates), and record() ends a dictation, its words left in the box
+r = got(api.record()); await settle(); let r2 = got(api.record()); await settle(); out.second = [await r];
+await click(); await settle(); out.button = [await r2, pressed()]; await click(); box = "dictated"; await click(); await settle();
+r = got(api.record()); await settle(); out.takes = [pressed(), box]; run(0.2, 100); run(0, 1800); await done(); out.takes.push(await r);
+// turned off while it records
+r = got(api.record()); await settle(); emit("off"); out.off = [await r, await got(api.record())];
+// the browser's recognition: the same, its pause after the words
+api = fresh({ SpeechRecognition: Rec });
+const heard = (r, t) => r.onresult({ results: [Object.assign([{ transcript: t }], { isFinal: true })] });
+const stopIn = ms => [...timers.values()].some(t => t[1] === ms);
+box = "typed"; r = got(api.record({ pause: 0.8 })); await settle(); let q = Rec.all.at(-1); heard(q, "привет"); out.rec = [stopIn(800), box, pressed()]; q.onend(); out.rec.push(await r, box, submits.length);
+r = got(api.record()); await settle(); q = Rec.all.at(-1); heard(q, "a"); out.def = stopIn(2000); q.onend(); await r;
+r = got(api.record()); await settle(); Rec.all.at(-1).onend(); out.none = await r;
+r = got(api.record()); await settle(); Rec.all.at(-1).onerror({ error: "not-allowed" }); out.refused = [(await r)[0], errNode.textContent];
+c = ctl(); r = got(api.record({ signal: c.signal })); await settle(); c.abort(); out.drop = [(await r)[0], Rec.all.at(-1).log.at(-1)];
+api = fresh({}); out.unsupported = (await got(api.record()))[0];
+console.log(JSON.stringify(out));
+""")
+        refused = ["NotAllowedError", "The microphone isn't all"]
+        cancelled = ["AbortError", "The recording was cancel"]
+        nothing = ["NothingHeard", "Didn't hear anything."]
+        self.assertEqual(out, {"on": [False, "", [True], True], "live": 0, "pause": [True, False], "text": [["ok", "hello"], "typed", 0, "", False],
+            "silence": nothing, "empty": nothing, "broken": [["Error", "whisper failed: OSError"], ""], "denied": [refused, ""],
+            "aborted": [cancelled, 0], "cancel": [cancelled, True, None], "late": [cancelled, "typed", 0],
+            "second": [cancelled], "button": [cancelled, True], "takes": [False, "dictated", ["ok", "hello"]], "off": [cancelled, ["NotSupportedError", "There is no speech recog"]],
+            "rec": [True, "typed", False, ["ok", "привет"], "typed", 0], "def": True, "none": nothing, "refused": ["NotAllowedError", ""],
+            "drop": ["AbortError", "abort"], "unsupported": "NotSupportedError"})
 
     def test_voice_input_with_spoken_summaries(self):
         # against a stub of spoken-summaries: either load order, a whole conversation, the voice still speaking, read() false before true, the other failing,
