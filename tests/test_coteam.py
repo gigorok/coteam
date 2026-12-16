@@ -5853,6 +5853,34 @@ const out = {};
   synth.spoken.at(-1).onend(); await flush(); assert.deepEqual(got.at(-1), ["F.", true]);
   p.refuse = "NotAllowedError"; say("G."); await flush(); renders[5][1]("WAV"); await flush(); assert.deepEqual(got.at(-1), ["G.", false]);
 }
+// a mic that starts while a sound is being made: nothing sounds until it is done, a summary's or say()'s; hush drops the made clip
+{
+  const t = setup({ voice: "say:Silero xenia" }); const api = await t.start(); const renders = [], got = [];
+  t.callFn = (name) => name === "voices" ? Promise.resolve([{ name: "Silero xenia" }]) : new Promise(ok => renders.push(ok));
+  t.feedFn = feedOf([item("Held.")]); await t.fire("tick"); api.hold(true); renders[0]("WAV"); await flush();
+  const p = players[0]; assert.equal(p.plays, 0); assert.equal(api.busy(), true); assert.deepEqual(revoked, []);
+  api.hold(false); await flush(); assert.equal(p.plays, 1); assert.equal(p.src, "blob:0"); p.paused = false; p.ended = true; p.onended(); await flush(); p.ended = false;
+  api.say("Said.").then(v => got.push(v)); await flush(); api.hold(true); renders[1]("WAV"); await flush(); assert.equal(p.plays, 1);
+  api.hold(false); api.hold(true); await flush(); assert.equal(p.plays, 1);  // the mic again at once: still waits
+  api.hush(); await flush(); assert.deepEqual(got, [false]); assert.equal(revoked.includes("blob:1"), true); api.hold(false); await flush(); assert.equal(p.plays, 1);
+}
+// the same for the browser's voice, waiting for its list
+{
+  const t = setup({ on: false, voice: "Not listed" }); const api = await t.start();
+  api.say("Later."); api.hold(true); await adv(1500); assert.equal(synth.spoken.length, 0);
+  api.hold(false); assert.equal(synth.spoken.length, 1);
+}
+// a Silero sound: true only when played to its end; one that is paused, gets no further or is hushed is given up, its URL revoked, the next goes on
+{
+  const t = setup({ on: false, voice: "say:Silero xenia" }); const api = await t.start(); const got = [], say = x => api.say(x).then(v => got.push([x, v]));
+  say("Long."); say("Stuck."); say("Paused."); say("Hushed."); await flush(); const p = players[0]; p.currentTime = 0;
+  for (let i = 1; i <= 4; i++) { p.currentTime = i; await adv(5000); }
+  assert.deepEqual(got, []); p.paused = false; p.ended = true; p.onended(); await flush(); assert.deepEqual(got, [["Long.", true]]); p.ended = false;
+  await adv(10000); assert.deepEqual(got.at(-1), ["Stuck.", false]); assert.equal(revoked.includes("blob:1"), true); assert.equal(p.src, "blob:2");
+  p.paused = true; p.onpause(); await flush(); assert.deepEqual(got.at(-1), ["Paused.", false]); assert.equal(revoked.includes("blob:2"), true); assert.equal(p.src, "blob:3");
+  api.hush(); await flush(); assert.deepEqual(got.at(-1), ["Hushed.", false]); assert.equal(revoked.includes("blob:3"), true);  // no event came for it
+  assert.equal(api.busy(), false); assert.equal([...timers.values()].filter(x => x.every).length, 0);
+}
 // say() cuts a summary being read, which is read again after it
 {
   const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Long one."), item("Next.")]); await t.fire("tick");
@@ -8774,6 +8802,32 @@ const c = Rec.all.at(-1); c.onresult({ resultIndex: 0, results: [Object.assign([
 console.log(JSON.stringify(out));
 """)
         self.assertEqual(out, {"record": 0, "taken": 1, "silence": 1, "mic": 1, "stop": 1, "talk": 2, "browser": 1})
+
+    def test_voice_input_record_gives_up(self):
+        # a permission prompt left open, a recognition that never says end: record() rejects after a deadline and lets what is read go on;
+        # a stream that comes later is stopped; the words being written are not cut; a signal used again and again keeps no listener
+        out = self.voice_page(r"""
+const out = {}, WAIT = 120000, waiting = () => [...timers.values()].filter(t => t[1] === WAIT).length;
+let api = fresh({ MediaRecorder, speechSynthesis: synth }); mods["spoken-summaries"] = stub(); emit("plugins");
+let give; gum = () => new Promise(ok => give = ok);
+let got = api.record().catch(e => [e.name, e.message]); await settle(); out.held = holds.at(-1);
+await fire(WAIT); out.prompt = await got; out.let_go = holds.at(-1);
+track.stopped = 0; give(stream); await settle(); out.late = [track.stopped, recs.length];
+// the deadline is counted again from the stream, and leaves the transcription alone
+gum = () => new Promise(ok => give = ok); got = api.record(); await settle();
+const first = [...timers.keys()]; give(stream); await settle(); out.anew = [waiting(), [...timers.keys()].some(k => first.includes(k))];
+let words; reply = () => new Promise(ok => words = ok);
+run(0.2, 300); run(0, 2000); await settle(); await fire(WAIT); words({ text: "slow" }); out.slow = await got; out.left = waiting();
+api = fresh({ SpeechRecognition: Rec });
+got = api.record().catch(e => e.name); await settle(); const c = Rec.all.at(-1); await fire(8000); await fire(WAIT); out.no_end = [await got, c.log];
+// one signal for many recordings
+const added = new Set(), signal = { aborted: false, addEventListener: (t, f) => added.add(f), removeEventListener: (t, f) => added.delete(f) };
+for (let i = 0; i < 3; i++) { got = api.record({ signal }).catch(e => e.name); await settle(); Rec.all.at(-1).onend(); await got; }
+got = api.record({ signal }).catch(e => e.name); await settle(); api.record().catch(() => {}); await got; out.signal = [added.size, waiting()];
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {"held": True, "prompt": ["Error", "The microphone didn't answer: look for a permission prompt, then try again."], "let_go": False,
+                               "late": [1, 0], "anew": [1, False], "slow": "slow", "left": 0, "no_end": ["Error", ["start", "stop", "abort"]], "signal": [0, 1]})
 
     # talk's page.mjs under node: a fake `coteam` object, a fake of the program's calls (README.md of the plugin), of voice-input's record()
     # and of spoken-summaries' say(); no sound, no mic

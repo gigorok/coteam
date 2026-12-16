@@ -52,7 +52,8 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   words so far are asked for, and the mic button doesn't look pressed. `pause`: seconds of quiet after speech that end it (none: the mic
   button's, above). `signal`: an `AbortSignal` that cancels it. `onTaken`: the phrase is taken (the pause was reached), the words are being written. It rejects with an `Error` whose `name` says why and whose `message` can be
   shown: `NothingHeard`, `NotAllowedError` (the mic was refused), `AbortError` (cancelled: the signal, a later `record()`, the mic button or
-  Conversation took the mic, or the plugin was turned off), `NotSupportedError` (no recognition here), else `Error` (it failed). Call it first
+  Conversation took the mic, or the plugin was turned off), `NotSupportedError` (no recognition here), else `Error` (it failed, or the microphone didn't answer in 2 minutes, counted again from when
+  it opens: a permission prompt left open, a recognition that never ends; the words' own limit is the call's). Call it first
   from a click: WebKit keeps an `AudioContext` made elsewhere silent. It ends a dictation or a conversation that is going on (the words shown
   stay in the box); typing, changing chat and Escape are the caller's to handle. `onUse(fn)` calls
   `fn` when the chat's mic button or Conversation button is about to start, so a plugin that listens in a loop (Talk) gets out of the way.

@@ -7,7 +7,7 @@
 // shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends; start(true) steals it).
 // A window that loses the lock stops at once (what it was reading and what waited is dropped, a read in flight is ignored).
 // Only the `coteam` object is used; what other plugins need comes back from the default function (coteam.get("spoken-summaries")).
-const SWITCH = "coteam.voiceon", VOICE = "coteam.voice", LANG = "coteam.voicelang", SPEAK_WAIT = 100000, FEED_WAIT = 12000;
+const SWITCH = "coteam.voiceon", VOICE = "coteam.voice", LANG = "coteam.voicelang", SPEAK_WAIT = 100000, FEED_WAIT = 12000, STALL = 5000;  // STALL: a sound that is no further after this long is given up
 // shortcut: browser voices don't give their gender, so they send none; Silero's names are kept by hand, as the program's list is
 const GENDER = { "say:Silero xenia": "f", "say:Silero baya": "f", "say:Silero kseniya": "f", "say:Silero aidar": "m" };
 const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
@@ -25,7 +25,9 @@ export default function (coteam) {
   // reading: the utterance being read, held until it ends (a cancelled one may never say so), and `current` its item; held: this window reads the feed;
   // holding: a microphone is recording, so nothing is read (hold()). said: what say() was given and isn't over yet, ahead of the feed's queue;
   // making: the last of Silero's renders for it, so they are made one after another and ahead of their turn to play
-  let current = null, said = [], making = Promise.resolve();
+  // waiting: what was ready to sound while a mic records, to go on at hold(false); cut: ends the wait for the sound that is playing
+  let current = null, said = [], making = Promise.resolve(), waiting = [], cut = null;
+  const release = () => waiting.splice(0).forEach(f => f());
   let reading = null, queue = [], at = null, gen = 0, feeding = null, discard = false, held = false, asked = null, free = null;
   let blocked = false, holding = false, dead = false, sig = "", sayVoices = [], voiceAsk = 0;
   const quiet = [], stopped = [], tell = list => list.forEach(f => { try { f(); } catch (e) {} });
@@ -47,7 +49,8 @@ export default function (coteam) {
         h("span", { "aria-hidden": "true" }, "♪"), el("span", "", `Read aloud: ${isOn ? "On" : "Off"}`))].filter(Boolean));  // replaceChildren would draw a false as text
     if (foc) (bar.querySelector(`[data-voice="${foc}"]`) || bar.querySelector('[data-voice="switch"]'))?.focus();
   }
-  function silence() { if (reading) { reading = null; synth.cancel(); player.pause(); } }
+  // (a stalled or paused sound fires no event at pause(), so its wait is ended here)
+  function silence() { if (reading) { reading = null; synth.cancel(); player.pause(); cut?.(false); release(); } }
   // Stops what is being read and everything say() was given; the feed's next waits for the mic (hold) or its turn. Also where the browser may go on talking (a reload).
   function hush() {
     silence(); making = Promise.resolve();
@@ -134,6 +137,7 @@ export default function (coteam) {
     const silero = want.startsWith("say:") && want.slice(4);
     const speak = () => {
       if (reading !== u) return;  // hushed while waiting for the list
+      if (holding) return void waiting.push(speak);  // a mic began to record meanwhile
       const v = synth.getVoices().find(v => v.voiceURI === want);  // none, or one that is gone: the system's, in the chosen language (the summary was asked in it)
       if (v) u.voice = v; else if (lang()) u.lang = lang();
       synth.speak(u);
@@ -156,18 +160,23 @@ export default function (coteam) {
   // Silero's voice: rendered, then played; fallback (the browser's own voice) when it can't render, over when it has played.
   async function playSilero(u, sound, fallback, over) {
     const url = await sound;
+    while (reading === u && holding) await new Promise(ok => waiting.push(ok));  // a mic records: the made sound waits
     if (reading === u) {
       if (!url) fallback();  // the program can't: the browser's own voice, whose end is over
       else {
-        const heard = await new Promise(done => {
+        const heard = await new Promise(done => {  // true: played to its end
+          let was = -1;
+          const end = v => { clearInterval(watch); if (cut === end) cut = null; done(v); };
+          const watch = setInterval(() => { if (player.currentTime !== was) was = player.currentTime; else { player.pause(); end(false); } }, STALL);
+          cut = end;
           // one element for all: a pause of an earlier, stopped sound may arrive late, so only its own end, really paused or ended, counts
-          player.onended = player.onpause = () => { if (player.src === url && (player.paused || player.ended)) done(true); };
-          player.onerror = () => { if (player.src === url && player.error) done(false); };  // a decode error leaves it neither paused nor ended
+          player.onended = player.onpause = () => { if (player.src === url && (player.paused || player.ended)) end(player.ended); };
+          player.onerror = () => { if (player.src === url && player.error) end(false); };  // a decode error leaves it neither paused nor ended
           player.src = url;
           player.play().catch(e => {
             // no click on the page yet, most likely: say so once
             if (reading === u && !blocked) { blocked = true; guard(async () => { throw new Error(`Can't play the spoken answer: ${e.message}`); })(); }
-            done(false);
+            end(false);
           });
         });
         over(heard);
@@ -175,7 +184,7 @@ export default function (coteam) {
     }
     if (url) URL.revokeObjectURL(url);
   }
-  // Speak this now with the chosen voice. Resolves once its sound has ended (true), or it was stopped (hush, Stop voice) or couldn't be played (false).
+  // Speak this now with the chosen voice. Resolves once its sound has ended (true), or it was stopped (hush, Stop voice, a pause) or couldn't be played (false).
   // Several play in the order given. A summary being read is cut, and read again after them.
   // shortcut: it doesn't take the windows' lock, so it can talk over a summary read in another window; take it if that is heard
   function say(text) {
@@ -240,7 +249,7 @@ export default function (coteam) {
     busy,
     hush,  // the one being read, and all say() was given: the summaries that wait go on after hold(false), or at once without a hold
     say,
-    hold(v) { holding = !!v; if (!v) pump(); },  // true while a mic records: nothing starts then
+    hold(v) { holding = !!v; if (!v) { release(); pump(); } },  // true while a mic records: nothing starts then
     read,  // true: a feed read that began after this call succeeded in this window (what it brought is queued); false: any other case
     lang, gender,
     onQuiet: fn => { quiet.push(fn); },  // nothing is read or waits (after an item, or a feed read)

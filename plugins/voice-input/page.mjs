@@ -18,6 +18,9 @@ const LANG = "coteam.miclang", MIC_ERRORS = {
 const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000, EVERY = 1800;  // a chunk comes each second: every second one
 // One request that never answers is given up after ASK_WAIT (over the call's 60 s), or no later recording gets its turn.
 const ASK_WAIT = 70000, SEND_WAIT = 30000, OTHER = "spoken-summaries";
+// Another plugin's recording is given up after this long: an unanswered permission prompt, or a recognition that never says `end`, would hold what
+// is read for ever. Counted again from when the microphone opens, so it leaves LONGEST whole; the transcription has its own limit (ASK_WAIT).
+const HEAR_WAIT = 2 * LONGEST;
 const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const fault = (name, message) => Object.assign(new Error(message), { name });
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -127,6 +130,7 @@ export default function (coteam) {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (mic !== me) return release();  // cancelled while asked
+      me.lent?.arm();
       const meter = ears.createAnalyser(), samples = new Float32Array(meter.fftSize);
       const rec = new MediaRecorder(stream), chunks = [], began = Date.now();
       // loud: when it was last; asked: when words were last asked for (before the first time: when speech began);
@@ -258,9 +262,17 @@ export default function (coteam) {
       if (signal?.aborted) return reject(fault("AbortError", "The recording was cancelled."));
       if (dead || !(Recognition || whisperOn())) return reject(fault("NotSupportedError", "There is no speech recognition here: see Voice input on the Plugins page."));
       unmic(true);  // a dictation or a conversation gives way; the words shown so far stay in the box
-      const lent = { ms: pause ? pause * 1000 : undefined, taken: onTaken, resolve, reject };
-      signal?.addEventListener("abort", () => { if (mic?.lent === lent) unlend(); }, { once: true });
-      listen(lent).catch(e => { if (mic?.lent === lent) unlend(e); reject(e); });  // the second for one that threw before it had the mic
+      let late;
+      const over = f => v => { clearTimeout(late); signal?.removeEventListener("abort", stop); f(v); };
+      const lent = { ms: pause ? pause * 1000 : undefined, taken: onTaken, resolve: over(resolve), reject: over(reject) };
+      const stop = () => { if (mic?.lent === lent) unlend(); };
+      lent.arm = () => {
+        clearTimeout(late);
+        late = setTimeout(() => { if (mic?.lent === lent && mic.capturing) unlend(fault("Error", "The microphone didn't answer: look for a permission prompt, then try again.")); }, HEAR_WAIT);
+      };
+      signal?.addEventListener("abort", stop, { once: true });
+      lent.arm();
+      listen(lent).catch(e => { if (mic?.lent === lent) unlend(e); lent.reject(e); });  // the second for one that threw before it had the mic
     });
   }
   // on window, so it comes last: whatever is open takes its Escape first
