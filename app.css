@@ -973,6 +973,8 @@
   .plug-trust { color: var(--muted); font-size: 12px; } .plug-trust b { color: var(--text); }
   @media (max-width: 600px) { .plug-about { display: none; } .plug-open b { flex: 1 1 0; } }
   .plug-path { font-size: 12px; overflow-wrap: anywhere; }
+  .plug-lines { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--panel); color: var(--muted); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .plug-body > [role=status]:empty, .plug-lines:empty { display: none; }
   .plug-set { display: grid; gap: 16px; } .plug-state:empty, .plug-set:empty, .plug-host:empty { display: none; }
   .plug-found { font-weight: 400; color: var(--muted); font-size: 12px; } .plug-found.ferr { color: var(--block); }
   /* over the page, not in the bar's flow: the bar keeps its height, so --limh doesn't change and a long chat isn't laid out again on every click; they open upward */
