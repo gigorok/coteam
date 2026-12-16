@@ -369,7 +369,7 @@ class Talk:
                 return over
             talk, said, self.lang = self.id, phrase(text), lang_of(text)
             order, a = self.take_order()
-            # the yes counts only for an order whose words you have seen or heard: the page says so by naming it
+            # a spoken yes counts only for an order whose read-back you have heard to its end: the page says so by naming it
             yes = bool(order) and said in YES and args.get("order") == order["id"] and bool(order["until"]) and time.monotonic() <= order["until"]
             if not yes:
                 if order:
