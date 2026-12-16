@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "Telegram",
-  "about": "Tells your phone, through your own Telegram bot, when a lead needs you or a member answered, with a short summary Telegram can read. While on, every answer to you is asked to end with one (some extra tokens). It only sends: nothing written to the bot reaches coteam.",
+  "about": "Tells your phone, through your own Telegram bot, when a lead needs you or a member answered, with a short summary Telegram can read, a topic per team (it turns the bot's topics on). While on, every answer to you is asked for one (some extra tokens). Nothing written to the bot reaches coteam.",
   "settings": [
     {"key": "token", "label": "Bot token", "type": "secret", "hint": "From @BotFather."},
     {"key": "chat", "label": "Your Telegram id", "type": "text", "hint": "A positive number. Empty: write to your bot, and your id shows here."},

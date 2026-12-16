@@ -157,7 +157,7 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
 - **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has
-  answered, with a short summary of the answer: while it is on, every answer to you is asked to end with one, which costs some tokens. It only sends: nothing written to the bot reaches coteam. Telegram can read what is sent.
+  answered, with a short summary of the answer: while it is on, every answer to you is asked to end with one, which costs some tokens. Each team gets a topic of its own in your chat with the bot. Nothing written to the bot reaches coteam. Telegram can read what is sent.
 
 To write one, make `$COTEAM_HOME/plugins/hello/` with these two files (the folder name is the id), then reload and turn it on:
 
