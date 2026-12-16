@@ -24,6 +24,14 @@ CHAT = re.compile(r"[1-9]\d{0,19}")
 OLD = 3600  # seconds: a message older than this is only counted
 TEXT_MAX = 4096  # Telegram's limit, in UTF-16 units
 ANSWER_MAX = 1024 * 1024
+GIST = 200  # characters of an answer that go to the phone
+SHORT = 20  # a sentence shorter than this ("Done.") takes the next one along
+REPORT = ("Branch:", "Commit:", "Tests:", "Screenshots:", "Not checked:")  # the labels of a member's report
+# `code`, an image or a link, a leftover mark; leaving "[" out of the address keeps it linear
+MARKUP = re.compile(r"`([^`]*)`|(!?)\[([^\[\]]*)\]\((?:[^()\[]|\([^()\[]*\))*\)|\*\*|`")
+LIST_MARK = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?")
+# shortcut: an abbreviation before a capital or a digit ("см. README", "e.g. JSON") ends a sentence; list them if that cuts badly
+SENTENCE_END = re.compile(r"""[.!?…]["'»”)]*(?= )""")  # no space after it, as in server.py or v0.4.0: no end
 try:
     UNIT = min(1.0, float(os.environ.get("COTEAM_RUN_SECOND") or 1))  # the supervisor's second, short in the tests
 except ValueError:
@@ -142,13 +150,77 @@ def find_id(token):
         wait(1)
 
 
+def plain(text):
+    """One line without markup: a link is its words, an image is nothing, what stands between backticks stays as it is."""
+    def words(m):
+        if m[1] is not None:
+            return m[1]
+        return "" if m[2] or m[3] is None else m[3].replace("`", "").replace("**", "")
+    return " ".join(MARKUP.sub(words, text).split())
+
+
+def gist(text):
+    """The beginning of an answer's prose as one plain line of about GIST characters, "" if it has none. Passed over: a report's
+    lines (from a label to the next blank line), code blocks, tables, quotes, rules and images; a heading is taken only when there
+    is no prose. Code indented by 4 spaces counts as prose."""
+    prose, heading, fence, block, report = "", "", "", False, False
+    for line in text.splitlines():
+        s = line.strip()
+        if fence:
+            if s.startswith(fence) and not s.strip(fence[0]):
+                fence = ""
+            continue
+        mark = LIST_MARK.match(s)  # off first: a list item may open a fence
+        if mark and s.strip("-*_ "):  # "* * *" stays a rule
+            s = s[mark.end():]
+        if s.startswith(("```", "~~~")):
+            marks = s[:len(s) - len(s.lstrip(s[0]))]
+            if s[0] == "~" or "`" not in s[len(marks):]:  # ```x``` on one line is inline code
+                fence, block = marks, True
+                continue
+        # shortcut: a table is known by its leading "|", parse the delimiter row if members write them without
+        report = report and bool(s)
+        if not s or s[0] in "|>" or len(s) > 2 and s[0] in "-*_=" and not s.replace(s[0], "").strip():
+            block = True
+            continue
+        if report:
+            continue
+        words = plain(s)
+        title = words.lstrip("#")
+        if title != words and title[:1] in ("", " "):
+            heading, block = heading or title.strip(), True
+            continue
+        if words.startswith(REPORT):
+            report, block = True, True
+            continue
+        if not words:
+            continue
+        if prose:
+            prose += "; " if (block or mark) and prose[-1] not in ".!?…:;," else " "
+        prose, block = prose + words, False
+        if len(prose) > GIST:
+            break
+    prose = prose or heading
+    if len(prose) <= GIST:
+        return prose
+    end = 0
+    for m in SENTENCE_END.finditer(prose[:GIST + 1]):
+        if not prose[m.end() + 1].islower():  # "e.g. this" ends nothing
+            end = m.end()
+    if end >= SHORT:
+        return prose[:end]
+    return prose[:GIST + 1].rsplit(" ", 1)[0][:GIST].rstrip(" ,;:-–—") + "…"
+
+
 def message(item):
     """What goes to the phone for one feed item, None for nothing. The one place for the wording."""
     who = f"{item.get('team_name') or item.get('team')}, {item.get('display') or item.get('member')}"
     if item.get("kind") == "needs":
         return f"{who} needs you: {item.get('text')}"
     if item.get("kind") == "answer":
-        return f"{who}: answered"
+        summary, text = item.get("summary"), item.get("text")  # the summary is the one made to be read aloud
+        said = isinstance(summary, str) and plain(summary) or isinstance(text, str) and gist(text)
+        return f"{who}: {said or 'answered'}"
     return None
 
 

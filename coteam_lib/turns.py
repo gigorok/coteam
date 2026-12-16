@@ -185,14 +185,14 @@ def feed_cut(pid, name, m, msg, text, until=None):
         feed_add(pid, turn_fields(name, m, msg), text, until=until)
 
 
-def feed_event(kind, name, m, msg, text, until=None):
-    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it."""
+def feed_event(kind, name, m, msg, text, until=None, summary=""):
+    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block."""
     with contextlib.suppress(Exception):  # nothing in a plugin or its feed may fail a turn
         pids = event_plugins(kind)
         if pids:
             fields, until = turn_fields(name, m, msg), until or time.monotonic() + FEED_WAIT  # one wait for all of them
             for pid in pids:
-                feed_add(pid, fields, text[:EVENT_MAX], kind, until)
+                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary)
 
 
 # the lead's `Needs you:` status line, read as the page reads it (needsOf in app.js)
@@ -242,14 +242,23 @@ def run_turn(name, msg):
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None)  # the mark tells a message to itself from its own words
-    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines); each adds
-    # its note, and the tags the member was ever asked for (`cuts`) stay cut from every answer, as its session may go on writing
-    # them (a later message from the lead, the plugin turned off or gone).
+    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
+    # from itself (after a `coteam say` to itself) is the member's own business
+    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
+    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
+    # turn that answers the human has the `always` ones too; each adds its note, and the tags the member was ever asked for
+    # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
+    # turned off or gone).
     parts, asked = {}, {}
-    if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg" and not SLASH.match(msg["text"]):  # only what page_say writes
+    if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
         try:
             parts = turn_plugins()
-            asked = asked_plugins(msg.get("plugins"), parts)
+            if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
+                asked = asked_plugins(msg.get("plugins"), parts)
+            if to == "you":
+                asked = with_always(asked, parts)
         except Exception:  # nothing in a plugin may fail a turn
             parts, asked = {}, {}
     new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
@@ -259,8 +268,6 @@ def run_turn(name, msg):
             r[name]["cuts"] = cuts = list(dict.fromkeys([*cut_tags(r[name].get("cuts")), *new]))
         else:
             cuts = cut_tags(r[name].get("cuts"))
-    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
-    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
     offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
@@ -373,13 +380,11 @@ def run_turn(name, msg):
         return text
 
     reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
-    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
-    # from itself (after a `coteam say` to itself) is the member's own business
-    to = "you" if msg["from"] in ("you", "coteam") or msg["kind"] == "reply" and msg["from"] != name else msg["from"]
 
     usages = 0
     answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
     pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
+    last = {}  # the last text event's blocks: the summary of an empty result (Codex's) is its, never an earlier message's
     hit, last_tool = set(), ""
     for line in proc.stdout:
         try:
@@ -438,7 +443,8 @@ def run_turn(name, msg):
                 value, said = split_cuts(value, cuts)
                 tlog(name, value)
                 answer = value
-                pending.update({t: v for t, v in said.items() if v})
+                last = {t: v for t, v in said.items() if v}
+                pending.update(last)
             elif kind == "tool":
                 tlog(name, value, "tool")
                 last_tool = value
@@ -460,7 +466,9 @@ def run_turn(name, msg):
                     value = file_turn(value)
                 value, said = split_cuts(value, cuts)
                 text = value or answer
-                feed, pending = {**pending, **{t: v for t, v in said.items() if v}}, {}  # whatever becomes of this result, its blocks are not the next one's
+                said = {t: v for t, v in said.items() if v}
+                own = said if value.strip() else last  # the answer's summary: the blocks of its own text
+                feed, pending, last = {**pending, **said}, {}, {}  # whatever becomes of this result, its blocks are not the next one's
                 if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
                     results.append(text)
                     if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
@@ -479,12 +487,13 @@ def run_turn(name, msg):
                         except (Err, OSError):
                             pass  # a lost feed row must not fail a turn whose answer is already out
                         if to == "you":
-                            feed_event("answer", name, m, msg, text, until)
+                            # the blocks were found from the end, so the last is the first in the answer
+                            feed_event("answer", name, m, msg, text, until, next(reversed(list(own.values())), ""))
                     tell_needs()
             elif kind == "error":
                 draft = ""
                 drop_draft()
-                pending = {}
+                pending, last = {}, {}
                 if done:  # a later result failing must not lose the report already written
                     tlog("coteam", f"a later result failed: {value}", "error")
                 else:

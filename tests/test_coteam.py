@@ -816,7 +816,7 @@ class CoteamTest(unittest.TestCase):
                "rel-path": {"api": 1, "settings": [{"key": "k", "type": "file", "default": "rel/x"}]},
                "dup-key": {"api": 1, "settings": [{"key": "k", "type": "file"}, {"key": "k", "type": "file"}]},
                "cut-topic": {"api": 1, "turn": {"cut": "topic"}}, "turn-list": {"api": 1, "turn": []}, "no-server": {"api": 1, "calls": {"a": {}}},
-               "bad-value": {"api": 1, "turn": {"fields": {"f": {"a b": "x"}}}}, "nan": '{"api": 1, "calls": {"a": {"timeout": NaN}}}',
+               "bad-value": {"api": 1, "turn": {"fields": {"f": {"a b": "x"}}}}, "always-word": {"api": 1, "turn": {"always": "yes"}}, "nan": '{"api": 1, "calls": {"a": {"timeout": NaN}}}',
                "not-json": "{", "list": "[]", "deep": "[" * 50000, "huge": json.dumps({"api": 1, "about": "x" * 70000}), "latin": b"\xff"}
         for pid, m in bad.items():
             if isinstance(m, bytes):
@@ -850,7 +850,7 @@ class CoteamTest(unittest.TestCase):
                           "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
                           "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
                           "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
-                          "bad-value": "not a short word", "nan": "not valid JSON", "not-json": "not valid JSON", "list": "must be a JSON object",
+                          "bad-value": "not a short word", "always-word": "turn.always must be true or false", "nan": "not valid JSON", "not-json": "not valid JSON", "list": "must be a JSON object",
                           "deep": "not valid JSON", "huge": "over 64 KB", "latin": "not valid JSON", "Not_An_Id": "not a plugin id", "empty": "no plugin.json",
                           "linked": "not a plain folder", "linkfile": "page.mjs is not a plain file", "hardlink": "page.css is not a plain file",
                           "fifo": "server.py is not a plain file", "afile": "not a plain folder"}.items():
@@ -9690,6 +9690,38 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertIn("VOICEBLOCK hi", text)
         self.assertNotIn("<voice>\nAll", text)
         self.assertNotIn("</voice>\n", text)
+        # the block goes along as `summary`; a later result of the turn and an answer without a block have none
+        self.wait_idle("rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK TWO", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: len(self.feed_file("tell")) == 3, "both results")
+        self.wait_idle("rita")
+        self.coteam("say", "rita", "plain")
+        self.wait_for(lambda: len(self.feed_file("tell")) == 4, "the plain one")
+        items = self.get_api("/api/plugin-feed?id=tell&after=0")["items"]
+        self.assertEqual([i.get("summary") for i in items], ["All done.", "All done.", None, None])
+        self.assertEqual((items[2]["text"], "summary" in items[3]), ("second report", False))
+        self.assertEqual(["summary" in i for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]], [False, False])
+        # a block said on the way is the cut feed's, not the summary of a result that has a text of its own without one
+        self.voice_plugin(pid="other-voice", cut="aside")
+        both = {**self.ASK, "other-voice": {}}
+
+        def summaries(text, name, results):
+            seen = len(self.feed_file("tell"))
+            self.assertEqual(self.post("/api/say", {"name": name, "text": text, "plugins": both})[0], 200)
+            self.wait_for(lambda: len(self.feed_file("tell")) == seen + results, text)
+            self.wait_idle(name)  # nothing of this turn may land in the next one's count
+            return [i.get("summary") for i in self.get_api("/api/plugin-feed?id=tell&after=0")["items"][seen:]]
+
+        self.assertEqual(summaries("VOICEBLOCK VOICELOST starting", "rita", 3), ["All done.", None, None])
+        self.assertIn(("cut", "rita", "Lost."), self.feed_file(self.VOICE))
+        # nor does an earlier block of another tag win over the result's own
+        self.assertEqual(summaries("VOICELOST ASIDELOST VOICELATER order", "rita", 3), [None, "Later.", None])
+        # an empty result, as Codex's is: the block of its last message
+        self.coteam("hire", "cdx", "--role", "r", "--cli", "codex")
+        self.assertEqual(summaries("VOICEBLOCK six", "cdx", 1), ["Codex said."])
+        # an earlier message's block goes to the cut feed, and is not the summary of an answer without one
+        self.assertEqual(summaries("EARLYBLOCK seven", "cdx", 1), [None])
+        self.assertIn(("cut", "cdx", "I am starting."), self.feed_file(self.VOICE))
 
     def test_a_secret_is_hidden_as_it_is_url_quoted_and_json_escaped(self):
         from coteam_lib.plugins import _line
@@ -9868,7 +9900,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.background_api()
         it = self.plugins_api()[0]["telegram"]
         self.assertEqual((it["error"], it["note"], it["shipped"], it["on"], it["parts"], [(x["key"], x["type"]) for x in it["settings"]]),
-                         (None, None, True, False, ["program"], [("token", "secret"), ("chat", "text"), ("skip", "text")]))
+                         (None, None, True, False, ["turn", "program"], [("token", "secret"), ("chat", "text"), ("skip", "text")]))
 
         def lines():
             return "\n".join(self.plugins_api()[0]["telegram"]["run"]["lines"])
@@ -9897,10 +9929,95 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: len(tg.sent) == 2, "two messages")
         self.coteam("say", "rita", "work")
         self.wait_for(lambda: len(tg.sent) == 3, "a third")
-        self.assertEqual([(x["chat_id"], x["text"], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
-                         [(4242, t, {"is_disabled": True}, False) for t in ("main, lead: answered", "main, lead needs you: merge it", "main, rita: answered")])
+        # the fake's answer repeats its prompt, so here its beginning goes on into the note that asks for a summary
+        self.assertEqual([(x["chat_id"], x["text"].split("; [coteam:")[0], x["link_preview_options"], "parse_mode" in x) for x in tg.sent],
+                         [(4242, t, {"is_disabled": True}, False) for t in
+                          ("main, lead: echo: STATUS[Needs you: merge it]", "main, lead needs you: merge it", "main, rita: echo: work")])
         self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
+        # with Spoken summaries on, the phone gets the summary that is made to be read aloud
+        self.voice_plugin(on=False)
+        self.assertEqual(self.web("/api/plugin", {"id": self.VOICE, "on": True})[0], 200)
+        self.wait_idle("rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK more", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: len(tg.sent) == 4, "a fourth")
+        self.assertEqual(tg.sent[3]["text"], "main, rita: All done.")
+        # without them, the summary that Telegram's own note asked for
+        self.wait_idle("rita")
+        self.coteam("say", "rita", "SUMBLOCK again")
+        self.wait_for(lambda: len(tg.sent) == 5, "a fifth")
+        self.assertEqual(tg.sent[4]["text"], "main, rita: Short one.")
+
+    def test_an_always_note_goes_with_every_answer_for_the_human(self):
+        """Telegram's own turn part, as shipped: asked for on every turn that answers the human, never on another."""
+        turn = json.loads((ROOT / "plugins" / "telegram" / "plugin.json").read_text())["turn"]
+        self.plugin("phone", {"api": 1, "turn": turn, "events": ["answer"]})
+        self.plugins_on({"phone": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        note = turn["note"]
+
+        def prompt_of(member, text):
+            self.wait_for(lambda: any(c["member"] == member and text in c["prompt"] for c in self.calls_list()), text)
+            self.wait_idle(member)
+            return next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == member and text in c["prompt"])
+
+        items = lambda: self.get_api("/api/plugin-feed?id=phone&after=0")["items"]
+        shown = lambda name: [e["text"] for e in self.get_api(f"/api/log/{name}")["entries"] if e["kind"] in ("msg", "reply", "result") and e["from"] == name]
+
+        def answered(n):
+            self.wait_for(lambda: len([i for i in items() if i["kind"] == "answer"]) == n, f"answer {n}")
+            return [i for i in items() if i["kind"] == "answer"][-1]
+
+        # a page message that asks nothing: the note, its block cut from the chat and sent along as the summary
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "SUMBLOCK one"})[0], 200)
+        self.assertEqual(prompt_of("rita", "SUMBLOCK one"), "SUMBLOCK one\n\n" + note)
+        self.assertEqual(answered(1)["summary"], "Short one.")
+        self.assertFalse([t for t in shown("rita") if "Short one" in t or "Short one" in answered(1)["text"]])
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["phone"])
+        # `coteam say` from the human; a slash command gets none
+        self.coteam("say", "rita", "two")
+        self.assertEqual(prompt_of("rita", "two"), "two\n\n" + note)
+        answered(2)
+        self.coteam("say", "rita", "/compact")
+        self.assertEqual(prompt_of("rita", "/compact"), "/compact")
+        # from the lead: none for rita, whose answer goes to them (with its block still cut), one for the lead's turn on it
+        self.coteam("say", "rita", "SUMBLOCK three", COTEAM_MEMBER="lead")
+        self.assertNotIn("[coteam: the human", prompt_of("rita", "SUMBLOCK three"))
+        lead = prompt_of("lead", "SUMBLOCK three")
+        self.assertTrue(lead.startswith("[reply from rita]\necho: [from lead]\nSUMBLOCK three"), lead)
+        self.assertTrue(lead.endswith("\n\n" + note), lead)
+        self.assertNotIn("Short one", lead)
+        # Spoken summaries asked: theirs is the one summary; not asked (no sound), the phone's note again
+        self.voice_plugin()
+        self.wait_idle("rita")
+        n = len([i for i in items() if i["kind"] == "answer"])
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK four", "plugins": self.ASK})[0], 200)
+        asked = prompt_of("rita", "VOICEBLOCK four")
+        self.assertEqual((asked.count("[coteam:"), "<voice>" in asked, "<phone>" in asked), (1, True, False))
+        self.assertEqual(answered(n + 1)["summary"], "All done.")
+        self.coteam("say", "rita", "five")
+        self.assertEqual(prompt_of("rita", "five"), "five\n\n" + note)
+        answered(n + 2)
+        # Codex, through its own command line
+        self.coteam("hire", "cdx", "--role", "r", "--cli", "codex")
+        self.coteam("say", "cdx", "SUMBLOCK six")
+        self.assertTrue(prompt_of("cdx", "SUMBLOCK six").endswith("SUMBLOCK six\n\n" + note))
+        self.assertEqual(answered(n + 3)["summary"], "Codex short.")
+        self.assertFalse([t for t in shown("cdx") if "Codex short" in t])
+        # off: no note, and the block it asked for once stays cut
+        self.plugins_on({"phone": False})
+        self.coteam("say", "rita", "SUMBLOCK seven")
+        self.assertEqual(prompt_of("rita", "SUMBLOCK seven"), "SUMBLOCK seven")
+        self.wait_for(lambda: any("SUMBLOCK seven" in t for t in shown("rita")), "the answer")
+        self.assertFalse([t for t in shown("rita") if "Short one" in t])
+
+    def test_always_leaves_one_summary_to_a_turn(self):
+        from coteam_lib.plugins import with_always
+        parts = {"b": {"always": True, "cut": "b"}, "a": {"always": True, "cut": "a"}, "n": {"always": True}, "v": {"cut": "voice"}, "o": {"always": False}}
+        self.assertEqual(list(with_always({}, parts)), ["a", "n"])  # by id: the first with a cut; one without needs no leaving out
+        self.assertEqual(with_always({"v": {"lang": "ru"}}, parts), {"v": {"lang": "ru"}, "n": {}})
+        self.assertEqual(list(with_always({"o": {}}, parts)), ["o", "a", "n"])  # asked, with no block of its own
 
     def test_the_telegram_program_waits_retries_skips_and_counts(self):
         tg = self.fake_telegram()
@@ -9991,6 +10108,58 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             m = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(m)
             return m
+
+    def test_the_telegram_message_has_the_beginning_of_the_answer(self):
+        m = self.telegram_module()
+        long = "word " * 39 + "🙂" * 8 + " tail" * 10  # the emoji word doesn't fit: left out whole
+        cases = [
+            # a report: its first lines are passed over, however they are marked up, and a heading with prose after it
+            ("Branch: coteam/x\nCommit: abc1234\n- **Tests:** 9 OK\nScreenshots: /tmp/a.png\nNot checked: Linux.\n\n## Done\n\n"
+             "The `say` command now takes **--topic**, see [the README](https://example.com/a_(b)). Nothing else changed.",
+             "The say command now takes --topic, see the README. Nothing else changed."),
+            ("Готово.\n\nЧаты теперь открываются быстрее 🙂.", "Готово. Чаты теперь открываются быстрее 🙂."),
+            ("- first thing\n* [x] second thing:\n2) third", "first thing; second thing: third"),
+            ("```choice\nMerge?\n- yes\n- no\n```\n~~~\n```\n~~~", "answered"),
+            ("````\n```\nstill code\n````\nAfter the code.", "After the code."),
+            ("```code``` on one line is prose", "code on one line is prose"),
+            # a fence may open in a list item; its closing one must not swallow what follows
+            ("Two steps:\n1. ```sh\nrm -rf build\nexport TOKEN=abc\n```\n2. Then run the tests.\nAll is fine now.",
+             "Two steps: Then run the tests. All is fine now."),
+            # a report's lines go up to the next blank line, also after prose: values below a label, a wrapped one
+            ("Screenshots:\n/tmp/a.png\n/tmp/b.png\nNot checked: the real API,\nand Linux.\n\nMerged.", "Merged."),
+            ("Готово, отчёт ниже.\nBranch: x\nCommit: abc1234\nмелочь\n\nОсталось проверить.", "Готово, отчёт ниже. Осталось проверить."),
+            # between backticks nothing is taken for markup
+            ("Use `x**2` on `src/**/*.py` via `handlers[name](event)`, see [`a.py`](u) and **bold**.",
+             "Use x**2 on src/**/*.py via handlers[name](event), see a.py and bold."),
+            ("| a | b |\n|---|---|\n| 1 | 2 |\n> quoted\n---\n* * *\n![shot](/tmp/a.png)\nOnly this is said.", "Only this is said."),
+            ("Here is the fix:\n```\nunclosed\nmore", "Here is the fix:"),
+            ("## Summary\n```\ncode\n```", "Summary"),
+            ("#42 is fixed", "#42 is fixed"),
+            # a long one: whole sentences while they fit; a very short first one takes the next along
+            ("The first sentence is long enough. " + "X " * 200, "The first sentence is long enough."),
+            ("Done. " + "y " * 200, "Done. " + "y " * 96 + "y…"),
+            # no sentence ends inside a name, a version or before a small letter
+            ("See example.com, v0.4.0 and server.py, e.g. " + "z " * 200, "See example.com, v0.4.0 and server.py, e.g. " + "z " * 77 + "z…"),
+            (long, "word " * 38 + "word…"),
+            ("я" * 300, "я" * 200 + "…"),
+            ("", "answered"),
+            (None, "answered"),
+            (["not a text"], "answered"),
+        ]
+        for text, said in cases:
+            with self.subTest(text=str(text)[:40]):
+                got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": text})
+                self.assertEqual(got, "Web, Rita: " + said)
+        # a summary goes whole, as one plain line; without words in it, the gist
+        for summary, said in (("The **tests** pass.\nSee `x`. " + "Long. " * 60, "The tests pass. See x. " + "Long. " * 59 + "Long."),
+                              ("", "The answer."), (" \n ", "The answer."), (7, "The answer.")):
+            with self.subTest(summary=str(summary)[:40]):
+                got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": "The answer.", "summary": summary})
+                self.assertEqual(got, "Web, Rita: " + said)
+        started = time.monotonic()
+        for odd in ("[" * 16000, "[a](" * 4000, "[a](()" * 2600, "![" * 8000, "." * 16000, "a." * 8000, "- " * 8000, "`[" * 8000):
+            m.gist(odd)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_the_telegram_program_saves_its_place_before_and_after_each_message(self):
         tg = self.fake_telegram()

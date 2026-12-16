@@ -59,10 +59,11 @@ TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_T
         "description": os.environ.get("FAKE_BG_DESC", "rspec spec/models")}
 # VOICEBLOCK: the answer ends with a spoken summary, as a member asked for one writes it. VOICECLAR: a second text after it,
 # with no block; VOICEGATE: then the turn waits for FAKE_GATE before its result; VOICEFAIL: the result is an error; VOICELATER: a later result with a summary of its own; VOICELOST (with LATERFAIL): the later text says one, its result fails, a third result follows
+# SUMBLOCK: the answer ends with the phone's summary.
 # PICK id: the answer starts with that topic's tag, as a member filing the message writes it (PICKR: only the result does)
 pick, pickr = (re.search(rf"\b{k} ([0-9a-f]{{8}})\b", prompt) for k in ("PICK", "PICKR"))
 tag = f"<topic>{pick[1]}</topic>" if pick else ""
-answer = tag + "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "") + ("\n<aside>Aside.</aside>\n" if "ASIDEBLOCK" in prompt else "")
+answer = tag + "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "") + ("\n<aside>Aside.</aside>\n" if "ASIDEBLOCK" in prompt else "") + ("\n\n<phone>Short one.</phone>" if "SUMBLOCK" in prompt else "")
 final = (f"<topic>{pickr[1]}</topic>" if pickr else "") + answer + ("\n\n<voice>At the end.</voice>" if "VOICERESULT" in prompt else "")  # the block only in the result
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (
@@ -161,7 +162,7 @@ for event in (
        {"type": "system", "subtype": "task_notification", "task_id": "bg1", "run_id": "r1", "status": "completed"},
        {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
        {"type": "system", "subtype": "init", "slash_commands": ["compact"]}] if bg else []),
-    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
+    *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<aside>Earlier.</aside>" if "ASIDELOST" in prompt else "") + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
        result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt),
        *([result("third report", False)] if "VOICELOST" in prompt else [])]
       if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER", "VOICELOST")) else []),
