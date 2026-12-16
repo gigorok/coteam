@@ -922,7 +922,7 @@ class CoteamTest(unittest.TestCase):
                     "calls": {"say": {}, "fail": {}}}
         # the program says what it was given, and a careless one puts it on stderr
         program = ("import json, os, sys\nd = json.loads(sys.stdin.readline())\n"
-                   "if sys.argv[1] == 'fail':\n    sys.exit('bad token ' + d['settings']['token'] + ' ' + 'x' * 400)\n"
+                   "if sys.argv[1] == 'fail':\n    sys.exit('bad token ' + '\\x0c'.join((d['settings']['token'][:4], d['settings']['token'][4:])) + ' ' + 'x' * 400)\n"
                    "print(json.dumps({'got': d['settings'], 'argv': sys.argv[1:], 'env': [k for k, v in os.environ.items() if d['settings'].get('token', '-') in v]}))")
         self.plugin("tell", manifest, server_py=program)
         self.background_api()
@@ -9637,6 +9637,13 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertIn("VOICEBLOCK hi", text)
         self.assertNotIn("<voice>\nAll", text)
         self.assertNotIn("</voice>\n", text)
+
+    def test_a_secret_is_hidden_however_a_line_writes_it(self):
+        from coteam_lib.plugins import _line
+        token = '12:a/b"é\\z'
+        for written in (token, urllib.parse.quote(token, safe=""), json.dumps(token)[1:-1],
+                        token[:3] + "\x07" + token[3:], token[:3] + "\x1b" + token[3:], token[:3] + "\x85" + token[3:]):
+            self.assertEqual(_line(f"  got {written}!\r\n", {"token": token, "other": ""}), "got •••!", ascii(written))
 
     def test_needs_line_is_read_as_the_page_reads_it(self):
         from coteam_lib.turns import needs_line

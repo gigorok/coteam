@@ -17,6 +17,7 @@ import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from . import core
 from .core import *
@@ -353,15 +354,19 @@ def _settings_of(m, pid, entries, secrets):
 
 
 def _scrub(text, secrets):
-    """What core passes on from a program (an error, a stderr line) never holds a secret it was given."""
-    for v in sorted((v for v in secrets.values() if isinstance(v, str) and v), key=len, reverse=True):
-        text = text.replace(v, "•••")
+    """What core passes on from a program (an error, a stderr line) never holds a secret it was given: not as it is, not as a URL
+    carries it, not as JSON writes it."""
+    forms = {f for v in secrets.values() if isinstance(v, str) and v for f in (v, quote(v, safe=""), json.dumps(v)[1:-1])}
+    for f in sorted(forms, key=len, reverse=True):
+        text = text.replace(f, "•••")
     return text
 
 
 def _line(text, secrets):
-    """A program's stderr line, fit to show: its secrets out (before the cut, which could leave half of one), no control characters, 300 at most."""
-    return "".join(ch for ch in _scrub(text.strip(), secrets)[:300] if ch >= " " and ch != "\x7f")
+    """A program's stderr line, fit to show: no control characters (first: one inside a secret would hide it from the scrub), its
+    secrets out (before the cut, which could leave half of one), 300 at most."""
+    text = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cs", "Zl", "Zp"))  # what no secret can hold
+    return _scrub(text.strip(), secrets)[:300]
 
 
 def _found(spec, v):
@@ -490,6 +495,8 @@ def plugin_set(pid, on=None, settings=None, theme=None):
                 e["settings"] = s
         entries[pid] = e
         if new_secret:  # last: nothing above can refuse any more, and a damaged secrets file keeps plugins.json as it was
+            # shortcut: if writing plugins.json then fails, the reply is an error but the secret is stored (saving again repairs it);
+            # stage both files if that ever bites
             edit_secrets(lambda secrets: secrets.__setitem__(pid, put(secrets.get(pid), new_secret)))
 
     edit_plugins(change)
@@ -662,7 +669,7 @@ def plugin_page(pid, name):
 
 # What a plugin's `turn` part does to a turn (design/plugins/PLAN.md, section 2): a note added to the prompt of a page message
 # that asked for it, a tag whose block is cut from the answer, and a feed the block's text goes to. Nothing here may fail or delay a turn.
-FEED_MAX = 128 * 1024  # bytes of a feed: the newest half stays when it grows past this
+FEED_MAX = 1024 * 1024  # bytes of a feed: the newest half stays when it grows past this
 FEED_PAGE = 50  # items a read gives at most
 FEED_WAIT = 1.0  # seconds a turn waits for a feed's lock before it gives its item up
 FEED_KEYS = ("ts", "team", "team_name", "member", "display", "topic", "turn")
@@ -1010,8 +1017,9 @@ def plugin_call(pid, call, args):
             if c.dead:  # killed by the switch
                 raise Err(f"{pid} was turned off")
             tail = bytes(x.stderr or b"")
-            last = [l for l in tail.decode("utf-8", "replace").splitlines()[len(tail) >= TAIL_MAX:] if l.strip()]  # a full tail begins mid-line, maybe mid-secret
-            raise Err(_line(last[-1], _entry(secrets, pid)) if last else f"{call} failed (exit {x.returncode})")
+            lines = tail.decode("utf-8", "replace").split("\n")[len(tail) >= TAIL_MAX:]  # a full tail begins mid-line, maybe mid-secret
+            last = [l for l in (_line(l, _entry(secrets, pid)) for l in lines) if l]  # not splitlines: a \f inside a secret is no line end
+            raise Err(last[-1] if last else f"{call} failed (exit {x.returncode})")
         except OSError as x:
             raise Err(f"can't start the program: {x.strerror}")
         finally:
