@@ -1,6 +1,5 @@
 {
   "api": 1,
-  "run": true,
   "name": "Voice input",
   "about": "A mic button in the message box: speak instead of typing, with your browser's speech recognition or, once set up, Whisper on this computer. With Spoken summaries on too, a Conversation button talks, hears the answer, and talks again.",
   "settings": [
@@ -20,7 +19,7 @@
   ],
   "calls": {
     "transcribe": {
-      "timeout": 80,
+      "timeout": 60,
       "wait": 0
     }
   }

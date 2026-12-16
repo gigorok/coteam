@@ -158,8 +158,8 @@ Each call gets a temp folder of its own as `TMPDIR`, which core removes when the
 
 Silero takes about 2 s a call, so 0.05 s does not matter. Loading a model is what costs: a plugin that wants to keep one loaded has a program that
 stays (`"run": true`, see Telegram below), which its calls reach over a private Unix socket in `data`, and does the work in the call itself where
-that fails. Voice input does so with `whisper-server`, Spoken summaries with Silero's Python. Core knows nothing of it. Such a call's
-`timeout` is its own way's time plus what it gives the loaded one (20 s in both), so a hung one takes nothing from the fallback. A data
+that fails. Spoken summaries does so with Silero's Python. Core knows nothing of it. Such a call's
+`timeout` is its own way's time plus what it gives the loaded one (20 s for Silero), so a hung one takes nothing from the fallback. A data
 folder that can't be made or opened is left out of the line: the call runs without `data`.
 
 ### Turns: data only
@@ -418,7 +418,7 @@ voice, but nothing asks for it.
   - spoken-summaries: settings `python` (`file`) and `model` (`file`). Calls: `speak` `{timeout: 80, wait: 10, reply: "audio/wav"}`, args
     `{voice: "Silero xenia", text}` (text 1 to 1000 characters) -> WAV bytes; `voices` `{timeout: 5}` (wait 0, JSON), args `{}` ->
     `[{name, lang: "ru_RU"}]`, `[]` while not set up (an extra call: the page's voice list comes from it, as `/api/voices` did).
-  - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 80, wait: 0}`, args
+  - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
     `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
   - Neither program has a timeout or signal handler of its own: core's timeout kills the group and removes the call's `TMPDIR`.
     Quitting: `coteam ui` ends on SIGTERM (the Mac app) as on Ctrl+C, and kills every call in flight (`quit_calls`) and removes its folder before it exits; no call starts after that. A SIGKILL or a crash of the server can't, so its calls and folders stay.
