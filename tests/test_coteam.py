@@ -5116,16 +5116,16 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
         o = json.loads(r.stdout)
         rows = ["off", "broke", "fine", "bad", "lost", "kept", "warm"]
-        self.assertEqual(o["drawn"], [rows, ["broke", "lost"], ["off", "failed", "on", "can't be used", "on", "off", "off"]])
+        self.assertEqual(o["drawn"], [rows, ["broke", "lost"], ["", "failed", "", "can't be used", "", "", ""]])
         self.assertEqual(o["groups"][:4], ["head", 6, "Colour themes", "Colours only. You can also choose one in Settings > General > Colours."])
         self.assertEqual(o["groups"][4], 1)
-        self.assertEqual(o["about"], ["N-offdoes offoff", "N-badneeds a newer coteamcan't be used"])  # why it can't be used shows shut
+        self.assertEqual(o["about"], ["N-offdoes off", "N-badneeds a newer coteamcan't be used"])  # why it can't be used shows shut
         self.assertEqual(o["click"], [[["off", "broke", "lost"], "true"], ["broke", "lost"], "false"])
         self.assertEqual(o["gate"], [[], False, ["off", "broke", "lost"], "Not switched on yet: press On again to switch it on.", True])
-        self.assertEqual(o["on"], [[["off", True]], True, "on", ["off", "broke", "lost"], "", True, "typing"])
+        self.assertEqual(o["on"], [[["off", True]], True, "", ["off", "broke", "lost"], "", True, "typing"])
         self.assertEqual(o["shutOff"], [[["fine", False]], ["off", "broke", "lost"]])  # switching off needs no reading
-        self.assertEqual(o["theme"], [[["warm", True]], "on", ["off", "broke", "lost"]])  # colours only: straight on
-        self.assertEqual(o["later"], [["off", "broke", "lost"], ["off", "broke", "fine", "lost"], ["off", "broke", "lost"], "on", "typing"])
+        self.assertEqual(o["theme"], [[["warm", True]], "", ["off", "broke", "lost"]])  # colours only: straight on
+        self.assertEqual(o["later"], [["off", "broke", "lost"], ["off", "broke", "fine", "lost"], ["off", "broke", "lost"], "", "typing"])
         self.assertEqual(o["down"], ["down", 7])
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):

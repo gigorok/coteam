@@ -344,7 +344,7 @@ function plugStateNodes(p) {
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
 const plugOpen = new Set(), plugWasBad = new Set();  // ids: rows that are open; plugins last seen on and in trouble
-const plugWord = p => p.error ? "can't be used" : !p.on ? "off" : plug.run.get(p.id)?.state === "failed" ? "failed" : "on";
+const plugWord = p => p.error ? "can't be used" : p.on && plug.run.get(p.id)?.state === "failed" ? "failed" : "";  // on and off: the box says it
 function plugFold(id, open) {
   plugOpen[open ? "add" : "delete"](id);
   $(`plug-body-${id}`).hidden = !open;
@@ -353,8 +353,7 @@ function plugFold(id, open) {
 }
 // A row as it should be now: its word, and open when the human opened it or when the plugin, on, has just got into trouble (seen without a click).
 function plugRow(p) {
-  const word = plugWord(p), sum = $(`plug-sum-${p.id}`);
-  sum.textContent = word; sum.className = `plug-sum${word === "on" || word === "off" ? " muted" : " ferr"}`;
+  $(`plug-sum-${p.id}`).textContent = plugWord(p);
   const bad = p.on && !!(plug.run.get(p.id)?.last || p.settings.some(s => s.value && !s.found));
   if (bad && !plugWasBad.has(p.id)) plugOpen.add(p.id);
   plugWasBad[bad ? "add" : "delete"](p.id);
@@ -402,7 +401,7 @@ function plugCard(p) {
   return h("li", { class: "plug" },
     h("div", { class: "plug-row" },
       h("button", { type: "button", class: "plug-open", id: `plug-open-${p.id}`, "aria-expanded": "false", "aria-controls": `plug-body-${p.id}`, onclick: () => plugFold(p.id, !plugOpen.has(p.id)) },
-        el("b", "", p.name), el("span", p.error ? "plug-about ferr" : "plug-about muted", p.error || p.about), h("span", { id: `plug-sum-${p.id}` })),
+        el("b", "", p.name), el("span", p.error ? "plug-about ferr" : "plug-about muted", p.error || p.about), h("span", { class: "plug-sum ferr", id: `plug-sum-${p.id}` })),
       h("label", { class: "check" }, box, "On")),
     h("form", { class: "grid plug-body", id: `plug-body-${p.id}`, hidden: true, onsubmit: e => e.preventDefault() },
       p.about && el("div", "", p.about),
