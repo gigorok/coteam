@@ -1106,6 +1106,21 @@ elif call == "audio":
         self.assertEqual(codes, [200, 400])  # the one already running finishes; the one waiting never starts
         self.assertEqual(json.loads([r for r in res if r[0] == 400][0][2])["error"], "prog was turned off")
 
+    def test_page_colours_are_variables_a_theme_can_set(self):
+        css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
+        dark = re.search(r"^\s*:root \{(.*?)\}", css, re.S | re.M)
+        light = re.search(r"^\s*:root\[data-theme=light\] \{(.*?)\}", css, re.S | re.M)
+        names = [set(re.findall(r"(--[\w-]+):\s*#", block.group(1))) for block in (dark, light)]
+        self.assertEqual(names[0], names[1])  # a theme's dark colour on plain :root never shows in light
+        self.assertLessEqual({"--on-work", "--on-color"}, names[0])
+        # fixed on purpose: shadows and masks, the picture viewer, the turn map's always-dark tooltip, the members' own hues
+        rest = css.replace(dark.group(0), "").replace(light.group(0), "")
+        rest = re.sub(r"(box-shadow|mask(-image)?):[^;}]*", "", rest)
+        rest = re.sub(r"[^\n{}]*(#lightbox|#turnpop|::backdrop)[^{}]*\{[^}]*\}", "", rest)
+        rest = rest.replace("hsl(var(--hue)", "")
+        rest += "".join(p.read_text() for p in sorted(ROOT.glob("plugins/*/page.css")))
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b(?![^{};]*\{)|\b(?:rgba?|hsla?)\(|:\s*(?:white|black)\b", rest), [])
+
     def test_page_colors_a_member_by_the_given_hue(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
