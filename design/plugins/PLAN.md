@@ -473,7 +473,7 @@ The logo stays too. The Mac app sets no colours, so its title bar follows macOS;
   isn't given stays coteam's own. (A plain `:root` would give light the dark colours `app.css` doesn't set again, such as `claude`.) Empty without a theme; `no-store`.
 - The page links it (`#theme-css`) right after `app.css`, so it is there before the first paint; `/?plugins=off` removes the link, for a theme nobody can read.
   A switch shows after a reload, or when the page reads the link again.
-- Still to do in the page: a choice of "Colours" beside Auto, Light and Dark in Settings (the same switch as in Settings > Plugins), and "colours only" there instead of the trust note.
+- In the page: Settings > General has "Colours" under Theme (coteam's own, then each theme that reads; no row without one), the same switch as in Settings > Plugins, where a theme says it is only colours in place of the trust note, with its `note`. A switch applies at once (`#theme-css` gets a new address); other windows take it on the next return to them. With `?plugins=off` the choice says themes are off.
 
 **What stops it loading from other sites.** A value can only be `#rgb` or `#rrggbb`: no `url()`, no names, no functions, so there is nothing to load.
 A free CSS file would be a different thing: it can hide the sandbox warning or draw a false one. Who wants that can ship a `page.css` in stage 1 already, with the full

@@ -600,12 +600,12 @@ const needsOf = s => {
 // ---------- plugins: the loader, the `coteam` object each gets, the three places and the events (design/plugins/PLAN.md, section 2) ----------
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
 // Nothing here knows what a plugin does. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
-const plug = { list: [], error: null, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
+const plug = { list: [], error: null, theme: undefined, themeReads: 0, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
   q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
 const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
-const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins tab, if it is open
+const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins tab and "Colours", if open
 // A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its card.
 function plugBad(rec, e, what) {
   rec.last = `${what}: ${e?.message ?? e}`;
@@ -643,6 +643,18 @@ function plugFill(rec, p) {
 function plugList(d) {  // the server's whole list (GET /api/plugins, POST /api/plugin)
   plug.list = d.plugins; plug.error = d.error;
   for (const p of d.plugins) { const rec = plug.run.get(p.id); if (rec && plugFill(rec, p)) plugEmit("settings", undefined, rec); }
+  plugTheme();
+}
+// The colour theme that is on ("" none). A change since the last list takes the colours at once: /theme.css is read again under a new
+// address, the old sheet staying until the new one is in (no flash). With ?plugins=off the page has no theme link.
+// shortcut: a theme whose plugin.json is edited while it stays on shows after a reload; compare its colours when that bites.
+function plugTheme() {
+  const id = plug.list.find(p => p.on && p.parts.includes("theme"))?.id || "", was = plug.theme;
+  plug.theme = id;
+  if (was === undefined || id === was) return;  // the first list is what the page was painted with
+  const link = $("theme-css");
+  if (link) link.href = `/theme.css?${++plug.themeReads}`;
+  plugRedraw();
 }
 function plugApi(rec) {
   const live = () => { if (rec.state !== "starting" && rec.state !== "started") throw new Error("this plugin is not running"); };

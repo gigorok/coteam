@@ -3477,6 +3477,7 @@ const poll = () => () => {}, drawTplList = null, tplClose = () => {};  // the te
 const lastDraw = {members: "drawn"};
 let tplMembers = null, view = "settings";
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
+const paintColours = () => {}, readColours = () => {};  // "Colours" has a test of its own
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
 const realTimeout = setTimeout; setTimeout = (f, ms) => realTimeout(f, ms === 5000 ? 40 : ms);  // loadCfg's 5 s limit, shortened
@@ -3630,7 +3631,7 @@ $("h-cli").value = "claude";
         r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
         out = json.loads(r.stdout)
-        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark  Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
@@ -4900,6 +4901,95 @@ const api = async (url, body) => {
         r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c", ""], "lost": ["/tmp/found", "/tmp/found", "", "found"]})
+
+    def test_page_colours_choice_switches_a_theme_at_once(self):
+        # Settings > General "Colours" under node: the same switch as the Plugins tab, /theme.css read again under a new address,
+        # other windows' switches on coming back, picks in a row, a refused one, ?plugins=off, and what a theme's card says
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, st = (ROOT / "app.js").read_text(), (ROOT / "settings.js").read_text()
+        js = r"""
+class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.hidden = false; }
+  append(...k) { this.kids.push(...k.filter(n => n != null)); } replaceChildren(...k) { this.kids = []; this.append(...k); } remove() {}
+  all(f) { return this.kids.flatMap(k => k.all ? [...f(k) ? [k] : [], ...k.all(f)] : []); }
+  querySelectorAll() { return this.all(n => n.tag === "input"); } }
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k !== false)); if (tag === "input") Object.assign(n, { value: props.value, checked: !!props.checked, disabled: !!props.disabled }); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
+const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
+const els = {}, $ = id => id in els ? els[id] : (els[id] = Object.assign(new N("div"), { textContent: "", value: "" }));
+const on = {}, addEventListener = (type, f) => on[type] = f;
+const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
+let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [], plugsOpen = false;
+const listed = () => true, fit = () => {};
+const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
+const poll = fn => async () => { try { await fn(); } catch (e) { $("err").textContent = e.message; } };
+const theme = (id, extra) => ({ id, name: "N-" + id, about: "", path: "/p/" + id, shipped: false, parts: ["theme"], on: false, error: null, note: null, settings: [], ...extra });
+let LIST = [], refuse = false, held = null; const posts = [];
+const api = async (url, body) => {
+  if (body) {
+    posts.push([body.id, body.on]);
+    const g = held; held = null; if (g) await g;
+    if (refuse) throw new Error("refused");
+    const p = LIST.find(x => x.id === body.id);
+    if (body.on && p.parts.includes("theme")) for (const o of LIST) if (o.parts.includes("theme")) o.on = false;
+    p.on = body.on;
+  }
+  return { plugins: LIST.map(p => ({ ...p })), error: null };
+};
+if (SEARCH) els["theme-css"] = null; else $("theme-css").href = "/theme.css";
+""" + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index("function drawPlugins")] \
+    + st[st.index("function plugPaint"):st.index("function drawAppSettings")] + r"""
+const box = $("colours"), radios = () => box.querySelectorAll().map(i => [i.value, i.checked]);
+const picked = () => box.querySelectorAll().filter(i => i.checked).map(i => i.value), href = () => els["theme-css"]?.href ?? null;
+const pick = v => { for (const i of box.querySelectorAll()) i.checked = i.value === v; return box.querySelectorAll().find(i => i.value === v).props.onchange(); };
+const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
+(async () => {
+  LIST = [theme("x", { parts: ["page"] })]; await readColours(); out.none = [box.hidden, href()];
+  LIST.push(theme("warm"), theme("pale"), theme("broken", { parts: [], error: "bad" }));
+  await readColours(); out.list = [box.hidden, radios(), box.all(n => n.tag === "label").map(text), box.all(n => n.props.role === "radiogroup").map(n => n.props["aria-label"]), href()];
+  const first = box.querySelectorAll()[0];
+  await pick("warm"); out.warm = [posts.splice(0), href(), picked(), box.querySelectorAll()[0] === first];
+  await pick(""); out.own = [posts.splice(0), href(), picked()];
+  // another window switched: the next return here takes it, and nothing changes while this one is hidden
+  LIST[2].on = true; document.hidden = true; await on.visibilitychange(); const unseen = [href(), picked()];
+  document.hidden = false; await on.focus(); out.back = [unseen, href(), picked(), posts.length];
+  // two picks before the first is answered: sent in order, the radios keep the last
+  let go; held = new Promise(r => go = r);
+  const a = pick("warm"), b = pick(""); await tick(); const during = picked(); go(); await a; const between = picked(); await b;
+  out.row = [posts.splice(0), during, between, picked(), LIST.filter(p => p.on).length];
+  refuse = true; await pick("warm"); out.refused = [picked(), $("err").textContent]; refuse = false; posts.length = 0;
+  // the Plugins tab: a theme's card says what it is; switching one there unticks the other and moves the radios
+  LIST[2].on = true; LIST[1].note = "skipped, coteam has no such colour: `glow`"; await readColours();
+  const card = p => plugCard(plug.list.find(q => q.id === p)), words = p => card(p).all(n => n.props.class === "plug-trust" || n.props.class === "muted" || n.props.class === "plug-state").map(text);
+  out.cards = [words("warm"), words("pale"), words("x").some(t => t === PLUG_TRUST)];
+  plugsOpen = true; for (const p of plug.list) els["plug-set-" + p.id] = null;
+  for (const id of ["warm", "pale"]) els["plug-on-" + id] = h("input", { checked: plug.list.find(p => p.id === id).on });
+  await plugSwitch("warm", true); out.synced = [els["plug-on-warm"].checked, els["plug-on-pale"].checked, picked()];
+  out.note = box.all(n => n.tag === "small").map(text);
+  console.log(JSON.stringify(out));
+})();
+"""
+        for search in ('""', '"?plugins=off"'):
+            r = subprocess.run(["node", "-e", f"const SEARCH = {search};\n" + js], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+            o, off = json.loads(r.stdout), search != '""'
+            url = lambda n: None if off else f"/theme.css?{n}" if n else "/theme.css"
+            self.assertEqual(o["none"], [True, url(0)])
+            self.assertEqual(o["list"], [False, [["", True], ["warm", False], ["pale", False]], [" coteam's own", " N-warm", " N-pale"], ["Colours"], url(0)])
+            self.assertEqual(o["warm"], [[["warm", True]], url(1), ["warm"], True])  # the same radios: the focus stays
+            self.assertEqual(o["own"], [[["warm", False]], url(2), [""]])
+            self.assertEqual(o["back"], [[url(2), [""]], url(3), ["pale"], 0])
+            self.assertEqual(o["row"], [[["warm", True], ["warm", False]], [""], [""], [""], 0])
+            self.assertEqual(o["refused"], [[""], "refused"])
+            warm, pale, plain = o["cards"]
+            self.assertIn("Only colours, checked by coteam: a theme runs no code.", warm)
+            self.assertIn("skipped, coteam has no such colour: `glow`", warm)
+            self.assertNotIn("no page part", " ".join(warm + pale))  # pale is on
+            self.assertTrue(plain)
+            self.assertEqual(o["synced"], [True, False, ["warm"]])
+            self.assertEqual(o["note"] != [], off)
+            if off:
+                self.assertIn("Themes are off in this window", o["note"][0])
+        self.assertIn('h("div", { class: "field", id: "colours", hidden: true })', st)
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
         # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no style, no calls before), and the same
