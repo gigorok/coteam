@@ -6,8 +6,8 @@ Voice was never released (v0.4.0 has none), so nothing here keeps old voice sett
 **In short.** A plugin is a folder with a `plugin.json`, at most one page script and at most one program.
 The page script runs in the page. The program runs once per call, in a process of its own. What a plugin
 changes in a turn is written in `plugin.json` as data, so no plugin code ever runs inside a turn.
-Everything is off until the human turns it on in Settings. Two plugins ship with coteam: `voice-input`
-and `spoken-summaries`. With both off, the page has no microphone, no voice switch and no voice code.
+Everything is off until the human turns it on in Settings. Coteam ships `voice-input`, `spoken-summaries` and the colour
+themes `walnut`, `high-contrast` and `dusk`. With the first two off, the page has no microphone, no voice switch and no voice code.
 
 That is stage 1, and the only part planned in steps. Themes, translations and a Telegram link are designed on paper in section 6, so
 that stage 1 leaves room for them. Each is a later stage of its own, and each can be skipped.
@@ -434,7 +434,7 @@ to write a plugin with one button, in a scratch home.
 
 | Stage | What | Size | Needs |
 |---|---|---|---|
-| 2 | Themes: fixed colours become variables, the `theme` key, the choice in Settings, one shipped theme | S + S | stage 1 |
+| 2 | Themes: fixed colours become variables, the `theme` key, the choice in Settings, three shipped themes | S + S | stage 1 |
 | 3 | Telegram tells you: `secret` settings (S), answers and "needs you" in the feed (S), long-running programs (M), the plugin (M) | M-L | stage 1 |
 | 4 | Telegram writes for you: the "via Telegram" mark (S), the plugin's half that writes (M) | M | stage 3 |
 | 5 | Translation: the function and the loader (M), then five branches, one per page script (S to M each), the first language (M) | L | stage 1 |

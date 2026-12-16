@@ -988,6 +988,30 @@ class CoteamTest(unittest.TestCase):
         self.assertNotIn("theme", json.loads((self.root / "plugins.json").read_text())["warm"])
         self.assertEqual(self.web("/plugins/warm/page.mjs")[0], 200)
 
+    def test_the_shipped_themes_are_whole_and_readable(self):
+        self.background_api()
+        by, why = self.plugins_api()
+        self.assertIsNone(why)
+        shipped = {p: by[p] for p in by if (ROOT / "plugins" / p / "plugin.json").is_file() and "theme" in json.loads((ROOT / "plugins" / p / "plugin.json").read_text())}
+        self.assertEqual(sorted(shipped), ["dusk", "high-contrast", "walnut"])
+        source = (ROOT / "coteam_lib" / "plugins.py").read_text()
+        known = sorted(re.findall(r'"([\w-]+)"', re.search(r"^THEME_COLOURS = \((.*)\)$", source, re.M)[1]))
+
+        def light(colour):  # WCAG relative luminance
+            r, g, b = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in bytes.fromhex(colour[1:]))]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        for pid, p in shipped.items():
+            self.assertEqual((p["error"], p["note"], p["parts"], p["shipped"], p["on"]), (None, None, ["theme"], True, False), pid)
+            theme = json.loads((ROOT / "plugins" / pid / "plugin.json").read_text())["theme"]
+            self.assertEqual(sorted(theme), ["dark", "light"], pid)
+            for half, colours in theme.items():
+                self.assertEqual(sorted(colours), known, (pid, half))
+                for text in ("text", "muted"):
+                    for bg in ("bg", "panel", "raise"):
+                        lo, hi = sorted((light(colours[text]), light(colours[bg])))
+                        self.assertGreaterEqual((hi + 0.05) / (lo + 0.05), 7 if pid == "high-contrast" else 4.5, (pid, half, text, bg))
+
     def test_page_links_the_theme_after_app_css_unless_plugins_are_off(self):
         src = (ROOT / "index.html").read_text()
         link = '<link rel="stylesheet" href="/theme.css" id="theme-css">'

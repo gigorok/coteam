@@ -1,0 +1,47 @@
+{
+  "api": 1,
+  "name": "Walnut",
+  "about": "Brown and cream, with teal for links and buttons.",
+  "theme": {
+    "dark": {
+      "bg": "#1d1916",
+      "panel": "#26211d",
+      "raise": "#302923",
+      "sunk": "#151210",
+      "line": "#3f362e",
+      "text": "#f0e7da",
+      "muted": "#ac9d8d",
+      "work": "#e7a727",
+      "done": "#83cc88",
+      "block": "#e17365",
+      "queue": "#8cabcd",
+      "idle": "#807264",
+      "claude": "#a8512c",
+      "codex": "#3a6ea8",
+      "focus": "#8ac6c0",
+      "on-focus": "#10201f",
+      "on-work": "#0d1420",
+      "on-color": "#ffffff"
+    },
+    "light": {
+      "bg": "#f6efe3",
+      "panel": "#fffaf1",
+      "raise": "#faf4e9",
+      "sunk": "#ebe2d2",
+      "line": "#dccfba",
+      "text": "#2c2119",
+      "muted": "#6a5b4b",
+      "work": "#945f0e",
+      "done": "#306146",
+      "block": "#9e2c2a",
+      "queue": "#3d6595",
+      "idle": "#8f7f6b",
+      "claude": "#a8512c",
+      "codex": "#3a6ea8",
+      "focus": "#175a5c",
+      "on-focus": "#ffffff",
+      "on-work": "#ffffff",
+      "on-color": "#ffffff"
+    }
+  }
+}
