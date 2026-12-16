@@ -9685,6 +9685,17 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertIn("VOICEBLOCK hi", text)
         self.assertNotIn("<voice>\nAll", text)
         self.assertNotIn("</voice>\n", text)
+        # the block goes along as `summary`; a later result of the turn and an answer without a block have none
+        self.wait_idle("rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK TWO", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: len(self.feed_file("tell")) == 3, "both results")
+        self.wait_idle("rita")
+        self.coteam("say", "rita", "plain")
+        self.wait_for(lambda: len(self.feed_file("tell")) == 4, "the plain one")
+        items = self.get_api("/api/plugin-feed?id=tell&after=0")["items"]
+        self.assertEqual([i.get("summary") for i in items], ["All done.", "All done.", None, None])
+        self.assertEqual((items[2]["text"], "summary" in items[3]), ("second report", False))
+        self.assertEqual(["summary" in i for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]], [False, False])
 
     def test_a_secret_is_hidden_as_it_is_url_quoted_and_json_escaped(self):
         from coteam_lib.plugins import _line
@@ -9897,6 +9908,13 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                           ("main, lead: echo: STATUS[Needs you: merge it]", "main, lead needs you: merge it", "main, rita: echo: work")])
         self.assertEqual((len(tg.method("getUpdates")), {c[2] for c in tg.calls}), (asked, {self.TG_TOKEN}))
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
+        # with Spoken summaries on, the phone gets the summary that is made to be read aloud
+        self.voice_plugin(on=False)
+        self.assertEqual(self.web("/api/plugin", {"id": self.VOICE, "on": True})[0], 200)
+        self.wait_idle("rita")
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK more", "plugins": self.ASK})[0], 200)
+        self.wait_for(lambda: len(tg.sent) == 4, "a fourth")
+        self.assertEqual(tg.sent[3]["text"], "main, rita: All done.")
 
     def test_the_telegram_program_waits_retries_skips_and_counts(self):
         tg = self.fake_telegram()
@@ -10019,6 +10037,12 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         for text, said in cases:
             with self.subTest(text=str(text)[:40]):
                 got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": text})
+                self.assertEqual(got, "Web, Rita: " + said)
+        # a summary goes whole, as one plain line; without words in it, the gist
+        for summary, said in (("The **tests** pass.\nSee `x`. " + "Long. " * 60, "The tests pass. See x. " + "Long. " * 59 + "Long."),
+                              ("", "The answer."), (" \n ", "The answer."), (7, "The answer.")):
+            with self.subTest(summary=str(summary)[:40]):
+                got = m.message({"kind": "answer", "team_name": "Web", "display": "Rita", "text": "The answer.", "summary": summary})
                 self.assertEqual(got, "Web, Rita: " + said)
         started = time.monotonic()
         for odd in ("[" * 16000, "[a](" * 4000, "[a](()" * 2600, "![" * 8000, "." * 16000, "a." * 8000, "- " * 8000):

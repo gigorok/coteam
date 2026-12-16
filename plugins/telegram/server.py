@@ -148,6 +148,11 @@ def find_id(token):
         wait(1)
 
 
+def plain(text):
+    """One line without markup: a link is its words, an image is nothing."""
+    return " ".join(LINK.sub(lambda m: "" if m[1] else m[2], text).replace("**", "").replace("`", "").split())
+
+
 def gist(text):
     """The beginning of an answer's prose as one plain line of about GIST characters, "" if it has none. Passed over: a report's
     first lines, code blocks, tables, quotes, rules and images; a heading is taken only when there is no prose."""
@@ -170,7 +175,7 @@ def gist(text):
         mark = LIST_MARK.match(s)
         if mark:
             s = s[mark.end():]
-        words = " ".join(LINK.sub(lambda m: "" if m[1] else m[2], s).replace("**", "").replace("`", "").split())
+        words = plain(s)
         title = words.lstrip("#")
         if title != words and title[:1] in ("", " "):
             heading, block = heading or title.strip(), True
@@ -200,8 +205,9 @@ def message(item):
     if item.get("kind") == "needs":
         return f"{who} needs you: {item.get('text')}"
     if item.get("kind") == "answer":
-        text = item.get("text")
-        return f"{who}: {isinstance(text, str) and gist(text) or 'answered'}"
+        summary, text = item.get("summary"), item.get("text")  # the summary is the one made to be read aloud
+        said = isinstance(summary, str) and plain(summary) or isinstance(text, str) and gist(text)
+        return f"{who}: {said or 'answered'}"
     return None
 
 

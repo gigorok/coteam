@@ -793,11 +793,12 @@ def feed_items(text):
         except ValueError:
             continue
         if isinstance(e, dict) and type(e.get("id")) is int and isinstance(e.get("text"), str) and (not out or e["id"] > out[-1]["id"]):
-            out.append({k: e.get(k) if isinstance(e.get(k), str) else None for k in (*FEED_KEYS, "kind")} | {"id": e["id"], "text": e["text"]})
+            out.append({k: e.get(k) if isinstance(e.get(k), str) else None for k in (*FEED_KEYS, "kind")} | {"id": e["id"], "text": e["text"]}
+                       | ({"summary": e["summary"]} if isinstance(e.get("summary"), str) else {}))
     return out
 
 
-def feed_add(pid, fields, text, kind="cut", until=None):
+def feed_add(pid, fields, text, kind="cut", until=None, summary=""):
     """Append one item to a plugin's feed, feeds/<id>.jsonl in the root (`GET /api/plugin-feed`). Turns run in processes of their own,
     so it is a file: one lock, ids rising by one, the newest half kept when it grows. `fields` are FEED_KEYS' values, as of now (a renamed,
     fired or archived member is no lookup later). Best effort: a failure here never fails the turn, and a lock held for FEED_WAIT gives
@@ -812,7 +813,8 @@ def feed_add(pid, fields, text, kind="cut", until=None):
                 return
             old = feed_text(p)
             items = feed_items(old)
-            item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "kind": kind, **{k: fields.get(k) for k in FEED_KEYS if k != "ts"}, "text": text}
+            item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "kind": kind, **{k: fields.get(k) for k in FEED_KEYS if k != "ts"}, "text": text,
+                    **({"summary": summary} if summary else {})}
             with open_safe(p, "a") as f:
                 f.write(("\n" if old and not old.endswith("\n") else "") + json.dumps(item) + "\n")
             if p.stat().st_size > FEED_MAX:

@@ -185,14 +185,14 @@ def feed_cut(pid, name, m, msg, text, until=None):
         feed_add(pid, turn_fields(name, m, msg), text, until=until)
 
 
-def feed_event(kind, name, m, msg, text, until=None):
-    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it."""
+def feed_event(kind, name, m, msg, text, until=None, summary=""):
+    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block."""
     with contextlib.suppress(Exception):  # nothing in a plugin or its feed may fail a turn
         pids = event_plugins(kind)
         if pids:
             fields, until = turn_fields(name, m, msg), until or time.monotonic() + FEED_WAIT  # one wait for all of them
             for pid in pids:
-                feed_add(pid, fields, text[:EVENT_MAX], kind, until)
+                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary)
 
 
 # the lead's `Needs you:` status line, read as the page reads it (needsOf in app.js)
@@ -479,7 +479,8 @@ def run_turn(name, msg):
                         except (Err, OSError):
                             pass  # a lost feed row must not fail a turn whose answer is already out
                         if to == "you":
-                            feed_event("answer", name, m, msg, text, until)
+                            # the blocks were found from the end, so the last is the first in the answer
+                            feed_event("answer", name, m, msg, text, until, next(reversed(list(feed.values())), ""))
                     tell_needs()
             elif kind == "error":
                 draft = ""
