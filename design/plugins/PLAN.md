@@ -6,7 +6,7 @@ Voice was never released (v0.4.0 has none), so nothing here keeps old voice sett
 **In short.** A plugin is a folder with a `plugin.json`, at most one page script and at most one program.
 The page script runs in the page. The program runs once per call, in a process of its own. What a plugin
 changes in a turn is written in `plugin.json` as data, so no plugin code ever runs inside a turn.
-Everything is off until the human turns it on in Settings. Coteam ships `voice-input`, `spoken-summaries` and the colour
+Everything is off until the human turns it on on the Plugins page. Coteam ships `voice-input`, `spoken-summaries` and the colour
 themes `walnut`, `high-contrast` and `dusk`. With the first two off, the page has no microphone, no voice switch and no voice code.
 
 That is stage 1, and the only part planned in steps. Themes, translations and a Telegram link are designed on paper in section 6, so
@@ -40,7 +40,7 @@ that stage 1 leaves room for them. Each is a later stage of its own, and each ca
 
 | Place | What it does | Needs |
 |---|---|---|
-| `index.html:102` | Whisper and Silero tabs in Settings | a Plugins tab |
+| `index.html:102` | Whisper and Silero tabs in Settings | a Plugins page |
 | `index.html:176-178` | mic note, mic button, Conversation button | place: composer |
 | `index.html:246`, `:251`; `rail.js:15` | start, and a 3 s timer that also runs while the page is hidden | event `tick` |
 | `app.js:235-242`, `:277-282` | Voice switch and Stop voice in the bottom bar | place: status bar |
@@ -78,7 +78,7 @@ A plugin has one or more of these parts. It doesn't name its kind: core reads it
 
 **Does a data-only plugin need less trust?** A theme, yes: core checks every value, so the worst it can do is make the page hard or impossible to read.
 A translation, partly: it can't run or load anything, but it can lie, for example by swapping the words on Allow and Dismiss. A turn part alone, no: it
-gives agents instructions. So Settings will say "colours only" or "texts only" for the first two, and show the full trust note for everything else.
+gives agents instructions. So the Plugins page will say "colours only" or "texts only" for the first two, and show the full trust note for everything else.
 A plugin with `theme` or `strings` may have no other part, or core refuses it. Otherwise "colours only" would not be true.
 
 ### Files
@@ -175,7 +175,7 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
 One file per plugin, so a busy one can't push out another's items. Each item has a `kind`, in stage 1 always `"cut"`; readers skip kinds they don't know.
-Any error in all this (a bad manifest, no `plugins.json`) means no note. The turn goes on; Settings lists a broken plugin with its reason.
+Any error in all this (a bad manifest, no `plugins.json`) means no note. The turn goes on; the Plugins page lists a broken plugin with its reason.
 
 ### Page side
 
@@ -239,7 +239,7 @@ They are the built-in engine of each plugin; Silero and Whisper are the better o
   state, the queue, the window lock and the conversation: about 360 lines of `chat.js`, all but the two engines.
 - The browser's recognition may send audio to its maker's service. Off until turned on is the better default.
 
-The cost: nobody sees a mic or a voice switch until they find the plugins in Settings. No released version had them, so nobody loses anything.
+The cost: nobody sees a mic or a voice switch until they find the Plugins page. No released version had them, so nobody loses anything.
 
 ### Room left for later
 
@@ -269,9 +269,9 @@ plugin can use another if it is there, but can't require it).
 
 **What a plugin may do: everything the human can.** The page part runs in coteam's page and can call every API, including the one
 that starts agents. The program runs as the human's user. Turning a plugin on is the same trust as installing any
-program, and Settings says so, with the folder's path, next to the switch. There is no cheap way around this (see section 7).
+program, and the Plugins page says so, with the folder's path, next to the switch. There is no cheap way around this (see section 7).
 
-**Installing** is copying a folder by hand. **Turning on** is a click in Settings. Neither has a CLI command an agent could just run.
+**Installing** is copying a folder by hand. **Turning on** is a click on the Plugins page. Neither has a CLI command an agent could just run.
 
 | | Sandboxed team | Sandbox off (the default) |
 |---|---|---|
@@ -287,7 +287,7 @@ would not help either, as the same agent can rewrite the hash. The README will s
 |---|---|
 | Bad `plugin.json`, wrong `api` | listed with the reason, can't be on; the others work |
 | `server.py` crashes or hangs | that call fails, at the latest at its timeout |
-| Page script fails to load or at start | caught; shown in Settings and once on the page |
+| Page script fails to load or at start | caught; shown on the Plugins page and once on the page |
 | A handler throws | caught, named, skipped |
 | A bad turn part | no note; the turn runs |
 | A page script loops forever | **not caught**: the page freezes. `/?plugins=off` opens it without plugins; in the Mac app, set `"on": false` in `plugins.json` |
@@ -342,8 +342,8 @@ For no gap at all, hold the merge of step 3 until 4 to 7 are ready; the price is
 
 1. **Before merging step 3:** write down the two Silero paths and the two Whisper paths (Settings > Silero, Settings > Whisper). Those tabs go in
    step 3. The paths also stay in `config.json` until the first app setting saved after step 5.
-2. **After step 6:** Settings > Plugins > Spoken summaries: paste Python and Model, then turn it on. The browser still knows the chosen voice.
-3. **After step 7:** Settings > Plugins > Voice input: paste Program (empty means `whisper-cli` from PATH) and Model, turn it on.
+2. **After step 6:** Plugins > Spoken summaries: paste Python and Model, then turn it on. The browser still knows the chosen voice.
+3. **After step 7:** Plugins > Voice input: paste Program (empty means `whisper-cli` from PATH) and Model, turn it on.
 4. Any time after step 4, if wanted: delete `spoken.jsonl` and `spoken.jsonl.lock` in the data folder. Nothing reads them any more.
 
 ### The steps of stage 1
@@ -374,7 +374,7 @@ Each step leaves main working. After a merge that touches Python, restart coteam
   `api` and bad id listed with a reason; a call works, crashes, times out (children killed), is `busy:`; no files served while off;
   a symlinked file refused; the locked paths in both CLIs' sandbox settings; an unknown key refused by name; a save keeps entries core doesn't know.
 
-**Step 2. Plugin core on the page.** The loader, the `coteam` object, the three places, the events, Settings > Plugins (switch, fields,
+**Step 2. Plugin core on the page.** The loader, the `coteam` object, the three places, the events, the Plugins page (switch, fields,
 errors, the trust note). Today's voice stays and doesn't use any of it.
 - **Files:** `app.js`, `chat.js` (events at the places in section 1), `rail.js`, `settings.js`, `index.html`, `app.css`.
 - **Check:** node tests: each event fires once where it should; a handler that throws doesn't stop a send; two plugins in either load order,
@@ -411,7 +411,7 @@ voice, but nothing asks for it.
     `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
   - Neither program has a timeout or signal handler of its own: core's timeout kills the group and removes the call's `TMPDIR`.
     Quitting: `coteam ui` ends on SIGTERM (the Mac app) as on Ctrl+C, and kills every call in flight (`quit_calls`) and removes its folder before it exits; no call starts after that. A SIGKILL or a crash of the server can't, so its calls and folders stay.
-    Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock; a timeout is core's `<call> took over N s and was stopped`). The old `whisper` and `silero`
+    Errors are the old texts (`no such voice`, `whisper is not set up: see the Plugins page`, `busy: …` from core's lock; a timeout is core's `<call> took over N s and was stopped`). The old `whisper` and `silero`
     keys in `config.json` are ignored and the first save drops them. The page still calls the old routes until step 3.
 
 **Step 6. Plugin: spoken summaries.** `plugin.json` (the note from step 4's test plugin, which then uses this file), `page.mjs`, `page.css`, and a
@@ -473,13 +473,13 @@ The logo stays too. The Mac app sets no colours, so its title bar follows macOS;
   isn't given stays coteam's own. (A plain `:root` would give light the dark colours `app.css` doesn't set again, such as `claude`.) Empty without a theme; `no-store`.
 - The page links it (`#theme-css`) right after `app.css`, so it is there before the first paint; `/?plugins=off` removes the link, for a theme nobody can read.
   A switch shows after a reload, or when the page reads the link again.
-- In the page: Settings > General has "Colours" under Theme (coteam's own, then each theme that reads; no row without one), the same switch as in Settings > Plugins, where a theme says it is only colours in place of the trust note, with its `note`. A switch applies at once (`#theme-css` gets a new address); other windows take it on the next return to them. With `?plugins=off` the choice says themes are off.
+- In the page: Settings > General has "Colours" under Theme (coteam's own, then each theme that reads; no row without one), the same switch as on the Plugins page, where a theme says it is only colours in place of the trust note, with its `note`. A switch applies at once (`#theme-css` gets a new address); other windows take it on the next return to them. With `?plugins=off` the choice says themes are off.
 
 **What stops it loading from other sites.** A value can only be `#rgb` or `#rrggbb`: no `url()`, no names, no functions, so there is nothing to load.
 A free CSS file would be a different thing: it can hide the sandbox warning or draw a false one. Who wants that can ship a `page.css` in stage 1 already, with the full
 trust note. Fonts, sizes and backgrounds are not part of a theme.
 
-**Contract:** the 16 names, plus the new ones. Adding a name later is free; a name core drops is skipped with a note in Settings, so old themes keep working.
+**Contract:** the 16 names, plus the new ones. Adding a name later is free; a name core drops is skipped with a note on the Plugins page, so old themes keep working.
 
 ### A translation
 
@@ -536,9 +536,9 @@ With no such plugin on, nothing is written. The place read last is kept by the p
 
 | What happens | Then |
 |---|---|
-| It crashes | started again after 10 s, then 20 s, and so on up to 10 min. Settings shows "stopped" and the last lines it wrote |
+| It crashes | started again after 10 s, then 20 s, and so on up to 10 min. the Plugins page shows "stopped" and the last lines it wrote |
 | Turned off, or a setting saved | its stdin is closed: that means "stop". After 5 s TERM, then KILL, by its own process group. After a saved setting it starts again |
-| The server stops, crashes or is killed | its stdin closes by itself, and the program must end then. A hung one could stay; it keeps the lock, so Settings can say so |
+| The server stops, crashes or is killed | its stdin closes by itself, and the program must end then. A hung one could stay; it keeps the lock, so the Plugins page can say so |
 | Two servers on one data folder | only one copy runs: it holds a file lock for as long as it lives |
 | The Mac sleeps | everything waits, agents too. "Keep awake" already exists for that |
 | The app is closed | nothing runs, agents neither. Telegram keeps messages for up to 24 hours, says its documentation |
@@ -551,7 +551,7 @@ After a sleep or a restart, old messages arrive all at once. The plugin runs onl
 assistant team's lead, or to the member chosen in the plugin's settings. `/api/say` gets one new field, `via`, kept with the message, and the chat shows "via Telegram" by it. It is a note for the human, not a proof: any
 program on this Mac can call that route.
 
-**Who may write.** One numeric user id, typed into Settings, and only in a private chat. Anyone can find a bot and write to it, so everybody else gets no answer at all, and Settings shows how many
+**Who may write.** One numeric user id, typed into the plugin's settings, and only in a private chat. Anyone can find a bot and write to it, so everybody else gets no answer at all, and the Plugins page shows how many
 were refused. The plugin offers only "send a message": no hiring, no settings, no sandbox switch. Still, agents run commands, so whoever holds the unlocked phone or the Telegram account holds the team.
 
 **The token.** It goes into a file of its own, `plugin-secrets.json`, readable only by the human's user. The page is told only that it is set. The program gets it on stdin, never in its arguments.
@@ -569,7 +569,7 @@ Text goes as plain text with link previews off, or Telegram would open the links
 | Work in coteam | none | S + S + M, then S |
 | Starts and stops | by hand or with the system's own tools | with coteam |
 | New answers | reads `/api/overview` every few seconds, then a log for the full text | one feed with a cursor |
-| Settings, token | a file of its own, readable by every agent | in Settings, closed to sandboxed members |
+| the plugin's settings, token | a file of its own, readable by every agent | on the Plugins page, closed to sandboxed members |
 | Mark "via Telegram" | not possible today | yes |
 
 A separate program is the cheapest way to have it soon, and possible now. The plugin is better for everybody else, and most of its core work (the feed, the supervisor, secrets) also serves a

@@ -436,7 +436,7 @@ function toastLeads() {
 
 // Quick switcher (command palette): Cmd+K (Ctrl+K off Mac) goes to a page, a live team or an active member, and sends
 // "@member text" to one. With nothing typed, members who need you (needsYou() in rail.js) come first.
-const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Live", "#/live"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Settings", "#/settings"], ["New team", "#/new"]];
+const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activity"], ["Live", "#/live"], ["Artifacts", "#/artifacts"], ["Automations", "#/automations"], ["Plugins", "#/plugins"], ["Settings", "#/settings"], ["New team", "#/new"]];
 // to: {team, name} of the member Tab picked, as members of many teams share a name (every lead)
 // shortcut: substring match, no fuzzy ranking
 function switchItems(q, to) {
@@ -605,8 +605,8 @@ const plug = { list: [], error: null, theme: undefined, themeReads: 0, run: new 
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
 const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
-const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins tab and "Colours", if open
-// A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its card.
+const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins page and "Colours", if open
+// A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its row of the Plugins page.
 function plugBad(rec, e, what) {
   rec.last = `${what}: ${e?.message ?? e}`;
   const k = rec.id + rec.last;
@@ -727,7 +727,7 @@ async function plugStart(p) {
 }
 const plugBack = e => { e.preventDefault(); location.href = location.pathname + location.hash; };  // this page again, without ?plugins=off
 async function plugLoad() {  // when the page's scripts are done
-  if (plug.off) return void plug.bar.append(h("a", { class: "limawake muted", href: "/", onclick: plugBack, title: "Opened with ?plugins=off: no plugin is loaded. Click to open this page with them" }, "Plugins off"));
+  if (plug.off) return void plug.bar.append(h("a", { class: "limawake muted", href: "#/plugins", title: "Opened with ?plugins=off: no plugin is loaded. Click for the Plugins page" }, "Plugins off"));
   await plugRead();  // then from the newest list, which a switch made meanwhile may have changed
   plug.list.filter(p => p.on && p.parts.includes("page") && !plug.run.has(p.id)).forEach(p => plugStart(p));  // all at once; a slow one holds up nobody
 }

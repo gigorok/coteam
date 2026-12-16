@@ -527,8 +527,8 @@ function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   const was = view;
-  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
-  for (const v of ["dash", "teams", "new", "settings", "automations", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
+  view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "plugins" ? "plugins" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
+  for (const v of ["dash", "teams", "new", "settings", "automations", "plugins", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
   setTitle("coteam");
   if (view === "team") {
@@ -547,6 +547,7 @@ function route() {
   if (view === "live") poll(loadLive)(); else { liveWait = 0; $("lv-card").close?.(); }  // Back under an open card must not leave it modal and unseen; an unanswered poll isn't stale data on return
   if (view === "artifacts") artTeam = id || "";
   if (view === "new") drawNewTeam();
+  if (view === "plugins") openPlugins();
   if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);  // loaded when it opens, not polled
   if (over) { paintBlocks(); drawRail(); if (view === "automations") poll(drawAutomations)(); if (view === "activity") showJournal(was !== view); if (view === "artifacts") showArtifacts(was !== view); if (view === "dash") { if (was !== view) { nextDue = 0; nextGot = null; } drawDash(); poll(loadNext)(); } if (view === "teams") drawTeams(); if (view === "team") drawTeamHead(); }
   window.scrollTo(0, 0);

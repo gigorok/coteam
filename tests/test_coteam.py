@@ -2364,12 +2364,12 @@ over = {teams: [
   {id: "web", name: "Web team", members: [m("lead", {status_text: "idle\\nNeeds you: pick", status_ts: "1"}), m("qa", {display: "Quality Ann", answer: {ts: "9", text: "t"}})]},
   {id: "ops", name: "Ops", members: [m("lead"), m("rita", {state: "blocked", status: "blocked", last: "3"}), m("bob", {state: "failed", error: {ts: "2", text: "x"}}), m("webby")]}]};
 const got = (q, to) => switchItems(q, to).map(i => i.sub === "page" ? i.name : [i.href.slice(8), i.mark || "", ...i.text ? [i.name, i.text] : []].join(" ").trim());
-const out = {pages, every: got("  ").slice(0, 12), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
+const out = {pages, every: got("  ").slice(0, 13), web: got("WEB"), act: got("act"), ann: got("ann"), qa: got("QA"), none: got("zzz"), at: got("@le"),
   space: got("@lead "), msg: got("@Lead  hi there "), picked: got("@lead hi", {team: "web", name: "lead"}), other: got("@qa hi", {team: "ops", name: "lead"}), partial: got("@le hi")};
 view = "team"; team = "web"; out.here = got("@lead hi");
 console.log(JSON.stringify(out));"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        pages = ["Dashboard", "Teams", "Activity", "Live", "Artifacts", "Automations", "Settings", "New team"]
+        pages = ["Dashboard", "Teams", "Activity", "Live", "Artifacts", "Automations", "Plugins", "Settings", "New team"]
         self.assertEqual(out["pages"], pages)  # also before the first overview
         # newest need first; an unread answer is no need; then pages, then live teams with their members
         self.assertEqual(out["every"], ["ops/chat/rita blocked", "ops/chat/bob failed", "web/chat/lead needs", *pages, "web"])
@@ -3712,7 +3712,7 @@ $("h-cli").value = "claude";
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
         # the tabs; the editor has a route and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/plugins">Plugins</a>', html)
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>', html)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)
@@ -4952,7 +4952,7 @@ const api = async (url, body) => {
         self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c", ""], "lost": ["/tmp/found", "/tmp/found", "", "found"]})
 
     def test_page_colours_choice_switches_a_theme_at_once(self):
-        # Settings > General "Colours" under node: the same switch as the Plugins tab, /theme.css read again under a new address,
+        # Settings > General "Colours" under node: the same switch as on the Plugins page, /theme.css read again under a new address,
         # other windows' switches on coming back, picks in a row, a refused one, ?plugins=off, and what a theme's card says
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -4961,13 +4961,14 @@ const api = async (url, body) => {
 class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.hidden = false; }
   append(...k) { this.kids.push(...k.filter(n => n != null)); } replaceChildren(...k) { this.kids = []; this.append(...k); } remove() {}
   all(f) { return this.kids.flatMap(k => k.all ? [...f(k) ? [k] : [], ...k.all(f)] : []); }
+  setAttribute(k, v) { this.props[k] = v; }
   querySelectorAll() { return this.all(n => n.tag === "input"); } }
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k !== false)); if (tag === "input") Object.assign(n, { value: props.value, checked: !!props.checked, disabled: !!props.disabled }); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const els = {}, $ = id => id in els ? els[id] : (els[id] = Object.assign(new N("div"), { textContent: "", value: "" }));
 const on = {}, addEventListener = (type, f) => on[type] = f;
 const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
-let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [], plugsOpen = false;
+let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [];
 const listed = () => true, fit = () => {};
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
 const poll = fn => async () => { try { await fn(); } catch (e) { $("err").textContent = e.message; } };
@@ -5011,11 +5012,11 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
   refuse = true; await pick("warm"); out.refused = [picked(), $("err").textContent]; refuse = false; posts.length = 0;
   // two on in the list (a hand-edited plugins.json): "coteam's own" switches off both
   LIST[1].on = LIST[2].on = true; await readColours(); await pick(""); out.two = [posts.splice(0), picked(), LIST.filter(p => p.on).length];
-  // the Plugins tab: a theme's card says what it is; switching one there unticks the other and moves the radios
+  // the Plugins page: a theme's row says what it is; switching one there unticks the other and moves the radios
   LIST[2].on = true; LIST[1].note = "skipped, coteam has no such colour: `glow`"; await readColours();
   const card = p => plugCard(plug.list.find(q => q.id === p)), words = p => card(p).all(n => n.props.class === "plug-trust" || n.props.class === "muted" || n.props.class === "plug-state").map(text);
-  out.cards = [words("warm"), words("pale"), words("x").some(t => t === PLUG_TRUST)];
-  plugsOpen = true; for (const p of plug.list) els["plug-set-" + p.id] = null;
+  out.cards = [words("warm"), words("pale"), words("x").some(t => t.startsWith(PLUG_TRUST))];
+  view = "plugins"; for (const p of plug.list) els["plug-set-" + p.id] = null;
   for (const id of ["warm", "pale"]) els["plug-on-" + id] = h("input", { checked: plug.list.find(p => p.id === id).on });
   await plugSwitch("warm", true); out.synced = [els["plug-on-warm"].checked, els["plug-on-pale"].checked, picked()];
   out.note = box.all(n => n.tag === "small").map(text);
@@ -5037,7 +5038,7 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             self.assertEqual(o["refused"], [[""], "refused"])
             self.assertEqual(o["two"], [[["warm", False], ["pale", False]], [""], 0])
             warm, pale, plain = o["cards"]
-            self.assertIn("Only colours, checked by coteam: a theme runs no code.", warm)
+            self.assertIn("Only colours, checked by coteam: a theme runs no code.", " ".join(warm))
             self.assertIn("skipped, coteam has no such colour: `glow`", warm)
             self.assertNotIn("no page part", " ".join(warm + pale))  # pale is on
             self.assertTrue(plain)
@@ -5047,6 +5048,84 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             if off:
                 self.assertIn("Themes are off in this window", o["note"][1])
         self.assertIn('h("div", { class: "field", id: "colours", hidden: true })', st)
+
+    def test_page_plugins_has_its_own_page(self):
+        # the rail's page, under node: rows shut unless a plugin that is on broke, code switched on only with its trust text in view,
+        # the themes in a group of their own, and an open row (with what is typed in it) left alone by repaints
+        html, st = (ROOT / "index.html").read_text(), (ROOT / "settings.js").read_text()
+        self.assertLess(html.index('<a href="#/automations" data-view="automations">'), html.index('<a href="#/plugins" data-view="plugins">'))
+        self.assertIn('<section id="v-plugins" hidden></section>', html)
+        self.assertNotIn("#/settings/plugins", html + page_text())
+        self.assertIn('if (view === "plugins") openPlugins();', page_text())
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app = (ROOT / "app.js").read_text()
+        js = r"""
+class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.hidden = !!this.props.hidden; this.className = this.props.class || ""; }
+  append(...k) { this.kids.push(...k.filter(n => n != null)); } replaceChildren(...k) { this.kids = []; this.append(...k); } remove() {}
+  get childNodes() { return this.kids; } setAttribute(k, v) { this.props[k] = v; }
+  get textContent() { return this.kids.map(k => k.tag ? k.textContent : k).join(""); } set textContent(v) { this.kids = [v]; }
+  all(f) { return this.kids.flatMap(k => k.all ? [...f(k) ? [k] : [], ...k.all(f)] : []); } }
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k !== false && k !== 0)); if (tag === "input") Object.assign(n, { value: props.value, checked: !!props.checked, disabled: !!props.disabled }); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
+const els = {}, $ = id => els["v-plugins"]?.all(n => n.props.id === id)[0] || (els[id] ||= new N("div"));
+const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
+const addEventListener = () => {};
+let team = "t", current = "lead", topic = "", view = "plugins", tab = "chat", memAt = 0, members = [];
+const listed = () => true, fit = () => {}, guard = fn => fn, poll = fn => fn;
+const plugin = (id, extra) => ({ id, name: "N-" + id, about: "does " + id, shipped: false, path: "/p/" + id, parts: ["page"], on: false, error: null, note: null, settings: [], ...extra });
+const file = (value, found) => [{ key: "k", label: "K", type: "file", value, found }];
+let LIST = [plugin("off", { settings: file("", false) }), plugin("broke", { on: true }), plugin("fine", { on: true }),
+  plugin("bad", { about: "", parts: [], error: "needs a newer coteam" }), plugin("lost", { on: true, settings: file("/gone", false) }),
+  plugin("kept", { settings: file("/gone", false) }), plugin("warm", { parts: ["theme"] })], down = false;
+const posts = [];
+const api = async (url, body) => {
+  if (down) throw new Error("down");
+  if (body) { posts.push([body.id, body.on]); LIST.find(x => x.id === body.id).on = body.on; }
+  return { plugins: LIST.map(p => ({ ...p })), error: null };
+};
+""" + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index('// Settings > General, "Colours"')] + r"""
+function paintColours() {}
+for (const id of ["broke", "fine"]) plug.run.set(id, { id, name: id, state: "started", on: {}, nodes: [], host: el("div"), settings: {}, found: {}, err: "", last: "" });
+Object.assign(plug.run.get("broke"), { state: "failed", err: "boom", last: "failed to start: boom" });
+const page = () => $("v-plugins"), ids = () => page().all(n => n.props.class === "plug-row").map(r => r.kids[0].props.id.slice(10));
+const open = () => ids().filter(id => !$("plug-body-" + id).hidden), word = id => $("plug-sum-" + id).textContent;
+const press = id => { const box = $("plug-on-" + id); box.checked = !box.checked; return box.props.onchange({ target: box }); };
+const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-first-" + id).textContent, out = {};
+(async () => {
+  await openPlugins();
+  out.drawn = [ids(), open(), ids().map(word)];
+  out.groups = page().kids.map(k => k.tag === "ul" ? k.all(n => n.props.class === "plug").length : k.tag === "div" ? "head" : k.textContent);
+  out.about = [$("plug-open-off").textContent, $("plug-open-bad").textContent];
+  click("off"); const shown = [open(), $("plug-open-off").props["aria-expanded"]]; click("off"); out.click = [shown, open(), $("plug-open-off").props["aria-expanded"]];
+  // a press on a shut row of code only opens it, the trust text in view; the next one switches it on
+  await press("off"); out.gate = [posts.splice(0), $("plug-on-off").checked, open(), first("off"), $("plug-trust-off").textContent.startsWith(PLUG_TRUST)];
+  const field = $("plug-off-k"); field.value = "typing";
+  await press("off"); out.on = [posts.splice(0), $("plug-on-off").checked, word("off"), open(), first("off"), $("plug-off-k") === field, field.value];
+  await press("fine"); out.shutOff = [posts.splice(0), open()];
+  await press("warm"); out.theme = [posts.splice(0), word("warm"), open()];
+  // a repaint keeps what is open; a plugin that breaks while on opens once, and stays shut when the human shuts it
+  await press("fine"); posts.splice(0); click("fine");  // that press only opened the row: shut it, still off
+  LIST[2].on = true; await plugRead(); plugPaint(); const before = open();
+  plugBad(plug.run.get("fine"), new Error("bang"), "tick"); const broke = open(); click("fine"); plugPaint(); out.later = [before, broke, open(), word("fine"), $("plug-off-k") === field && field.value];
+  plug.error = "plugins.json is damaged"; down = true; await openPlugins(); out.down = [$("err").textContent, ids().length];
+  console.log(JSON.stringify(out));
+})();
+"""
+        r = subprocess.run(["node", "-e", 'const SEARCH = "";\n' + js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+        o = json.loads(r.stdout)
+        rows = ["off", "broke", "fine", "bad", "lost", "kept", "warm"]
+        self.assertEqual(o["drawn"], [rows, ["broke", "lost"], ["off", "failed", "on", "can't be used", "on", "off", "off"]])
+        self.assertEqual(o["groups"][:4], ["head", 6, "Colour themes", "Colours only. You can also choose one in Settings > General > Colours."])
+        self.assertEqual(o["groups"][4], 1)
+        self.assertEqual(o["about"], ["N-offdoes offoff", "N-badneeds a newer coteamcan't be used"])  # why it can't be used shows shut
+        self.assertEqual(o["click"], [[["off", "broke", "lost"], "true"], ["broke", "lost"], "false"])
+        self.assertEqual(o["gate"], [[], False, ["off", "broke", "lost"], "Not switched on yet: press On again to switch it on.", True])
+        self.assertEqual(o["on"], [[["off", True]], True, "on", ["off", "broke", "lost"], "", True, "typing"])
+        self.assertEqual(o["shutOff"], [[["fine", False]], ["off", "broke", "lost"]])  # switching off needs no reading
+        self.assertEqual(o["theme"], [[["warm", True]], "on", ["off", "broke", "lost"]])  # colours only: straight on
+        self.assertEqual(o["later"], [["off", "broke", "lost"], ["off", "broke", "fine", "lost"], ["off", "broke", "lost"], "on", "typing"])
+        self.assertEqual(o["down"], ["down", 7])
 
     def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
         # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no style, no calls before), and the same
@@ -8676,7 +8755,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             code, _, body = self.call("transcribe", {"audio": b64(wav), "lang": "ru-RU", **kw}, "whisper")
             return code, json.loads(body)
 
-        self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}))
+        self.assertEqual(ask(), (400, {"error": "whisper is not set up: see the Plugins page"}))
         self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
         ran = lambda: [json.loads(x) for x in Path(f"{fake}.log").read_text().splitlines()] if Path(f"{fake}.log").exists() else []
         prompt = "-h coteam, саннет"
@@ -8707,7 +8786,7 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         # a bin that isn't there, or a model that isn't a file: not set up
         for settings in ({"bin": "/nonexistent/whisper-cli", "model": str(model)}, {"bin": str(fake), "model": str(self.tmp)}):
             self.web("/api/plugin", {"id": "whisper", "on": True, "settings": settings})
-            self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}), settings)
+            self.assertEqual(ask(), (400, {"error": "whisper is not set up: see the Plugins page"}), settings)
         self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
         # no bin: whisper-cli from the PATH coteam gives the program (the server started with it)
         self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": "", "model": str(model)}})

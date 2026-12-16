@@ -32,7 +32,7 @@ def transcribe(settings, args):
         fail("settings bin and model must be paths")
     exe = shutil.which(exe)  # coteam gives the turns' PATH
     if not (exe and os.path.isfile(model)):
-        fail("whisper is not set up: see Settings")
+        fail("whisper is not set up: see the Plugins page")
     audio, lang, prompt = args.get("audio"), args.get("lang"), args.get("prompt")
     if not isinstance(lang, str) or not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*", lang):
         fail("lang must be a language tag like ru-RU")
