@@ -57,13 +57,14 @@ listed under Voice there.
   not set up); `speak {voice, text}` (up to 1000 characters) -> a WAV, one render at a time (the manifest's `wait`; a second call waits that
   long, then `busy:`). Errors, an empty render included, are the call's 400s. Where the kept model can't answer, `speak` runs
   `python -I -c SILERO_PY model speaker out.wav` as a child in the program's own process group, with no timeout of its own: core's
-  timeout (60 s) kills the whole group and removes the call's temp folder. `silero_chunks` gives the model a sentence a line, 500 characters at most (it refuses much over 1000, and a line with no
+  timeout (80 s) kills the whole group and removes the call's temp folder. `silero_chunks` gives the model a sentence a line, 500 characters at most (it refuses much over 1000, and a line with no
   letter). Tests use a fake python and load the program as a module; never torch there.
 - `server.py run` keeps `python -I -c SILERO_PY model` and answers one call at a time on `silero.sock` in the data folder (the folder and
   socket are the user's only; both ends use the name from inside the folder, as a socket's whole path must be under ~104 bytes). A call
   sends `{python, model, speaker, lines}`; the program runs only what its own settings name, and replies the WAV or closes. Between the
-  program and that Python: a `[speaker, lines]` line in, a length (4 bytes) and a WAV out, over pipes, nothing on disk. `START` 25 s to
-  load, `RENDER` 20 s an answer, `IDLE` and `RETRY` 600 s.
+  program and that Python: a `[speaker, lines]` line in, a length (4 bytes) and a WAV out, over pipes, nothing on disk. `START` 10 s to
+  load, `RENDER` 10 s an answer, `IDLE` and `RETRY` 600 s. The call gives all of it `WAIT` = `START` + `RENDER` = 20 s at most, which is
+  why its `timeout` is 80: the old way keeps 60 whatever the kept one did (the page waits 100).
 - `page.mjs` uses only the `coteam` object. Browser storage keeps the old names: `coteam.voiceon` (`1`/`0`), `coteam.voice` (a browser voice's
   `voiceURI`, or `say:Silero <name>`) and `coteam.voicelang`. The default export returns what other plugins get from
   `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `hush()` (stop what is

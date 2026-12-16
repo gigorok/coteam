@@ -20,7 +20,7 @@
   ],
   "calls": {
     "transcribe": {
-      "timeout": 60,
+      "timeout": 80,
       "wait": 0
     }
   }

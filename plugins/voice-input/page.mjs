@@ -14,8 +14,8 @@ const LANG = "coteam.miclang", MIC_ERRORS = {
 // RMS above which it is speech; a pause that ends it; how long to wait for any; the longest recording; how often the words so far are asked for.
 // shortcut: a fixed level and pauses; measure the room's noise, or make them settings, if speech is missed or a noisy room never goes quiet
 const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000, EVERY = 1800;  // a chunk comes each second: every second one
-// One request that never answers is given up after ASK_WAIT (over the call's 60 s), or no later recording gets its turn.
-const ASK_WAIT = 70000, SEND_WAIT = 30000, OTHER = "spoken-summaries";
+// One request that never answers is given up after ASK_WAIT (over the call's 80 s), or no later recording gets its turn.
+const ASK_WAIT = 90000, SEND_WAIT = 30000, OTHER = "spoken-summaries";
 const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const icon = () => svg("svg", { width: 14, height: 14, viewBox: "0 0 14 14", fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });

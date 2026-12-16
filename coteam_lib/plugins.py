@@ -1034,7 +1034,12 @@ def plugin_call(pid, call, args):
                 raise Err(f"{pid} was turned off")  # shortcut: a call already running on another server ends at its own timeout, not at the switch
             secrets = secret_state()[0]
             try:  # the settings as they are now, not as they were before the call waited
-                line = json.dumps({"settings": _settings_of(it["m"], pid, now, secrets), "args": args, "data": str(_data_dir(pid))}, allow_nan=False) + "\n"
+                req = {"settings": _settings_of(it["m"], pid, now, secrets), "args": args}
+                try:
+                    req["data"] = str(_data_dir(pid))
+                except (OSError, Err):  # can't be made or opened: only a program that needs it should suffer, so it goes without
+                    pass
+                line = json.dumps(req, allow_nan=False) + "\n"
             except (ValueError, RecursionError):
                 raise Err("the call's arguments are not JSON")
             if len(line) > CALL_IN_MAX:

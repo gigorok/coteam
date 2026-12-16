@@ -28,10 +28,10 @@ SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
 CHUNK = 500  # characters a call: the model refuses somewhere past 1000
 SOCK = "silero.sock"  # in the data folder, and used by this name from inside it: a socket's whole path must be under ~104 bytes
 IDLE = 600  # seconds with no answer to render before the loaded model is freed
-START = 25  # seconds Python has to load torch and the model
+START = 10  # seconds Python has to load torch and the model
 # shortcut: one limit for any length, so a slow machine's long answer is rendered twice; scale it with the text if that shows
-RENDER = 20  # seconds it has for one answer
-WAIT = START + RENDER + 2  # what a call waits for the program that stays; the call's own timeout (60 s) leaves the rest to load it itself
+RENDER = 10  # seconds it has for one answer; the longest answer took 3 s here, loading included; a slower machine takes more
+WAIT = START + RENDER  # all a call gives the program that stays. plugin.json's timeout is this on top of 60 s, so the old way keeps all of those
 RETRY = 600  # after a failed start, a crash or a hang, that Python and model are left alone this long: no endless restarts
 AUDIO_MAX = 64 * 1024 * 1024  # bytes of one answer's WAV; 1000 characters are under 20 MB
 
@@ -245,18 +245,25 @@ def stay():
 
 def ask(data, req):
     """The WAV from the loaded model, None if the program that stays can't say (not there, not yet, any trouble)."""
+    end = time.monotonic() + WAIT  # for all of it, not for each step: what is left of the call's time belongs to the old way
     try:
         with socket.socket(socket.AF_UNIX) as s:
+            def limit():
+                s.settimeout(max(0.001, end - time.monotonic()))
+                if time.monotonic() >= end:  # one that trickles would pass the limit of each read
+                    raise socket.timeout
+
             here = os.open(".", os.O_RDONLY)
             try:
                 os.chdir(data)
+                limit()
                 s.connect(SOCK)
             finally:
                 os.fchdir(here)
                 os.close(here)
-            s.settimeout(WAIT)
-            s.sendall(json.dumps(req).encode() + b"\n")
-            audio = b"".join(iter(lambda: s.recv(65536), b""))
+            limit()
+            s.sendall(json.dumps(req).encode() + b"\n")  # sendall's timeout is for the whole of it
+            audio = b"".join(iter(lambda: limit() or s.recv(65536), b""))
         # a whole WAV only: a program that is ended while it sends leaves half of one
         whole = len(audio) > 44 and audio[:4] == b"RIFF" and struct.unpack("<I", audio[4:8])[0] == len(audio) - 8
         return audio if whole else None

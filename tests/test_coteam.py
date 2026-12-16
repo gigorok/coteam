@@ -1282,6 +1282,13 @@ elif call == "audio":
         code, headers, body = self.web("/api/plugin-call", {"id": plugin, "call": name, "args": args})
         return code, headers["Content-Type"], body
 
+    def test_a_plugin_data_folder_that_cant_be_made_blocks_no_call(self):
+        self.calling_plugin()
+        (self.root / "plugin-data").write_text("in the way")
+        code, _, body = self.call("echo", {"text": "x"})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(sorted(json.loads(body)["req"]), ["args", "settings"])
+
     def alive(self, pid):
         try:
             os.kill(pid, 0)
@@ -5680,7 +5687,7 @@ const out = {};
 {
   const t = setup({ voice: "say:Silero baya" }); const api = await t.start(); t.feedFn = feedOf([item("Slow.")]);
   t.callFn = (name, args, signal) => name === "voices" ? Promise.resolve([]) : new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted"))));
-  await t.fire("tick"); await adv(79000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
+  await t.fire("tick"); await adv(99000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
 }
 // a browser that never says end: over a few seconds after it stops speaking
 {
@@ -8312,7 +8319,7 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertFalse(os.path.exists(tmpd.read_text().strip()), why)
         self.assertFalse(os.path.exists(last.read_text().strip()), why)
 
-    SILERO = {"speak": {"timeout": 60, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
+    SILERO = {"speak": {"timeout": 80, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
 
     def test_silero_program(self):
         fake, model = self.tmp / "python", self.tmp / "ru.pt"
@@ -8640,12 +8647,12 @@ const halfway = async () => { box = "typed"; errNode.textContent = ""; await sta
 const failed = () => [ask(), box, errNode.textContent, noteText(), mic(), submits.length];
 await halfway(); reply = busy; await quiet(); out.retry = [ask(), noteText()];
 reply = async () => ({ text: "whole" }); await fire(1000); await done(); out.retry.push(ask(), counts()[1]); cleanup();
-await halfway(); reply = busy; await quiet(); ask(); await fire(1000); now += 70001; await fire(1000); await done(); out.givenUp = failed();
+await halfway(); reply = busy; await quiet(); ask(); await fire(1000); now += 90001; await fire(1000); await done(); out.givenUp = failed();
 await halfway(); reply = busy; await quiet(); ask(); leave(); made.splice(0); await fire(1000); await done(); out.quit = [ask(), made.length, box];
 // a request that never answers: the final one is given up, and one left behind lets a later recording have its turn
-await halfway(); hold(); await quiet(); await fire(70000); await done(); out.timeout = failed();
+await halfway(); hold(); await quiet(); await fire(90000); await done(); out.timeout = failed();
 await left(); leave(); await start(); run(0.2, 100); await quiet(); out.hung = [ask()];
-reply = async () => ({ text: "new" }); await fire(70000); await done(); out.hung.push(ask(), counts()[1]);
+reply = async () => ({ text: "new" }); await fire(90000); await done(); out.hung.push(ask(), counts()[1]);
 // turned off while recording: the mic is let go at once and the words that come later are dropped; off again alone (no spoken summaries) too
 await whisper(); box = "kept"; await start(); run(0.2, 100); reply = () => new Promise(ok => free = ok); run(0, 2000); await settle();
 out.off = [noteText(), mic()]; emit("off"); out.off.push(mic(), noteText(), track.stopped > 0, box, keydown, node("micbtn").hidden); free({ text: "late" }); await done(); await settle(); out.off.push(submits.length, box);
@@ -9022,7 +9029,7 @@ console.log(JSON.stringify(out));
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
         m = json.loads((ROOT / "plugins" / "voice-input" / "plugin.json").read_text())
-        self.assertEqual((m["api"], [s["key"] for s in m["settings"]], m["calls"], "turn" in m), (1, ["bin", "model"], {"transcribe": {"timeout": 60, "wait": 0}}, False))
+        self.assertEqual((m["api"], [s["key"] for s in m["settings"]], m["calls"], "turn" in m), (1, ["bin", "model"], {"transcribe": {"timeout": 80, "wait": 0}}, False))
         self.background_api()
         by, why = self.plugins_api()
         self.assertEqual((why, by["voice-input"]["error"], by["voice-input"]["shipped"], by["voice-input"]["on"], by["voice-input"]["parts"]), (None, None, True, False, ["page", "program"]))
@@ -9126,9 +9133,11 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
 
     FAKE_CLI = """
-import json, sys
+import json, os, sys, time
 with open(__file__ + ".log", "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.path.exists(__file__ + ".sleep"):
+    time.sleep(float(open(__file__ + ".sleep").read()))
 print("From the cli.")
 """
     FAKE_SERVER = """
@@ -9168,7 +9177,7 @@ socketserver.TCPServer.allow_reuse_address = True
 socketserver.TCPServer(("127.0.0.1", int(arg("--port"))), H).serve_forever()
 """
 
-    def kept_whisper(self, pid="whisper", run=True, **timers):
+    def kept_whisper(self, pid="whisper", run=True, limit=60, **timers):
         """voice-input's program with these timers, a fake whisper-cli and whisper-server beside it, switched on."""
         d = self.tmp / "whisper.cpp"
         d.mkdir()
@@ -9182,7 +9191,7 @@ socketserver.TCPServer(("127.0.0.1", int(arg("--port"))), H).serve_forever()
             source, n = re.subn(rf"(?m)^{name} = \d+", f"{name} = {value}", source)
             self.assertEqual(n, 1, name)
         self.plugin(pid, {"api": 1, "settings": [{"key": "bin", "type": "program"}, {"key": "model", "type": "file"}],
-                          "calls": {"transcribe": {"timeout": 60, "wait": 0}}, **({"run": True} if run else {})}, server_py=source)
+                          "calls": {"transcribe": {"timeout": limit, "wait": 0}}, **({"run": True} if run else {})}, server_py=source)
         self.env["COTEAM_RUN_SECOND"] = "0.05"
         self.background_api()
         data = self.root / "plugin-data" / pid
@@ -9340,6 +9349,8 @@ if mode == "exit":
     sys.exit(1)
 if mode == "mute":
     time.sleep(60)
+if not kept and os.path.exists(__file__ + ".sleep"):
+    time.sleep(float(open(__file__ + ".sleep").read()))
 class Audio:
     def __init__(self, samples):
         self.samples = samples
@@ -9368,7 +9379,7 @@ sys.argv = ["-c", *argv]
 exec(compile(code, "silero", "exec"), {})
 """
 
-    def kept_silero(self, run=True, **timers):
+    def kept_silero(self, run=True, limit=60, **timers):
         """spoken-summaries' program with these timers and a fake Silero Python, switched on."""
         python, model = self.tmp / "python", self.tmp / "ru.pt"
         python.write_text(f"#!{sys.executable}\n{self.FAKE_TORCH}")
@@ -9379,7 +9390,7 @@ exec(compile(code, "silero", "exec"), {})
             source, n = re.subn(rf"(?m)^{name} = \d+", f"{name} = {value}", source)
             self.assertEqual(n, 1, name)
         self.plugin("silero", {"api": 1, "settings": [{"key": "python", "type": "file"}, {"key": "model", "type": "file"}],
-                               "calls": self.SILERO, **({"run": True} if run else {})}, server_py=source)
+                               "calls": {**self.SILERO, "speak": {**self.SILERO["speak"], "timeout": limit}}, **({"run": True} if run else {})}, server_py=source)
         self.env["COTEAM_RUN_SECOND"] = "0.05"
         self.background_api()
         data = self.root / "plugin-data" / "silero"
@@ -9491,6 +9502,62 @@ exec(compile(code, "silero", "exec"), {})
             return next(pid for pid, argv in reversed(w.starts()) if len(argv) == 1)
 
         self.nothing_stays_behind(w, use)
+
+    # in both: the old way alone takes 4 s of its 5, the hung loaded one takes 2 before it, and the call's timeout is 5 + their limit 4
+    def test_a_hung_whisper_server_leaves_whisper_cli_its_whole_time(self):
+        w = self.kept_whisper(limit=9, START=2, HEAR=2)
+        (w.dir / "whisper-server.mode").write_text("hang")
+        (w.dir / "whisper-cli.sleep").write_text("4")
+        self.assertEqual(w.ask(), "From the cli.")
+        self.assertEqual((len(w.starts()), len(w.runs())), (1, 1))
+
+    def test_a_hung_silero_leaves_a_new_one_its_whole_time(self):
+        w = self.kept_silero(limit=9, START=2, RENDER=2)
+        Path(f"{w.python}.mode").write_text("hang")
+        Path(f"{w.python}.sleep").write_text("4")
+        w.speak()
+        self.assertEqual(w.loads(), [1, 3])
+
+    def voice_program(self, pid):
+        spec = importlib.util.spec_from_file_location("kept_" + pid.replace("-", "_"), ROOT / "plugins" / pid / "server.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_program_that_stays_gets_one_time_limit_for_all_of_a_call(self):
+        for pid, sock in (("voice-input", "whisper.sock"), ("spoken-summaries", "silero.sock")):
+            module = self.voice_program(pid)
+            module.WAIT = 1
+            data, here = self.tmp / pid, os.getcwd()
+            data.mkdir()
+            with socket.socket(socket.AF_UNIX) as server:
+                os.chdir(data)
+                try:
+                    server.bind(sock)
+                finally:
+                    os.chdir(here)
+                server.listen(1)
+
+                def trickle():  # never silent for as long as the limit, and never done in time
+                    conn = server.accept()[0]
+                    with conn, contextlib.suppress(OSError):
+                        for _ in range(20):
+                            time.sleep(0.2)
+                            conn.sendall(b" ")
+
+                t = threading.Thread(target=trickle)
+                t.start()
+                started = time.monotonic()
+                self.assertIsNone(module.ask(str(data), {"x": "y"}), pid)
+                self.assertLess(time.monotonic() - started, 3, pid)
+                t.join(10)
+
+    def test_a_voice_call_and_its_page_leave_room_for_the_loaded_model_and_the_old_way(self):
+        for pid, call, name in (("voice-input", "transcribe", "ASK_WAIT"), ("spoken-summaries", "speak", "SPEAK_WAIT")):
+            spec = json.loads((ROOT / "plugins" / pid / "plugin.json").read_text())["calls"][call]
+            self.assertEqual(spec["timeout"], 60 + self.voice_program(pid).WAIT, pid)
+            page = int(re.search(rf"{name} = (\d+)", (ROOT / "plugins" / pid / "page.mjs").read_text())[1])
+            self.assertGreater(page, (spec["timeout"] + spec.get("wait", 0)) * 1000, pid)
 
     def test_the_programs_answer_odd_input_with_one_line(self):
         model = self.tmp / "ggml.bin"

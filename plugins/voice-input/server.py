@@ -29,8 +29,8 @@ SOCK = "whisper.sock"  # in the data folder, and used by this name from inside i
 IDLE = 600  # seconds with no recording before the loaded model is freed
 START = 10  # seconds whisper-server has to load the model and listen
 # shortcut: one limit for any length, so a slow machine's long recording is heard twice; scale it with the audio if that shows
-HEAR = 20  # seconds it has for one recording
-WAIT = START + HEAR + 2  # what a call waits for the program that stays; the call's own timeout (60 s) leaves whisper-cli the rest
+HEAR = 10  # seconds it has for one recording; 47 s of speech took 2 s here, loading included; a slower machine takes more
+WAIT = START + HEAR  # all a call gives the program that stays. plugin.json's timeout is this on top of 60 s, so whisper-cli keeps all of those
 RETRY = 600  # after a failed start, a crash or a hang, that server and model are left alone this long: no endless restarts
 ASK_MAX = 4 * 1024 * 1024  # bytes of a request to the program: 60 s of speech is under 3 MB
 
@@ -176,18 +176,25 @@ def stay():
 
 def ask(data, req):
     """What the loaded whisper-server heard, None if the program that stays can't say (not there, not yet, any trouble)."""
+    end = time.monotonic() + WAIT  # for all of it, not for each step: what is left of the call's time belongs to the old way
     try:
         with socket.socket(socket.AF_UNIX) as s:
+            def limit():
+                s.settimeout(max(0.001, end - time.monotonic()))
+                if time.monotonic() >= end:  # one that trickles would pass the limit of each read
+                    raise socket.timeout
+
             here = os.open(".", os.O_RDONLY)
             try:
                 os.chdir(data)
+                limit()
                 s.connect(SOCK)
             finally:
                 os.fchdir(here)
                 os.close(here)
-            s.settimeout(WAIT)
-            s.sendall(json.dumps(req).encode() + b"\n")
-            text = json.loads(b"".join(iter(lambda: s.recv(65536), b"")))["text"]
+            limit()
+            s.sendall(json.dumps(req).encode() + b"\n")  # sendall's timeout is for the whole of it
+            text = json.loads(b"".join(iter(lambda: limit() or s.recv(65536), b"")))["text"]
         return text if isinstance(text, str) else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None

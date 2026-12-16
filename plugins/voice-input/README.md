@@ -48,7 +48,7 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
 
 ## For the code
 
-- `plugin.json`: settings `bin` (a program, default `whisper-cli`) and `model` (a file); the call `transcribe` (`timeout` 60, `wait` 0, so a
+- `plugin.json`: settings `bin` (a program, default `whisper-cli`) and `model` (a file); the call `transcribe` (`timeout` 80, `wait` 0, so a
   second call is refused with `busy:` at once), and `"run": true`. No `turn` part.
 - `server.py` (a program per call, and one that stays; see design/plugins/PLAN.md): `transcribe {audio, lang, prompt?}` -> `{text}`; `audio` is base64 of a 16 kHz mono
   16-bit WAV, `lang` a tag (`ru-RU`; whisper gets `ru`), `prompt` up to 500 characters. Bracketed markers standing alone (`[BLANK_AUDIO]`,
@@ -58,7 +58,9 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
 - `server.py run` keeps `whisper-server` and answers one call at a time on `whisper.sock` in the data folder (the folder and socket are the
   user's only; both ends use the name from inside the folder, as a socket's whole path must be under ~104 bytes). A call sends
   `{exe, model, lang, prompt, audio}`; the program runs only what its own settings name, and replies `{text}` or closes. The call does it
-  itself with `whisper-cli` on any other outcome (`START` 10 s to load, `HEAR` 20 s a recording, `IDLE` and `RETRY` 600 s).
+  itself with `whisper-cli` on any other outcome (`START` 10 s to load, `HEAR` 10 s a recording, `IDLE` and `RETRY` 600 s).
+  The call gives all of it `WAIT` = `START` + `HEAR` = 20 s at most, which is why its `timeout` is 80: `whisper-cli` keeps 60 whatever the
+  server did (the page waits 90).
 - `page.mjs` uses only the `coteam` object. It returns nothing for others. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
   is asked through `coteam.get("spoken-summaries")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
   while the mic records, `start()` when Conversation is clicked, `read()` (true once the summary is queued; on false it asks again on a later tick) then `busy()`/`onQuiet(fn)` before listening again, `onStopped(fn)` to end
