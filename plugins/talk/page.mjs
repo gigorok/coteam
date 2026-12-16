@@ -55,7 +55,7 @@ export default function (coteam) {
   // ---------- the loop ----------
   function start() {
     const s = cur = { ctl: new AbortController(), id: null, talk: null, rec: null, taken: false, answering: false, again: false, paused: "", chat: false,
-      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null, seen: false };
+      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
     // again: listen once nothing is being read, Talk's own or a summary
@@ -93,7 +93,6 @@ export default function (coteam) {
     p.then(talk => { if (!live(s)) shut(talk); else if (s.id === p) s.talk = talk; },
       e => { if (live(s) && s.id === p) { s.id = null; pause(s, `Talk didn't start: ${e.message}`); } });
   }
-  const inSight = () => !document.hidden && card.getClientRects().length > 0;
   function listen(s) {
     if (s.rec) return;
     const gone = missing();
@@ -102,12 +101,10 @@ export default function (coteam) {
     if (mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur) chatTook(cur); }); }  // never beside the chat's mic or Conversation
     Object.assign(s, { paused: "", chat: false, again: false, answering: false, taken: false }); set(note, "");
     if (!s.id) openTalk(s);
-    // the order's id goes with a spoken yes only if, for this very order, the read-back was spoken to its end before, or its words are in sight
-    // all the while it is recorded
+    // the order's id goes with a spoken yes only if this very order's read-back was spoken to its end before the recording began
     const o = s.order, read = o?.read, ctl = s.rec = new AbortController();
-    s.seen = inSight();
     mic.record({ pause: pauseS(), signal: ctl.signal, onTaken: () => { if (s.rec === ctl) { s.taken = true; click(); draw(); } } }).then(
-      text => { if (s.rec !== ctl) return; s.rec = null; s.tries = 0; send(s, text, o && s.order === o && (read || s.seen && inSight()) ? o.id : undefined); },
+      text => { if (s.rec !== ctl) return; s.rec = null; s.tries = 0; send(s, text, read && s.order === o ? o.id : undefined); },
       e => { if (s.rec !== ctl) return; s.rec = null; unheard(s, e); });
     draw();
   }
@@ -149,7 +146,7 @@ export default function (coteam) {
     const turn = s.turn + 1;
     try {
       const r = await ask(s, "say", { text, team: c.shown ? c.team : undefined, order });
-      if (r && (r.sent !== undefined || to)) line("sys", "", r.sent ? `Order sent${to ? ` to the lead of ${to}` : ""}.` : "Order not sent: it was dropped.");
+      if (r && (r.sent !== undefined || to)) line("sys", "", r.sent ? `Order sent${to ? ` to the lead of ${to}` : ""}.` : order ? "Order not sent: it was dropped." : "Order not sent: a spoken yes counts only after it is read to its end.");
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       if (to) line("sys", "", "The order's answer didn't come: look in the lead's chat.");
@@ -243,12 +240,11 @@ export default function (coteam) {
     e.preventDefault(); interrupt(cur);
   };
   addEventListener("keydown", onKey);
-  const onHidden = () => { if (cur && document.hidden) cur.seen = false; };
   const onLeave = () => { if (cur) pause(cur, "The page was left, so the mic is off. Press Listen to go on."); };
-  document.addEventListener("visibilitychange", onHidden); addEventListener("pagehide", onLeave);
+  addEventListener("pagehide", onLeave);
   coteam.add("settings", h("label", null, "Pause", el("small", "", "Seconds of quiet after which Talk takes what you said."),
     h("input", { type: "number", min: "0.3", max: "5", step: "0.1", value: String(pauseS()),
       onchange: e => { try { localStorage.setItem(KEY, e.target.value); } catch (x) {} e.target.value = String(pauseS()); } })));
   coteam.on("plugins", () => { const gone = missing(); if (cur && gone) needs(cur, gone); });
-  coteam.on("off", () => { close(); removeEventListener("keydown", onKey); document.removeEventListener("visibilitychange", onHidden); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
+  coteam.on("off", () => { close(); removeEventListener("keydown", onKey); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
 }

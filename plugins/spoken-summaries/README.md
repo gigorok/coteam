@@ -75,7 +75,7 @@ listed under Voice there.
   browser it has no switch and `on()` is false.
 - `say(text)`: speak this now, with the chosen voice (Silero's, or the browser's where that fails), with Read aloud on or off and no name
   before it. A promise: `true` once it has been played to its end, `false` if it was stopped (`hush()`, Stop voice, the switch turned off,
-  a pause such as a media key) or couldn't be played (a Silero clip that gets no further for 5 to 10 s is given up too). Texts given one after another play in that order, and Silero makes the next while one plays. A summary being read is cut and read
+  a pause such as a media key), couldn't be played or reported no end (a Silero clip that gets no further for 5 to 10 s is given up too). Texts given one after another play in that order, and Silero makes the next while one plays. A summary being read is cut and read
   again after them; while a microphone records they wait. `text` is at most 1000 characters for Silero (longer goes to the browser's voice).
   Call it first after a click on the page, or the browser may refuse the sound.
 - Test: `test_spoken_summaries_page` (a fake `coteam` object and faked speech, audio, Web Locks and clock), and the server tests for the feed and the note.

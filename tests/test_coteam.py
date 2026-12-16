@@ -5695,11 +5695,10 @@ const out = {};
   assert.equal(synth.spoken.length, 1); synth.speaking = false;
   await adv(4000); assert.equal(synth.spoken.length, 1); await adv(3000); assert.equal(synth.spoken.length, 2);
 }
-// say() in such a browser: heard only if it was ever speaking
+// say() in such a browser is never heard: a voice that spoke and stopped may have stopped midway
 {
   const t = setup({}); const api = await t.start(); const got = [];
-  api.say("Spoken.").then(v => got.push(v)); await flush(); await adv(2000); synth.speaking = false; await adv(6000); assert.deepEqual(got, [true]);
-  api.say("Never started.").then(v => got.push(v)); await flush(); synth.speaking = false; await adv(7000); assert.deepEqual(got, [true, false]);
+  api.say("Spoken.").then(v => got.push(v)); await flush(); await adv(2000); synth.speaking = false; await adv(6000); assert.deepEqual(got, [false]);
 }
 // one that goes on saying it speaks, or has it pending, with no end: cut after a time that grows with the text, and say() hears that it wasn't
 for (const stuck of ["speaking", "pending"]) {
@@ -8861,9 +8860,9 @@ const all = n => [n, ...n.children.flatMap(all)];
 let openDialog = null, keydown = null, timerId = 0, clicks = 0, boot_ = null;
 const store = {}, timers = new Map(), intervals = new Map(), placed = [], handlers = {}, calls = [], records = [], says = [], uses = [], mods = {}, sound = { hushed: 0, busy: false };
 globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
-const docOn = {}, winOn = {}, late = new Map(), lateMs = new Set();  // late: the calls' deadlines, which fire() doesn't run
-globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog, addEventListener: (t, f) => docOn[t] = f, removeEventListener: t => delete docOn[t] };
-const hide = v => { document.hidden = v; docOn.visibilitychange?.(); };
+const winOn = {}, late = new Map(), lateMs = new Set();  // late: the calls' deadlines, which fire() doesn't run
+globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog };
+const hide = v => document.hidden = v;
 globalThis.addEventListener = (t, f) => { if (t === "keydown") keydown = f; else winOn[t] = f; }; globalThis.removeEventListener = (t, f) => { if (keydown === f) keydown = null; if (winOn[t] === f) delete winOn[t]; };
 globalThis.setInterval = f => (intervals.set(++timerId, f), timerId); globalThis.clearInterval = id => intervals.delete(id);
 globalThis.setTimeout = (f, ms) => { if (ms >= 30000) { late.set(++timerId, f); lateMs.add(ms); } else timers.set(++timerId, f); return timerId; };
@@ -9034,34 +9033,35 @@ process.exit(0);
 """)
         self.assertEqual(out["card"], [False, "To the lead of Website:Fix the footer.Heard: tell website to fix the footerSendDon't send", 2])
         self.assertEqual(out["yes"], ["o1", True, "Order sent to the lead of Website."])
-        self.assertEqual(out["early"], [None, "Order not sent: it was dropped."])
+        self.assertEqual(out["early"], [None, "Order not sent: a spoken yes counts only after it is read to its end."])
         self.assertEqual(out["hiddenPage"], ["o1", True])  # hidden, but the read-back was spoken to its end
         self.assertEqual(out["send"], [{"talk": "T1", "order": "o1", "send": True}, True, True, "Order sent to the lead of Website."])
         self.assertEqual(out["not"], [False, True, "Order not sent to Website."])
         self.assertEqual(out["late"], [True, ["Talk: Not sent: no answer.", "Order not sent: no answer in time."]])
         self.assertEqual(out["gone"], [True, "that order is no longer waiting"])
 
-    def test_talk_yes_needs_the_words_heard_or_in_sight(self):
+    def test_talk_yes_needs_the_read_back_heard(self):
         out = self.talk_page(r"""
 const out = {};
-const offer = async spoken => { await push({ a, say: "Send?", order }, { a, end: true }); for (const s of says.splice(0)) s.done(spoken); await fire(); };
-const yes = async () => { await hear("yes"); return named("say").at(-1).order ?? null; };
+const offer = () => push({ a, say: "Send?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
+const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await fire(); };
+const yes = async () => { reply.say = async () => ({ a: ++a, sent: false }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
 button.onclick(); await settle(); await hear("tell them");
-await offer(false); out.seen = await yes();
-await offer(false); hide(true); hide(false); out.away = await yes();
-await offer(false); hide(true); out.gone = await yes(); hide(false);
-hide(true); await offer(false); hide(false); out.began = await yes();
-await offer(false); card().hidden = true; out.shut = await yes();
-await offer(true); hide(true); out.heard = await yes(); hide(false);
+await told(false); out.card = card().hidden; out.unheard = await yes();
+await told(true); hide(true); out.heard = await yes(); hide(false);
+// Escape while it is being read
+await offer(); esc(); await settle(); out.cut = await yes();
 // leaving the page stops the recording
-await offer(true); const r = rec(); winOn.pagehide(); await settle(); out.left = [r.signal.aborted, state(), note()];
-emit("off"); out.off = [Object.keys(docOn), Object.keys(winOn)];
+await told(true); const r = rec(); winOn.pagehide(); await settle(); out.left = [r.signal.aborted, state(), note()];
+emit("off"); out.off = Object.keys(winOn);
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual([out[k] for k in ("seen", "away", "gone", "began", "shut", "heard")], ["o1", None, None, None, None, "o1"])
+        unheard = [None, "Order not sent: a spoken yes counts only after it is read to its end."]
+        self.assertEqual((out["card"], out["unheard"], out["cut"]), (False, unheard, unheard))
+        self.assertEqual(out["heard"], ["o1", "Order not sent: it was dropped."])
         self.assertEqual(out["left"], [True, "Paused", "The page was left, so the mic is off. Press Listen to go on."])
-        self.assertEqual(out["off"], [[], []])
+        self.assertEqual(out["off"], [])
 
     def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
         out = self.talk_page(r"""
