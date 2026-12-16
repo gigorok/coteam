@@ -616,6 +616,9 @@
   :root[data-theme=light] .entry[style] { --who: hsl(var(--hue) 65% 36%); }
   .entry.msg, .entry.reply, .entry.error { display: flow-root; padding: 7px max(44px, 100% - 112px - 80ch) 7px 112px; }  /* a row; the name and time sit in the left gutter, the text stops at 80ch */
   .entry:is(.msg, .reply, .error) > .meta { float: left; width: 84px; margin-left: -96px; text-align: right; text-wrap: balance; }  /* balance: "Jan 1, / 01:00 AM" */
+  /* a message that came through a plugin: beside "you", so it adds no line. Only that line grows leftwards to hold it: the time wraps as before */
+  .via { font: 400 10px/1 var(--sans); color: var(--muted); }
+  .entry .who:has(> .via) { margin-left: -8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .entry.you { padding-left: 109px; background: color-mix(in srgb, var(--focus) 10%, var(--panel)); border-left: 3px solid var(--focus); }
   .entry .acts { float: right; display: flex; gap: 4px; margin-left: 12px; font-size: 12px; line-height: 18px; }
   .entry :is(.reply-btn, .pin-btn, .mv-btn) { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
