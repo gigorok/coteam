@@ -16320,7 +16320,7 @@ console.log(JSON.stringify(out));
         self.wait_for(lambda: self.orders_in(), "the lead to get it")
         entry = self.orders_in()[0]
         self.assertEqual(entry["via"], "talk")
-        self.assertEqual(entry["text"], "check the tests\n\n(Talk, by voice; heard: “ORDER:main:check the tests”)")
+        self.assertEqual(entry["text"], "check the tests")  # what was read back and confirmed, and no word more
         reply, _ = self.heard("да", order=oid)  # the same yes again sends nothing
         self.assertNotIn("sent", reply)
         self.assertEqual(self.call("order", {"talk": self.tid, "order": oid, "send": True}, "talk")[0], 400)
@@ -16361,6 +16361,18 @@ console.log(JSON.stringify(out));
         reply, items = self.heard("send", order=oid)
         self.assertEqual((reply["sent"], self.said(items)), (False, ["Not sent: that team is gone."]))
         self.assertEqual(self.orders_in("web"), [])
+        self.coteam("restore", "web")
+
+        def order():
+            _, items = self.heard("ORDER:web:deploy it")
+            return next(i for i in items if "order" in i)["order"]["id"]
+        oid = order()
+        self.coteam("archive", "web")
+        self.coteam("restore", "web")  # a fresh lead under the same id: not the one the words were read for
+        reply, items = self.heard("send", order=oid)
+        self.assertEqual((reply["sent"], self.said(items)), (False, ["Not sent: that team is gone."]))
+        self.assertEqual(self.orders_in("web"), [])
+        self.assertTrue(self.heard("send", order=order())[0]["sent"])
 
     def test_talk_says_so_when_haiku_dies_hangs_or_has_tools(self):
         self.talk_on()
@@ -16440,6 +16452,65 @@ console.log(JSON.stringify(out));
             talk.order_from(job, '<order team="web">de‮ploy​ now</order>', overview)
         self.assertEqual(talk.out[0]["say"], "One order at a time: nothing is sent.")
         self.assertEqual(talk.order["text"], "deploy now")
+
+    def talk_module(self, api):
+        """The program's Talk with `api` for coteam and no worker: (the module, the Talk, its id)."""
+        m = self.program_module("talk")
+        talk = m.Talk("", "no-such-claude")
+        talk.api = api
+        return m, talk, talk.call("open", {})["talk"]
+
+    def test_talk_keeps_a_questions_answer_when_a_result_or_a_lapse_comes_meanwhile(self):
+        feed = {"next": 1, "items": [{"team": "web", "member": "lead", "kind": "answer", "text": "done"}]}
+        _, talk, tid = self.talk_module(lambda path, body=None: feed if "plugin-feed" in path else {"teams": []})
+
+        def ask(content, on_text):
+            talk.handed.add("web")
+            talk.poll(tid, 0)  # a poll comes back while Haiku answers
+            talk.order = {"id": "o", "team": "web", "lang": "en", "until": -1}
+            talk.next({"talk": tid})  # and an order lapses
+            return "Yes."
+        talk.haiku.start, talk.haiku.ask = lambda talk: None, ask
+        a = talk.call("say", {"talk": tid, "text": "hello"})["a"]
+        talk.turn(talk.question)
+        self.assertEqual([(i.get("say"), i.get("end")) for i in talk.out if i["a"] == a], [("Yes.", None), (None, True)])
+        self.assertGreater(min(i["a"] for i in [*talk.out, *talk.results] if i["a"] != a), a)  # the page keeps those too
+
+    def test_talk_loses_no_answer_that_comes_before_the_send_is_resolved(self):
+        fail = []
+
+        def api(path, body=None):
+            if path == "/api/overview":
+                return {"teams": [{"id": "api", "members": [{"name": "lead"}]}]}
+            if body:
+                talk.poll(tid, talk.cursor)  # the lead has answered before coteam's reply to the order is here
+                if fail:
+                    raise m.Failed("no")
+                return {}
+            return {"next": 7, "items": [{"team": "api", "member": "lead", "kind": "answer", "text": "done"}]}
+        m, talk, tid = self.talk_module(api)
+        talk.handed, talk.cursor = {"web"}, 3  # another team was given work before
+        order = {"team": "api", "lead": None, "text": "go", "heard": "go", "lang": "en"}
+        fail.append(True)
+        self.assertFalse(talk.send(order, 1, tid))
+        self.assertEqual((talk.handed, talk.cursor), ({"web"}, 3))
+        fail.clear()
+        self.assertTrue(talk.send(order, 2, tid))
+        self.assertEqual((talk.cursor, list(talk.results)), (3, []))  # not read past while unresolved
+        talk.poll(tid, talk.cursor)
+        self.assertEqual([j["result"] for j in talk.results], ["api"])
+
+    def test_talk_leaves_nothing_behind_when_claude_code_does_not_start(self):
+        m = self.program_module("talk")
+        program, scratch = self.tmp / "nobin", self.tmp / "scratch"
+        program.write_text("#!/nonexistent\n")
+        program.chmod(0o755)
+        scratch.mkdir()
+        haiku = m.Haiku(str(program))
+        with unittest.mock.patch.object(m.tempfile, "tempdir", str(scratch)), self.assertRaises(OSError):
+            haiku.start("t")
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertTrue(haiku.err.closed)
 
 if __name__ == "__main__":
     unittest.main()

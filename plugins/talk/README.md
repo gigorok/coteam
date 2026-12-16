@@ -16,6 +16,8 @@ errors, the start of each member's last answer) goes to Claude, on the same logi
   result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
   (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
   the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+- The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
+  then (archived and restored, or made anew under the same id) is not sent.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see and confirm.
 - The talk itself is saved nowhere. Orders and answers are in the leads' chats.
 
@@ -52,7 +54,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 |---|---|
 | `{}` | nothing yet, call again |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
-| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. Keep `id` for `say`/`order` |
+| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |

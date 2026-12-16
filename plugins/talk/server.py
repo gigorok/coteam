@@ -45,11 +45,11 @@ SAY = {
     "ru": {"read": "Лиду команды «{team}»: {words} Отправить?", "sent": "Передал, расскажу.", "not": "Не отправил.",
            "late": "Не отправил: не дождался ответа.", "gone": "Не отправил: такой команды больше нет.", "fail": "Не отправил: {why}",
            "one": "По одному поручению за раз: ничего не отправлено.", "bad": "Ничего не отправлено: повторите поручение.",
-           "back": "Лид команды «{team}» ответил, ответ в чате.", "heard": "(Talk, голосом; услышано: «{heard}»)"},
+           "back": "Лид команды «{team}» ответил, ответ в чате."},
     "en": {"read": "To the lead of {team}: {words} Send?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
            "late": "Not sent: no answer in time.", "gone": "Not sent: that team is gone.", "fail": "Not sent: {why}",
            "one": "One order at a time: nothing is sent.", "bad": "Nothing is sent: say the order again.",
-           "back": "The lead of {team} has answered; it is in the chat.", "heard": "(Talk, by voice; heard: “{heard}”)"},
+           "back": "The lead of {team} has answered; it is in the chat."},
 }
 SYSTEM = """You are the voice assistant of a person who runs teams of coding agents. You are heard, not read: answer in the language of
 what was said, plainly, in 1-3 short sentences, the first of at most eight words, with no lists, paths, ids, code or markup.
@@ -100,6 +100,11 @@ def live(overview):
     """{id: team} of the teams that can be asked about and ordered: not archived or unreadable, with a lead."""
     return {t["id"]: t for t in overview["teams"]
             if not t.get("archived") and not t.get("unreadable") and any(m["name"] == "lead" for m in t["members"])}
+
+
+def lead_of(team):
+    """What tells a team's lead from a fresh one under the same team id (restored, or made anew): its session."""
+    return next(m for m in team["members"] if m["name"] == "lead").get("session")
 
 
 def ago(ts, now):
@@ -184,10 +189,15 @@ class Haiku:
         self.dir = tempfile.mkdtemp(prefix="coteam-talk-")
         self.err = tempfile.TemporaryFile()
         self.buf, self.turns, self.talk = b"", 0, talk
-        self.p = subprocess.Popen([exe, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-                                   "--disable-slash-commands", "--no-session-persistence", "--system-prompt", SYSTEM,
-                                   "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"],
-                                  cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
+        try:
+            self.p = subprocess.Popen([exe, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                                       "--disable-slash-commands", "--no-session-persistence", "--system-prompt", SYSTEM, "--input-format",
+                                       "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"],
+                                      cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
+        except (OSError, ValueError):
+            self.err.close()
+            shutil.rmtree(self.dir, ignore_errors=True)
+            raise
 
     def stop(self):
         p, self.p = self.p, None
@@ -247,6 +257,8 @@ class Talk:
     """The one Talk there is: `open` ends the one before it. Everything here is under `cv`, but the calls to coteam and Haiku."""
     id = None
     a = 0  # numbers the answers
+    asked = 0  # the `a` of the latest say or order: results and lapsed orders take numbers of their own, past it
+    sending = 0  # orders posted and not yet replied to
 
     def __init__(self, url, program):
         self.url, self.haiku = url, Haiku(program)
@@ -317,6 +329,7 @@ class Talk:
         """The waiting order, which this call ends one way or the other, and the new answer's number. Under cv."""
         order, self.order = self.order, None
         self.a += 1
+        self.asked = self.a
         self.out.clear()
         self.question = None
         return order, self.a
@@ -369,17 +382,20 @@ class Talk:
     def send(self, order, a, talk):
         """The order, which the human has said yes to, to the team's lead. True once coteam has taken it."""
         key, why = "sent", ""
+        with self.cv:
+            self.sending += 1  # the lead's answer can be in the feed before coteam has replied, and its team not yet in `handed`
         try:
-            if order["team"] not in live(self.api("/api/overview")):
+            team = live(self.api("/api/overview")).get(order["team"])
+            if not team or lead_of(team) != order["lead"]:
                 key = "gone"
             else:
                 if not self.handed:  # what the lead answers from here on is told
                     self.cursor = self.api("/api/plugin-feed?id=talk")["next"]
-                heard = SAY[order["lang"]]["heard"].format(heard=order["heard"][:1000])
-                self.api("/api/say", {"team": order["team"], "name": "lead", "text": f"{order['text']}\n\n{heard}", "via": "talk"})
-        except (Failed, KeyError, TypeError) as e:
+                self.api("/api/say", {"team": order["team"], "name": "lead", "text": order["text"], "via": "talk"})  # no word more than read back
+        except Exception as e:  # whatever it was: `sending` must come down, or no result is ever told
             key, why = "fail", str(e)
         with self.cv:
+            self.sending -= 1
             if talk == self.id:
                 if key == "sent":
                     self.handed.add(order["team"])
@@ -427,8 +443,8 @@ class Talk:
         except (Failed, KeyError, TypeError, ValueError):
             return  # the cursor stays: asked again
         with self.cv:
-            if talk != self.id:
-                return
+            if talk != self.id or self.sending:
+                return  # the cursor stays: asked again
             self.cursor = after
             by = {}
             for i in items:
@@ -477,7 +493,7 @@ class Talk:
         done = 0
 
         def current():  # under cv: a new question or a new Talk leaves an old answer unsaid
-            return talk == self.id and (bool(result) or a == self.a)
+            return talk == self.id and (bool(result) or a == self.asked)
 
         def put(*new):
             with self.cv:
@@ -537,7 +553,7 @@ class Talk:
             key = "bad"
         else:
             self.order = {"id": secrets.token_hex(4), "team": m[1], "team_name": str(team.get("name") or m[1]), "text": words,
-                          "heard": job["heard"], "lang": self.lang, "until": None}
+                          "heard": job["heard"], "lang": self.lang, "until": None, "lead": lead_of(team)}
             end = "" if words[-1] in ".!?…" else "."
             self.out.append({"a": job["a"], "say": SAY[self.lang]["read"].format(team=self.order["team_name"], words=words + end),
                              "order": {k: self.order[k] for k in ("id", "team", "team_name", "text", "heard")}})
