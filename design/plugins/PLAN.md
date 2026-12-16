@@ -72,7 +72,7 @@ A plugin has one or more of these parts. It doesn't name its kind: core reads it
 | Page part | `page.mjs`, `page.css` | in the page | stage 1 |
 | Turn part | `turn` in the manifest | no: text for the agent, checked by core | stage 1 |
 | Program per call | `server.py` and `calls` | a process per call | stage 1 |
-| Theme | `theme` in the manifest | no: checked colours | later |
+| Theme | `theme` in the manifest | no: checked colours | stage 2 |
 | Translation | `strings` in the manifest, and `strings.json` | no: checked texts | later |
 | Long-running program | `server.py` and `run` | a process that stays | later |
 
@@ -127,7 +127,7 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 
 - `api`: must equal core's number, else the plugin is listed as "made for another coteam" and can't be on. It rises only when something that
   exists changes its meaning, not when something is added.
-- A key or setting type that core doesn't know: the plugin is listed as "needs a newer coteam: `theme`" and can't be on. Never ignored
+- A key or setting type that core doesn't know: the plugin is listed as "needs a newer coteam: `strings`" and can't be on. Never ignored
   quietly, so a plugin made for a later version never half works in an earlier one.
 - `settings` types: `file` (absolute path) and `program` (absolute path or a bare name looked up on PATH, with a
   `default`). Core draws the fields, checks them when saving, and tells the page which ones were found. That
@@ -136,7 +136,7 @@ and changes any app setting would lose every plugin's switch and paths. The cost
   refuse at once with `busy:` (Whisper). `reply` is JSON (the default) or an `audio/…` type. At most 120 s. The name `run` is refused: it is kept
   for long-running programs.
 - As built in step 1: `GET /api/plugins` answers `{plugins: [...], error}` (`error` = why `plugins.json` is damaged, else null; each plugin has
-  `id, name, about, shipped, path, parts, on, error, settings`); `name`, `about` and a setting's `default` are optional; a call's `timeout`
+  `id, name, about, shipped, path, parts, on, error, note, settings`); `name`, `about` and a setting's `default` are optional; a call's `timeout`
   is optional (default 30, at most 120) and `wait` too (default 0); a setting is `{key, label, type, hint, value, found, default?}`.
 
 ### Server side: a separate program per call
@@ -460,11 +460,22 @@ have no colours of their own. About 45 colours in `app.css` are still fixed. Abo
 variables. The rest can stay: shadows, the picture viewer (dark on purpose), and the members' own colours (`:611-612`), which work on any dark or light background.
 The logo stays too. The Mac app sets no colours, so its title bar follows macOS; it doesn't follow today's Light and Dark choice either.
 
-**How it reaches the page.** Core writes the style sheet itself: `GET /theme.css` holds `:root { --bg: … }` for the theme that is on, and is linked right
-after `app.css`. So it is there before the first paint, with no change to the early script and no flash. A choice of "Colours" beside Auto, Light and
-Dark in Settings is the same switch as in Settings > Plugins; only one theme can be on. `/?plugins=off` leaves the link out, for a theme nobody can read.
+**As built (the server's half).**
 
-**What stops it loading from other sites.** A value must be `#rgb` or `#rrggbb`, checked by the server. No `url()`, no names, no functions, so there is nothing to load.
+- `theme` takes `dark` and/or `light`, each `{name: colour}`. The names are `THEME_COLOURS` in `coteam_lib/plugins.py`: the colour variables of `app.css`'s
+  `:root` (a test compares the two, so a new variable goes into the tuple). A value is `#rgb` or `#rrggbb` and nothing else, checked for every name, known or not.
+  A bad value or shape refuses the plugin; a key beside `dark` and `light` "needs a newer coteam"; an unknown colour name is skipped and named in the entry's `note`.
+- A theme has no other part: with `settings`, `calls`, `turn`, `page.mjs`, `page.css` or `server.py` it is refused, naming them.
+- `GET /api/plugins`: a theme is an entry with `parts: ["theme"]`; a picker needs its `id`, `name`, `on` and `note` (`note` is null when there is nothing to say).
+- `POST /api/plugin` turning a theme on turns every other theme off in the same save, also one whose folder is broken or gone just then: the entry of a theme that was
+  switched on carries `"theme": true`. Two switched on by hand: the first folder wins, and the list says the same. Older versions keep the entry and the mark as they are.
+- `GET /theme.css` is written by core from the checked values: `:root:not([data-theme=light])` for dark and `:root[data-theme=light]` for light, so a colour that
+  isn't given stays coteam's own. (A plain `:root` would give light the dark colours `app.css` doesn't set again, such as `claude`.) Empty without a theme; `no-store`.
+- The page links it (`#theme-css`) right after `app.css`, so it is there before the first paint; `/?plugins=off` removes the link, for a theme nobody can read.
+  A switch shows after a reload, or when the page reads the link again.
+- Still to do in the page: a choice of "Colours" beside Auto, Light and Dark in Settings (the same switch as in Settings > Plugins), and "colours only" there instead of the trust note.
+
+**What stops it loading from other sites.** A value can only be `#rgb` or `#rrggbb`: no `url()`, no names, no functions, so there is nothing to load.
 A free CSS file would be a different thing: it can hide the sandbox warning or draw a false one. Who wants that can ship a `page.css` in stage 1 already, with the full
 trust note. Fonts, sizes and backgrounds are not part of a theme.
 

@@ -741,7 +741,7 @@ class CoteamTest(unittest.TestCase):
             "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y"}}, "cut": "voice"}}
         self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
         self.plugin("css-only", {"api": 1}, page_css="a{}")
-        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "theme": {"bg": "#fff"}, "strings": {}},
+        bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "events": [], "strings": {}},
                "newer-type": {"api": 1, "settings": [{"key": "k", "type": "secret"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
                "run-call": {"api": 1, "calls": {"run": {}}}, "bool-timeout": {"api": 1, "calls": {"a": {"timeout": True}}},
                "long-timeout": {"api": 1, "calls": {"a": {"timeout": 121}}}, "html-reply": {"api": 1, "calls": {"a": {"reply": "text/html"}}},
@@ -778,7 +778,7 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual([(s["key"], s["type"], s["value"], s["found"]) for s in by["good"]["settings"]], [("model", "file", "", False), ("bin", "program", "python3", True)])
         errors = {p: x["error"] for p, x in by.items()}
         for pid, text in {"bad-api": "made for another coteam (api 2", "bool-api": "api must be a number", "no-api": "api must be a number",
-                          "newer": "needs a newer coteam: `strings`, `theme`", "newer-type": "needs a newer coteam: `type secret`",
+                          "newer": "needs a newer coteam: `events`, `strings`", "newer-type": "needs a newer coteam: `type secret`",
                           "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
                           "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
                           "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
@@ -874,6 +874,112 @@ class CoteamTest(unittest.TestCase):
         self.assertIn("plugins.json", self.plugins_api()[1])
         self.assertEqual(self.web("/api/plugin", {"id": "one", "on": True})[0], 400)
         self.assertFalse((self.tmp / "elsewhere.json").exists())
+
+    def theme_css(self):
+        status, headers, body = self.web("/theme.css")
+        self.assertEqual((status, headers["Content-Type"], headers["Cache-Control"], headers["X-Content-Type-Options"]),
+                         (200, "text/css; charset=utf-8", "no-store", "nosniff"))  # never a stale one after a switch
+        return body.decode()
+
+    def test_a_theme_is_checked_colours_and_nothing_else(self):
+        source = (ROOT / "coteam_lib" / "plugins.py").read_text()
+        known = re.findall(r'"([\w-]+)"', re.search(r"^THEME_COLOURS = \((.*)\)$", source, re.M)[1])
+        root = re.search(r":root \{(.*?)\}", (ROOT / "app.css").read_text(), re.S)[1]
+        self.assertEqual(sorted(known), sorted(re.findall(r"--([\w-]+):\s*#", root)))  # a new colour in app.css goes into the tuple
+        theme = lambda t: {"api": 1, "theme": t}
+        values = {"url": "url(http://x/y)", "name": "red", "rgba": "rgba(0,0,0,.5)", "eight": "#11223344", "four": "#1234", "newline": "#fff\n",
+                  "break": "#fff;}", "empty": "", "number": 5, "null": None, "space": " #fff", "fullwidth": "#\uff11\uff12\uff13"}
+        for pid, v in values.items():
+            self.plugin(f"v-{pid}", theme({"dark": {"bg": v}}))
+        self.plugin("v-unknown", theme({"dark": {"glow": "url(x)"}}))  # an unknown name's value is checked too
+        for pid, t in {"s-list": [], "s-empty": {}, "s-half": {"dark": "#fff"}, "s-flat": {"bg": "#fff"}, "s-null": None}.items():
+            self.plugin(pid, theme(t))
+        ok = theme({"dark": {"bg": "#000"}})
+        for part in ("settings", "calls", "turn"):
+            self.plugin(f"p-{part}", {**ok, part: [] if part == "settings" else {}})
+        for part in ("page_mjs", "page_css", "server_py"):
+            self.plugin(f"p-{part.replace('_', '-')}", ok, **{part: "x"})
+        self.background_api()
+        by, _ = self.plugins_api()
+        for pid in values:
+            self.assertEqual(by[f"v-{pid}"]["error"], "theme.dark.bg must be #rgb or #rrggbb", pid)
+        self.assertEqual(by["v-unknown"]["error"], "theme.dark.glow must be #rgb or #rrggbb")
+        for pid, text in {"s-list": "dark and/or light", "s-empty": "dark and/or light", "s-half": "theme.dark must be an object",
+                          "s-flat": "needs a newer coteam: `theme.bg`", "s-null": "dark and/or light", "p-settings": "no other part: `settings`",
+                          "p-calls": "no other part: `calls`", "p-turn": "no other part: `turn`", "p-page-mjs": "no other part: `page.mjs`",
+                          "p-page-css": "no other part: `page.css`", "p-server-py": "no other part: `server.py`"}.items():
+            self.assertIn(text, by[pid]["error"] or "", pid)
+        for pid in ("v-url", "v-break", "p-page-css"):
+            self.assertEqual(self.web("/api/plugin", {"id": pid, "on": True})[0], 400)
+        (self.root / "plugins.json").write_text(json.dumps({pid: {"on": True} for pid in by if not by[pid]["shipped"]}))  # by hand
+        self.assertEqual(self.theme_css(), "")  # nothing refused reaches the page
+        self.assertEqual(self.web("/plugins/p-page-css/page.css")[0], 404)
+
+    def test_one_theme_is_on_at_a_time_and_is_served_as_css(self):
+        warm = {"api": 1, "name": "Warm", "theme": {"dark": {"claude": "#A1B2C3", "bg": "#1d1916", "glow": "#fff"}, "light": {"bg": "#f7f3ec", "on-focus": "#fff"}}}
+        self.plugin("warm", warm)
+        self.plugin("night", {"api": 1, "theme": {"dark": {"bg": "#000"}}})
+        self.plugin("paper", {"api": 1, "theme": {"light": {"bg": "#fff"}}})
+        self.plugin("other", {"api": 1}, page_css="a{}")
+        self.background_api()
+        state = self.root / "plugins.json"
+        by, _ = self.plugins_api()
+        self.assertEqual((by["warm"]["parts"], by["warm"]["name"], by["warm"]["on"], by["warm"]["note"]),
+                         (["theme"], "Warm", False, "skipped, coteam has no such colour: `glow`"))
+        self.assertEqual((by["night"]["note"], by["other"]["note"], by["other"]["parts"]), (None, None, ["page"]))
+        self.assertEqual(self.theme_css(), "")
+        switch = lambda pid, on=True: self.assertEqual(self.web("/api/plugin", {"id": pid, "on": on})[0], 200)
+        ons = lambda: sorted(p for p, x in self.plugins_api()[0].items() if x["on"])
+        switch("other")
+        switch("warm")
+        dark, light = ":root:not([data-theme=light])", ":root[data-theme=light]"
+        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #1d1916; --claude: #A1B2C3; }}\n{light} {{ --bg: #f7f3ec; --on-focus: #fff; }}\n")
+        switch("night")  # in the same save: the other theme goes off, other plugins stay
+        self.assertEqual(ons(), ["night", "other"])
+        self.assertEqual(self.theme_css(), f"{dark} {{ --bg: #000; }}\n")  # dark only: nothing for light to pick up
+        switch("paper")
+        self.assertEqual((ons(), self.theme_css()), (["other", "paper"], f"{light} {{ --bg: #fff; }}\n"))
+        # a theme whose folder is broken for now goes off too, and doesn't come back on with its folder
+        (self.root / "plugins" / "paper" / "plugin.json").write_text("{")
+        switch("warm")
+        self.plugin("paper", {"api": 1, "theme": {"light": {"bg": "#eee"}}})
+        self.assertEqual(ons(), ["other", "warm"])
+        # entries and keys core doesn't know survive the switch
+        saved = json.loads(state.read_text())
+        saved["gone"] = {"on": True, "later": 1}
+        saved["night"]["later"] = [2]
+        state.write_text(json.dumps(saved))
+        switch("night")
+        saved = json.loads(state.read_text())
+        self.assertEqual((saved["gone"], saved["night"]["later"], saved["warm"]["on"]), ({"on": True, "later": 1}, [2], False))
+        # two switched on by hand: one theme, and the list says the same one
+        state.write_text(json.dumps({"night": {"on": True}, "warm": {"on": True}}))
+        self.assertEqual((ons(), self.theme_css()), (["night"], f"{dark} {{ --bg: #000; }}\n"))
+        switch("night", False)
+        switch("warm", False)
+        self.assertEqual((ons(), self.theme_css()), ([], ""))
+        switch("warm")
+        state.write_text("{")  # a damaged file turns everything off, the theme too
+        self.assertEqual(self.theme_css(), "")
+
+    def test_page_links_the_theme_after_app_css_unless_plugins_are_off(self):
+        src = (ROOT / "index.html").read_text()
+        link = '<link rel="stylesheet" href="/theme.css" id="theme-css">'
+        self.assertLess(src.index('<link rel="stylesheet" href="/app.css">'), src.index(link))
+        self.assertLess(src.index(link), src.index("</head>"))  # before the first paint: no flash
+        script = src[src.index(link) + len(link):].split("<script>")[1].split("</script>")[0]
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        js = f"""const out = [];
+for (const search of ["", "?plugins=off", "?plugins=on&x=off"]) {{
+  let removed = false;
+  const location = {{ search }}, document = {{ getElementById: id => ({{ remove: () => {{ removed = id === "theme-css"; }} }}) }};
+  {script}
+  out.push(removed);
+}}
+console.log(JSON.stringify(out));"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "[false,true,false]"), r.stderr)
 
     def test_plugin_routes_keep_the_host_origin_and_json_rules(self):
         self.plugin("one", {"api": 1})

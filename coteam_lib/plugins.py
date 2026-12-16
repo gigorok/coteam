@@ -20,7 +20,12 @@ from .roster import *
 
 PLUGIN_API = 1  # rises only when something that exists changes its meaning, not when something is added
 PLUGIN_FILES = ("page.mjs", "page.css", "server.py")  # fixed names: no path ever comes from a manifest
-PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn")
+PLUGIN_KEYS = ("api", "name", "about", "settings", "calls", "turn", "theme")
+# what a theme may set: the colour variables of app.css's :root (a test compares the two)
+THEME_COLOURS = ("bg", "panel", "raise", "line", "text", "muted", "work", "done", "block", "queue", "idle", "claude", "codex", "focus", "on-focus", "sunk")
+# half -> its selector. Dark is "not light": under a plain :root, light would get the dark colours app.css doesn't set again (claude, codex).
+THEME_HALVES = {"dark": ":root:not([data-theme=light])", "light": ":root[data-theme=light]"}
+THEME_VALUE = re.compile(r"#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?")  # no url(), names or functions: nothing to load, nothing to escape the rule
 SETTING_KEYS = ("key", "label", "type", "hint", "default")
 SETTING_TYPES = ("file", "program")
 CALL_KEYS = ("timeout", "wait", "reply")
@@ -109,6 +114,30 @@ def _path_ok(t, v):
     return isinstance(v, str) and v != "" and good_path(v) and (t == "program" or v.startswith("/"))
 
 
+def _alone(found):
+    """A theme is colours only, or Settings could not say so."""
+    raise Err("a theme may have no other part: " + ", ".join(f"`{x}`" for x in found))
+
+
+def _theme(t):
+    """A manifest's `theme` -> ({half: {name: colour}} of the names core knows, a note on the names it skipped, or None)."""
+    if not isinstance(t, dict) or not t:
+        raise Err("theme must be an object with dark and/or light")
+    if set(t) - set(THEME_HALVES):
+        _newer(f"theme.{k}" for k in set(t) - set(THEME_HALVES))
+    out, skipped = {}, set()
+    for half, colours in t.items():
+        if not isinstance(colours, dict):
+            raise Err(f"theme.{half} must be an object of colours")
+        for k, v in colours.items():
+            if not isinstance(v, str) or not THEME_VALUE.fullmatch(v):
+                raise Err(f"theme.{half}.{k[:40]} must be #rgb or #rrggbb")
+        out[half] = {k: colours[k] for k in THEME_COLOURS if k in colours}
+        skipped |= set(colours) - set(THEME_COLOURS)
+    names = [f"`{k[:40]}`" for k in sorted(skipped)]
+    return out, "skipped, coteam has no such colour: " + ", ".join(names[:10] + ["…"] * (len(names) > 10)) if names else None
+
+
 def check_manifest(m):
     """A plugin.json, parsed -> what core uses of it, or Err saying what is wrong."""
     if not isinstance(m, dict):
@@ -119,7 +148,12 @@ def check_manifest(m):
         raise Err(f"made for another coteam (api {m['api']}, this one is {PLUGIN_API})")
     if set(m) - set(PLUGIN_KEYS):
         _newer(set(m) - set(PLUGIN_KEYS))
-    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None}
+    out = {"name": _text(m.get("name", ""), "name", 60), "about": _text(m.get("about", ""), "about", 300), "settings": [], "calls": {}, "turn": None, "theme": None, "note": None}
+    if "theme" in m:
+        other = [k for k in ("settings", "calls", "turn") if k in m]
+        if other:
+            _alone(other)
+        out["theme"], out["note"] = _theme(m["theme"])
     specs = m.get("settings", [])
     if not isinstance(specs, list) or len(specs) > 20:
         raise Err("settings must be a list of at most 20")
@@ -194,10 +228,10 @@ def _open_dir(root, pid):
 
 
 def read_plugin(pid, root, shipped):
-    """One folder -> the listing's item (id, name, about, shipped, path, parts, error), plus `m`, what check_manifest took of it."""
+    """One folder -> the listing's item (id, name, about, shipped, path, parts, error, note), plus `m`, what check_manifest took of it."""
     show = pid.encode("utf-8", "replace").decode()[:60]
     it = {"id": show, "name": show, "about": "", "shipped": shipped, "path": str(root / pid).encode("utf-8", "replace").decode(),
-          "parts": [], "error": None, "m": None, "dir": root}
+          "parts": [], "error": None, "note": None, "m": None, "dir": root}
     try:
         if not NAME.fullmatch(pid):
             raise Err("not a plugin id: use a-z, 0-9 and '-', starting with a letter")
@@ -224,10 +258,13 @@ def read_plugin(pid, root, shipped):
                     have.append(f)
         finally:
             os.close(d)
+        if m["theme"] is not None and have:
+            _alone(have)
         if m["calls"] and "server.py" not in have:
             raise Err("calls need a server.py")
-        it.update(name=m["name"] or show, about=m["about"], m=m, have=have,
-                  parts=[p for p, on in (("page", any(f.startswith("page.") for f in have)), ("turn", m["turn"] is not None), ("program", "server.py" in have)) if on])
+        it.update(name=m["name"] or show, about=m["about"], note=m["note"], m=m, have=have,
+                  parts=[p for p, on in (("page", any(f.startswith("page.") for f in have)), ("turn", m["turn"] is not None), ("program", "server.py" in have),
+                                         ("theme", m["theme"] is not None)) if on])
     except Err as e:
         it["error"] = str(e)
     except Exception as e:  # one folder's check never hides the others
@@ -279,10 +316,12 @@ def _found(spec, v):
 def plugin_scan():
     """Every plugin, with `on` as plugins.json says (false for all of them when the file is damaged), and (entries, why)."""
     entries, why = plugin_state()
-    items = []
+    items, themed = [], False
     for pid, root, shipped in plugin_folders():
         it = read_plugin(pid, root, shipped)
         it["on"] = bool(not why and not it["error"] and _entry(entries, pid).get("on") is True)
+        if it["on"] and it["m"]["theme"] is not None:  # a hand-edited file may switch on two: the first one is the theme
+            it["on"], themed = not themed, True
         items.append(it)
     return items, entries, why
 
@@ -356,6 +395,15 @@ def plugin_set(pid, on=None, settings=None):
         e = dict(_entry(entries, pid))
         if on is not None:
             e["on"] = on
+        if on:
+            if it["m"]["theme"] is None:
+                e.pop("theme", None)
+            else:  # one theme at a time, in the same save; the mark also finds one whose folder is broken or gone for now
+                themes = {o["id"] for o in items if o["m"] and o["m"]["theme"] is not None}
+                for other, o in entries.items():
+                    if other != pid and isinstance(o, dict) and (other in themes or o.get("theme") is True):
+                        o["on"] = False
+                e["theme"] = True
         if new:
             s = dict(e["settings"]) if isinstance(e.get("settings"), dict) else {}
             for k, v in new.items():
@@ -367,6 +415,12 @@ def plugin_set(pid, on=None, settings=None):
     if on is False:
         stop_calls(pid)  # a call that began before the switch ends with it
     return plugins_view()
+
+
+def theme_css():
+    """GET /theme.css: the colours of the theme that is on, written here from checked values only; empty without one."""
+    theme = next((i["m"]["theme"] for i in plugin_scan()[0] if i["on"] and i["m"]["theme"] is not None), {})
+    return "".join(f"{sel} {{ {' '.join(f'--{k}: {v};' for k, v in theme[half].items())} }}\n" for half, sel in THEME_HALVES.items() if theme.get(half))
 
 
 def plugin_page(pid, name):

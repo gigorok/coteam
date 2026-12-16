@@ -146,6 +146,8 @@ def serve(port):
                     return self.reply(200, app_config())
                 if u.path == "/api/plugins":  # app-wide: every plugin, found and checked on each read
                     return self.reply(200, plugins_view())
+                if u.path == "/theme.css":  # the theme plugin that is on, else empty
+                    return self.reply(200, theme_css().encode(), "text/css; charset=utf-8", [("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")])
                 if u.path.startswith("/plugins/"):  # a plugin's page.mjs or page.css, only while it is on; anything else is one 404
                     _, _, pid, name = (u.path.split("/") + ["", ""])[:4]
                     data = plugin_page(pid, name) if u.path.count("/") == 3 else None
