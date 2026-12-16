@@ -1268,6 +1268,7 @@ elif call == "audio":
         light = re.search(r"^\s*:root\[data-theme=light\] \{(.*?)\}", css, re.S | re.M)
         names = [set(re.findall(r"(--[\w-]+):\s*#", block.group(1))) for block in (dark, light)]
         self.assertLessEqual({"--on-work", "--on-color"}, names[0])
+        self.assertIn("::placeholder { color: var(--muted); opacity: 1; }", css)  # a theme's colour, not the browser's grey
         # fixed on purpose: shadows and masks, the picture viewer, the turn map's always-dark tooltip, the members' own hues
         rest = css.replace(dark.group(0), "").replace(light.group(0), "")
         rest = re.sub(r"(box-shadow|mask(-image)?):[^;}]*", "", rest)
