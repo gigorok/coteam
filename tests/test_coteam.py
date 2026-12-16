@@ -4944,7 +4944,7 @@ const api = async (url, body) => {
 """ + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index("function drawPlugins")] + r"""
 (async () => {
   plugList(await api("/api/plugins"));
-  const card = plugCard(plug.list[0]), find = n => n.props?.id === "plug-p-k" ? n : n.kids.map(k => k && k.kids && find(k)).find(Boolean);
+  const card = plugCard(plug.list[0]), find = n => n.props?.id === "plugf-p-k" ? n : n.kids.map(k => k && k.kids && find(k)).find(Boolean);
   const input = find(card); input.value = input.props.value;
   const typ = v => { input.value = v; return input.props.onchange({ target: input }); };
   held = gate(); const g1 = held; const one = typ("/tmp/b"); await new Promise(r => setTimeout(r, 5));
@@ -5114,20 +5114,20 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
 (async () => {
   await openPlugins();
   out.drawn = [ids(), open(), ids().map(word)];
-  out.field = [$("plug-lost-k").props.value, $("plug-lost-k").props.disabled];
+  out.field = [$("plugf-lost-k").props.value, $("plugf-lost-k").props.disabled];
   out.groups = page().kids.map(k => k.tag === "ul" ? k.all(n => n.props.class === "plug").length : k.tag === "div" ? "head" : k.textContent);
   out.about = [$("plug-open-off").textContent, $("plug-open-bad").textContent];
   click("off"); const shown = [open(), $("plug-open-off").props["aria-expanded"]]; click("off"); out.click = [shown, open(), $("plug-open-off").props["aria-expanded"]];
   // a press on a shut row of code only opens it, the trust text in view; the next one switches it on
   await press("off"); out.gate = [posts.splice(0), $("plug-on-off").checked, open(), first("off"), $("plug-trust-off").textContent.startsWith(PLUG_TRUST)];
-  const field = $("plug-off-k"); field.value = "typing";
-  await press("off"); out.on = [posts.splice(0), $("plug-on-off").checked, word("off"), open(), first("off"), $("plug-off-k") === field, field.value];
+  const field = $("plugf-off-k"); field.value = "typing";
+  await press("off"); out.on = [posts.splice(0), $("plug-on-off").checked, word("off"), open(), first("off"), $("plugf-off-k") === field, field.value];
   await press("fine"); out.shutOff = [posts.splice(0), open()];
   await press("warm"); out.theme = [posts.splice(0), word("warm"), open()];
   // a repaint keeps what is open; a plugin that breaks while on opens once, and stays shut when the human shuts it
   await press("fine"); posts.splice(0); click("fine");  // that press only opened the row: shut it, still off
   LIST[2].on = true; await plugRead(); plugPaint(); const before = open();
-  plugBad(plug.run.get("fine"), new Error("bang"), "tick"); const broke = open(); click("fine"); plugPaint(); out.later = [before, broke, open(), word("fine"), $("plug-off-k") === field && field.value];
+  plugBad(plug.run.get("fine"), new Error("bang"), "tick"); const broke = open(); click("fine"); plugPaint(); out.later = [before, broke, open(), word("fine"), $("plugf-off-k") === field && field.value];
   // a double click on a shut row of code: the second press is too soon to have read anything
   posts.splice(0); await press("kept", 1000); await press("kept", 1400); out.double = [posts.splice(0), $("plug-on-kept").checked, open().includes("kept")];
   await press("kept", 1600); out.read = posts.splice(0); await press("kept", 1700); out.quickOff = posts.splice(0);
