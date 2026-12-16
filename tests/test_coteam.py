@@ -8896,6 +8896,12 @@ const order = { id: "o1", team: "website", team_name: "Website", text: "Fix the 
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
         return json.loads(res.stdout)
 
+    def test_talk_panel_stays_inside_the_details_column(self):
+        # so Send stays free while Details is open
+        right, width = re.search(r"\.talk-panel \{[^}]*?right: (\d+)px;[^}]*? width: (\d+)px", (ROOT / "plugins" / "talk" / "page.css").read_text()).groups()
+        details = re.search(r"#insp \{[^}]*? width: (\d+)px", (ROOT / "app.css").read_text()).group(1)
+        self.assertLess(int(right) + int(width), int(details))
+
     def test_talk_loop(self):
         out = self.talk_page(r"""
 const out = {};
