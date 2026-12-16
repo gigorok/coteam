@@ -14,6 +14,7 @@ import importlib.util
 import select
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import types
@@ -742,7 +743,7 @@ class CoteamTest(unittest.TestCase):
         self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
         self.plugin("css-only", {"api": 1}, page_css="a{}")
         bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "events": [], "strings": {}},
-               "newer-type": {"api": 1, "settings": [{"key": "k", "type": "secret"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
+               "newer-type": {"api": 1, "settings": [{"key": "k", "type": "colour"}]}, "newer-call": {"api": 1, "calls": {"a": {"reply": "audio/wav", "stream": True}}},
                "run-call": {"api": 1, "calls": {"run": {}}}, "bool-timeout": {"api": 1, "calls": {"a": {"timeout": True}}},
                "long-timeout": {"api": 1, "calls": {"a": {"timeout": 121}}}, "html-reply": {"api": 1, "calls": {"a": {"reply": "text/html"}}},
                "rel-path": {"api": 1, "settings": [{"key": "k", "type": "file", "default": "rel/x"}]},
@@ -778,7 +779,7 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual([(s["key"], s["type"], s["value"], s["found"]) for s in by["good"]["settings"]], [("model", "file", "", False), ("bin", "program", "python3", True)])
         errors = {p: x["error"] for p, x in by.items()}
         for pid, text in {"bad-api": "made for another coteam (api 2", "bool-api": "api must be a number", "no-api": "api must be a number",
-                          "newer": "needs a newer coteam: `events`, `strings`", "newer-type": "needs a newer coteam: `type secret`",
+                          "newer": "needs a newer coteam: `events`, `strings`", "newer-type": "needs a newer coteam: `type colour`",
                           "newer-call": "needs a newer coteam: `calls.a.stream`", "run-call": "run is reserved", "bool-timeout": "timeout must be a number",
                           "long-timeout": "timeout must be a number from 0 to 120", "html-reply": "reply must be", "rel-path": "default must be an absolute path",
                           "dup-key": "not repeated", "cut-topic": "turn.cut", "turn-list": "turn must be an object", "no-server": "calls need a server.py",
@@ -848,6 +849,67 @@ class CoteamTest(unittest.TestCase):
         (self.root / "plugins" / "two" / "plugin.json").write_text("{")
         by, _ = self.plugins_api()
         self.assertEqual((by["two"]["on"], by["two"]["error"]), (False, "plugin.json is not valid JSON"))
+
+    def test_plugin_secret_and_text_settings_keep_the_secret_in_a_file_of_its_own(self):
+        manifest = {"api": 1, "settings": [{"key": "token", "type": "secret"}, {"key": "who", "type": "text", "default": "me"}],
+                    "calls": {"say": {}, "fail": {}}}
+        # the program says what it was given, and a careless one puts it on stderr
+        program = ("import json, os, sys\nd = json.loads(sys.stdin.readline())\n"
+                   "if sys.argv[1] == 'fail':\n    sys.exit('bad token ' + d['settings']['token'] + ' ' + 'x' * 400)\n"
+                   "print(json.dumps({'got': d['settings'], 'argv': sys.argv[1:], 'env': [k for k, v in os.environ.items() if d['settings'].get('token', '-') in v]}))")
+        self.plugin("tell", manifest, server_py=program)
+        self.background_api()
+        secrets, state = self.root / "plugin-secrets.json", self.root / "plugins.json"
+        by = lambda: self.plugins_api()[0]["tell"]["settings"]  # noqa: E731
+        self.assertEqual([(x["key"], x["value"], x["found"], x.get("set")) for x in by()], [("token", "", False, False), ("who", "me", True, None)])
+        # what other versions or plugins keep there stays, and a leftover staged file doesn't lend its mode
+        secrets.write_text(json.dumps({"gone": {"k": "v"}, "tell": {"later": "l"}}))
+        staged = self.root / "plugin-secrets.json.tmp"
+        staged.write_text("")
+        staged.chmod(0o666)
+        token = "123456:AAH-secret_token"
+        code, _, body = self.web("/api/plugin", {"id": "tell", "on": True, "settings": {"token": token, "who": "4 2"}})
+        self.assertEqual(code, 200)
+        self.assertNotIn(token.encode(), body)
+        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(secrets.read_text()), {"gone": {"k": "v"}, "tell": {"later": "l", "token": token}})
+        self.assertNotIn(token, state.read_text())
+        self.assertFalse(staged.exists())
+        self.assertEqual([(x["value"], x["found"], x.get("set")) for x in by()], [("", True, True), ("4 2", True, None)])
+        self.assertNotIn(token.encode(), self.web("/api/plugins")[2])
+        # the program gets it on stdin, never as an argument or in its environment
+        code, _, body = self.web("/api/plugin-call", {"id": "tell", "call": "say"})
+        self.assertEqual((code, json.loads(body)), (200, {"got": {"token": token, "who": "4 2"}, "argv": ["say"], "env": []}))
+        code, _, body = self.web("/api/plugin-call", {"id": "tell", "call": "fail"})
+        error = json.loads(body)["error"]
+        self.assertEqual((code, error.startswith("bad token ••• x"), len(error)), (400, True, 300))
+        # a value that is no line of text is refused without being repeated; nothing changes
+        for bad in ("two\nlines", "tab\there", "nul\0", "u\u2028v", "x" * 501, 5, ["x"]):
+            for key in ("token", "who"):
+                code, _, body = self.web("/api/plugin", {"id": "tell", "settings": {key: bad}})
+                self.assertEqual((code, json.loads(body)["error"]), (400, f"{key}: give one line of at most 500 characters"), bad)
+        self.assertEqual(json.loads(secrets.read_text())["tell"]["token"], token)
+        # a damaged file is never written over, and nothing else is saved with a secret it can't take
+        good, before = secrets.read_bytes(), state.read_bytes()
+        secrets.write_bytes(b"{" + token.encode())
+        data = json.loads(self.web("/api/plugins")[2])
+        self.assertIn("plugin-secrets.json is damaged", data["error"])
+        self.assertNotIn(token, data["error"])
+        code, _, body = self.web("/api/plugin", {"id": "tell", "settings": {"token": "new-token", "who": "other"}})
+        self.assertEqual(code, 400)
+        self.assertNotIn(b"new-token", body)
+        self.assertEqual((secrets.read_bytes(), state.read_bytes()), (b"{" + token.encode(), before))
+        secrets.write_bytes(good)
+        # "" clears it
+        self.assertEqual(self.web("/api/plugin", {"id": "tell", "settings": {"token": ""}})[0], 200)
+        self.assertEqual(json.loads(secrets.read_text())["tell"], {"later": "l"})
+        self.assertFalse(by()[0]["set"])
+        # a secret has no default, and a text's default is a line too
+        self.plugin("d1", {"api": 1, "settings": [{"key": "k", "type": "secret", "default": "x"}]})
+        self.plugin("d2", {"api": 1, "settings": [{"key": "k", "type": "text", "default": "a\nb"}]})
+        got = self.plugins_api()[0]
+        self.assertIn("a secret has no default", got["d1"]["error"])
+        self.assertIn("default must be one line", got["d2"]["error"])
 
     def test_a_damaged_plugins_file_turns_everything_off_and_is_never_overwritten(self):
         self.plugin("one", {"api": 1}, page_css="a{}")
@@ -13579,6 +13641,13 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertNotIn(f"Edit(/{p}/**)", edit)
             self.assertNotIn(f'{json.dumps(str(p))}="read"', fs)
         self.assertIn(f'{json.dumps(str(home))}="write"', fs)
+        # the plugins' secrets: no writing and no reading, in either CLI (and never through the file tools)
+        for p in (r / f"plugin-secrets.json{x}" for x in ("", ".tmp", ".lock")):
+            self.assertIn(str(p), deny)
+            self.assertIn(str(p), cfg["sandbox"]["filesystem"]["denyRead"])
+            self.assertIn(f"Read(/{p})", edit)
+            self.assertIn(f"Edit(/{p})", edit)
+            self.assertIn(f'{json.dumps(str(p))}="deny"', fs)
 
     def test_local_host(self):
         m = load_coteam("coteam_mod")

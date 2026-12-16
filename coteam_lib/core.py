@@ -94,16 +94,16 @@ def dir_fd(d, make=False):
     return fd
 
 
-def open_safe(p, mode="w"):
+def open_safe(p, mode="w", perm=0o644):
     """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "r", "rb"): refuses a symlink anywhere below ROOT, a hard link, a fifo.
-    "x" creates only (FileExistsError); reading a missing file is FileNotFoundError."""
+    "x" creates only (FileExistsError); reading a missing file is FileNotFoundError. perm: of a file made now."""
     p, d = Path(p), dir_fd(Path(p).parent)
     read = mode[0] == "r"
     flags = os.O_RDONLY if read else os.O_WRONLY | os.O_CREAT | (os.O_EXCL if "x" in mode else 0) | (os.O_APPEND if "a" in mode else 0)
     try:
         for i in range(5):
             try:
-                fd = os.open(p.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=d)
+                fd = os.open(p.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, perm, dir_fd=d)
                 break
             except FileNotFoundError:  # macOS: two processes creating the same file at once can get ENOENT
                 if i == 4 or read:
@@ -274,11 +274,17 @@ def write_json(p, data, indent=None):
     replace_safe(p, json.dumps(data, indent=indent) + "\n")
 
 
-def replace_safe(p, text, tmp=None):
+def replace_safe(p, text, tmp=None, perm=None):
     """Write a file whole or not at all: a crash mid-write leaves the old file. tmp: where to stage it (default p.tmp), on p's
-    filesystem; in a folder members can't write, or one could swap in a symlink between the write and the rename."""
+    filesystem; in a folder members can't write, or one could swap in a symlink between the write and the rename.
+    perm: the file's mode, from the moment the staged file exists (a secret)."""
     tmp = Path(tmp or p.with_name(p.name + ".tmp"))
-    write_safe(tmp, text)
+    if perm is None:
+        write_safe(tmp, text)
+    else:
+        unlink_safe(tmp)  # a leftover would keep its own mode
+        with open_safe(tmp, "x", perm) as f:
+            f.write(text)
     s = dir_fd(tmp.parent)
     try:
         d = dir_fd(p.parent)

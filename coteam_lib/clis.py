@@ -177,15 +177,15 @@ def claude_cmd(name, m, prompt):
         # is locked) and hire takes no new repo (see hire). The worktree's shared .git is writable by default (commits work).
         # No local binding: it opens every localhost port, the coteam server's API included. strictAllowlist: unlisted hosts
         # are refused, not left to auto mode; the user's own allowedDomains and WebFetch(domain:) allow rules still count (merged). WebFetch would bypass the domain list, so it is off.
-        locked = [str(p) for p in sandbox_locked(git_dirs(m))]
+        locked, unread = [str(p) for p in sandbox_locked(git_dirs(m))], [str(p) for p in secret_files()]
         extra = {"sandbox": {
             "enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
             "excludedCommands": [*sandbox_list("unsandboxed"), *(f"coteam {c} *" for c in ("say", "hire", "fire", "stop", "model", "effort", "cli", "groups", "icon", "permanent"))],
             # a glob locks the name itself, so a locked folder's contents need /** too
-            "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)]},
+            "filesystem": {"denyWrite": [*locked, *(p + "/**" for p in locked if "*" in p)], "denyRead": unread},
             "network": {"allowedDomains": sandbox_list("allow_domains"), "allowLocalBinding": False, "strictAllowlist": True}},
             "permissions": {"blockWritesOutsideWorkingDirectories": True,
-                            "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**"))]}}
+                            "deny": ["WebFetch", *(f"Edit(/{p}{s})" for p in locked for s in ("", "/**")), *(f"Read(/{p})" for p in unread)]}}
     chosen = mcp_servers()
     strict = chosen == [] and not MANAGED_MCP.exists()  # "none": no MCP config loads at all, so nothing to deny
     if chosen is not None:  # unchosen servers aren't started: faster turns, fewer tool tokens
@@ -346,6 +346,7 @@ def codex_cmd(name, m, prompt):
             fs.update({p: "write" for p in (git[0], *(git[1] / d for d in ("objects", "refs", "logs")))})
             fs.update({git[0] / f: "read" for f in ("gitdir", "commondir", "config.worktree")})
         fs.update({p: "read" for p in [*sandbox_locked(None), *(wd / f for f in CONFIG_FILES)] if "*" not in str(p)})
+        fs.update({p: "deny" for p in secret_files()})  # no reading either
         net = {"enabled": True, "mode": "full", "allow_local_binding": False, "domains": {d: "allow" for d in sandbox_list("allow_domains")}}
         box = ["-c", 'default_permissions="coteam"', "-c", 'permissions.coteam.extends=":workspace"',
                "-c", f"permissions.coteam.filesystem={toml_inline({str(p): v for p, v in fs.items()})}",
