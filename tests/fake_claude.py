@@ -59,7 +59,7 @@ TASK = {"task_id": "bg1", "run_id": "r1", "task_type": os.environ.get("FAKE_BG_T
 # PICK id: the answer starts with that topic's tag, as a member filing the message writes it (PICKR: only the result does)
 pick, pickr = (re.search(rf"\b{k} ([0-9a-f]{{8}})\b", prompt) for k in ("PICK", "PICKR"))
 tag = f"<topic>{pick[1]}</topic>" if pick else ""
-answer = tag + "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "")
+answer = tag + "echo: " + prompt + ("\n\n<voice>All\ndone.</voice>\n" if "VOICEBLOCK" in prompt else "") + ("\n<aside>Aside.</aside>\n" if "ASIDEBLOCK" in prompt else "")
 final = (f"<topic>{pickr[1]}</topic>" if pickr else "") + answer + ("\n\n<voice>At the end.</voice>" if "VOICERESULT" in prompt else "")  # the block only in the result
 bg = prompt in ("[from lead]\nBGRUN", "BGRUN")  # exact: the lead's own turn on the reply quotes the word
 for event in (

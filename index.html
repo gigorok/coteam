@@ -99,7 +99,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
   </section>
   <section id="v-settings" hidden>
     <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
-    <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/whisper">Whisper</a><a role="tab" href="#/settings/silero">Silero</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/plugins">Plugins</a></div>
+    <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/plugins">Plugins</a></div>
     <form class="grid" id="app-form"></form>
     <div id="set-tpl" hidden>
       <div id="tpl-edhead" hidden><a href="#/settings/templates">← Templates</a><h2 id="tpl-title"></h2></div>
@@ -173,9 +173,6 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
               <button type="button" id="attach" class="round" aria-label="Attach files" title="Attach files (or paste or drop them on the message)"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
               <span id="tpin" class="tp-in" title="What you send here goes into this topic" hidden>in <b></b></span>
               <button type="button" id="runbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="runpop" hidden></button>
-              <span id="micnote" role="status"></span>
-              <button type="button" id="micbtn" class="round" aria-label="Speak" title="Speak (sent when you stop)" aria-pressed="false" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="1" width="4" height="7.5" rx="2"/><path d="M2.5 6.5a4.5 4.5 0 0 0 9 0M7 11v2M4.5 13h5"/></svg></button>
-              <button type="button" id="talkbtn" class="round" aria-label="Conversation" title="Conversation: talk, hear the answer, talk again. Esc or silence ends it" aria-pressed="false" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 1.5h8v6H5L2.5 9.5v-2h-1z"/><path d="M12.5 5v5.5h-1v2L9 10.5H6"/></svg></button>
               <span id="plug-composer"></span>
               <button type="button" id="ctxring" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxpop" hidden><i></i></button>
               <button id="send" class="primary round" aria-label="Send" title="Send (Enter). While the member is working, the message waits in the queue" disabled><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 13V1M2.5 5.5 7 1l4.5 4.5"/></svg></button>
@@ -244,14 +241,12 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
 <script src="/settings.js"></script>
 <script>
 if (!location.hash) history.replaceState(null, "", "#/");  // else the Dashboard link adds a second entry for the page the app opened on
-voiceSync();  // the switch was left on: follow the feed from now
 route();
 poll(loadOverview)();
 poll(plugLoad)();  // the plugins that are on, once the page's scripts are done
 const pollers = [[loadOverview, 3000], [loadMembers, 2000], [loadLog, 1000], [loadLive, 3000]];
 for (const [f, ms] of pollers) setInterval(live(poll(f)), ms);
-setInterval(poll(voiceTick), 3000);  // unlike the pollers, not paused while hidden: summaries are read there too
-setInterval(() => plugEmit("tick"), 3000);  // as voiceTick: also while hidden
+setInterval(() => plugEmit("tick"), 3000);  // unlike the pollers, not paused while hidden
 document.addEventListener("visibilitychange", () => pollers.forEach(([f]) => live(poll(f))()));
 </script>
 </body>

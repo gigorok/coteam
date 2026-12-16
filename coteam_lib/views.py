@@ -1,11 +1,9 @@
 """What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
-import base64
 import json
 import os
 import re
 import shutil
 import tempfile
-import textwrap
 import threading
 from collections import Counter, deque
 import signal
@@ -135,192 +133,11 @@ def mcp_available():
 
 def app_config():
     """GET /api/config: per CLI, on, path ("" = the bare name), installed (with the binary turns would run), model and effort
-    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added; whisper: {bin, model} and
-    silero: {python, model} as saved, each with ok, whether /api/transcribe or a Silero voice would run."""
+    for hires that name none ("" = the CLI's default); models: per CLI, the ids the human added."""
     c = config()
     return {cli: {"on": cli_on(cli), "path": c.get(cli, {}).get("path", ""), "installed": cli_installed(cli),
                   "model": c.get(cli, {}).get("model", ""), "effort": c.get(cli, {}).get("effort", "")} for cli in CLIS} | {"terminal": c.get("terminal", ""), "awake": c.get("awake", "off"),
-                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS},
-                                                                     **{t: dict.fromkeys(keys, "") | c.get(t, {}) | {"ok": bool(found())}
-                                                                        for (t, keys), found in zip(TOOL_PATHS.items(), (whisper, silero))}}
-
-
-SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
-SILERO_WAIT = 10  # seconds a render waits for the one before it
-
-
-def voices():
-    """[{name, lang}] of Silero's voices, [] while it isn't set up."""
-    return [{"name": SILERO + v, "lang": "ru_RU"} for v in SILERO_VOICES] if silero() else []
-
-
-def speak(voice, text):
-    """(audio, its content type) of `text` read by the Silero `voice`, as a WAV, for the page to play."""
-    if voice not in [v["name"] for v in voices()]:
-        raise Err("no such voice")
-    if not isinstance(text, str) or not text.strip() or len(text) > SPEAK_MAX:
-        raise Err(f"text must be 1 to {SPEAK_MAX} characters")
-    return silero_speak(voice[len(SILERO):], text), "audio/wav"
-
-
-SILERO = "Silero "  # what its voices are named with in /api/voices
-# the speakers every listed v5_*_ru model has; shortcut: eugene (not in v5_4_ru) is left out, ask the model if it is missed
-SILERO_VOICES = ("xenia", "baya", "aidar", "kseniya")
-SILERO_TIMEOUT = 60  # seconds: a run takes about 2, the first after a reboot more
-SILERO_CHUNK = 500  # characters a call: the model refuses somewhere past 1000
-# shortcut: one run at a time and each loads the model (about 2 s, 1 GB); a process kept loaded if that is felt. As whisper,
-# a run going on when the server exits isn't stopped
-SILERO_LOCK = threading.Lock()
-# run by the configured python with -I: argv is model, speaker, out.wav; stdin a chunk a line. Loading the .pt runs its code.
-SILERO_PY = """
-import array, sys, warnings, wave
-warnings.filterwarnings("ignore")
-import torch
-path, speaker, out = sys.argv[1:]
-model = torch.package.PackageImporter(path).load_pickle("tts_models", "model")
-with wave.open(out, "wb") as w:
-    w.setnchannels(1)
-    w.setsampwidth(2)
-    w.setframerate(48000)
-    for line in sys.stdin.buffer.read().decode().splitlines():
-        audio = model.apply_tts(text=line, speaker=speaker, sample_rate=48000)
-        w.writeframes(array.array("h", (audio.clamp(-1, 1) * 32767).short().tolist()).tobytes())
-"""
-
-# the model speaks Russian letters only and drops the rest, so Latin words and numbers are spelled in Russian first
-# shortcut: letter by letter, no dictionary (acronyms read as words), cardinals only whatever the case around them, "процентов"
-# after any number, and "5 100" is read as one number, as thousands are written
-TRANSLIT = dict(zip("abcdefghijklmnopqrstuvwxyz", "а б к д е ф г х и дж к л м н о п к р с т у в в кс и з".split())) | {
-    "sh": "ш", "ch": "ч", "zh": "ж", "kh": "х", "th": "т", "ph": "ф", "wh": "в", "ck": "к", "qu": "кв", "ce": "се", "ci": "си",
-    "cy": "си", "oo": "у", "ee": "и", "ea": "и", "ai": "ей", "ay": "ей", "oi": "ой", "oy": "ой", "ou": "ау", "ya": "я",
-    "ye": "е", "yu": "ю", "yo": "йо"}
-LATIN = re.compile("|".join(sorted(TRANSLIT, key=len, reverse=True)))  # the pairs first
-ONES = ("ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать "
-        "пятнадцать шестнадцать семнадцать восемнадцать девятнадцать").split()
-TENS = "двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split()
-HUNDREDS = "сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split()
-SCALES = ((10**9, ("миллиард", "миллиарда", "миллиардов")), (10**6, ("миллион", "миллиона", "миллионов")),
-          (1000, ("тысяча", "тысячи", "тысяч")), (1, None))
-
-
-def number_words(digits):
-    """A run of digits as a Russian cardinal; digit by digit with a leading zero or past 12 digits."""
-    if digits == "0" or len(digits) > 12 or digits.startswith("0"):
-        return " ".join(ONES[int(d)] for d in digits)
-    words = []
-    for scale, forms in SCALES:
-        group = int(digits) // scale % 1000
-        if not group:
-            continue
-        hundreds, rest = divmod(group, 100)
-        if hundreds:
-            words.append(HUNDREDS[hundreds - 1])
-        if rest >= 20:
-            words.append(TENS[rest // 10 - 2])
-            rest %= 10
-        if rest:
-            words.append({1: "одна", 2: "две"}.get(rest, ONES[rest]) if scale == 1000 else ONES[rest])  # тысяча is feminine
-        if forms:
-            n = group % 100
-            words.append(forms[0 if n % 10 == 1 and n != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n <= 14 else 2])
-    return " ".join(words)
-
-
-def silero_chunks(text):
-    """`text` as the lines Silero is given: Russian letters for Latin words and numbers, a sentence each, a long one split."""
-    text = LATIN.sub(lambda m: TRANSLIT[m[0]], text.lower())
-    text = re.sub(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f][0-9]{3})+(?![0-9])", lambda m: "".join(m[0].split()), text)
-    text = re.sub(r"(?<![^\s(«])[-−](?=[0-9])", "минус ", text)  # not the dash of "v5-6" or "2-3"
-    text = re.sub(r"(?<=[0-9])\s?%", " процентов", text)
-    text = re.sub(r"(?<=[0-9])[.,](?=[0-9])", lambda m: " точка " if m[0] == "." else " запятая ", text)
-    text = re.sub(r"[0-9]+", lambda m: f" {number_words(m[0])} ", text)
-    text = re.sub(r"[_~|]", " ", text.replace("+", " плюс "))  # to the model "+" marks a stress
-    sentences = (re.sub(r" (?=[.,!?;:…])", "", " ".join(s.split())) for s in re.split(r"(?<=[.!?…])\s+|\n+", text))
-    # a line with no letter to say makes the model fail
-    return [c for s in sentences for c in textwrap.wrap(s, SILERO_CHUNK) if re.search("[а-яё]", c)]
-
-
-def silero():
-    """(python, model) for the Silero voices, None unless both are there."""
-    c = config().get("silero", {})
-    python, model = c.get("python", ""), c.get("model", "")
-    return (python, model) if os.path.isfile(python) and os.access(python, os.X_OK) and os.path.isfile(model) else None
-
-
-def silero_speak(speaker, text):
-    """`text` read by Silero's `speaker`, as a WAV."""
-    found, chunks = silero(), silero_chunks(text)
-    if not found:
-        raise Err("silero is not set up: see Settings")
-    if not chunks:
-        raise Err("nothing to say")
-    if not SILERO_LOCK.acquire(timeout=SILERO_WAIT):
-        raise Err("busy: another answer is being spoken")
-    try:
-        with tempfile.TemporaryDirectory() as d:
-            out = os.path.join(d, "a.wav")
-            run_group([found[0], "-I", "-c", SILERO_PY, found[1], speaker, out], SILERO_TIMEOUT, "\n".join(chunks).encode("utf-8", "replace"))
-            audio = Path(out).read_bytes()
-    except (OSError, subprocess.SubprocessError) as e:
-        raise Err(f"silero failed: {type(e).__name__}") from None
-    finally:
-        SILERO_LOCK.release()
-    if len(audio) <= 44:  # nothing, or the header `wave` writes with no frames: it would play as silence, with no fallback
-        raise Err("silero wrote no audio")
-    return audio
-
-
-WHISPER_TIMEOUT = 60  # seconds
-WHISPER_PROMPT_MAX = 500
-# shortcut: one run at a time (a model takes gigabytes) and it loads the model each time; whisper-server if the second or so is
-# felt. A run going on when the server exits isn't stopped (in its own group, Ctrl-C doesn't reach it: a hung one stays) and
-# may leave its temp folder; track the child as AWAKE does if that matters
-WHISPER_LOCK = threading.Lock()
-
-
-def whisper():
-    """(binary, model) for transcribe, None unless both are there. The binary is COTEAM_WHISPER (tests), else the config's,
-    else whisper-cli, looked up as a CLI's is."""
-    c = config().get("whisper", {})
-    exe = shutil.which(os.environ.get("COTEAM_WHISPER") or c.get("bin") or "whisper-cli", path=turn_path())
-    model = c.get("model", "")
-    return (exe, model) if exe and os.path.isfile(model) else None
-
-
-# [BLANK_AUDIO], [ Silence ], (музыка): what whisper prints where nobody speaks. Only standing alone: not f(x) or a[0]
-# shortcut: words whisper puts in brackets of their own go too; list the markers if that loses speech
-NON_SPEECH = re.compile(r"(?<!\S)(?:\[[^\[\]]*\]|\([^()]*\))(?!\S)")
-
-
-def transcribe(audio, lang, prompt=None):
-    """The words in `audio` (a base64 WAV), by whisper.cpp on this machine; "" if there are none."""
-    found = whisper()
-    if not found:
-        raise Err("whisper is not set up: see Settings")
-    if not isinstance(lang, str) or not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*", lang):
-        raise Err("lang must be a language tag like ru-RU")
-    if prompt is not None and (not isinstance(prompt, str) or len(prompt) > WHISPER_PROMPT_MAX):
-        raise Err(f"prompt must be text of at most {WHISPER_PROMPT_MAX} characters")
-    if not WHISPER_LOCK.acquire(blocking=False):  # no queue: a waiting request would hold its recording
-        raise Err("busy: another recording is being transcribed")
-    try:
-        try:
-            wav = base64.b64decode(audio, validate=True)
-        except (TypeError, ValueError):
-            raise Err("audio must be base64") from None
-        if wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
-            raise Err("audio must be a WAV file")
-        with tempfile.TemporaryDirectory() as d:
-            f = os.path.join(d, "a.wav")
-            try:
-                Path(f).write_bytes(wav)
-                out = run_group([found[0], "-m", found[1], "-l", lang.split("-")[0].lower(), "-nt", "-np",
-                                 *(["--prompt", prompt] if prompt else []), "-f", f], WHISPER_TIMEOUT)
-            except (OSError, subprocess.SubprocessError) as e:
-                raise Err(f"whisper failed: {type(e).__name__}") from None
-    finally:
-        WHISPER_LOCK.release()
-    return " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
+                                                                     "models": {cli: c.get("models", {}).get(cli, []) for cli in CLIS}}
 
 
 AWAKE = {"proc": None, "logged": False}  # the `coteam ui` process's one keep-awake child
@@ -395,7 +212,7 @@ def keep_awake():
 
 
 def save_config(changes):
-    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}, whisper?: {bin?, model?}, silero?: {python?, model?}},
+    """POST /api/config: {cli: {on?, path?, model?, effort?}, terminal?, awake?, models?: {cli: [id]}},
     any subset; checked whole, then only the given keys are saved (a CLI's model list is replaced)."""
     term = changes.get("terminal", False) if isinstance(changes, dict) else False  # False: not given (null is refused below)
     awake = None
@@ -409,15 +226,8 @@ def save_config(changes):
         if not (isinstance(mine, dict) and all(cli in CLIS and isinstance(v, list) and all(isinstance(x, str) and MODEL.fullmatch(x) and x != "default" for x in v)
                                                for cli, v in mine.items())):
             raise Err("models must be {cli: [model ids]}, an id being letters, digits and . : / [ ] _ -, at most 80, and not 'default'")
-    tools = {}
-    for t, keys in TOOL_PATHS.items():
-        if isinstance(changes, dict) and t in changes:
-            tools[t] = v = changes[t]
-            if not (isinstance(v, dict) and all(k in keys and tool_path(k, x) for k, x in v.items())):
-                first = "an absolute path or a bare name" if keys[0] == "bin" else "an absolute path"
-                raise Err(f"{t} must be {{{', '.join(keys)}}}: {keys[0]} {first}, model an absolute path; empty clears")
     if isinstance(changes, dict):
-        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models", *TOOL_PATHS)}
+        changes = {k: v for k, v in changes.items() if k not in ("terminal", "awake", "models")}
     if not isinstance(changes, dict) or not all(cli in CLIS and isinstance(v, dict) for cli, v in changes.items()):
         raise Err(f"expected {{cli: {{on, path, model, effort}}, terminal}} with cli one of {', '.join(CLIS)}")
     if term is not False and term != "" and term not in TERMINALS:
@@ -446,8 +256,6 @@ def save_config(changes):
             c["awake"] = awake
         if mine:
             c["models"] = {**c.get("models", {}), **{cli: list(dict.fromkeys(v)) for cli, v in mine.items()}}
-        for t, v in tools.items():
-            c[t] = {**c.get(t, {}), **v}
         write_json(core.ROOT / "config.json", c, indent=2)  # tmp + rename, the tmp only ever written under the lock
     return app_config()
 
@@ -735,10 +543,6 @@ def read_log(name, after, limit=0, before=None, topic=None):
             e["moved"] = {"to": now_in, "by": mv["by"]}
             now_in = topic
         if not topic or now_in == topic:
-            # shortcut: members write their queues, so one can forge `page` there (asks for a summary, so a feed item);
-            # if that matters, keep page marks in the run folder
-            if not isinstance(e.get("voice", ""), str):  # members write their logs; the page doesn't speak it (it reads the feed), only the type is kept
-                del e["voice"]
             entries.append(e)
             at.append(i)
     if topic and limit > 0:

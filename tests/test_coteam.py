@@ -247,40 +247,17 @@ $("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel m
 let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
 log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
 log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = f => f.name === "listen" ? f : f.name === "voiceTick" ? () => f().catch(() => {}) : () => {};
+const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
 const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
 let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
 let pins = [];
-const spoke = [], spokenUrls = [], spokenFeed = []; let cancels = 0, voiceWant = "u-ava", voiceSwitch = "0", spokenDown = false, spokenGate;
-const players = [], played = [], revoked = [], fetches = []; let pauses = 0, refuse;
-class Audio {
-  constructor() { players.push(this); this.paused = true; this.ended = false; }
-  play() { played.push(this.src); this.paused = false; this.ended = false; return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(); }
-  pause() { pauses++; this.paused = true; this.onpause?.(); }
-}
-const fetch = (url, o) => new Promise((ok, no) => { fetches.push({ url, body: JSON.parse(o.body), ok, signal: o.signal }); o.signal?.addEventListener("abort", () => no(new Error("aborted"))); });  // waits until the test answers it
-const intervals = new Map(); let intervalId = 0;  // timers that run when the test says so
-globalThis.setInterval = f => (intervals.set(++intervalId, f), intervalId); globalThis.clearInterval = id => intervals.delete(id);
-URL.createObjectURL = text => "blob:" + text; URL.revokeObjectURL = u => revoked.push(u);
-class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
-const winOn = {}, addEventListener = (type, f) => { winOn[type] = f; }, synthFake = { speak: u => spoke.push(u), cancel: () => cancels++, getVoices: () => [{ voiceURI: "u-ava" }] };
-const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {}, speechSynthesis: synthFake, webkitSpeechRecognition: null };
+const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
 const plugEmit = () => {}, plugFields = () => ({});  // no plugin here
-let sayGate = {}, logGate; const recs = [], sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
-Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
-window.webkitSpeechRecognition = class {
-  constructor() { recs.push(this); this.log = []; }
-  start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); }
-};
-const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) unmic(); },  // as the real one begins
+let sayGate = {}, logGate; const sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
+const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) plugLeave(); },  // as the real one begins
    disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem(k, v) { if (k === "coteam.voiceon") voiceSwitch = v; }, getItem: k => k === "coteam.voice" ? voiceWant : k === "coteam.voiceon" ? voiceSwitch : k === "coteam.voicelang" && voiceWant.startsWith("say:") ? "uk-UA" : null }, st = s => s, drawTopics = () => {}, urls = [];
+let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: () => null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
-  if (url.startsWith("/api/spoken")) {  // the feed: the end without a cursor, else what has a higher id
-    spokenUrls.push(url); await spokenGate; if (spokenDown) throw new Error("down");
-    const after = url.includes("after=") ? +url.split("after=")[1] : null;
-    return after === null ? { next: spokenFeed.length } : { next: spokenFeed.length, items: spokenFeed.slice(after) };
-  }
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
   calls++; await logGate;
   if (down) throw new Error("down");
@@ -301,8 +278,7 @@ class CoteamTest(unittest.TestCase):
         self.env = {**os.environ, "COTEAM_HOME": str(self.root), "FAKE_CALLS": str(self.calls),
                     "COTEAM_CLAUDE": str(ROOT / "tests" / "fake_claude.py"),
                     "COTEAM_CODEX": str(ROOT / "tests" / "fake_codex.py"),
-                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"'),
-                    "COTEAM_WHISPER": str(self.tmp / "whisper")}  # the same, for test_transcribe
+                    "CLAUDE_CONFIG_DIR": str(self.tmp / "claude"), "CODEX_HOME": str(self.tmp / "codex"), "CLAUDE_CODE_TMPDIR": str(self.tmp / 'a "tmp"')}
         for var in ("COTEAM_MEMBER", "COTEAM_TEAM", "COTEAM_TOPIC", "CODEX_SANDBOX"):  # set when a member runs the tests
             self.env.pop(var, None)
         # in-process calls (and the drainers they start) get the fakes too, never an installed CLI; CI has none
@@ -712,6 +688,26 @@ class CoteamTest(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js", timeout=5) as r:
             self.assertIsNone(r.headers["Content-Security-Policy"])  # only the document carries it
 
+    VOICE = "voice-test"  # not "spoken-summaries": the repo ships that one (a shipped plugin wins over a test manifest of the same id)
+    ASK = {VOICE: {}}  # what the page sends to ask for a summary
+
+    def plugins_on(self, ons):
+        """plugins.json as the human's Settings would write it: {id: bool}, the others as they are."""
+        p = self.root / "plugins.json"
+        cur = json.loads(p.read_text()) if p.exists() else {}
+        cur.update({k: {"on": v} for k, v in ons.items()})
+        p.write_text(json.dumps(cur))
+
+    def voice_plugin(self, pid=VOICE, cut="voice", on=True):
+        """A plugin whose turn part is the spoken summary's real note, with the block in <cut>, switched on."""
+        woman = " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer)."
+        self.plugin(pid, {"api": 1, "name": "Spoken summaries", "turn": {
+            "note": f"[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <{cut}>...</{cut}>: "
+                    "1-3 short sentences in plain words, in {lang}, with no code, paths, ids, numbers, lists or markdown.{gender}]",
+            "fields": {"lang": {"": "the language of the question", "*": "the language with the tag {value}, even if the question or the answer is in another language"},
+                       "gender": {"f": woman, "m": woman.replace("woman", "man").replace("feminine", "masculine")}}, "cut": cut}})
+        self.plugins_on({pid: on})
+
     def plugin(self, pid, manifest=None, **files):
         """A plugin in the scratch home's plugins folder: plugin.json (a dict, or text as given) and the other files (page_mjs=...)."""
         d = self.root / "plugins" / pid
@@ -774,7 +770,7 @@ class CoteamTest(unittest.TestCase):
         self.background_api()
         by, why = self.plugins_api()
         self.assertIsNone(why)
-        self.assertEqual(sorted(p for p, x in by.items() if x["error"] is None), ["css-only", "good"])
+        self.assertEqual(sorted(p for p, x in by.items() if x["error"] is None and not x["shipped"]), ["css-only", "good"])  # (what the repo ships is listed too)
         self.assertTrue(all(not x["on"] for x in by.values()))  # off until the human switches it on
         self.assertEqual((by["good"]["name"], by["good"]["about"], by["good"]["parts"], by["good"]["shipped"]), ("Good", "does it", ["page", "turn", "program"], False))
         self.assertEqual(by["good"]["path"], str(self.root.resolve() / "plugins" / "good"))
@@ -1090,7 +1086,8 @@ elif call == "audio":
             self.assertEqual(code, 200)
             self.assertLess(time.monotonic() - t, 2.5)
         finally:
-            os.kill(child, 9)
+            with contextlib.suppress(ProcessLookupError):  # it may be gone already
+                os.kill(child, 9)
 
     def test_a_call_waiting_for_the_lock_sees_a_switch_made_by_another_server(self):
         self.calling_plugin()
@@ -2218,7 +2215,6 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["other"], ["web/chat/qa  Message Quality Ann hi"])  # a pick of another name is ignored
         self.assertIn("if (i.text) return message(i);", app)
         self.assertIn("await sendTo(i.t.id, i.m.name, i.text);", app)  # the composer's sender
-        self.assertIn("...lang && { lang }, ...gender && { gender }, voice: voiceOn() }, t)", (ROOT / "chat.js").read_text())  # the chosen voice's language travels with the message
         self.assertIn("location.hash = canon(i.href);", app)
 
     def test_page_palette_keeps_the_recipient_while_the_text_is_edited_and_sends_once(self):
@@ -2590,6 +2586,32 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         scroll = lambda k: ["scroll", k, "nearest"]  # noqa: E731
         self.assertEqual(done, [[["order", "c", "b"]], True, [], scroll("s:b"), scroll("c:a"), scroll("s:b")])
 
+    def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
+        # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        src = page_text()
+        part = src[src.index("async function sendMessage()"):src.index("// Pins: kept on the server")]
+        js = """const box = { value: "  hello " }, $ = () => box, key = "t/lead";
+let pending = [], current = "lead", team = "t", draftKey = key, replyTo = null, unreadable = false, posted = [];
+const memSeq = 7, topicOf = () => null, quoted = (r, t) => t, drafts = new Map(), showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+const b64 = async () => { if (unreadable) throw new Error("unreadable"); return "x"; }, sendTo = async (...a) => { posted.push(a); }, emitted = [], plugEmit = (ev, info) => emitted.push([ev, info]);
+""" + part + """
+(async () => {
+  const out = [];
+  for (const [files, bad] of [[[{ name: "big", size: 26 * 2 ** 20 }], false], [[{ name: "a", size: 1 }], true], [[{ name: "a", size: 1 }], false]]) {
+    pending = files; unreadable = bad;
+    try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
+  }
+  console.log(JSON.stringify([out, emitted, posted.length]));
+})();"""
+        out, emitted, posted = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False, "at": 7}
+        self.assertEqual(out, ["files are over 25 MB", "unreadable", "ok"])
+        self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
+        self.assertEqual(posted, 1)
+
     def test_page_chat_composer_draft_stays_with_its_member(self):
         import shutil
         if not shutil.which("node"):
@@ -2598,8 +2620,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
         part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
         js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
-const unmic = () => {}, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), talk = null, memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
+const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
 const topicOf = id => id && { id };
 const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
 """ + part + """
@@ -2645,8 +2666,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
         js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
 let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const voiceLang = () => "", voiceGender = () => "", voiceOn = () => false;
-const unmic = () => {}, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), talk = null, memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
+const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
 const loadMembers = async () => {};
 const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
 """ + part + fire + """
@@ -2703,7 +2723,7 @@ const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : [
 let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
-const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, leaveChat = noop, composerCheck = noop;
+const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, plugLeave = noop, composerCheck = noop;
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -2887,7 +2907,7 @@ const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = 
 const md = text => [el("md", "", text)];
 """ + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
-const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, leaveChat = noop, composerCheck = noop;
+const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, plugLeave = noop, composerCheck = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).concat(n.textContent || []).join(" ");
@@ -3338,22 +3358,18 @@ let tplMembers = null, view = "settings";
 const MAC = true, TEXT_SIZES = {ui: [13], chat: [13.5]}, textSize = {ui: 13, chat: 13.5}, chooseTextSize = () => {};
 const CHAT_BGS = {dots: "Dots"}, chatBg = "dots", setChatBg = () => {};
 const store = {}, localStorage = {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }};
-let synth = {getVoices: () => [{voiceURI: "u-ava", name: "Ava", lang: "en-US"}]}, Recognition = class {};
-Object.defineProperty(globalThis, "navigator", {value: {languages: ["en-US", "uk-UA"]}});
-let sayList = [];  // what `say` has
 const realTimeout = setTimeout; setTimeout = (f, ms) => realTimeout(f, ms === 5000 ? 40 : ms);  // loadCfg's 5 s limit, shortened
 const showEfforts = () => {}, applyTheme = () => {}, tick = () => new Promise(r => setTimeout(r));
 const models = (...ids) => ({models: ids.map(id => ({id, alias: null, name: id.toUpperCase()})), default: null});
 let modelList = {cli: {}}, effortList = {claude: [], codex: []};
 const calls = [];  // every api call waits until the test settles it
-let held = null;  // a list of releases: /api/voices answers wait for them
-const api = (u, body, t) => u === "/api/voices" ? new Promise(ok => { const v = sayList; held ? held.push(() => ok(v)) : ok(v); }) : new Promise((ok, no) => calls.push({u, body, t, ok, no}));
+const api = (u, body, t) => new Promise((ok, no) => calls.push({u, body, t, ok, no}));
 const answer = (u, v, bad) => { const i = calls.findIndex(c => c.u === u); const [c] = calls.splice(i, 1); bad ? c.no(new Error(v)) : c.ok(v); };
 const conf = (on, path = "") => ({claude: {on: false, installed: true, path: ""}, codex: {on, installed: false, path, model: "gpt-a", effort: "high"}});
 $("h-cli").value = "claude";
 """ + part(app, "function h(", "\n}\n") + part(app, "const el = ", "\n") + part(members, "let cfg = {}", "\n") + part(members, "let cfgLast", "\n}\n") + part(members, "async function loadCfgNow(") \
     + part(members, "function hireClis(") + part(members, "function hireDefaults()", "\n") + part(members, "function showModels(", "\n") + page_model_names(app) + part(settings, "let setOpen", "\n") + part(settings, "async function openAppSettings(") + part(settings, "let ownQ", "\n") + part(settings, "function ownModels(") \
-    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function toolState(", "\n") + part(settings, "function cliState(") + part(settings, "let sayVoices", "\n") + part(settings, "function loadVoices(") + part(settings, "const tag = ", "\n") + part(settings, "const keepVoice = ", "\n") + part(settings, "function dropGoneVoice(") + part(settings, "function drawToolSettings(") + part(settings, "function drawAppSettings()") + r"""
+    + part(members, "let cfgSent", "\n") + part(settings, "async function saveCfg(") + part(settings, "function saveFailed(", "\n") + part(settings, "function cliState(") + part(settings, "function drawAppSettings()") + r"""
 (async () => {
   const o = {}, hireNow = () => [$("h-cli").kids.map(o => o.attrs.value), $("h-cli").value, $("h-model").value, $("h-effort").value];
   // a failed config: Appearance still draws, the lists that did load are kept
@@ -3366,18 +3382,12 @@ $("h-cli").value = "claude";
   hireClis(true); o.hire = hireNow();
   $("h-model").value = "custom"; $("h-effort").value = ""; cfg.claude.on = true; hireClis(); o.kept = hireNow();  // a refresh keeps explicit picks
   cfg.claude.on = false; hireClis();
-  sayList = [{name: "Silero xenia", lang: "ru_RU"}, {name: "Silero aidar", lang: "ru_RU"}]; store["coteam.voice"] = "say:Silero xenia";
-  store["coteam.miclang"] = "de-DE";  // picked before, and no voice has it now
-  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open; await tick();  // the voices list follows
+  open = openAppSettings(); answer("/api/config", conf(true, "/x/codex")); answer("/api/models", modelList); answer("/api/efforts", effortList); await open; await tick();
   const f = $("app-form"), form = f.kids;
   o.sums = f.kids.map(g => text(g.kids[0])); o.warn = all(f, e => /warn/.test(e.className || "")).map(text);
   o.sel = all(f, e => e.tag === "select").map(e => { const opts = all(e, o => o.tag === "option"); return [e.attrs.id, opts.map(o => o.attrs.value), opts.find(o => "selected" in o.attrs)?.attrs.value ?? ""]; });
   o.groups = all(f, e => e.tag === "optgroup").map(g => [g.attrs.label, g.kids.map(text)]);
   o.radios = all(f, e => e.attrs.type === "radio").map(e => [e.attrs.value, "checked" in e.attrs]);
-  const pick = value => { all(f, e => e.attrs.id === "set-voice")[0].onchange({target: {value}}); return [store["coteam.voice"], store["coteam.voicelang"]]; };
-  o.voice = [pick("say:Silero aidar"), pick("u-ava"), pick("")];
-  const miclang = all(f, e => e.attrs.id === "set-miclang")[0];
-  o.miclang = miclang.kids.map(text); miclang.onchange({target: {value: "ru-RU"}}); o.miclang.push(store["coteam.miclang"]);
   // two saves, the older answer last: it is ignored
   const path = $("cfg-codex-path"), on = $("cfg-codex-on"), err = all(form[3], e => e.className === "ferr").at(-1);
   path.value = "/new/codex"; path.onchange({target: path});
@@ -3409,133 +3419,84 @@ $("h-cli").value = "claude";
   o.bad = [all(form[3], e => e.className === "ferr").map(text), box.value, calls.length];
   // no CLI on: Hire can't be sent
   cfg = {claude: {on: false}, codex: {on: false}}; hireClis(); o.none = [$("h-submit").disabled, $("h-off").hidden];
-  // each of the two selects needs only its own half of the browser
-  const shows = () => { drawAppSettings(); return ["set-voice", "set-miclang"].map(id => all($("app-form"), e => e.attrs.id === id).length); };
-  const voice = synth; synth = undefined; o.halves = [shows()]; synth = voice; Recognition = undefined; o.halves.push(shows());
-  // Whisper: each field saves on its own; the line follows the answer, and the mic language is offered with it
-  cfg = conf(true); calls.length = 0; drawAppSettings();
-  o.general = ["cfg-whisper-model", "cfg-silero-python", "cfg-whisper-sum", "cfg-silero-sum"].map(id => all($("app-form"), e => e.attrs.id === id).length);  // not on General any more
-  drawToolSettings("whisper"); o.tool = [$("app-form").kids.length, text($("app-form")).includes("(optional)")];
-  const model = $("cfg-whisper-model"), state = () => text($("cfg-whisper-sum"));
-  o.whisper = [state()];
-  model.value = " /m/ggml.bin "; model.onchange({target: model}); o.whisper.push(calls[0].body);
-  calls.pop().ok({...conf(true), whisper: {bin: "", model: "/m/ggml.bin", ok: true}}); await tick();
-  o.whisper.push(state(), shows(), lastDraw.members ?? null);
-  drawToolSettings("whisper");  // shows() drew General; the tab again
-  const bin = $("cfg-whisper-bin"); bin.value = "rel/w"; bin.onkeydown({key: "Enter", target: bin}); calls.pop().no(new Error("bad bin")); await tick();  // the field of the form as last drawn
-  o.whisper.push(bin.value, state(), all($("app-form"), e => e.className === "ferr").map(text).filter(Boolean));
-  // Silero's group saves the same way, and its line follows the answer
-  calls.length = 0; drawToolSettings("silero");
-  const py = $("cfg-silero-python"), line = () => text($("cfg-silero-sum"));
-  o.silero = [line()];
-  sayList = [{name: "Silero xenia", lang: "ru_RU"}];  // the server has it once both fields are set
-  py.value = " /v/bin/python "; py.onchange({target: py}); o.silero.push(calls[0].body);
-  calls.shift().ok({...conf(true), silero: {python: "/v/bin/python", model: "/m/ru.pt", ok: true}}); await tick();
-  store["coteam.voice"] = "say:Silero xenia"; sayList = [];  // the voice the page had chosen is gone from the server
-  o.silero.push(line()); py.value = "/v/other"; py.onchange({target: py}); calls.shift().ok({...conf(true), silero: {python: "/v/other", ok: false}}); await tick(); await tick();
-  o.silero.push(line(), store["coteam.voice"]);
-  // a config that did not load: the tab says so instead of showing paths
-  cfgErr = "server down"; drawToolSettings("silero"); o.silero.push(text($("app-form"))); cfgErr = "";
   // a slow load of one tab answers after another opened (or the page was left): it draws nothing, and until the newer one draws the old form is dead
   const take = () => calls.splice(0, 3), fin = b => { b.find(c => c.u === "/api/config").ok(cfg); b.find(c => c.u === "/api/models").ok(modelList); b.find(c => c.u === "/api/efforts").ok(effortList); };
-  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; calls.length = 0; drawAppSettings(); const general = $("app-form").kids;
-  const w = openAppSettings("whisper"), sl = openAppSettings("silero"), bw = take(), bs = take();
-  o.late = [$("app-form").inert, $("app-form").kids === general];
-  fin(bs); await sl; o.late.push(!!$("cfg-silero-python"), $("app-form").inert);
-  fin(bw); await w; o.late.push(!!$("cfg-whisper-model"), !!$("cfg-silero-python"), $("app-form").inert);  // Whisper's answer came last: the tab is Silero's
-  const g = openAppSettings(), bg = take(); const t = openAppSettings("templates"); fin(bg); await g; await t;
-  o.late.push(!!$("cfg-silero-python"), !!$("cfg-terminal"));  // Templates opened meanwhile: General draws nothing
-  const x = openAppSettings("whisper"), bx = take(); view = "dash"; fin(bx); await x; view = "settings";  // another page
-  o.late.push(!!$("cfg-whisper-model"));
-  // a save that ends after its tab was left still updates cfg and runs what follows; a failed one says so on the page's error line
-  calls.length = 0; cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; drawToolSettings("silero");
+  cfg = conf(true); calls.length = 0; drawAppSettings(); const general = $("app-form").kids;
+  const g = openAppSettings(), bg = take(); const t = openAppSettings("templates"); o.late = [$("app-form").inert, $("app-form").kids === general];
+  fin(bg); await g; o.late.push($("app-form").kids === general);  // Templates opened meanwhile: General draws nothing
+  await t;
+  const x = openAppSettings(), bx = take(); view = "dash"; fin(bx); await x; view = "settings";  // another page
+  o.late.push($("app-form").kids === general);
+  const y = openAppSettings(), by = take(); fin(by); await y; o.late.push($("app-form").kids !== general, $("app-form").inert);  // and an answer that is current draws
+  // a save that ends after its form was left still updates cfg and runs what follows; a failed one says so on the page's error line
   const goneForm = () => all({kids: $("app-form").kids}, () => true).forEach(e => { e.isConnected = false; });
-  const mdl = $("cfg-silero-model"); mdl.value = ""; mdl.onchange({target: mdl});
-  goneForm(); drawToolSettings("whisper");
-  store["coteam.voice"] = "say:Silero xenia"; sayList = [];
-  calls.shift().ok({...conf(true), silero: {python: "/v/p", ok: false}}); await tick(); await tick();
-  o.left = [cfg.silero.ok, store["coteam.voice"]];  // cfg follows; the voice is dropped
-  drawToolSettings("silero"); const py2 = $("cfg-silero-python"); py2.value = "rel/p"; py2.onchange({target: py2});
-  goneForm(); drawToolSettings("whisper"); $("err").textContent = "";
+  const cw = path => ({...conf(true), claude: {on: false, installed: true, path}});
+  cfg = cw(""); calls.length = 0; drawAppSettings();
+  const pth = $("cfg-claude-path"); pth.value = "/p"; pth.onchange({target: pth});
+  goneForm(); drawAppSettings();
+  calls.shift().ok(cw("/p")); await tick(); await tick();
+  o.left = [cfg.claude.path];  // cfg follows
+  const py2 = $("cfg-claude-path"); py2.value = "rel/p"; py2.onchange({target: py2});
+  goneForm(); drawAppSettings(); $("err").textContent = "";
   calls.shift().no(new Error("a path must be absolute")); await tick();
   o.left.push($("err").textContent);
   cfg = conf(false); drawAppSettings(); const cx = $("cfg-codex-on"); cx.checked = true; cx.onchange({target: cx});
-  goneForm(); drawToolSettings("whisper"); hireClis();
+  goneForm(); drawAppSettings(); hireClis();
   calls.pop().ok(conf(true)); await tick(); o.left.push(cfg.codex.on, hireNow()[0]);  // cliState finds no form, hireClis still runs
-  drawAppSettings(); const zb = $("cfg-codex-newmodel"); zb.value = "gpt-z"; zb.onkeydown({key: "Enter"}); goneForm(); drawToolSettings("whisper");
+  drawAppSettings(); const zb = $("cfg-codex-newmodel"); zb.value = "gpt-z"; zb.onkeydown({key: "Enter"}); goneForm(); drawAppSettings();
   await tick(); calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-z"]}}); await tick(); await reloaded(["gpt-z"]); await ownQ;
   o.left.push($("h-model").kids.map(k => k.attrs.value));  // Hire's model list follows although General is gone
-  // /api/voices answers: a slow one from before a later save is ignored
-  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}; calls.length = 0; drawToolSettings("silero"); store["coteam.voice"] = "";
-  const mdl2 = $("cfg-silero-model"); sayList = []; held = [];
-  mdl2.value = ""; mdl2.onchange({target: mdl2}); calls.shift().ok({...conf(true), silero: {python: "/v/p", ok: false}}); await tick();
-  const late = held; sayList = [{name: "Silero xenia", lang: "ru_RU"}]; held = null;
-  mdl2.value = "/m/ru.pt"; mdl2.onchange({target: mdl2}); calls.shift().ok({...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: true}}); await tick(); await tick();
-  store["coteam.voice"] = "say:Silero xenia";
-  await tick();  // the first answer (no voices) comes now
-  late.forEach(r => r()); await tick(); await tick(); await tick();
-  o.left.push(store["coteam.voice"]);
   // a failed "Your models" save after General was left: the page's error line
-  cfg = conf(false); drawAppSettings(); const eb = $("cfg-codex-newmodel"); eb.value = "bad id"; eb.onkeydown({key: "Enter"}); goneForm(); drawToolSettings("whisper"); $("err").textContent = "";
+  cfg = conf(false); drawAppSettings(); const eb = $("cfg-codex-newmodel"); eb.value = "bad id"; eb.onkeydown({key: "Enter"}); goneForm(); drawAppSettings(); $("err").textContent = "";
   await tick(); calls.shift().ok(cfg); await tick(); calls.shift().no(new Error("bad model id")); await tick(); o.left.push($("err").textContent);
-  // a Silero save that ends after General opened: General's own voices request is older than the save's, and the newest answer does both, the cleanup and the picker
-  const xenia2 = {name: "Silero xenia", lang: "ru_RU"}, pickerNow = () => all($("app-form"), e => e.attrs.id === "set-voice")[0].kids.flatMap(k => all(k, e => e.tag === "option")).map(e => e.attrs.value);
-  cfg = {...conf(true), silero: {python: "/v/p", model: "/m/ru.pt", ok: false}}; calls.length = 0; sayList = []; store["coteam.voice"] = "say:Silero xenia";
-  drawToolSettings("silero"); const pyB = $("cfg-silero-python"); pyB.value = "/v/q"; pyB.onchange({target: pyB});
-  held = []; drawAppSettings(); const general2 = held; held = null;  // General opens: its voices request waits
-  sayList = [xenia2]; calls.shift().ok({...conf(true), silero: {python: "/v/q", model: "/m/ru.pt", ok: true}}); await tick(); await tick(); await tick();
-  o.race = [pickerNow().includes("say:Silero xenia"), store["coteam.voice"]];  // listed now; the saved choice stays
-  general2.forEach(r => r()); await tick(); await tick(); await tick();
-  o.race.push(pickerNow().includes("say:Silero xenia"));  // the older answer (none) changes nothing
   // a late /api/config answer can't undo a newer load, nor a save sent after it
   const finWith = (b, c) => { b.find(x => x.u === "/api/config").ok(c); b.find(x => x.u === "/api/models").ok(modelList); b.find(x => x.u === "/api/efforts").ok(effortList); };
-  const cw = (ok, model = "/m") => ({...conf(true), whisper: {bin: "", model, ok}});
   calls.length = 0; cfgErr = "";
   const l1 = loadCfg(), c1 = take(), l2 = loadCfg(), c2 = take();
-  finWith(c2, cw(true)); await l2; finWith(c1, cw(false)); await l1;
-  o.loads = [cfg.whisper.ok];  // the older load came last
-  const l3 = loadCfg(), c3 = take(); saveCfg("whisper", "model", "/m2", {}, el("span", "ferr", ""));
-  calls.shift().ok(cw(true, "/m2")); await tick(); finWith(c3, cw(false)); await l3;
-  o.loads.push(cfg.whisper.model, cfg.whisper.ok);  // the load was sent before the save
+  finWith(c2, cw("/new")); await l2; finWith(c1, cw("/old")); await l1;
+  o.loads = [cfg.claude.path];  // the older load came last
+  const l3 = loadCfg(), c3 = take(); saveCfg("claude", "path", "/m2", {}, el("span", "ferr", ""));
+  calls.shift().ok(cw("/m2")); await tick(); finWith(c3, cw("/older")); await l3;
+  o.loads.push(cfg.claude.path);  // the load was sent before the save
   const l4 = loadCfg(), c4 = take(), l5 = loadCfg(), c5 = take();
   c5.find(x => x.u === "/api/config").no(new Error("server down")); c5.find(x => x.u === "/api/models").ok(modelList); c5.find(x => x.u === "/api/efforts").ok(effortList); await l5;
-  finWith(c4, cw(true)); await l4; o.loads.push(cfgErr); cfgErr = "";
+  finWith(c4, cw("/x")); await l4; o.loads.push(cfgErr); cfgErr = "";
   // a settings load overtaken by a focus load: nothing is drawn until the newer one is in, then the form shows its values
   cfg = {}; cfgErr = ""; calls.length = 0;
-  const so = openAppSettings("whisper"), sb = take(), fo = loadCfg(), fb = take();
-  finWith(sb, cw(true, "/old")); await tick(); await tick();  // the older answer first: it is dropped, and waits
-  o.focus = [$("app-form").inert, cfg.whisper?.model ?? null];
-  finWith(fb, cw(true, "/new")); await so; await fo;
-  o.focus.push($("app-form").inert, $("cfg-whisper-model")?.attrs.value ?? null);
+  const so = openAppSettings(), sb = take(), fo = loadCfg(), fb = take();
+  finWith(sb, cw("/old")); await tick(); await tick();  // the older answer first: it is dropped, and waits
+  o.focus = [$("app-form").inert, cfg.claude?.path ?? null];
+  finWith(fb, cw("/new")); await so; await fo;
+  o.focus.push($("app-form").inert, $("cfg-claude-path")?.attrs.value ?? null);
   // a load that starts while a save is on its way sends its GET only after the save (answered or failed), so it can't bring the old config back
   const getsOut = () => calls.filter(c => c.u === "/api/config" && !c.body).length;
-  cfg = cw(true, "/old"); calls.length = 0; cfgErr = "";
-  saveCfg("whisper", "model", "", {}, el("span", "ferr", ""));  // Whisper switched off, say
+  cfg = cw("/old"); calls.length = 0; cfgErr = "";
+  saveCfg("claude", "path", "", {}, el("span", "ferr", ""));  // the path cleared, say
   const lp = loadCfg(); await tick(); o.pending = [getsOut()];
-  calls.shift().ok(cw(false, "")); await tick(); o.pending.push(getsOut());
-  finWith(take(), cw(false, "")); await lp; o.pending.push(cfg.whisper.ok);
+  calls.shift().ok(cw("")); await tick(); o.pending.push(getsOut());
+  finWith(take(), cw("")); await lp; o.pending.push(cfg.claude.path);
   // leave the tab and come back before the save is done: the form draws the saved path
-  cfg = cw(true, ""); calls.length = 0; drawToolSettings("whisper");
-  saveCfg("whisper", "model", "/m/new", $("cfg-whisper-model"), el("span", "ferr", ""));
-  const back = openAppSettings("whisper"); await tick(); o.back = [$("app-form").inert, getsOut()];
-  calls.shift().ok(cw(true, "/m/new")); await tick();
-  finWith(take(), cw(true, "/m/new")); await back; o.back.push($("app-form").inert, $("cfg-whisper-model").attrs.value);
+  cfg = cw(""); calls.length = 0; drawAppSettings();
+  saveCfg("claude", "path", "/m/new", $("cfg-claude-path"), el("span", "ferr", ""));
+  const back = openAppSettings(); await tick(); o.back = [$("app-form").inert, getsOut()];
+  calls.shift().ok(cw("/m/new")); await tick();
+  finWith(take(), cw("/m/new")); await back; o.back.push($("app-form").inert, $("cfg-claude-path").attrs.value);
   // a save that fails: the load goes on and the form shows the old value
-  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
-  saveCfg("whisper", "model", "/m/bad", $("cfg-whisper-model"), el("span", "ferr", ""));
-  const bad = openAppSettings("whisper"); await tick(); o.fail = [getsOut()];
+  cfg = cw("/m/old"); calls.length = 0; drawAppSettings();
+  saveCfg("claude", "path", "/m/bad", $("cfg-claude-path"), el("span", "ferr", ""));
+  const bad = openAppSettings(); await tick(); o.fail = [getsOut()];
   calls.shift().no(new Error("nope")); await tick(); o.fail.push(getsOut());
-  finWith(take(), cw(true, "/m/old")); await bad; o.fail.push($("cfg-whisper-model").attrs.value);
+  finWith(take(), cw("/m/old")); await bad; o.fail.push($("cfg-claude-path").attrs.value);
   // a save that never answers holds a load for the limit only, then its GET goes
-  cfg = cw(true, "/m/old"); calls.length = 0; drawToolSettings("whisper");
-  saveCfg("whisper", "model", "/m/hung", $("cfg-whisper-model"), el("span", "ferr", ""));
+  cfg = cw("/m/old"); calls.length = 0; drawAppSettings();
+  saveCfg("claude", "path", "/m/hung", $("cfg-claude-path"), el("span", "ferr", ""));
   const hung = loadCfg(); await tick(); o.hung = [getsOut()];
   await new Promise(r => realTimeout(r, 80)); o.hung.push(getsOut());
-  calls.shift(); finWith(take(), cw(true, "/m/old")); await hung; o.hung.push(cfg.whisper.model);
+  calls.shift(); finWith(take(), cw("/m/old")); await hung; o.hung.push(cfg.claude.path);
   calls.length = 0; cfgSaving.clear();
   // a failed save's error: into the form while it is in use, onto the page's line when the form is inert
   const inertErr = {isConnected: true, closest: () => ({}), textContent: ""}, liveErr = {isConnected: true, closest: () => null, textContent: ""};
-  $("err").textContent = ""; saveFailed(inertErr, "the whisper setting", new Error("x")); saveFailed(liveErr, "the whisper setting", new Error("y"));
+  $("err").textContent = ""; saveFailed(inertErr, "the claude setting", new Error("x")); saveFailed(liveErr, "the claude setting", new Error("y"));
   o.errs = [inertErr.textContent, liveErr.textContent, $("err").textContent];
   // "Your models" queues its own saves: a load waits for them too
   cfg = conf(true); calls.length = 0; drawAppSettings();
@@ -3543,46 +3504,29 @@ $("h-cli").value = "claude";
   const lo = loadCfg(); await tick(); o.ownload = [calls.length];
   calls.shift().ok(cfg); await tick(); calls.shift().ok({...cfg, models: {codex: ["gpt-q"]}}); await tick(); answer("/api/models", modelList); await tick(); o.ownload.push(getsOut());
   finWith(take(), {...conf(true), models: {codex: ["gpt-q"]}}); await lo; o.ownload.push(cfg.models.codex);
-  // a saved server voice that is no longer listed is dropped (a Mac voice saved before they were removed too)
-  const reload = async (saved, list) => {
-    store["coteam.voice"] = saved; store["coteam.voicelang"] = "ru-RU"; sayList = list; drawAppSettings(); await tick(); calls.length = 0;
-    return [store["coteam.voice"], store["coteam.voicelang"]];
-  };
-  const xenia = {name: "Silero xenia", lang: "ru_RU"}, baya = {name: "Silero baya", lang: "ru_RU"};
-  o.gone = [await reload("say:Silero xenia", [baya]), await reload("say:Silero xenia", []), await reload("say:Silero xenia", [xenia]),
-            await reload("say:Ava", [baya, xenia]), await reload("say:Milena", [xenia]), await reload("say:Milena", []), await reload("u-late", [baya])];
   console.log(JSON.stringify(o));
 })();"""
-        out = json.loads(subprocess.run(["node", "-e", dom], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots Voice Reads answers aloud while Voice in the bottom bar is on. System default Ava (en-US) Mic language What the mic button in a chat listens for. Same as the voice English (United States) Ukrainian (Ukraine)", "Can't load the CLI settings: server down"], ["gpt-a"]])
+        r = subprocess.run(["node", "-e", dom], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-1500:])
+        out = json.loads(r.stdout)
+        self.assertEqual(out["failed"], [["Appearance for this browser Theme  Auto  Light  Dark Interface size The whole page. Also ⌘+, ⌘−, ⌘0.  Small 13 Chat text Messages and the box you type in.  13.5 Chat background  None  Dots", "Can't load the CLI settings: server down"], ["gpt-a"]])
         self.assertEqual(out["hire"], [["codex"], "codex", "gpt-a", "high"])  # only the CLIs that are on; the configured defaults preselected
         self.assertEqual(out["kept"], [["claude", "codex"], "codex", "custom", ""])  # a config refresh keeps what the human picked
         self.assertEqual(out["sums"], ["Appearance for this browser", "Terminal ", "Claude Code off", "Codex on, not found"])
-        self.assertEqual(out["whisper"], ["not found", {"whisper": {"model": "/m/ggml.bin"}}, "on", [1, 1], None, "", "on", ["bad bin"]])
-        self.assertEqual(out["silero"], ["not found", {"silero": {"python": "/v/bin/python"}}, "on", "not found", "", "Can't load the CLI settings: server down"])  # a Silero voice gone from the server is dropped
-        self.assertEqual(out["general"], [0, 0, 0, 0])
-        # [dead while loading, nothing drawn yet, Silero drawn, live again; Whisper's late answer: not drawn, still Silero, live; Templates opened meanwhile: Silero stays, no General; another page: no Whisper]
-        self.assertEqual(out["late"], [True, True, True, False, False, True, False, True, False, False])
-        self.assertEqual(out["left"], [False, "", "Couldn't save the silero setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "say:Silero xenia", "Couldn't save the codex models: bad model id"])
-        self.assertEqual(out["race"], [True, "say:Silero xenia", True])
+        # [dead while loading, nothing drawn yet; Templates opened meanwhile and another page: nothing drawn; a current answer draws, the form is live]
+        self.assertEqual(out["late"], [True, True, True, True, True, False])
+        self.assertEqual(out["left"], ["/p", "Couldn't save the claude setting: a path must be absolute", True, ["codex"], ["", "gpt-a", "gpt-z"], "Couldn't save the codex models: bad model id"])
         self.assertEqual(out["focus"], [True, None, False, "/new"])
-        self.assertEqual(out["loads"], [True, "/m2", True, "server down"])
-        self.assertEqual(out["pending"], [0, 1, False])  # the GET waits for the save, and so can't bring the old config back
+        self.assertEqual(out["loads"], ["/new", "/m2", "server down"])
+        self.assertEqual(out["pending"], [0, 1, ""])  # the GET waits for the save, and so can't bring the old config back
         self.assertEqual(out["back"], [True, 0, False, "/m/new"])  # the form draws the saved path
         self.assertEqual(out["fail"], [0, 1, "/m/old"])  # a failed save doesn't hold the load
         self.assertEqual(out["hung"], [0, 1, "/m/old"])  # a save with no answer holds a load only for the limit
-        self.assertEqual(out["errs"], ["", "y", "Couldn't save the whisper setting: x"])
+        self.assertEqual(out["errs"], ["", "y", "Couldn't save the claude setting: x"])
         self.assertEqual(out["ownload"], [1, 1, ["gpt-q"]])  # "Your models" saves too
         self.assertIn("#app-form[inert] { opacity: .5; }", (ROOT / "app.css").read_text())
-        self.assertEqual(out["tool"], [1, False])  # one group, no "(optional)" heading
-        dropped, kept = ["", ""], lambda v: [v, "ru-RU"]
-        self.assertEqual(out["gone"], [dropped, dropped, kept("say:Silero xenia"), dropped, dropped, dropped, kept("u-late")])
         self.assertEqual(out["warn"], ["not found"])  # on but missing: the warning; off and installed: plain
-        self.assertEqual(out["voice"], [["say:Silero aidar", "ru-RU"], ["u-ava", "en-US"], ["", ""]])  # the voice's language goes along
-        self.assertEqual(out["miclang"], ["Same as the voice", "English (United States)", "German (Germany)", "Russian (Russia)", "Ukrainian (Ukraine)", "ru-RU"])  # each language once, the browser's too
-        self.assertEqual(out["halves"], [[0, 1], [1, 0]])
-        self.assertEqual(out["groups"], [["Silero voices", ["Silero xenia (ru_RU)", "Silero aidar (ru_RU)"]], ["Browser voices", ["Ava (en-US)"]]])
-        self.assertEqual(out["sel"], [["set-voice", ["", "say:Silero xenia", "say:Silero aidar", "u-ava"], "say:Silero xenia"], ["set-miclang", ["", "en-US", "de-DE", "ru-RU", "uk-UA"], "de-DE"], ["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
+        self.assertEqual(out["sel"], [["cfg-terminal", ["", "Terminal", "iTerm", "Ghostty", "Alacritty"], ""], ["cfg-claude-model", ["", "opus", "sonnet"], ""], ["cfg-claude-effort", ["", "low", "high"], ""],
                                       ["cfg-codex-model", ["", "gpt-a"], "gpt-a"], ["cfg-codex-effort", ["", "high"], "high"]])  # CLI default first
         self.assertEqual(out["radios"], [["auto", False], ["light", False], ["dark", True], [13, True], [13.5, True], ["", False], ["dots", True]])
         self.assertEqual(out["order"], [False, "off", [], "typing", True])  # the newer answer stands; no redraw over the typing
@@ -3596,9 +3540,8 @@ $("h-cli").value = "claude";
         self.assertIn('<a href="#/settings" data-view="settings">', html)
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
-        # four tabs; Whisper and Silero have routes of their own; the editor has a route and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/whisper">Whisper</a><a role="tab" href="#/settings/silero">Silero</a><a role="tab" href="#/settings/templates">Templates</a>', html)
-        self.assertIn('tool = sub === "whisper" || sub === "silero"', settings)
+        # the tabs; the editor has a route and a way back to the list
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/plugins">Plugins</a>', html)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)
@@ -3935,7 +3878,7 @@ console.log(JSON.stringify([...out, lost]));"""
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
         js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
-const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, leaveChat = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
+const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, plugLeave = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };
 function select(name) { if (name === current) return; current = name;
 """ + named + """ }
@@ -4003,7 +3946,6 @@ const $ = id => els[id] ||= { id, value: "", hidden: id.endsWith("pop"), attrs: 
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, replaceChildren(...k) { this.kids = k; this.draws++; },
   addEventListener: listen(id), getBoundingClientRect: () => ({ right: 1000, top: 600 }), contains: () => false, querySelector: () => null, focus() {} };
 const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el = (tag, cls, text) => h(tag, { class: cls }, text), tok = n => `${Math.round(n / 1000)}k`;
-const drawVoice = () => {};
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
@@ -4013,7 +3955,6 @@ const uiZoom = () => 1;
 let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
 const loadCfg = async () => { await 0; elsewhere?.(); }, badge = () => null, loadCommands = async () => { reloaded++; };
 let switched = null;  // the CLI another client moved the member to
-const voiceOn = () => false;
 const postSay = (by, body, t) => inRunQ(() => api("/api/say", body, t)), calls = [], done = [], api = (url, body, t) => url === "/api/members" ? Promise.resolve([{ name: "dev", cli: switched || "claude" }]) : (calls.push(body.effort ?? [url, body, t]), new Promise((ok, fail) => done.push({ ok, fail })));
 let members = [], over = { teams: [] }; const loadLog = () => {};
 """ + part + """
@@ -4137,7 +4078,7 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
                                    "Opus 5.5 · medium", "Opus 5.5 · low", ["low", "default"],  # picking the default one clears the setting
                                    ["low", "medium", "high", "clear"], "default",  # unknown default: "clear" does
                                    ["low", "clear"], ["dev switched to Codex: nothing was saved", 0]])
-        self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": [], "voice": False}, "t"]]])
+        self.assertEqual(compacted, [True, ["max"], [["/api/say", {"name": "dev", "text": "/compact", "files": []}, "t"]]])
         plain, opus, sonnet = "Default", "Opus 5.5", "Sonnet 5.5"
         self.assertEqual(labels, [
             [[plain, opus, sonnet], "model:"],  # no configured default: whatever the member ran last is not guessed from
@@ -4198,227 +4139,6 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertNotIn("innerHTML", fold)
         self.assertIn('if (e.kind === "tool") foldTool(log, box, e.text);', page)
         self.assertIn("details.tools > summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;", page)
-
-    def test_page_mic_button_needs_speech_recognition(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat = (ROOT / "chat.js").read_text()
-        part = chat[chat.index("function drawVoice("):chat.index("// ---------- mic ----------")] + chat[chat.index("const Recognition = "):chat.index("const MIC_ERRORS")]
-        part += chat[chat.index("const whisperOn = "):chat.index("// RMS above which")]
-        out = [subprocess.run(["node", "-e", f"""const els = {{}}, $ = id => els[id] ||= {{ setAttribute() {{}} }}, synth = {synth}, hush = () => {{}}, unmic = () => {{}}, window = {window}, cfg = {cfg};
-Object.defineProperty(globalThis, "navigator", {{ value: {{ mediaDevices: {{ getUserMedia() {{}} }} }} }});
-{part}
-drawVoice({{}}, false); console.log($("micbtn").hidden, $("talkbtn").hidden);"""], capture_output=True, text=True, check=True).stdout.strip()
-               for window, synth, cfg in (("{}", "{}", "{}"), ("{ SpeechRecognition: class {} }", "null", "{}"), ("{ SpeechRecognition: class {} }", "{}", "{}"),
-                                          ("{ MediaRecorder: class {} }", "{}", "{ whisper: { ok: true } }"), ("{ MediaRecorder: class {} }", "{}", "{ whisper: { ok: false } }"),
-                                          ("{}", "{}", "{ whisper: { ok: true } }"))]
-        self.assertEqual(out, ["true true", "false true", "false false",  # a conversation needs both hearing and speech
-                               "false false", "true true", "true true"])  # Whisper hears where it is set up and the page can record
-
-    def test_page_mic_listens_for_the_picked_language_then_the_voices(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat = (ROOT / "chat.js").read_text()
-        part = chat[chat.index("function micLang("):chat.index("function drawMic(")]
-        js = """let store = {};
-const localStorage = { getItem: k => store[k] ?? null };
-Object.defineProperty(globalThis, "navigator", { value: { language: "en-GB" } });
-""" + part + """
-const ask = (miclang, voicelang) => { store = { "coteam.miclang": miclang, "coteam.voicelang": voicelang }; return micLang(); };
-const lang = (voice, voicelang) => { store = { "coteam.voice": voice, "coteam.voicelang": voicelang }; return voiceLang(); };
-console.log(JSON.stringify([ask("fr-FR", "ru-RU"), ask("", "ru-RU"), ask(undefined, ""), ask(),
-  lang("Samantha", "en-US"), lang("Samantha", ""), lang("", ""), lang(undefined, undefined), lang("say:Silero xenia", ""), lang("say:Milena", ""), lang("say:Silero xenia", "uk-UA")]));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["fr-FR", "ru-RU", "en-GB", "en-GB"] + ["en-US", "", "", "", "ru-RU", "", "uk-UA"])  # at once, not a promise: nothing is asked at click time
-        # the voice's gender, from the saved voice alone: Silero's names tell it, no other voice does
-        part = chat[chat.index("function voiceGender("):chat.index("// note: what a Whisper recording")]
-        js = """let store = {};
-const localStorage = { getItem: k => store[k] ?? null };
-""" + part + """
-const g = v => { store = { "coteam.voice": v }; return voiceGender(); };
-console.log(JSON.stringify([g("say:Silero xenia"), g("say:Silero baya"), g("say:Silero kseniya"), g("say:Silero aidar"),
-  g("say:Milena"), g("Samantha"), g(""), g(undefined), g("say:Silero nobody")]));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["f", "f", "f", "m", "", "", "", "", ""])
-
-    def test_page_mic_stays_on_the_machine_and_yields_escape_and_the_reply(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat = (ROOT / "chat.js").read_text()
-        part = chat[chat.index("const Recognition = "):chat.index("// Unsent text and files")] + chat[chat.index("function setReply("):chat.index("function replyRef(")]
-        js = """const els = {}, $ = id => els[id] ||= { value: "", setAttribute() {}, replaceChildren() {}, focus() {}, classList: { contains: () => false } };
-const guard = f => f, hush = () => {}, pump = () => {}, fit = () => {}, drawShut = () => {}, topicOf = () => null, replyRef = (who, text) => ({ who, text }), brief = s => s, first = s => s, el = () => ({}), h = el;
-let sending = false, topic = "", replyTo = null, keydown, open = null;
-const cfg = {}, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
-const addEventListener = (type, f, capture) => { keydown = [f, !!capture]; }, document = { querySelector: () => open };
-Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU" } });
-const recs = [], window = { SpeechRecognition: class { constructor() { recs.push(this); this.log = []; } start() { this.log.push("start"); } stop() {} abort() { this.log.push("abort"); } } };
-""" + part + """
-(async () => {
-  const out = {}, on = () => !!mic, click = () => $("micbtn").onclick(), last = () => [recs.at(-1).processLocally ?? null, recs.at(-1).log.join()];
-  const esc = more => { keydown[0]({ key: "Escape", preventDefault() {}, ...more }); return on(); };
-  await click(); out.esc = [keydown[1], esc({ defaultPrevented: true }), esc({ isComposing: true })];
-  open = {}; out.esc.push(esc()); open = null; out.esc.push(esc());  // an open dialog or popover closes first
-  $("msg").value = "typed"; await click(); setReply(); out.reply = [on()];  // no reply before or after: the same target
-  setReply("ann", "hi", "t1"); out.reply.push(on(), $("msg").value);
-  await click(); setReply(); out.reply.push(on());
-  const R = window.SpeechRecognition, installs = []; let state = "available";
-  R.available = async () => state; R.install = async o => { installs.push(o.langs); };
-  await click(); out.local = [last()]; await click();
-  state = "downloadable"; await click(); out.local.push(last(), installs); await click();
-  const first_ = click(), again = click(); await first_; await again; out.local.push(last());  // cancelled while asked: never starts
-  console.log(JSON.stringify(out));
-})();
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["esc"], [False, True, True, True, False])
-        self.assertEqual(out["reply"], [True, False, "typed", False])
-        self.assertEqual(out["local"], [[True, "start"], [None, "start"], [["ru-RU"]], [None, "abort"]])  # nothing fetched for the cancelled one
-
-    def test_page_mic_records_for_whisper_when_it_is_set_up(self):
-        # the mic code under node with a fake mic, recorder and audio contexts: speech, then a pause, is posted as a 16 kHz mono WAV and
-        # the words are sent; silence, no words, an error and a cancel send nothing; the mic is let go every time; while recording, the
-        # words so far show in the box; at the end a "busy:" server is asked again, and a request that never answers is given up
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat = (ROOT / "chat.js").read_text()
-        b64 = chat[chat.index("const b64 = "):chat.index('$("attach").onclick')]
-        part = chat[chat.index("const Recognition = "):chat.index("// Unsent text and files")] + b64
-        js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "", setAttribute() {}, scrollIntoView() {} };
-const guard = f => f, poll = f => f, hush = () => {}, pumps = [], pump = () => pumps.push(!!mic?.capturing), fit = () => {}, on = {}, addEventListener = (type, f) => { on[type] = f; }, cfg = { whisper: { ok: true } };
-const window = { MediaRecorder: true, SpeechRecognition: class { start() {} stop() {} abort() {} } }, document = { hidden: false }, lastDraw = { members: "drawn" };
-let loads = 0, heardSeq = 1; const loadCfg = async () => { loads++; };
-let sending = false, level = 0, now = 1000, tick = null, reply, gum;
-const members = [{ name: "lead", display: "lead", voice: true }, { display: "QA Bot" }, { display: "gone", state: "fired" }], listed = m => m.state !== "fired", localStorage = { getItem: () => null };
-Date.now = () => now;
-const setInterval = f => (tick = f, 1), clearInterval = () => { tick = null; };
-const timers = new Map(); let timerId = 0;  // fired by hand
-const setTimeout = (f, ms) => (timers.set(++timerId, [f, ms]), timerId), clearTimeout = id => timers.delete(id);
-const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
-Object.defineProperty(globalThis, "navigator", { value: { language: "ru-RU", mediaDevices: { getUserMedia: () => gum() } } });
-const recs = [], made = [], posted = [], sent = [], notes = [];
-class AudioContext {
-  resume() {} createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
-  createAnalyser() { return { fftSize: 8, getFloatTimeDomainData: a => a.fill(level) }; }
-  async decodeAudioData() { return { duration: 0.001 }; }
-}
-class OfflineAudioContext {
-  constructor(...a) { made.push(a); } createBufferSource() { return { connect() {}, start() {} }; }
-  async startRendering() { return { getChannelData: () => new Float32Array([0, 1, -1, 2]) }; }
-}
-class MediaRecorder {
-  constructor() { recs.push(this); this.mimeType = "audio/webm"; }
-  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); }
-}
-class FileReader { readAsDataURL(b) { b.arrayBuffer().then(a => { this.result = "data:;base64," + Buffer.from(a).toString("base64"); this.onload(); }); } }
-const api = (url, body, t) => { posted.push({ url, body, t }); notes.push($("micnote").textContent); return reply(); };
-""" + part + """
-$("say").requestSubmit = () => { unmic("sent"); sent.push($("msg").value); $("msg").value = ""; };
-$("say").classList = { contains: () => false };
-(async () => {
-  const out = {}, wait = () => new Promise(r => queueMicrotask(r)).then(() => new Promise(r => setImmediate(r)));
-  const run = (loudness, ms) => { level = loudness; for (let t = 0; t < ms && tick; t += 100) { now += 100; tick(); } };
-  const start = async () => { gum = async () => stream; reply = async () => ({ text: "hello" }); await $("micbtn").onclick(); };
-  const done = async () => { await recs.at(-1).done; await wait(); };
-  const end = () => [posted.splice(0).length, sent.splice(0), $("msg").value, $("micnote").textContent, mic, track.stopped > 0 && !(track.stopped = 0)];
-  $("msg").value = "typed"; await start(); out.listening = [$("micnote").textContent, !!mic];
-  run(0.2, 500); run(0, 1700); out.pause = [!!tick]; run(0, 100); out.pause.push(!!tick); await done();
-  const { url, body, t } = posted[0], wav = Buffer.from(body.audio, "base64");
-  out.post = [url, t, body.lang, body.prompt, notes.splice(0), made.splice(0)];
-  out.wav = [wav.toString("ascii", 0, 4), wav.toString("ascii", 8, 16), wav.readUInt32LE(4), wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(28),
-    wav.readUInt16LE(34), wav.readUInt32LE(40), [0, 1, 2, 3].map(i => wav.readInt16LE(44 + i * 2))];
-  out.sent = end();
-  await start(); run(0, 8000); out.silence = [!!tick]; run(0, 100); await done(); out.silence.push(end());
-  await start(); run(0.2, 60000); out.longest = [!!tick]; run(0.2, 100); await done(); out.longest.push(end()[0]);
-  const failing = async answer => { await start(); reply = answer; $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await done(); return end(); };
-  out.empty = await failing(async () => ({ text: " " }));
-  out.broken = [await failing(async () => { throw new Error("whisper failed: OSError"); }), $("err").textContent];
-  // cancelled while the words are on their way: they are dropped
-  let free; await start(); reply = () => new Promise(ok => free = ok); $("msg").value = "kept"; run(0.2, 100); run(0, 2000); await wait(); await wait();
-  out.late = [$("micnote").textContent]; unmic(); free({ text: "late" }); await done(); out.late.push(end());
-  // cancelled while the mic is asked for: it is let go at once, and nothing records
-  let give; gum = () => new Promise(ok => give = ok); const n = recs.length, asked = $("micbtn").onclick(); await $("micbtn").onclick(); give(stream); await asked; out.asked = [recs.length - n, end()];
-  gum = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; await $("micbtn").onclick(); out.denied = [$("err").textContent.slice(0, 29), end().slice(2, 5)];
-  talk = {}; await start(); run(0, 8100); await done(); out.talk = [talk, end()[0]];  // nobody speaking ends a conversation
-  // a recording that ends by anything but the meter is a failure: half a dictation isn't sent
-  const cut = async how => { await start(); $("err").textContent = ""; $("msg").value = "kept"; run(0.2, 100); how(); await wait(); await wait(); const r = [end(), $("err").textContent]; unmic(); return r; };
-  out.cut = [await cut(() => recs.at(-1).onerror?.()), await cut(() => track.onended?.()), await cut(() => recs.at(-1).stop())];
-  // the reading queue (pump) is let go when the recording is over, while the words are still being written, and when the mic is let go
-  talk = null; await start(); pumps.length = 0; reply = () => new Promise(ok => free = ok); run(0.2, 100); out.pumps = [pumps.slice()]; run(0, 2000); await wait(); await wait();
-  out.pumps.push(pumps.slice(), !!mic); free({ text: "" }); await done(); out.pumps.push(pumps.slice());
-  await start(); pumps.length = 0; unmic(); out.pumps.push(pumps.slice());
-  // another window may have changed the config: read again on coming back, not while hidden
-  document.hidden = true; await on.visibilitychange?.(); document.hidden = false; const hidden = loads;
-  await on.visibilitychange?.(); await on.focus?.(); out.reload = [hidden, loads, lastDraw.members ?? null];
-  // the words so far, while speaking: a chunk each second, a pass every 2 s of it, one request at a time
-  cfg.whisper.ok = true; posted.splice(0); sent.splice(0); $("err").textContent = "";
-  const settle = async () => { await wait(); await wait(); }, chunk = async () => { recs.at(-1).ondataavailable({ data: new Blob(["more"]) }); await settle(); };
-  const asks = () => posted.splice(0).length, hold = () => { reply = () => new Promise(ok => free = ok); }, speak = async ms => { run(0.2, ms); await chunk(); };
-  const quiet = async () => { run(0, 1800); await settle(); };  // the pause that ends a recording
-  $("msg").value = "typed"; await start(); await chunk(); out.live = [recs.at(-1).slice, asks()];
-  await speak(500); out.live.push(asks());  // speech has only just begun
-  await speak(1400); out.live.push(asks(), $("msg").value, $("micnote").textContent, sent.length);
-  now += 2000; await chunk(); out.live.push(asks());  // nothing new heard since
-  reply = async () => { throw new Error("busy: another recording is being transcribed"); }; await speak(2000);
-  out.failed = [asks(), $("msg").value, $("err").textContent, !!mic];
-  hold(); await speak(2000); await speak(2000); out.one = [asks()];
-  await quiet(); out.one.push(asks(), $("micnote").textContent);  // the last request waits for the one under way
-  const last = free; hold(); last({ text: "half" }); await settle(); out.one.push(asks(), $("msg").value);
-  free({ text: "whole" }); await done(); out.one.push(end()[1]);
-  // a cancel drops what comes later; the next recording still waits for the request the last one left
-  const left = async () => { $("msg").value = "kept"; await start(); hold(); await speak(2000); asks(); return free; };
-  let old = await left(); unmic(); old({ text: "late" }); await settle(); out.dropped = [$("msg").value, asks(), sent.length];
-  old = await left(); unmic(); await start(); hold(); run(0.2, 100); await quiet(); out.next = [asks()]; old({ text: "late" }); await settle(); out.next.push(asks(), $("msg").value); free({ text: "new" }); await done(); out.next.push(end()[1]);
-  old = await left(); await quiet(); unmic(); made.splice(0); old({ text: "late" }); await done(); await settle(); out.gone = [asks(), made.length, $("msg").value, sent.length];
-  // "busy:" at the end (another window has the server): asked again; given up, the words shown so far stay in the box
-  const fire = async ms => { for (const [id, [f, after]] of [...timers]) if (after === ms) { timers.delete(id); f(); } await settle(); };
-  const busy = async () => { throw new Error("busy: another recording is being transcribed"); };
-  const halfway = async () => { $("msg").value = "typed"; $("err").textContent = ""; await start(); reply = async () => ({ text: "half" }); await speak(2000); asks(); };
-  const failed = () => [asks(), $("msg").value, $("err").textContent, $("micnote").textContent, mic, sent.length];
-  await halfway(); reply = busy; await quiet(); out.retry = [asks(), $("micnote").textContent];
-  reply = async () => ({ text: "whole" }); await fire(1000); await done(); out.retry.push(asks(), end()[1]);
-  await halfway(); reply = busy; await quiet(); asks(); await fire(1000); now += 70001; await fire(1000); await done(); out.givenUp = failed();
-  await halfway(); reply = busy; await quiet(); asks(); unmic(); made.splice(0); await fire(1000); await done(); out.quit = [asks(), made.length, $("msg").value];
-  // a request that never answers: the final one is given up, and one left behind lets a later recording have its turn
-  await halfway(); hold(); await quiet(); await fire(70000); await done(); out.timeout = failed();
-  await left(); unmic(); await start(); run(0.2, 100); await quiet(); out.hung = [asks()];
-  reply = async () => ({ text: "new" }); await fire(70000); await done(); out.hung.push(asks(), end()[1]);
-  console.log(JSON.stringify(out));
-})();
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        lost = [[0, [], "kept", "", None, True], "The recording broke off: nothing was sent."]
-        self.assertEqual(out["cut"], [lost, lost, lost])
-        self.assertEqual(out["pumps"], [[], [False], True, [False, False], [False]])  # nothing while it records; once it stops, and once it ends
-        self.assertEqual(out["reload"], [0, 2, None])
-        self.assertEqual(out["live"], [1000, 0, 0, 1, "typed hello", "Listening…", 0, 0])
-        self.assertEqual(out["failed"], [1, "typed hello", "", True])  # ignored: nothing said, the recording goes on
-        self.assertEqual(out["one"], [1, 0, "Transcribing…", 1, "typed half", ["typed whole"]])
-        self.assertEqual(out["dropped"], ["kept", 0, 0])
-        self.assertEqual(out["next"], [0, 1, "kept", ["kept new"]])
-        self.assertEqual(out["gone"], [0, 0, "kept", 0])  # the old audio isn't even converted
-        self.assertEqual(out["retry"], [1, "Transcribing…", 1, ["typed whole"]])
-        self.assertEqual(out["givenUp"], [2, "typed half", "busy: another recording is being transcribed", "", None, 0])
-        self.assertEqual(out["quit"], [0, 0, "typed"])
-        self.assertEqual(out["timeout"], [1, "typed half", "The transcription timed out.", "", None, 0])
-        self.assertEqual(out["hung"], [0, 1, ["kept new"]])
-        self.assertEqual(out["listening"], ["Listening…", True])
-        self.assertEqual(out["pause"], [True, False])  # 1.7 s of quiet after speech
-        self.assertEqual(out["post"], ["/api/transcribe", None, "ru-RU", "lead, QA Bot", ["Transcribing…"], [[1, 16, 16000]]])
-        self.assertEqual(out["wav"], ["RIFF", "WAVEfmt ", 44, 1, 1, 16000, 32000, 16, 8, [0, 32767, -32767, 32767]])
-        self.assertEqual(out["sent"], [1, ["typed hello"], "", "", None, True])
-        self.assertEqual(out["silence"], [True, [0, [], "", "", None, True]])  # 8 s, and nothing is posted
-        self.assertEqual(out["longest"], [True, 1])
-        self.assertEqual(out["empty"], [1, [], "kept", "", None, True])
-        self.assertEqual(out["broken"], [[1, [], "kept", "", None, True], "whisper failed: OSError"])
-        self.assertEqual(out["late"], ["Transcribing…", [1, [], "kept", "", None, True]])
-        self.assertEqual(out["asked"], [0, [0, [], "kept", "", None, True]])
-        self.assertEqual(out["denied"], ["The microphone isn't allowed:", ["kept", "", None]])
-        self.assertEqual(out["talk"], [None, 0])
 
     def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
         # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
@@ -4556,271 +4276,10 @@ const out = {};
   down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
   const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
   await loadLog(); out.read_.push(seen["t/lead/d"]);
-  // voice answers: one switch (Voice in the status bar), one feed of every team's summaries, read one after another wherever the human is
-  const feed = (text, o = {}) => spokenFeed.push({ id: spokenFeed.length + 1, team: "t", team_name: "T team", member: "lead", display: "Lead", text, ...o });
-  const Q = { member: "qa", display: "QA" };
-  const run = async () => { const r = []; while (spoke.length) { const u = spoke.shift(); r.push(u.text); u.onend(); await wait(); } return r; };  // reads out what is queued
-  const tick = async () => { await voiceTick().catch(() => {}); await wait(); }, asked = () => spokenUrls.splice(0);
-  LOGS = { qa: [] }; saved.clear(); members = [{ name: "lead" }, { name: "qa" }]; select("lead"); await wait();
-  feed("history"); await tick(); out.voice = [asked(), spoke.length];  // off: nothing is asked
-  setVoice(true); await wait(); out.voice.push(asked(), spoke.length, voiceBusy());  // on: the end of the feed only, no history
-  feed("one"); feed("two", Q); feed("three", { team: "u", team_name: "U team" });
-  await tick(); out.voice.push(asked(), spoke.length, await run());  // one at a time, in order; the open chat's own isn't named
-  feed("a"); document.hidden = true; await tick(); const hid = await run(); document.hidden = false;
-  feed("b"); tab = "settings"; await tick(); const elsewhere = await run(); tab = "chat";
-  out.voice.push(hid, elsewhere);  // named unless that member's chat is in view
-  feed("c"); feed("d"); await tick(); const c0 = cancels; await go("#/teams/t/settings"); out.voice.push([spoke.length, cancels - c0, await run()]);  // leaving the chat stops nothing
-  await go("#/teams/t/chat/lead");
-  feed("e"); feed("f"); await tick(); const c1 = cancels; stopVoice(); spoke.length = 0; out.voice.push([cancels - c1, voiceBusy()]);  // Stop voice drops what waits too
-  feed("g"); await tick(); out.voice.push(await run());
-  feed("h"); feed("i"); await tick(); const c2 = cancels; asked(); setVoice(false); spoke.length = 0; feed("j"); await tick();
-  out.voice.push([cancels - c2, voiceBusy(), asked(), voiceSwitch]);  // off: as Stop voice, and nothing is asked
-  setVoice(true); await wait(); feed("k"); await tick(); out.voice.push(asked(), await run());  // on again: from the end, what came meanwhile stays unread
-  feed("l"); await tick(); const c3 = cancels; voiceSwitch = "0"; winOn.storage({ key: "coteam.voiceon" }); spoke.length = 0;  // switched in another window
-  out.voice.push([cancels - c3, voiceBusy()]); voiceSwitch = "1"; winOn.storage({ key: "coteam.voiceon" }); await wait(); asked();
-  feed("m"); spokenDown = true; await tick(); const bad = asked(); spokenDown = false; await tick(); const again = asked();
-  out.voice.push([bad.length, again.length, again[0] === bad[0]], await run());  // a failed poll asks again from the same place
-  mic = { capturing: true }; feed("n"); await tick(); const waiting = spoke.length; mic = null; pump(); out.voice.push(waiting, spoke.length, await run()); asked();  // the mic first
-  setVoice(false); const locks = []; navigator.locks = { request: (name, o, f) => { locks.push([name, f]); return new Promise(() => {}); } };  // two windows: one reads
-  setVoice(true); await wait(); feed("o"); await tick(); const w1 = asked();
-  let freed = false; locks[0][1]().then(() => { freed = true; }); await wait(); const w2 = asked();  // the other one let go: from now on
-  feed("p"); await tick(); out.voice.push(locks.map(l => l[0]), w1, w2, await run());
-  setVoice(false); await wait(); out.voice.push(freed, voiceHeld); navigator.locks = undefined;
-  sentBodies.length = 0; await sendTo("t", "lead", "x"); setVoice(true); await sendTo("t", "lead", "y"); out.voice.push(sentBodies.splice(0).map(b => b.voice)); await wait(); asked();
-  select("qa"); await wait();
-  // the saved voice is not listed yet: speak once it is, not at all if hushed meanwhile
-  let list = [], listed_; synthFake.getVoices = () => list; synthFake.addEventListener = (type, f) => { listed_ = f; };
-  const early = async text => { list = []; feed(text, Q); await tick(); };
-  const come = async () => { list = [{ voiceURI: "u-ava" }]; listed_(); await wait(); return spoke.splice(0).map(u => [u.text, u.voice?.voiceURI]); };
-  await early("early"); out.early = [spoke.length, voiceBusy(), await come()]; stopVoice();
-  await early("dropped"); stopVoice(); out.early.push(await come());
-  // a Silero voice: the server renders each summary and one player plays them in turn
-  synthFake.getVoices = () => [{ voiceURI: "u-ava" }]; voiceWant = "say:Silero xenia"; spoke.splice(0);
-  const says = async (...texts) => { texts.forEach(t => feed(t, Q)); await tick(); };
-  const answer = async (ok = true) => { const f = fetches.shift(); f.ok({ ok, blob: async () => f.body.text }); await wait(); };
-  const end = async () => { players[0].ended = true; players[0].onended(); await wait(); };
-  const now_ = () => [fetches.map(f => f.body.text), played.splice(0), spoke.map(u => u.text), !voiceBusy()];
-  await says("a", "b"); out.say = [fetches.map(f => [f.url, f.body]), now_()];
-  await answer(); out.say.push(now_()); await end(); out.say.push(now_()); await answer(); await end(); out.say.push(now_(), revoked.splice(0), players.length, spoke.length);
-  await says("c", "d"); await answer(); pauses = 0; stopVoice(); await wait(); out.stop = [pauses, now_(), revoked.splice(0)];
-  await says("e"); stopVoice(); await answer(); out.stop.push(now_(), revoked.splice(0));  // in flight when stopped: dropped
-  await says("f", "g"); await answer(false); out.fail = [now_(), spoke[0].voice ?? null]; spoke.splice(0)[0].onend(); await wait(); out.fail.push(now_());  // the browser reads it, the next waits
-  refuse = "no gesture"; await answer(); out.refused = [now_(), $("err").textContent];
-  $("err").textContent = ""; await says("h"); await answer(); out.refused.push(now_(), $("err").textContent);  // said once
-  // a render that never answers: after SPEAK_WAIT (longer than the server's own 70 s) the browser's voice reads it
-  const slow = [], rt0 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 80000 ? (slow.push(f), 0) : rt0(f, ms);
-  refuse = ""; await says("slow"); out.slow = [fetches.length, slow.length, fetches[0].signal.aborted, spoke.length];
-  slow.splice(0)[0](); await wait(); out.slow.push(fetches[0].signal.aborted, spoke.map(u => u.text), voiceBusy());
-  fetches.length = 0; spoke.splice(0)[0].onend(); await wait(); out.slow.push(voiceBusy()); globalThis.setTimeout = rt0;
-  // mic: what is heard shows in the box and goes the Send button's way once the browser stops listening
-  const quiet = [], realTimeout = setTimeout;
-  globalThis.setTimeout = (f, ms) => ms === 2000 || ms === 8000 || ms === 10000 ? (quiet.push({ ms, f }), 0) : realTimeout(f, ms);  // the mic's pauses wait to be fired
-  const box_ = $("msg"), mic_ = $("micbtn"); let pressed, prevented = 0;
-  $("err").scrollIntoView = () => {};
-  mic_.setAttribute = (k, v) => { pressed = v; };
-  $("say").requestSubmit = () => $("say").onsubmit({ preventDefault() {} });
-  const rec = () => recs.at(-1), sent_ = () => sentBodies.splice(0).map(b => [b.name, b.text]);
-  const hear = (...parts) => rec().onresult({ results: parts.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal: !!isFinal })) });
-  const now2 = () => [box_.value, pressed, sent_()];
-  const click = async () => { await mic_.onclick(); }, ended = async () => { rec().onend(); await wait(); };
-  refuse = ""; await says("i"); await answer(); pauses = 0; await click(); out.micSay = [pauses, !voiceBusy(), rec().lang];  // the mic stops the `say` player too
-  await says("i2"); out.micSay.push(fetches.length); await click(); out.micSay.push(fetches.map(f => f.body.text)); await answer(); await end();  // a summary waits while the mic hears
-  voiceWant = ""; quiet.splice(0); sentBodies.splice(0);
-  drawVoice(members[1], false); out.mic = [mic_.hidden]; drawVoice(members[1], true); out.mic.push(mic_.hidden); drawVoice(members[1], false);
-  feed("talking", Q); await tick(); spoke.splice(0); box_.value = "";
-  let was_c = cancels; await click(); out.mic.push(cancels - was_c, [rec().lang, rec().interimResults, rec().continuous, rec().log.join()], quiet.map(q => q.ms));
-  feed("while listening", Q); await tick(); out.mic.push(spoke.length);
-  hear(["hello", false]); out.mic.push(now2(), quiet.map(q => q.ms));
-  quiet.at(-1).f(); out.mic.push(rec().log.at(-1));  // a pause: stop, which brings the final words
-  hear(["hello there", true]); await ended(); out.mic.push(now2()); await ended(); out.mic.push(now2());
-  box_.value = "see"; await click(); hear(["this", true], [" and that", true]); await ended(); out.typed = sent_();
-  box_.value = "draft"; await click(); hear(["noise", false]); await click(); out.cancel = [rec().log.join(), now2()]; await ended(); out.cancel.push(now2());
-  await click(); hear(["noise", true]); winOn.keydown({ key: "Escape", preventDefault: () => prevented++ }); await ended(); out.cancel.push(prevented, now2());
-  await click(); hear(["half", false]); rec().onerror({ error: "not-allowed" }); await ended(); out.error = [now2(), $("err").textContent.slice(0, 29)];
-  $("err").textContent = ""; await click(); rec().onerror({ error: "aborted" }); await ended(); out.error.push($("err").textContent, now2());  // stopped with nothing heard
-  box_.value = ""; await click(); hear(["no final", false]); await ended(); out.error.push(now2());  // kept, not sent
-  box_.value = ""; await click(); hear(["by hand", false]); await $("say").requestSubmit(); await wait(); await ended(); out.byHand = [rec().log.at(-1), sent_()];
-  box_.value = "qa draft"; await click(); hear(["for qa", false]); select("lead"); await wait(); out.away = [rec().log.at(-1), box_.value]; await ended(); select("qa"); await wait(); out.away.push(box_.value, sent_());
-  await click(); hear(["gone", true]); await go("#/teams/t/settings"); await ended(); out.away.push(rec().log.at(-1), box_.value, sent_());
-  select("qa"); await wait(); let release; sayGate = new Promise(ok => release = ok);
-  box_.value = "already sent"; const made = recs.length, sending_ = $("say").requestSubmit(); await click(); out.pending = [recs.length - made, pressed];
-  release({}); await sending_; sayGate = {}; await click(); hear(["new speech", true]); await ended(); out.pending.push(sent_());
-  // conversation: the mic, what is heard is sent, the summary is spoken, the mic again
-  const qa = () => members.find(m => m.name === "qa"), on = $("talkbtn"); let talking_;
-  on.setAttribute = (k, v) => { talking_ = v; };
-  const listed_now = state => { Object.assign(qa(), { busy: false, queued: 0, background: [], answers: [] }, state); memAt = ++memSeq; };  // a members list asked for now
-  const mics = () => recs.length, state = () => [talking_, pressed];
-  const say_ = async text => { hear([text, true]); await ended(); return sent_(); };
-  const answered = async voice => { LOGS.qa.push({ ...entry(30), from: "qa", kind: "msg" }); voice && feed(voice, Q); await loadLog(); await tick(); };
-  stopVoice(); spoke.length = 0;
-  setVoice(false); await go("#/teams/t/chat/qa"); await wait(); box_.value = ""; spoke.splice(0); pressed = "false";
-  let n = mics(); await on.onclick(); await wait(); out.talk = [mics() - n, state(), voiceSwitch];  // a conversation turns the switch on
-  out.talk.push(await say_("hi")); n = mics();
-  await tick(); out.talk.push(mics() - n);  // the list is older than the message: it doesn't know yet
-  listed_now({ busy: true }); await tick(); out.talk.push(mics() - n);  // working
-  await answered("spoken"); out.talk.push(mics() - n, spoke.length);  // not while it plays
-  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n);  // played, but the turn goes on
-  await answered("and more"); out.talk.push(spoke.length);  // so its later summary is heard
-  listed_now(); await tick(); out.talk.push(mics() - n);  // over, still playing
-  spoke.splice(0)[0].onend(); await wait(); out.talk.push(mics() - n, state());
-  await say_("again"); n = mics(); listed_now({ queued: 1 }); await tick(); out.talk.push(mics() - n);
-  // background tasks keep it busy: an answer, or a topic made elsewhere, doesn't end the turn
-  listed_now({ busy: true, background: [{}], answers: ["t9"], topics: [{ answers: [] }] }); await tick(); out.talk.push(mics() - n);
-  delete qa().topics;
-  listed_now(); await answered(); out.talk.push(mics() - n);  // no summary: listen once it is idle
-  replyTo = { from: "qa", text: "q" }; hear(["a reply", true]); await ended(); out.talk.push(sent_().length, state());  // a reply sent goes on
-  listed_now(); await tick(); n = mics(); winOn.keydown({ key: "Escape", preventDefault() {} }); out.ends = [state()];
-  listed_now(); await tick(); out.ends.push(mics() - n);
-  const ends = async (name, how) => { await on.onclick(); await wait(); await how(); await wait(); out.ends.push([name, ...state()]); };
-  await ends("silence", ended);
-  await ends("stop voice", () => { stopVoice(); unmic(); });
-  await ends("typing", () => unmic(true));
-  await ends("toggle", () => on.onclick());
-  await ends("chat", () => select("lead"));
-  select("qa"); await wait(); await on.onclick(); await wait(); await say_("bye"); await answered("unheard"); await playing();
-  async function playing() { const c = cancels; winOn.keydown({ key: "Escape", preventDefault() {} }); n = mics(); spoke.splice(0).forEach(u => u.onend()); await wait(); out.playing = [cancels - c, mics() - n, state()]; }
-  const esc = () => winOn.keydown({ key: "Escape", preventDefault() {} }), turnOn = async () => { await on.onclick(); await wait(); };
-  // a poll that saw one send's turn over, back only after a newer conversation's send
-  await turnOn(); await say_("one"); listed_now(); let free; spokenGate = new Promise(r => free = r); const held = voiceTick();
-  esc(); await turnOn(); await say_("two"); listed_now(); n = mics(); free(); spokenGate = 0; await held; await wait(); out.oldpoll = [mics() - n];
-  await tick(); out.oldpoll.push(mics() - n); esc();
-  await turnOn();
-  box_.value = ""; n = mics(); await $("say").requestSubmit(); await wait(); out.empty = [sent_(), ...state(), mics() - n];  // Enter on nothing
-  // a choice clicked while the summary plays is a send too
-  await say_("three"); listed_now(); await answered("choose"); n = mics();
-  await sendTo("t", "qa", "option"); sent_(); spoke.splice(0)[0].onend(); await wait(); out.choice = [mics() - n];
-  listed_now(); await tick(); out.choice.push(mics() - n); esc();
-  // a choice still on its way: the send before it, over and read, doesn't restart the mic; refused, the conversation ends
-  const posting = () => { let p; sayGate = new Promise((ok, no) => p = { ok, no }); return p; };
-  await turnOn(); await say_("four"); listed_now(); await answered("choose"); n = mics();
-  let post = posting(); const refused = sendTo("t", "qa", "option").catch(e => e.message); await wait();
-  spoke.splice(0)[0].onend(); await wait(); out.unsent = [mics() - n];
-  post.no(new Error("refused")); out.unsent.push(await refused, ...state()); sayGate = {}; sent_();
-  // two choices on their way: the first one's arrival doesn't count for the second
-  await turnOn(); await say_("five"); n = mics(); post = posting(); const one = sendTo("t", "qa", "one"), post2 = posting(), two = sendTo("t", "qa", "two");
-  post.ok({}); await one; listed_now(); await tick(); out.overlap = [mics() - n];
-  post2.ok({}); await two; listed_now(); await tick(); out.overlap.push(mics() - n); sayGate = {}; sent_(); esc();
-  // leaving the chat ends the conversation and the mic, not the reading; Escape, Stop voice and the talk button cut it
-  stopVoice(); spoke.length = 0; listed_now();
-  await turnOn(); await say_("six"); listed_now(); await answered("read on"); let c4 = cancels; n = mics();
-  await go("#/teams/t/settings"); out.leave = [state(), cancels - c4, spoke.length, voiceBusy()];
-  spoke.splice(0)[0].onend(); await wait(); out.leave.push(mics() - n);  // read to its end, and the mic stays shut
-  await go("#/teams/t/chat/qa"); await wait();
-  await turnOn(); await say_("seven"); listed_now(); await answered("read on 2"); c4 = cancels;
-  drawVoice(qa(), true); out.leave.push(state(), cancels - c4, spoke.length);  // a read-only chat
-  select("lead"); await wait(); out.leave.push(cancels - c4, spoke.length); stopVoice(); spoke.length = 0; select("qa"); await wait();
-  await turnOn(); await say_("eight"); listed_now(); await answered("cut"); c4 = cancels; await on.onclick(); out.leave.push(state(), cancels - c4);  // the talk button cuts
-  // a browser that never ends an utterance: on once it is neither speaking nor pending, a few seconds after speak()
-  stopVoice(); spoke.length = 0; intervals.clear();
-  const realNow = Date.now; let clk = 1e6; Date.now = () => clk; const watch = () => [...intervals.values()].forEach(f => f());
-  feed("stuck", Q); feed("next", Q); await tick(); const stuck = [spoke.length];
-  clk += 2000; watch(); stuck.push(spoke.length);  // too soon
-  synthFake.speaking = true; clk += 5000; watch(); stuck.push(spoke.length);  // still speaking
-  synthFake.speaking = false; watch(); stuck.push(spoke.length, voiceBusy()); watch(); stuck.push(spoke.length);  // the next one starts its own count
-  Date.now = realNow; out.stuck = stuck; stopVoice(); spoke.length = 0; intervals.clear();
-  // a conversation started in the window that doesn't hold the lock steals it; the one that held it goes back to waiting
-  setVoice(false); await wait(); const reqs = [];
-  navigator.locks = { request: (name, o, f) => new Promise((ok, no) => reqs.push({ o, f, no })) };
-  setVoice(true); await wait(); out.steal = [voiceHeld, reqs.map(r => !!r.o.steal)];  // waiting
-  await turnOn(); out.steal.push(voiceHeld, reqs.map(r => !!r.o.steal), reqs[0].o.signal.aborted);  // the click asks to steal; the old wait is dropped
-  reqs[1].f(); await wait(); out.steal.push(voiceHeld);  // got it: reads from the end
-  // the lock stolen while it reads, with more waiting and a read in flight: this window goes quiet at once, and a late answer isn't read
-  voiceWant = "u-ava"; stopVoice(); spoke.length = 0; await say_("q"); feed("first", Q); feed("second", Q); await tick(); out.lost = [spoke.length, voiceQ.length];
-  let late; spokenGate = new Promise(r => late = r); feed("third", Q); const flying = voiceTick(); const c5 = cancels;
-  reqs[1].no(new Error("stolen")); await wait(); out.lost.push(voiceBusy(), cancels - c5, state()[0]);  // a conversation here ends too
-  late(); spokenGate = 0; await flying; await wait(); out.lost.push(voiceBusy(), spoke.length);
-  voiceQ.push({ text: "x" }); pump(); out.lost.push(spoke.length);  // nothing reads while another window holds the lock
-  out.steal.push(voiceHeld, reqs.length, !!reqs[2].o.signal);  // and it waits again
-  esc(); setVoice(false); await wait(); out.steal.push(reqs[2].o.signal.aborted); navigator.locks = undefined;
-  // a feed read that never answers is given up after FEED_WAIT; the next asks from the same cursor, and the late answer is nobody's
-  setVoice(true); await wait(); stopVoice(); spoke.length = 0; asked(); feed("once", Q);
-  const tmo = [], rt1 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 12000 ? (tmo.push(f), 0) : rt1(f, ms);
-  let lateA; spokenGate = new Promise(r => lateA = r); const hung = voiceTick().catch(e => e.message); await wait();
-  out.hung = [tmo.length, asked().length, spoke.length]; spokenGate = new Promise(() => {}); await voiceTick(); out.hung.push(asked().length);  // still waiting: no second ask
-  tmo.shift()(); out.hung.push(await hung); spokenGate = 0; await tick(); out.hung.push(asked().map(u => u.split("=")[1] - spokenFeed.length), spoke.map(u => u.text));
-  lateA(); await wait(); out.hung.push(spoke.length, voiceQ.length); globalThis.setTimeout = rt1;
-  // Stop voice while a read is in flight: the cursor moves on, what it brought isn't read
-  stopVoice(); spoke.length = 0; asked(); feed("brought", Q); let opens; spokenGate = new Promise(r => opens = r); const inflight = voiceTick(); stopVoice(); opens(); spokenGate = 0; await inflight; await wait();
-  out.cutread = [spoke.length, voiceBusy()]; feed("after", Q); await tick(); out.cutread.push(asked().map(u => u.split("=")[1] - spokenFeed.length), spoke.map(u => u.text.slice(-5)));
-  // a late pause of a stopped server sound doesn't end the next one (one element for both)
-  stopVoice(); spoke.length = 0; voiceWant = "say:Silero xenia"; played.length = fetches.length = 0; feed("m1", Q); feed("m2", Q); await tick();
-  await answer(); hush(); pump(); await answer(); const el = players[0]; out.latepause = [played.length, voiceBusy()]; el.onpause();
-  await wait(); out.latepause.push(voiceBusy()); el.ended = true; el.onended(); await wait(); out.latepause.push(voiceBusy());
-  // a decode error in the middle of playback: neither paused nor ended, but its own error ends it; another item's, or none, doesn't
-  stopVoice(); spoke.length = 0; feed("e1", Q); await tick(); await answer(); const el2 = players[0]; el2.error = null; el2.onerror(); await wait(); out.decode = [voiceBusy()];
-  el2.error = { code: 3 }; el2.src = "blob:another"; el2.onerror(); await wait(); out.decode.push(voiceBusy()); el2.src = "blob:" + "e1"; el2.onerror(); await wait(); out.decode.push(voiceBusy()); el2.error = null; voiceWant = "u-ava";
-  // Stop voice while a read hangs: when it times out the next read, from the old cursor, still drops what it brings; the one after reads again
-  stopVoice(); spoke.length = 0; asked(); feed("dismissed", Q); const tmo2 = [], rt2 = setTimeout; globalThis.setTimeout = (f, ms) => ms === 12000 ? (tmo2.push(f), 0) : rt2(f, ms);
-  spokenGate = new Promise(() => {}); const hung2 = voiceTick().catch(e => e.message); await wait(); stopVoice(); tmo2.shift()(); await hung2; spokenGate = 0;
-  await tick(); out.dropped = [spoke.length, voiceBusy(), asked().map(u => u.split("=")[1] - spokenFeed.length)]; feed("kept", Q); await tick(); out.dropped.push(spoke.map(u => u.text.slice(-4))); globalThis.setTimeout = rt2;
-  stopVoice(); spoke.length = 0; voiceWant = "u-ava";
-  // Escape and the talk button stop the one being read, then release the mic: what waits goes on
-  stopVoice(); spoke.length = 0; await turnOn(); await say_("n"); listed_now(); await answered("first"); feed("next", Q); await tick();
-  const c6 = cancels; out.escnext = [spoke.length]; esc(); out.escnext.push(cancels - c6, spoke.length, voiceBusy(), state()[0]);
-  stopVoice(); spoke.length = 0; await turnOn(); await say_("n"); listed_now(); await answered("first"); feed("next", Q); await tick();
-  const c7 = cancels; await on.onclick(); out.escnext.push(cancels - c7, spoke.length, voiceBusy());
-  stopVoice(); spoke.length = 0;
-  drawVoice(qa(), false); out.talkbtn = [on.hidden]; drawVoice(qa(), true); out.talkbtn.push(on.hidden);
   console.log(JSON.stringify(out));
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out["voice"], [
-            [], 0,  # off: nothing is asked
-            ["/api/spoken"], 0, False,  # on: the end of the feed, no history
-            ["/api/spoken?after=1"], 1, ["one", "T team, QA. two", "U team, Lead. three"],  # one at a time; the open chat's own isn't named
-            ["T team, Lead. a"], ["T team, Lead. b"],  # the page hidden, another tab: named
-            [1, 0, ["c", "T team, Lead. d"]],  # leaving the chat stops nothing
-            [1, False], ["g"],  # Stop voice drops what waits too
-            [1, False, [], "0"],  # off: as Stop voice, and nothing is asked
-            ["/api/spoken", "/api/spoken?after=14"], ["k"],  # on again: from the end
-            [1, False],  # switched off in another window
-            [1, 1, True], ["m"],  # a failed poll asks again from the same place
-            0, 1, ["n"],  # the mic first
-            ["coteam-voice"], [], ["/api/spoken"], ["p"], True, False,  # two windows: the lock holder reads, from now on
-            [False, True]])  # every message says how the switch stands
-        self.assertEqual(out["early"], [0, True, [["early", "u-ava"]], []])
-        speak = ["/api/speak", {"voice": "Silero xenia", "text": "a"}]
-        self.assertEqual(out["say"], [[speak], [["a"], [], [], False], [[], ["blob:a"], [], False], [["b"], [], [], False],
-                                      [[], ["blob:b"], [], True], ["blob:a", "blob:b"], 1, 0])
-        self.assertEqual(out["stop"], [1, [[], ["blob:c"], [], True], ["blob:c"], [[], [], [], True], ["blob:e"]])
-        self.assertEqual(out["fail"], [[[], [], ["f"], False], None, [["g"], [], [], False]])
-        self.assertEqual(out["refused"], [[[], ["blob:g"], [], True], "Can't play the spoken answer: no gesture", [[], ["blob:h"], [], True], ""])
-        self.assertEqual(out["micSay"], [1, True, "uk-UA", 0, ["i2"]])  # and listens in that voice's language; a summary waits for the mic
-        self.assertEqual(out["mic"], [False, True, 1, ["ru-RU", True, False, "start"], [8000], 0,
-                                      ["hello", "true", []], [8000, 2000], "stop", ["", "false", [["qa", "hello there"]]], ["", "false", []]])
-        self.assertEqual(out["typed"], [["qa", "see this and that"]])
-        self.assertEqual(out["cancel"], ["start,abort", ["draft", "false", []], ["draft", "false", []], 1, ["draft", "false", []]])
-        self.assertEqual(out["error"], [["draft", "false", []], "The microphone isn't allowed:", "", ["draft", "false", []], ["no final", "false", []]])
-        self.assertEqual(out["byHand"], ["abort", [["qa", "by hand"]]])
-        heard = lambda t: [["qa", t]]
-        self.assertEqual(out["talk"], [1, ["true", "true"], "1", heard("hi"), 0, 0, 0, 1, 0, 1, 0, 1, ["true", "true"],
-                                       0, 0, 1, 1, ["true", "false"]])
-        self.assertEqual(out["oldpoll"], [0, 1])
-        self.assertEqual(out["empty"], [[], "true", "true", 0])
-        self.assertEqual(out["choice"], [0, 1])
-        self.assertEqual(out["unsent"], [0, "refused", "false", "false"])
-        self.assertEqual(out["overlap"], [0, 1])
-        off = ["false", "false"]
-        self.assertEqual(out["ends"], [off, 0] + [[n, *off] for n in ("silence", "stop voice", "typing", "toggle", "chat")])
-        self.assertEqual(out["playing"], [1, 0, off])
-        self.assertEqual(out["talkbtn"], [False, True])  # none in a read-only chat
-        # leaving: the conversation and the mic end, the summary being read does not; the talk button cuts it
-        self.assertEqual(out["leave"], [off, 0, 1, True, 0, off, 0, 1, 0, 1, off, 1])
-        self.assertEqual(out["stuck"], [1, 1, 1, 2, True, 2])
-        self.assertEqual(out["slow"][:3], [1, 1, False])
-        self.assertEqual(out["slow"][3:], [0, True, ["slow"], True, False])
-        self.assertEqual(out["steal"], [False, [False], False, [False, True], True, True, False, 3, True, True])
-        self.assertEqual(out["cutread"], [0, False, [-2, -1], ["after"]])  # Stop voice mid-read: the cursor moves past what it brought, which isn't read
-        self.assertEqual(out["latepause"], [2, True, True, False])
-        self.assertEqual(out["decode"], [True, True, False])  # a decode error ends its own item only: not without `error`, not another src
-        self.assertEqual(out["dropped"], [0, False, [-1, -1], ["kept"]])  # Stop voice during a read that times out: the retry (same cursor) drops its items too, the next reads
-        self.assertEqual(out["escnext"], [1, 1, 2, True, "false", 1, 2, True])  # Escape and the talk button cut one item only; the next goes on
-        # the window that lost the lock is quiet at once (its conversation ends, what waited and a late read are dropped)
-        self.assertEqual(out["lost"], [1, 1, False, 1, "false", False, 1, 1])
-        self.assertEqual(out["hung"], [1, 1, 0, 0, "The spoken answers didn't come.", [-1], ["once"], 1, 0])
-        self.assertEqual(out["pending"], [0, "false", [["qa", "already sent"], ["qa", "new speech"]]])
-        self.assertEqual(out["away"], ["abort", "", "qa draft", [], "abort", "qa draft", []])
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
         self.assertEqual(out["reread"], [[], "t4", "t3"])
@@ -5034,17 +4493,31 @@ console.log(JSON.stringify(out));
         css = (ROOT / "app.css").read_text()
         self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
 
-    def test_page_voice_switch_is_wired_into_the_page(self):
-        # the page's glue the node tests can't see: no per-member button, the feed is polled on its own timer (hidden page too) and from
-        # the overview poll Coteam.app makes while hidden, and the switch is read after the scripts load, before the first route
-        html, rail = (ROOT / "index.html").read_text(), (ROOT / "rail.js").read_text()
-        for gone in ('id="voicebtn"', 'id="hush"', "watchVoice"):
-            self.assertNotIn(gone, html)
-        self.assertIn("setInterval(poll(voiceTick), 3000)", html)
-        self.assertLess(html.index("voiceSync();"), html.index("route();"))
-        self.assertRegex(rail, r"if \(document\.hidden\) \{ poll\(voiceTick\)\(\);")
-        for gone in ("readAloud", "watchVoice", "voiceWait", "watchTurn"):
-            self.assertNotIn(gone, page_text())
+    def test_page_reads_the_cli_config_again_on_coming_back(self):
+        # a CLI turned on in another window is offered here on returning to this one (focus or the page showing again), not while hidden
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        members = (ROOT / "members.js").read_text()
+        part = members[members.index("const reloadCfg"):members.index('"visibilitychange", reloadCfg);') + len('"visibilitychange", reloadCfg);')]
+        js = """const on = {}, calls = [], lastDraw = { members: 1 }; let cfg = {}, hidden = false;
+globalThis.document = { get hidden() { return hidden; } }; globalThis.addEventListener = (t, f) => on[t] = f;
+const poll = f => f, loadCfg = async () => { calls.push("load"); cfg = { codex: { on: true } }; }, hireClis = () => calls.push("hire: " + JSON.stringify(cfg));
+""" + part + """
+(async () => {
+  hidden = true; await on.visibilitychange(); const hid = [calls.slice(), "members" in lastDraw];
+  hidden = false; await on.focus(); console.log(JSON.stringify([hid, calls, "members" in lastDraw]));
+})();"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), [[[], True], ["load", 'hire: {"codex":{"on":true}}'], False])
+
+    def test_page_core_knows_no_voice(self):
+        # voice, Whisper, Silero and the microphone are plugins now (design/plugins/PLAN.md): nothing in the page's own files names them
+        # (the localStorage keys an older page left behind are not cleaned up)
+        for f in ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js"):
+            hit = re.search(r"(?i)voice|whisper|silero|unmic|speech|microphone|\bmic\b|webkitSpeech", (ROOT / f).read_text())
+            self.assertIsNone(hit, f"{f}: {hit and hit[0]}")
 
     def test_page_plugin_core(self):
         # app.js's plugin core under node: the `coteam` object, the places, the events, load order, a failed start, off and on later,
@@ -5165,15 +4638,15 @@ const out = {};
         self.assertEqual(out["fields"][2:], ["Plugin “P-p3” tick: late", "", "tick: late"])  # an error shows once, with the plugin's name, not on every call
         self.assertEqual(out["none"], {})
         self.assertEqual(out["settings"], [1, "w", False])
-        # where the page fires them: beside today's unmic() calls, after a members poll, on a send, on the 3 s timer
+        # where the page fires them: on a draft or reply change, after a members poll, on a send, on the 3 s timer
         chat, rail, html = ((ROOT / f).read_text() for f in ("chat.js", "rail.js", "index.html"))
-        self.assertEqual(chat.count("plugLeave()"), 5)  # leaveChat, swapDraft, setReply: each beside an unmic(); composerCheck; plus its definition
+        self.assertEqual(chat.count("plugLeave()"), 4)  # swapDraft, setReply; composerCheck; plus its definition
         self.assertEqual(chat.count("composerCheck()"), 3)  # defined; drawn by render() and drawShut(): `leave` once when the composer goes from open to closed
         self.assertIn('plugEmit("members");', chat)
         self.assertIn('plugEmit("typed");', chat)
         self.assertIn("await postSay(", chat)
         self.assertEqual(chat.count('api("/api/say"'), 1)  # every message goes through postSay, so every send handler runs
-        self.assertIn('plugEmit("tick"); }', rail)
+        self.assertIn('if (document.hidden) plugEmit("tick");', rail)
         self.assertIn('setInterval(() => plugEmit("tick"), 3000);', html)
         self.assertIn("poll(plugLoad)();", html)
         self.assertNotIn("innerHTML", src[src.index("// ---------- plugins:"):])
@@ -5307,6 +4780,394 @@ const api = async (url, body) => {
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), {"sent": ["/tmp/b", "/tmp/a"], "server": "/tmp/a", "field": "/tmp/a", "retry": [["/tmp/c", "/tmp/c"], "/tmp/c", "/tmp/a", "/tmp/c", ""], "lost": ["/tmp/found", "/tmp/found", "", "found"]})
 
+    def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
+        # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no style, no calls before), and the same
+        # turn part as the helper the server tests ask with
+        self.voice_plugin(on=False)  # (it has the same tag, so the two can't both be on)
+        self.background_api()
+        by, why = self.plugins_api()
+        self.assertIsNone(why)
+        p = by["spoken-summaries"]
+        self.assertEqual((p["error"], p["on"], p["shipped"], p["parts"], p["name"]), (None, False, True, ["page", "turn", "program"], "Spoken summaries"))
+        self.assertEqual([(s["key"], s["type"]) for s in p["settings"]], [("python", "file"), ("model", "file")])
+        shipped, helper = (json.loads((d / "plugin.json").read_text())["turn"] for d in (ROOT / "plugins" / "spoken-summaries", self.root / "plugins" / self.VOICE))
+        self.assertEqual(shipped, helper)
+        self.assertEqual([self.web(f"/plugins/spoken-summaries/{f}")[0] for f in ("page.mjs", "page.css")], [404, 404])  # served only while on
+        self.assertEqual(self.web("/api/plugin-call", {"id": "spoken-summaries", "call": "voices", "args": {}})[0], 400)  # off: no call
+        self.assertEqual(self.web("/api/plugin", {"id": "spoken-summaries", "on": True})[0], 200)
+        status, headers, body = self.web("/plugins/spoken-summaries/page.mjs")
+        self.assertEqual((status, headers["Content-Type"].split(";")[0]), (200, "text/javascript"))
+        self.assertIn(b"coteam-voice", body)
+        self.assertEqual(self.web("/plugins/spoken-summaries/page.css")[0], 200)
+        status, _, body = self.web("/api/plugin-call", {"id": "spoken-summaries", "call": "voices", "args": {}})
+        self.assertEqual((status, json.loads(body)), (200, []))  # not set up: no voices, no error
+        self.assertEqual(self.web("/api/plugin", {"id": "spoken-summaries", "on": False})[0], 200)
+        self.assertEqual(self.web("/plugins/spoken-summaries/page.mjs")[0], 404)  # and off again
+
+    def test_spoken_summaries_page(self):
+        # plugins/spoken-summaries/page.mjs under node with a fake `coteam` object and the page's globals faked (speech, audio, Web Locks, storage, a clock):
+        # off at first, the switch, the lock between windows, a hung feed read, Stop voice (also during a read), Silero's play (decode error, late pause,
+        # refused play said once, failed render and a hung one fall back to the browser's voice), a stuck utterance, a voice not listed yet, a mic's hold,
+        # read(), another window's switch, the plugin turned off while reading, the picker
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        res = subprocess.run(["node", "--input-type=module", "-e", r"""import assert from "node:assert/strict";
+// the module under test, with the page's globals faked: storage, speech, an audio element, Web Locks, a clock
+const mod = (await import(process.env.MOD)).default;
+const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+class N {
+  constructor(tag, props, kids) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; this.append(...(kids || [])); }
+  append(...k) { for (const n of k.flat()) if (n != null) { if (typeof n === "object") n.parent = this; this.kids.push(typeof n === "object" ? n : String(n)); } }  // like the DOM: a false is text
+  replaceChildren(...k) { this.kids = []; this.append(...k); }
+  remove() { if (this.parent) this.parent.kids = this.parent.kids.filter(x => x !== this); }
+  get dataset() { return { voice: this.props["data-voice"] }; }
+  focus() { document.activeElement = this; }
+  contains(n) { return n === this || this.kids.some(k => typeof k === "object" && k.contains(n)); }
+  find(f) { if (f(this)) return this; for (const k of this.kids) if (typeof k === "object") { const r = k.find(f); if (r) return r; } return null; }
+  querySelector(sel) { const m = /\[data-voice="(\w+)"\]/.exec(sel); return this.find(n => n.props["data-voice"] === m[1]); }
+  text() { return this.kids.map(k => typeof k === "object" ? k.text() : k).join(""); }
+  click() { this.props.onclick(); }
+}
+const h = (tag, props, ...kids) => new N(tag, props, kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")), el = (tag, cls, text) => h(tag, { class: cls }, text);
+let now, tid, timers, store, listeners, locks, players, synth, revoked, urls;
+globalThis.window = globalThis;
+globalThis.document = { hidden: false, activeElement: null };
+globalThis.setTimeout = (f, ms) => { timers.set(++tid, { f, at: now + ms }); return tid; };
+globalThis.setInterval = (f, ms) => { timers.set(++tid, { f, at: now + ms, every: ms }); return tid; };
+globalThis.clearTimeout = globalThis.clearInterval = id => timers.delete(id);
+Date.now = () => now;
+async function adv(ms) {  // the clock, a timer at a time
+  const end = now + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of timers) if (t.at <= end && (!next || t.at < next[1].at)) next = [id, t];
+    if (!next) break;
+    now = next[1].at;
+    if (next[1].every) next[1].at += next[1].every; else timers.delete(next[0]);
+    next[1].f(); await flush();
+  }
+  now = end; await flush();
+}
+globalThis.localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
+globalThis.addEventListener = (t, f) => (listeners[t] ||= new Set()).add(f);
+globalThis.removeEventListener = (t, f) => listeners[t]?.delete(f);
+const fire = (t, e) => [...listeners[t] || []].forEach(f => f(e));
+globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+globalThis.Audio = class {
+  constructor() { this.src = ""; this.paused = true; this.ended = false; this.error = null; this.plays = 0; players.push(this); }
+  play() { this.plays++; if (this.refuse) return Promise.reject(new Error(this.refuse)); this.paused = false; return Promise.resolve(); }
+  pause() { this.paused = true; }
+};
+URL.createObjectURL = b => { const u = `blob:${urls.length}`; urls.push(u); return u; };
+URL.revokeObjectURL = u => revoked.push(u);
+// Web Locks: one holder; steal rejects the holder's request, as a browser does; a waiting request can be aborted
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request(name, o, cb) {
+  assert.equal(name, "coteam-voice");
+  return new Promise((res, rej) => {
+    const grant = () => { const me = locks.holder = { rej }; Promise.resolve(cb()).then(r => { if (locks.holder === me) { locks.holder = null; locks.waiting.shift()?.(); } res(r); }); };
+    if (o.steal) { const old = locks.holder; locks.holder = null; old?.rej(new Error("stolen")); grant(); return; }
+    if (!locks.holder) return grant();
+    const w = () => grant();
+    locks.waiting.push(w);
+    o.signal?.addEventListener("abort", () => { locks.waiting = locks.waiting.filter(x => x !== w); rej(new DOMException("aborted", "AbortError")); });
+  });
+} } } });
+
+// a page: the `coteam` object, as much of it as the module uses
+function setup({ on = true, voice = "", lang = "", speech = true, voices = voice.startsWith("say:") ? [{ name: voice.slice(4), lang: "ru_RU" }] : [], chat = {} } = {}) {
+  now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; revoked = []; urls = [];
+  locks = { holder: null, waiting: [] };
+  if (on) store.set("coteam.voiceon", "1");
+  if (voice) store.set("coteam.voice", voice);
+  if (lang) store.set("coteam.voicelang", lang);
+  synth = speech ? { voices: [], speaking: false, pending: false, spoken: [], cancelled: 0, ev: [], getVoices() { return this.voices; }, speak(u) { this.spoken.push(u); this.speaking = true; },
+    cancel() { this.cancelled++; this.speaking = false; }, addEventListener(t, f) { this.ev.push(f); }, onvoiceschanged: null } : undefined;
+  globalThis.speechSynthesis = synth;
+  const perr = new Map(), t = { errs: [], guarded: 0, err: "", feeds: [], calls: [], handlers: {}, added: [], status: h("span"), settings: [], chat: { shown: false, team: "t", member: "lead", ...chat },
+    feedFn: async () => ({ next: 1, items: [] }), callFn: async name => name === "voices" ? voices : "WAV" };
+  const coteam = { h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); t.guarded++; } }, poll: fn => async () => { try { await fn(); if (perr.get(fn) === t.err) t.err = ""; perr.delete(fn); } catch (e) { t.errs.push(e.message); t.err = e.message; perr.set(fn, e.message); } },  // as app.js's poll: its text clears at its next success
+    add(place, node) { t.added.push([place, node]); if (place === "status") t.status.append(node); else t.settings.push(node); return node; },
+    on(ev, fn) { (t.handlers[ev] ||= []).push(fn); },
+    call: (name, args, signal) => { t.calls.push([name, args]); return t.callFn(name, args, signal); },
+    feed: after => { t.feeds.push(after); return t.feedFn(after); },
+    chat: () => t.chat };
+  t.fire = async ev => { for (const f of t.handlers[ev] || []) f(); await flush(); };  // not awaited: a hung read would hang the test
+  t.api = null;
+  t.start = async () => { t.api = await mod(coteam); await flush(); return t.api; };
+  t.bar = () => t.status.kids[0];
+  t.sw = () => t.bar().querySelector('[data-voice="switch"]');
+  t.stop = () => t.bar().querySelector('[data-voice="hush"]');
+  t.picker = () => t.settings.at(-1).find(n => n.tag === "select");
+  return t;
+}
+const item = (text, more = {}) => ({ team: "t", team_name: "Web", member: "lead", display: "Lead", text, ...more });
+const feedOf = (...batches) => { let i = 0; return async () => ({ next: i + 2, items: batches[i++] || [] }); };
+const out = {};
+
+// off at first: a switch that says so, no read, no lock, no ask
+{
+  const t = setup({ on: false }); await t.start(); await t.fire("tick");
+  assert.equal(t.feeds.length, 0); assert.equal(locks.holder, null); assert.equal(t.handlers.send[0](), undefined);
+  assert.equal(t.sw().text(), "♪Read aloud: Off"); assert.equal(t.sw().props["aria-pressed"], "false"); assert.equal(t.stop(), null);
+  assert.equal(t.bar().text(), "♪Read aloud: Off");  // nothing else, no stray text (a false child would show as "false")
+  assert.deepEqual(t.added.map(a => a[0]), ["settings", "status"]);
+}
+// no speech in this browser: no switch, no ask, nothing to read
+{
+  const t = setup({ speech: false }); const api = await t.start();
+  assert.deepEqual(t.added.map(a => a[0]), ["settings"]); assert.equal(api.on(), false); assert.equal(t.handlers.send, undefined);
+}
+// the switch: reads the feed's end at once, then each new summary, with who speaks first unless that chat is open and in view
+{
+  const t = setup({ on: false }); const api = await t.start();
+  t.feedFn = feedOf([], [item("One.")], [item("Two.")]);
+  t.sw().click(); await flush();
+  assert.equal(api.on(), true); assert.equal(t.sw().text(), "♪Read aloud: On"); assert.equal(localStorage.getItem("coteam.voiceon"), "1");
+  assert.deepEqual(t.feeds, [null]); assert.equal(locks.holder !== null, true);
+  const quiet = []; api.onQuiet(() => quiet.push(1));
+  await t.fire("tick"); assert.deepEqual(t.feeds, [null, 2]);
+  assert.equal(synth.spoken[0].text, "Web, Lead. One."); assert.equal(t.stop().text(), "Stop voice"); assert.equal(api.busy(), true);
+  t.chat.shown = true;
+  synth.spoken[0].onend(); await flush();
+  assert.deepEqual(quiet, [1]); assert.equal(api.busy(), false); assert.equal(t.stop(), null);
+  await t.fire("tick"); assert.equal(synth.spoken[1].text, "Two.");  // the open chat in view: no name
+  t.chat.shown = false; t.chat.member = "other";
+  out.send_on = t.handlers.send[0]();
+}
+// the fields a message asks with: the chosen voice's language and gender; empty words still ask (the server drops them, the page can't send an empty object)
+{
+  const t = setup({ voice: "say:Silero aidar", lang: "ru-RU" }); await t.start();
+  assert.deepEqual(t.handlers.send[0](), { lang: "ru-RU", gender: "m" });
+  const u = setup({}); await u.start(); assert.deepEqual(u.handlers.send[0](), { lang: "", gender: "" });
+  const v = setup({ voice: "Some Browser Voice", lang: "en-GB" }); await v.start(); assert.deepEqual(v.handlers.send[0](), { lang: "en-GB", gender: "" });
+}
+// two windows: another one steals the lock (a conversation starting there): this one stops at once, then waits to take over from "now"
+{
+  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
+  t.feedFn = feedOf([item("One."), item("Two.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 1); assert.equal(api.busy(), true);
+  let release; const other = navigator.locks.request("coteam-voice", { steal: true }, () => new Promise(r => { release = r; }));
+  await flush();
+  assert.deepEqual(stopped, [1]); assert.equal(api.busy(), false); assert.equal(synth.cancelled, 1); assert.equal(locks.waiting.length, 1);
+  await t.fire("tick"); assert.deepEqual(t.feeds, [null, 1]);  // not holding it: no read
+  synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 1);
+  api.start(); await flush();  // start(true) takes it back from the other window, in place of the request that waited
+  assert.equal(locks.holder !== null, true); assert.equal(locks.waiting.length, 0); assert.deepEqual(stopped, [1]); assert.deepEqual(t.feeds, [null, 1, null]);
+  other.catch(() => {}); release();  // the other window lost it in its turn
+}
+// a read that never answers is given up after 12 s and asked again from the same cursor
+{
+  const t = setup({}); let first = true;
+  t.feedFn = after => first ? (first = false, new Promise(() => {})) : Promise.resolve({ next: 4, items: [item("Late.")] });
+  await t.start();
+  await t.fire("tick"); assert.deepEqual(t.feeds, [null]);  // the first one (sync at start) hangs
+  await adv(11000); await t.fire("tick"); assert.deepEqual(t.feeds, [null]);  // still waiting: no second request
+  await adv(2000); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);
+  await t.fire("tick"); assert.deepEqual(t.feeds, [null, null]);  // the cursor didn't move
+  assert.equal(synth.spoken[0].text, "Web, Lead. Late.");
+}
+// Stop voice: what is read and what waits go; so does what a read in flight brings, even when that read times out and the next one brings it
+{
+  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
+  t.feedFn = feedOf([item("1."), item("2.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 1); t.stop().click(); await flush();
+  assert.equal(synth.cancelled, 1); assert.equal(api.busy(), false); assert.deepEqual(stopped, [1]); assert.equal(t.stop(), null);
+  await t.fire("tick"); assert.equal(synth.spoken.length, 1);
+}
+{
+  const t = setup({}); const api = await t.start(); let n = 1;  // the first read (the end) was made at start
+  t.feedFn = after => ++n === 1 ? Promise.resolve({ next: 2, items: [] }) : n === 2 ? Promise.resolve({ next: 3, items: [item("Now.")] }) : n === 3 ? new Promise(() => {}) : Promise.resolve({ next: 9, items: [item("Dropped.")] });
+  await t.fire("tick"); assert.equal(synth.spoken.length, 1);
+  await t.fire("tick");  // hangs: a summary may be on its way
+  t.stop().click(); await flush();
+  await adv(13000);  // the hung read is given up
+  await t.fire("tick"); assert.equal(synth.spoken.length, 1);  // its successor brought "Dropped.": not read, the cursor moved
+  assert.equal(t.feeds.at(-1), 3);
+  t.feedFn = async () => ({ next: 10, items: [item("Kept.")] }); await t.fire("tick");
+  assert.equal(synth.spoken.length, 2);
+}
+// Silero: rendered, played in the one element; a pause that isn't one, a decode error, a late pause of an old sound, a refused play (said once) and a failed render (the browser's voice)
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU" }); const api = await t.start();
+  t.feedFn = feedOf([item("Раз.")], [item("Два.")], [item("Три.")], [item("Four.")]);
+  await t.fire("tick"); await flush();
+  assert.deepEqual(t.calls.filter(c => c[0] === "speak"), [["speak", { voice: "Silero xenia", text: "Web, Lead. Раз." }]]);
+  const p = players[0]; assert.equal(p.src, "blob:0"); assert.equal(p.plays, 1); assert.equal(synth.spoken.length, 0);
+  p.onpause(); await flush(); assert.equal(api.busy(), true);  // a pause event while it plays (not paused): not over
+  const oldPause = p.onpause, oldError = p.onerror;
+  p.error = { code: 4 }; p.onerror(); await flush();  // a decode error leaves it neither paused nor ended
+  assert.equal(api.busy(), false); assert.deepEqual(revoked, ["blob:0"]); p.error = null;
+  await t.fire("tick"); await flush(); assert.equal(p.src, "blob:1");
+  p.paused = true; oldPause(); p.error = { code: 4 }; oldError(); await flush(); assert.equal(api.busy(), true);  // the old sound's pause or error arrives late: nobody's
+  p.error = null;
+  p.paused = false; p.ended = true; p.onended(); await flush(); assert.equal(api.busy(), false);
+  p.ended = false; p.refuse = "NotAllowedError";
+  await t.fire("tick"); await flush(); assert.deepEqual(t.errs, ["Can't play the spoken answer: NotAllowedError"]); assert.equal(api.busy(), false);
+  t.feedFn = async () => ({ next: 20, items: [item("Again.")] }); await t.fire("tick"); await flush(); assert.equal(t.errs.length, 1);  // once
+  t.callFn = async () => { throw new Error("not set up"); };  // the render fails: the browser's own voice
+  t.feedFn = async () => ({ next: 21, items: [item("Fallback.")] }); await t.fire("tick"); await flush();
+  assert.equal(synth.spoken.at(-1).text, "Web, Lead. Fallback."); assert.equal(api.busy(), true);
+  assert.equal(synth.spoken.at(-1).lang, "ru-RU"); assert.equal(synth.spoken.at(-1).voice, undefined);  // no browser voice of it: the browser picks one of the language
+  synth.spoken.at(-1).onend(); await flush(); assert.equal(api.busy(), false);
+}
+// the language the summary was asked in goes to the browser when no voice of the saved name is there: Silero not set up, a gone voice; not for System default or a found voice
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] }); t.callFn = async () => { throw new Error("not set up"); };
+  await t.start(); t.feedFn = feedOf([item("Привет.")]); await t.fire("tick"); await flush();
+  assert.equal(synth.spoken[0].lang, "ru-RU"); assert.equal(synth.spoken[0].voice, undefined); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");
+  const d = setup({}); await d.start(); d.feedFn = feedOf([item("Hi.")]); await d.fire("tick");
+  assert.equal(synth.spoken[0].lang, undefined); assert.equal(synth.spoken[0].voice, undefined);  // System default: the browser's own choice
+  const f = setup({ voice: "uri-1", lang: "en-US" }); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; await f.start(); f.feedFn = feedOf([item("Hi.")]); await f.fire("tick");
+  assert.equal(synth.spoken[0].voice.voiceURI, "uri-1"); assert.equal(synth.spoken[0].lang, undefined);
+}
+// a render that never answers is given up after 80 s: the browser's voice
+{
+  const t = setup({ voice: "say:Silero baya" }); const api = await t.start(); t.feedFn = feedOf([item("Slow.")]);
+  t.callFn = (name, args, signal) => name === "voices" ? Promise.resolve([]) : new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted"))));
+  await t.fire("tick"); await adv(79000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
+}
+// a browser that never says end: over a few seconds after it stops speaking
+{
+  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("A."), item("B.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 1); synth.speaking = false;
+  await adv(4000); assert.equal(synth.spoken.length, 1); await adv(3000); assert.equal(synth.spoken.length, 2);
+}
+// a saved browser voice that isn't listed yet: wait for the list (or a second), then use it
+{
+  const t = setup({ voice: "uri-1" }); await t.start(); t.feedFn = feedOf([item("Hi.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 0); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; await adv(1100);
+  assert.equal(synth.spoken[0].voice.voiceURI, "uri-1");
+  const u = setup({ voice: "uri-2" }); await u.start(); u.feedFn = feedOf([item("Hi.")]); await u.fire("tick");
+  synth.ev.forEach(f => f()); await flush(); assert.equal(synth.spoken.length, 1);  // a voiceschanged ends the wait
+}
+// a mic that records: nothing starts; it ends, the next is read
+{
+  const t = setup({}); const api = await t.start(); const quiet = [];
+  api.hold(true); t.feedFn = feedOf([item("Wait.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 0); assert.equal(api.busy(), true);
+  api.onQuiet(() => quiet.push(1)); api.hold(false); assert.equal(synth.spoken.length, 1);
+  // hush: this one only, the rest waits for the hold
+  const u = setup({}); const apiU = await u.start(); u.feedFn = feedOf([item("X."), item("Y.")]); await u.fire("tick");
+  apiU.hold(true); apiU.hush(); assert.equal(synth.spoken.length, 1); assert.equal(apiU.busy(), true); apiU.hold(false); assert.equal(synth.spoken.length, 2);
+}
+// read(): a read that began after the call, also when one was in flight
+{
+  const t = setup({}); const api = await t.start(); let go, n = 0;
+  t.feedFn = after => ++n === 1 ? new Promise(r => { go = r; }) : Promise.resolve({ next: 7, items: [item("New.")] });
+  await t.fire("tick");  // the first one is in flight (n=1)
+  let done = false; const r = api.read().then(() => { done = true; }); await flush();
+  assert.equal(done, false); go({ next: 2, items: [] }); await r; assert.equal(done, true); assert.equal(n, 2); assert.equal(synth.spoken[0].text, "Web, Lead. New.");
+}
+// read() says whether the answer is known: true only when a read that began after the call succeeded here; false (never a rejection) otherwise
+{
+  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Yes.")]);
+  assert.equal(await api.read(), true); assert.equal(synth.spoken[0].text, "Web, Lead. Yes.");  // what it brought is on its way to being read
+  t.feedFn = async () => { throw new Error("feed down"); };
+  assert.equal(await api.read(), false); assert.deepEqual(t.errs, ["feed down"]);  // the failure shows as before
+  assert.equal(t.err, "feed down"); assert.equal(t.guarded, 0);  // shown as a poll's error (no guard: it would stay and scroll)
+  t.feedFn = feedOf([]); assert.equal(await api.read(), true); assert.equal(t.err, "");  // the next good read clears it
+  await t.fire("tick"); await flush(); assert.equal(t.err, "");
+  t.feedFn = async () => { throw new Error("feed down"); }; await t.fire("tick"); await flush(); assert.equal(t.err, "feed down"); t.feedFn = feedOf([]); await t.fire("tick"); await flush(); assert.equal(t.err, "");  // the tick's own failure clears the same way
+  t.errs.length = 0; t.feedFn = () => new Promise(() => {});
+  const hung = api.read(); await adv(13000); assert.equal(await hung, false); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);  // the timeout too
+}
+{
+  const t = setup({ on: false }); const api = await t.start();  // off: nothing asked
+  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []);
+  const s = setup({ speech: false }); assert.equal(await (await s.start()).read(), false);  // nothing can be read here
+}
+{
+  const t = setup({}); const api = await t.start(); t.feeds.length = 0;
+  let release; const other = navigator.locks.request("coteam-voice", { steal: true }, () => new Promise(r => { release = r; })); await flush();
+  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []); release(); await other;  // another window holds the lock: this one reads nothing
+}
+{
+  // a read in flight when it is switched off: false, and its failure (a timeout too) shows nothing
+  const t = setup({}); const api = await t.start(); t.feedFn = () => new Promise(() => {});
+  const r = api.read(); await flush(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
+  await adv(13000); assert.equal(await r, false); assert.deepEqual(t.errs, []);
+  const u = setup({}); const apiU = await u.start(); u.feedFn = async () => { await flush(); throw new Error("late"); };
+  const r2 = apiU.read(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
+  assert.equal(await r2, false); assert.deepEqual(u.errs, []);  // an error that comes after Off
+}
+// another window turns it off: the same as here
+{
+  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
+  t.feedFn = feedOf([item("Loud.")]); await t.fire("tick"); assert.equal(api.busy(), true);
+  localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
+  assert.equal(api.busy(), false); assert.equal(synth.cancelled, 1); assert.deepEqual(stopped, [1]); assert.equal(locks.holder, null);
+  assert.equal(t.sw().text(), "♪Read aloud: Off");
+  localStorage.setItem("coteam.voiceon", "1"); fire("storage", { key: "coteam.voiceon" }); await flush();  // and on again: from "now"
+  assert.equal(t.sw().text(), "♪Read aloud: On"); assert.equal(t.feeds.at(-1), null); assert.equal(locks.holder !== null, true);
+}
+// the plugin turned off while it reads: silence at once, nothing more asked, nothing more heard
+{
+  const t = setup({}); const api = await t.start(); const stopped = [];
+  api.onStopped(() => stopped.push(1)); t.feedFn = feedOf([item("One."), item("Two.")]); await t.fire("tick");
+  assert.equal(synth.spoken.length, 1);
+  await t.fire("off");
+  assert.equal(synth.cancelled, 1); assert.equal(api.on(), false); assert.equal(api.busy(), false); assert.deepEqual(stopped, [1]); assert.equal(locks.holder, null);
+  const n = t.feeds.length; await t.fire("tick"); assert.equal(t.feeds.length, n); assert.equal(synth.spoken.length, 1);
+  assert.equal(listeners.storage.size + listeners.pagehide.size, 0); assert.equal(synth.onvoiceschanged, null);
+  fire("storage", { key: "coteam.voiceon" }); await flush(); assert.equal(t.feeds.length, n);
+  synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 1);  // a late end of the one that was cut: nobody's
+}
+// off while the Silero render is on its way: it doesn't play
+{
+  const t = setup({ voice: "say:Silero xenia" }); await t.start(); let give;
+  t.callFn = (name) => name === "voices" ? Promise.resolve([]) : new Promise(r => { give = r; });
+  t.feedFn = feedOf([item("Late.")]); await t.fire("tick"); await t.fire("off"); give("WAV"); await flush();
+  assert.equal(players[0].plays, 0); assert.deepEqual(revoked, ["blob:0"]);
+}
+// the picker: System default, the program's voices and the browser's; a pick keeps its language; a saved voice the program doesn't list any more is dropped
+{
+  const t = setup({ voice: "say:Silero gone", lang: "ru-RU", voices: [{ name: "Silero xenia", lang: "ru_RU" }] });
+  synth.voices = [{ voiceURI: "u1", name: "Anna", lang: "de_DE" }]; await t.start(); await flush();
+  assert.equal(localStorage.getItem("coteam.voice"), ""); assert.equal(localStorage.getItem("coteam.voicelang"), "");
+  const sel = t.picker(), opts = () => sel.find(n => n.tag === "optgroup") ? sel.kids.flatMap(k => k.tag === "optgroup" ? [k.props.label, ...k.kids.map(o => o.text())] : [k.text()]) : sel.kids.map(o => o.text());
+  assert.deepEqual(opts(), ["System default", "Silero voices", "Silero xenia (ru_RU)", "Browser voices", "Anna (de_DE)"]);
+  sel.props.onchange({ target: { value: "say:Silero xenia" } });
+  assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.equal(localStorage.getItem("coteam.voicelang"), "ru-RU");
+  sel.props.onchange({ target: { value: "u1" } }); assert.equal(localStorage.getItem("coteam.voicelang"), "de-DE");
+  sel.props.onchange({ target: { value: "" } }); assert.equal(localStorage.getItem("coteam.voice"), "");
+  // not set up: only the browser's; and saved settings ask again
+  t.callFn = async () => []; await t.fire("settings"); assert.deepEqual(opts(), ["System default", "Anna (de_DE)"]);
+  assert.equal(t.calls.filter(c => c[0] === "voices").length, 2);
+  t.callFn = async () => { throw new Error("nope"); }; await t.fire("settings"); assert.equal(t.errs.length, 0);  // a failed list changes nothing
+}
+// a saved Silero voice and Silero not set up yet (the python and model get pasted one after the other): kept and shown as not set up; dropped only
+// once the program lists voices without it; selected once it lists it
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] });
+  synth.voices = [{ voiceURI: "u1", name: "Anna", lang: "de_DE" }]; await t.start(); await flush();
+  const sel = t.picker(), opts = () => sel.kids.map(o => o.text()), chosen = () => sel.kids.filter(o => o.props.selected).map(o => o.text());
+  assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.equal(localStorage.getItem("coteam.voicelang"), "ru-RU");
+  assert.deepEqual(opts(), ["System default", "Silero xenia (not set up)", "Anna (de_DE)"]); assert.deepEqual(chosen(), ["Silero xenia (not set up)"]);
+  t.callFn = async () => []; await t.fire("settings"); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");  // still not set up: kept
+  t.callFn = async () => [{ name: "Silero baya", lang: "ru_RU" }]; await t.fire("settings");  // set up, without it
+  assert.equal(localStorage.getItem("coteam.voice"), ""); assert.equal(localStorage.getItem("coteam.voicelang"), "");
+  assert.equal(JSON.stringify(sel.kids.flatMap(k => k.tag === "optgroup" ? k.kids.map(o => o.text()) : [k.text()]).filter(x => x.includes("not set up"))), "[]");
+}
+{
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] });
+  await t.start(); await flush(); t.callFn = async () => [{ name: "Silero xenia", lang: "ru_RU" }]; await t.fire("settings");  // set up, with it
+  const sel = t.picker(), all = sel.find(n => n.tag === "optgroup").kids;
+  assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.deepEqual(all.filter(o => o.props.selected).map(o => o.text()), ["Silero xenia (ru_RU)"]);
+  assert.equal(sel.kids.some(o => o.text?.().includes("not set up")), false);
+}
+// focus stays on the switch when Stop voice goes
+{
+  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("F.")]); await t.fire("tick");
+  t.stop().focus(); synth.spoken[0].onend(); await flush();
+  assert.equal(document.activeElement, t.sw());
+}
+console.log(JSON.stringify(out));
+"""],
+                             capture_output=True, text=True, env={**os.environ, "MOD": str(ROOT / "plugins" / "spoken-summaries" / "page.mjs")})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), {"send_on": {"lang": "", "gender": ""}})
+
     def test_page_leave_fires_when_the_chat_is_shown_again_by_the_route(self):
         # Settings -> Chat and away again before any members poll draws: the real route() must leave the composer open for `leave`, or the
         # second trip away says nothing (a microphone plugin would go on recording)
@@ -5314,9 +5175,9 @@ const api = async (url, body) => {
         if not shutil.which("node"):
             self.skipTest("node not installed")
         chat, rail = (ROOT / "chat.js").read_text(), (ROOT / "rail.js").read_text()
-        js = chat[chat.index("let composerWas"):chat.index("function leaveChat")] + "function leaveChat() { unmic(); plugLeave(); }\n" + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route);')] + r"""
+        js = chat[chat.index("let composerWas"):chat.index("// Unsent text and files stay")] + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route);')] + r"""
 let view = "dash", tab = "chat", team = "t", current = "lead", topic = "", replyTo = null, left = 0, flash = "", over = null, wantMember = null, journalTeam = "", liveWait = 0, artTeam = "";
-const members = [{ name: "lead", state: "active" }], readOnly = () => false, teamOf = () => null, topicOf = () => undefined, plugEmit = () => left++, unmic = () => {};
+const members = [{ name: "lead", state: "active" }], readOnly = () => false, teamOf = () => null, topicOf = () => undefined, plugEmit = () => left++;
 const node = () => ({ hidden: false, textContent: "", classList: { toggle() {}, contains: () => false }, close() {} }), $ = () => node();
 const location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
 const setTitle = () => {}, switchTeam = () => {}, select = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"], openAppSettings = () => {}, drawNewTeam = () => {}, poll = f => f, loadLive = () => {};
@@ -5335,7 +5196,7 @@ console.log(JSON.stringify(out));
     def test_page_leave_fires_once_when_the_composer_closes(self):
         # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them
         chat = (ROOT / "chat.js").read_text()
-        js = chat[chat.index("let composerWas"):chat.index("function leaveChat")] + r"""
+        js = chat[chat.index("let composerWas"):chat.index("// Unsent text and files stay")] + r"""
 let current = "a", topic = "", replyTo = null, team = "t", view = "team", tab = "chat", left = 0, shut = false, state = "active";
 const members = [{ name: "a", get state() { return state; } }], readOnly = m => m.state === "fired", teamOf = () => null, topicOf = () => shut ? { closed: "x" } : undefined, plugEmit = () => left++;
 const out = [], draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
@@ -5344,7 +5205,7 @@ shut = true; draw(3);          // a closed topic: once
 shut = false; draw(1); shut = true; draw(2);  // reopened and closed again: once more
 shut = false; draw(1); plugLeave(); shut = true; draw(2);  // a leave already fired by plugLeave: not twice
 shut = false; draw(1); state = "fired"; draw(3);  // the member fired, composer gone: once
-state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (leaveChat, swapDraft, setReply): one event
+state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (swapDraft, setReply): one event
 composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(); plugLeave(); plugLeave(); out.push(left);  // the chat goes: once; polls and Settings tabs after it: none
 view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
 console.log(JSON.stringify(out));
@@ -5418,7 +5279,7 @@ api = async (url, body) => {
 const you = (n, text, t) => ({ ts: "t" + n, from: "you", kind: "msg", text, turn: "T" + n, incoming: true, topic: t });
 const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind: "msg", text, turn: "T" + n, topic: t, ...more });
 const tool = (n, t) => ({ ts: "t" + n + "a", from: "lead", kind: "tool", text: "Bash ls", turn: "T" + n, topic: t });
-members = [{ name: "lead", moves: 1, voice: true, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
+members = [{ name: "lead", moves: 1, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
 const rows = () => boxes().map(b => b._stub ? "stub: " + b.textContent : b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
 const open = async id => { topic = id; log.kids = []; next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
 const out = {};
@@ -5541,15 +5402,15 @@ const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1"
 const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
 const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
 const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
-let hushes = 0; const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, unmic = () => hushes++;  // a closed topic ends the mic
+const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
 """ + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
-const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent, hushes]); };
+const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent]); };
 see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[False, False, True, "", 0], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply.", 1],
-                               [False, False, True, "", 1], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here.", 2]])
+        self.assertEqual(out, [[False, False, True, ""], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply."],
+                               [False, False, True, ""], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here."]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -6857,9 +6718,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         self.assertFalse((self.root / "config.json").exists())
         want = lambda on, installed: {"on": on, "path": "", "installed": installed, "model": "", "effort": ""}  # noqa: E731
         # no saved choice: on follows installed
-        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
-                                                        "whisper": {"bin": "", "model": "", "ok": False},
-                                                        "silero": {"python": "", "model": "", "ok": False}})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want(True, True), "codex": want(False, False), "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         # off because it isn't installed, nothing saved: hire says so, the way /api/config does
         self.assertIn("codex CLI not found", self.coteam("hire", "cx", "--role", "x", "--cli", "codex", ok=False).stderr)
         res = self.coteam("hire", "rita", "--role", "x", ok=False, COTEAM_CLAUDE="/nonexistent/claude")
@@ -6939,9 +6798,7 @@ const f = live(() => n++); f(); document.hidden = false; f(); f(); console.log(n
         (self.root / "config.json").write_text(json.dumps({"claude": {"on": 1, "path": 3, "model": 5, "effort": None},
                                                            "codex": {"path": "./fake_codex.py", "on": "yes"}, "gemini": {"on": True}}))
         want = {"on": True, "path": "", "installed": True, "model": "", "effort": ""}
-        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []},
-                                                        "whisper": {"bin": "", "model": "", "ok": False},
-                                                        "silero": {"python": "", "model": "", "ok": False}})
+        self.assertEqual(self.get_json("/api/config"), {"claude": want, "codex": want, "terminal": "", "awake": "off", "models": {"claude": [], "codex": []}})
         from coteam_lib import core
         with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, COTEAM_CODEX=""):
             self.assertEqual(core.cli_bin("codex"), "codex")  # the bare name, not the relative path
@@ -7759,7 +7616,50 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
             self.assertEqual((status, body["error"]), (400, why))
         self.coteam("schedule", "run", "nope", ok=False)
 
-    def test_silero(self):
+    def program(self, pid, source, calls, settings, **given):
+        """The repo's program in a scratch plugin (the real manifests come with steps 6 and 7), switched on, with these settings."""
+        d = self.plugin(pid, {"api": 1, "settings": [{"key": "python", "type": "file"}, {"key": "bin", "type": "program"}, {"key": "model", "type": "file"}],
+                              "calls": calls})
+        shutil.copy(ROOT / "plugins" / source / "server.py", d / "server.py")
+        self.background_api()
+        self.assertEqual(self.web("/api/plugin", {"id": pid, "on": True, "settings": settings})[0], 200)
+        return d
+
+    def program_module(self, source):
+        """The program as a module, to reach its parts (it is a script: nothing runs on import)."""
+        spec = importlib.util.spec_from_file_location("program_" + source.replace("-", "_"), ROOT / "plugins" / source / "server.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def wrapper(self, hang=True):
+        """A fake program (a Python or a Whisper) that starts a worker with its output redirected, notes its pid, its TMPDIR and its
+        last argument (the recording or the output file), and then waits or ends: (path, child pid file, TMPDIR file, file argument file)."""
+        child, tmpd, last, wrapper = (self.tmp / (n + str(hang)) for n in ("child", "tmpd", "last", "wrapper"))
+        wrapper.write_text(f'#!/bin/sh\nsleep 60 >/dev/null 2>&1 &\necho $! > "{child}"\necho "$TMPDIR" > "{tmpd}"\nfor a; do :; done\n'
+                           f'echo "$a" > "{last}"\n' + ("wait\n" if hang else "echo ok\n"))
+        wrapper.chmod(0o755)
+        return wrapper, child, tmpd, last
+
+    def gone(self, pidfile):
+        def check():
+            try:
+                os.kill(int(pidfile.read_text()), 0)  # signal 0: only asks
+            except ProcessLookupError:
+                return True
+            return False
+        return check
+
+    def call_ended_clean(self, wrapper_files, why):
+        """After a call that was ended: no worker, and no folder of the call's, nor the file the program had put in it."""
+        _, child, tmpd, last = wrapper_files
+        self.wait_for(self.gone(child), f"the worker to die ({why})")
+        self.assertFalse(os.path.exists(tmpd.read_text().strip()), why)
+        self.assertFalse(os.path.exists(last.read_text().strip()), why)
+
+    SILERO = {"speak": {"timeout": 60, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
+
+    def test_silero_program(self):
         fake, model = self.tmp / "python", self.tmp / "ru.pt"
         fake.write_text(f"#!{sys.executable}\n" + r'''
 import json, os, sys, time
@@ -7779,37 +7679,19 @@ open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RI
 ''')
         fake.chmod(0o755)
         model.write_bytes(b"m")
-        self.background_api()
+        d = self.program("silero", "spoken-summaries", self.SILERO, {"python": str(fake)})  # no model yet
 
         def speak(voice, text):
-            req = urllib.request.Request(f"http://127.0.0.1:{self.api_port}/api/speak", json.dumps({"voice": voice, "text": text}).encode(),
-                                         {"Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req) as r:
-                    return r.status, r.headers["Content-Type"], r.read().decode()
-            except urllib.error.HTTPError as e:
-                return e.code, e.headers["Content-Type"], json.loads(e.read())["error"]
+            code, ctype, body = self.call("speak", {"voice": voice, "text": text}, "silero")
+            return code, ctype, body.decode() if code == 200 else json.loads(body)["error"]
 
-        got = lambda: self.get_json("/api/config")["silero"]
-
-        def save(**kw):
-            code, body = self.post("/api/config", {"silero": kw})
-            self.assertEqual(code, 200, body)
-            self.assertEqual(body["silero"], got())
-            return body["silero"]
-
-        self.assertEqual(got(), {"python": "", "model": "", "ok": False})
-        self.assertFalse(save(python=str(fake))["ok"])  # no model
-        self.assertEqual((self.get_api("/api/voices"), speak("Silero xenia", "привет")[2]), ([], "no such voice"))
-        self.assertTrue(save(model=str(model))["ok"])
-        self.assertFalse(save(python=str(model))["ok"])  # not executable
-        for bad in ("x", {"python": "python3"}, {"python": "venv/bin/python"}, {"model": "ru.pt"}, {"bin": "/x"}):
-            self.assertEqual(self.post("/api/config", {"silero": bad})[0], 400, bad)
-        self.assertTrue(save(python=str(fake))["ok"])
-        code, body = self.post("/api/config", {"claude": {"model": "opus"}, "whisper": {"model": str(model)}})  # all kinds together
-        self.assertEqual((code, body["claude"]["model"], body["whisper"]["model"], body["silero"]["ok"]), (200, "opus", str(model), True), body)
-        self.assertEqual(self.get_json("/api/config"), body)
-        self.assertEqual(self.get_api("/api/voices"), [{"name": f"Silero {v}", "lang": "ru_RU"} for v in ("xenia", "baya", "aidar", "kseniya")])
+        voices = lambda: json.loads(self.call("voices", {}, "silero")[2])
+        self.assertEqual((voices(), speak("Silero xenia", "привет")[2]), ([], "no such voice"))
+        self.assertEqual(self.web("/api/plugin", {"id": "silero", "on": True, "settings": {"python": str(fake), "model": str(model)}})[0], 200)
+        self.assertEqual(voices(), [{"name": f"Silero {v}", "lang": "ru_RU"} for v in ("xenia", "baya", "aidar", "kseniya")])
+        self.web("/api/plugin", {"id": "silero", "on": True, "settings": {"python": str(model), "model": str(model)}})  # not executable
+        self.assertEqual(voices(), [])
+        self.web("/api/plugin", {"id": "silero", "on": True, "settings": {"python": str(fake), "model": str(model)}})
 
         said = "Ветка front готова. Тестов 380!\nДальше?"
         code, kind, audio = speak("Silero baya", said)
@@ -7822,13 +7704,17 @@ open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RI
         self.assertEqual(lines, ["ветка фронт готова.", "тестов триста восемьдесят!", "дальше?"])
         self.assertFalse(os.path.exists(os.path.dirname(args[5])))  # the temp folder is gone
         for voice, bad, why in [("Silero nobody", "да", "no such voice"), ("Silero xenia", "... — !", "nothing to say"),
-                                ("Silero xenia", "д" * 1001, "1 to 1000"), ("Silero xenia", "фейл", "silero failed: CalledProcessError"),
-                                ("Silero xenia", "пусто", "silero wrote no audio"), ("Silero xenia", "ничего", "silero wrote no audio")]:
+                                ("Silero xenia", "д" * 1001, "1 to 1000"), ("Silero xenia", "   ", "1 to 1000"), ("Silero xenia", "фейл", "silero failed: CalledProcessError"),
+                                ("Silero xenia", "пусто", "silero wrote no audio"), ("Silero xenia", "ничего", "silero wrote no audio"),
+                                (None, "да", "no such voice"), ("Silero xenia", 5, "1 to 1000")]:
             code, _, error = speak(voice, bad)
             self.assertEqual(code, 400, (voice, bad))
             self.assertIn(why, error)
+        self.assertEqual(self.call("nothing", {}, "silero")[0], 400)  # a call the manifest doesn't have
 
-        # a render holds up nobody else, and only one runs at a time (the second gives up as busy)
+        # a render holds up nobody else, and only one runs at a time (a second gives up as busy after the manifest's wait)
+        (d / "plugin.json").write_text(json.dumps({"api": 1, "settings": [{"key": "python", "type": "file"}, {"key": "model", "type": "file"}],
+                                                    "calls": {**self.SILERO, "speak": {**self.SILERO["speak"], "wait": 0.3}}}))
         rendered = lambda: len(Path(f"{fake}.log").read_text().splitlines())
         before, held = rendered(), []
         t = threading.Thread(target=lambda: held.append(speak("Silero xenia", "держу")[0]))
@@ -7836,87 +7722,665 @@ open(a[-1], "wb").write(b"" if any("ничего" in x for x in lines) else ("RI
         self.wait_for(lambda: rendered() == before + 1, "the render")
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
             self.assertEqual(r.status, 200)
-        time.sleep(0.3)
+        code, _, error = speak("Silero xenia", "да")
+        self.assertEqual((code, error[:5]), (400, "busy:"), error)
         self.assertEqual((held, rendered()), ([], before + 1))
         Path(f"{fake}.go").touch()
         t.join(10)
-        self.assertEqual((held, rendered()), ([200], before + 1))
-        # one at a time; a run that hangs is killed with what it started
-        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
-        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
-        wrapper.chmod(0o755)
-        views = load_coteam("coteam_silero").views
-        with unittest.mock.patch.object(views.core, "ROOT", self.root), unittest.mock.patch.object(views, "SILERO_WAIT", 0.1), \
-                unittest.mock.patch.object(views, "SILERO_TIMEOUT", 5):  # the wrapper must get to write the pid, even on a loaded machine
-            with views.SILERO_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
-                views.silero_speak("xenia", "да")
-            (self.root / "config.json").write_text(json.dumps({"silero": {"python": str(wrapper), "model": str(model)}}))
-            with self.assertRaisesRegex(views.Err, "silero failed: TimeoutExpired"):
-                views.silero_speak("xenia", "да")
-        self.assertFalse(views.SILERO_LOCK.locked())
-
-        def gone():
-            try:
-                os.kill(int(child.read_text()), 0)  # signal 0: only asks
-            except ProcessLookupError:
-                return True
-        self.wait_for(gone, "the wrapper's child to be killed")
+        self.assertEqual((held, speak("Silero xenia", "да")[0]), ([200], 200))  # and the lock was let go
 
     def test_silero_text(self):
-        views = load_coteam("coteam_silero_text").views
+        mod = self.program_module("spoken-summaries")
         for digits, words in [("0", "ноль"), ("7", "семь"), ("12", "двенадцать"), ("40", "сорок"), ("101", "сто один"), ("380", "триста восемьдесят"),
                               ("1000", "одна тысяча"), ("2002", "две тысячи два"), ("11000", "одиннадцать тысяч"), ("21000", "двадцать одна тысяча"),
                               ("1000000", "один миллион"), ("5000300", "пять миллионов триста"), ("3000000021", "три миллиарда двадцать один"),
                               ("007", "ноль ноль семь"), ("1" * 13, " ".join(["один"] * 13))]:
-            self.assertEqual(views.number_words(digits), words, digits)
+            self.assertEqual(mod.number_words(digits), words, digits)
         for text, lines in [("Front, back-whisper: README.", ["фронт, бак-виспер: ридме."]),
                             ("Team lead, C++ и v5.", ["тим лид, к плюс плюс и в пять."]),
                             ("Коммит 38b6cd8.", ["коммит тридцать восемь б шесть кд восемь."]),
                             ("Версия 3.9, доля 0,5 — snake_case", ["версия три точка девять, доля ноль запятая пять — снаке касе"]),
                             ("Да.Нет. ... 🙂 !", ["да.нет."]), ("", []),
-                            ("Их 1 000, 12\u00a0500 и 3\u2009000\u202f000.", ["их одна тысяча, двенадцать тысяч пятьсот и три миллиона."]),
+                            ("Их 1 000, 12 500 и 3 000 000.", ["их одна тысяча, двенадцать тысяч пятьсот и три миллиона."]),
                             ("В 2026 100 раз, 5 10.", ["в две тысячи двадцать шесть сто раз, пять десять."]),
                             ("-25%, (−3) и 2,5 %", ["минус двадцать пять процентов, (минус три ) и два запятая пять процентов"]),
                             ("v5-6, 2-3 - 4", ["в пять - шесть, два - три - четыре"])]:
-            self.assertEqual(views.silero_chunks(text), lines, text)
-        long = views.silero_chunks("слово " * 200 + "а" * 700 + ". Всё")
-        self.assertTrue(all(len(x) <= views.SILERO_CHUNK for x in long), [len(x) for x in long])
+            self.assertEqual(mod.silero_chunks(text), lines, text)
+        long = mod.silero_chunks("слово " * 200 + "а" * 700 + ". Всё")
+        self.assertTrue(all(len(x) <= mod.CHUNK for x in long), [len(x) for x in long])
         self.assertEqual("".join(long).replace(" ", ""), "слово" * 200 + "а" * 700 + ".всё")
 
-    def test_whisper_config(self):
-        bin_dir, model = self.tmp / "bin", self.tmp / "ggml.bin"
-        bin_dir.mkdir()
-        (bin_dir / "whisper-cli").write_text("#!/bin/sh\n")  # only looked for here, never run
-        (bin_dir / "whisper-cli").chmod(0o755)
-        model.write_bytes(b"m")
-        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", COTEAM_WHISPER="")
+    def test_old_tool_settings_in_config_json_are_ignored(self):
+        # an older version's whisper and silero paths: read as unset, and the first save drops them
+        (self.root / "config.json").write_text(json.dumps({"whisper": {"bin": "./w", "model": "ggml.bin"}, "silero": {"python": "/v/p"}, "awake": "on"}))
         self.background_api()
-        got = lambda: self.get_json("/api/config")["whisper"]
+        conf = self.get_json("/api/config")
+        self.assertEqual(conf["awake"], "on")
+        self.assertNotIn("whisper", conf)
+        self.assertNotIn("silero", conf)
+        self.assertEqual(self.post("/api/config", {"terminal": "iTerm"})[0], 200)
+        saved = json.loads((self.root / "config.json").read_text())
+        self.assertEqual((saved.get("terminal"), "whisper" in saved, "silero" in saved), ("iTerm", False, False))
+        unknown = self.web("/api/nothing-here", {})
+        for gone in ("/api/speak", "/api/transcribe"):
+            self.assertEqual(self.web(gone, {})[0::2], unknown[0::2], gone)  # the same answer as for any route that isn't there
+        self.assertEqual(self.web("/api/voices")[0], self.web("/api/nothing-here")[0])
 
-        def save(**kw):
-            code, body = self.post("/api/config", {"whisper": kw})
-            self.assertEqual(code, 200, body)
-            self.assertEqual(body["whisper"], got())
-            return body["whisper"]
+    WHISPER = {"transcribe": {"timeout": 60, "wait": 0}}
 
-        self.assertEqual(got(), {"bin": "", "model": "", "ok": False})  # no model, so not set
-        self.assertEqual(save(model=str(model)), {"bin": "", "model": str(model), "ok": True})  # whisper-cli from PATH
-        self.assertEqual(save(bin="/nonexistent/whisper-cli"), {"bin": "/nonexistent/whisper-cli", "model": str(model), "ok": False})
-        self.assertFalse(save(bin=str(model))["ok"])  # not executable
-        self.assertTrue(save(bin=str(bin_dir / "whisper-cli"))["ok"])
-        for bad in (str(self.tmp / "none.bin"), str(self.tmp), ""):  # not there, a folder, cleared
-            self.assertEqual(save(model=bad), {"bin": str(bin_dir / "whisper-cli"), "model": bad, "ok": False})
-        self.assertEqual(save(bin="")["bin"], "")
-        before = (self.root / "config.json").read_text()
-        for bad in ("x", None, {"bin": "./whisper-cli"}, {"bin": 3}, {"bin": None}, {"model": "ggml.bin"}, {"model": "models/ggml.bin"},
-                    {"model": "/x/ggml\n"}, {"other": ""}, {"bin": "whisper-cli", "model": "~/ggml.bin"}):
-            self.assertEqual(self.post("/api/config", {"whisper": bad, "awake": "on"})[0], 400, bad)
-        self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a bad request is saved
-        (self.root / "config.json").write_text(json.dumps({"whisper": {"bin": "./w", "model": "ggml.bin"}}))
-        self.assertEqual(got(), {"bin": "", "model": "", "ok": False})  # as unset
+    # voice-input's page.mjs under node: a fake `coteam` object (only what design/plugins/PLAN.md section 2 gives), a small fake DOM, timers fired by hand,
+    # a fake microphone, recorder and audio contexts, a fake Recognition and a stub of spoken-summaries (the object its module returns)
+    VOICE_JS = r"""
+// voice-input's page.mjs under node: a fake `coteam` object, DOM nodes, timers by hand, a fake microphone, recorder and audio contexts
+class N { constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.textContent = ""; this.hidden = false; }
+  setAttribute(k, v) { this.attrs[k] = String(v); } append(...k) { this.kids.push(...k); } replaceChildren(...k) { this.kids = k; } }
+const h = (tag, props, ...kids) => { const n = new N(tag);
+  for (const [k, v] of Object.entries(props || {})) if (k.startsWith("on")) n[k] = v; else if (k === "hidden") n.hidden = !!v; else if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
+const el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
+const store = {}, placed = [], handlers = {}, timers = new Map(), calls = [], submits = [], sentLog = [], holds = [], mods = {};
+let booting = false, timerId = 0, now = 1000, tick = null, open = null, box = "", level = 0, gum, reply, keydown = null, errNode = new N("div");
+globalThis.window = {};
+globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+globalThis.document = { createElementNS: (ns, tag) => new N(tag), createElement: tag => new N(tag), querySelector: () => open, hidden: false };
+const nav = { language: "ru-RU", languages: ["ru-RU", "en-US"], mediaDevices: { getUserMedia: () => gum() } };
+Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+globalThis.addEventListener = (type, f) => { if (type === "keydown") keydown = f; }; globalThis.removeEventListener = (type, f) => { if (type === "keydown" && keydown === f) keydown = null; };
+Date.now = () => now;
+globalThis.setInterval = f => (tick = f, 1); globalThis.clearInterval = () => { tick = null; };
+globalThis.setTimeout = (f, ms) => (timers.set(++timerId, [f, ms]), timerId); globalThis.clearTimeout = id => timers.delete(id);  // fired by hand
+const track = { stopped: 0, stop() { this.stopped++; } }, stream = { getTracks: () => [track] };
+const recs = [], made = [];
+const closed = { n: 0, throws: false };
+globalThis.AudioContext = class { resume() {} close() { closed.n++; if (closed.throws) throw new Error("close"); return Promise.resolve(); } createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+  createAnalyser() { return { fftSize: 8, getFloatTimeDomainData: a => a.fill(level) }; }
+  async decodeAudioData() { return { duration: 0.001 }; } };
+globalThis.OfflineAudioContext = class { constructor(...a) { made.push(a); } createBufferSource() { return { connect() {}, start() {} }; }
+  async startRendering() { return { getChannelData: () => new Float32Array([0, 1, -1, 2]) }; } };
+globalThis.MediaRecorder = class { constructor() { recs.push(this); this.mimeType = "audio/webm"; }
+  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); } };
+const chat = { team: "t", member: "lead", topic: "", shown: true, busy: false, queued: 0, at: 1 };
+const names = ["lead", "QA Bot"], coteam = {
+  h, el, poll: f => async () => { try { await f(); } catch (e) { errNode.textContent = e.message; } },
+  guard: f => async (...a) => { errNode.textContent = ""; try { await f(...a); } catch (e) { errNode.textContent = e.message; } },
+  add: (place, node) => { placed.push([place, node]); return node; },
+  on: (ev, f) => { (handlers[ev] ||= []).push(f); },
+  call: async (name, args) => { calls.push({ name, args }); return reply(name, args); },
+  found: { bin: true, model: true }, settings: {}, chat: () => ({ ...chat }), members: () => names,
+  text: v => v === undefined ? box : void (box = String(v)),
+  submit: () => { const info = { by: "form", team: "t", member: chat.member, topic: "", fixed: false, text: box }; submits.push(box); emit("send", info); box = ""; sentLog.push(info); },
+  get: id => { if (booting) throw new Error("get while starting"); return mods[id]; },
+};
+const emit = (ev, arg) => (handlers[ev] || []).forEach(f => f(arg));
+const node = id => placed.map(p => p[1]).find(n => n.attrs?.id === id);
+const wait = () => new Promise(r => queueMicrotask(r)).then(() => new Promise(r => setImmediate(r))), settle = async () => { await wait(); await wait(); };
+const run = (loudness, ms) => { level = loudness; for (let t = 0; t < ms && tick; t += 100) { now += 100; tick(); } };
+const fire = async ms => { for (const [id, [f, after]] of [...timers]) if (after === ms) { timers.delete(id); f(); } await settle(); };
+const { default: boot } = await import(process.env.PAGE);
+const fresh = (win = {}, pre = {}) => {  // a new page: the module's function again, with what the browser has
+  for (const k of Object.keys(handlers)) delete handlers[k];
+  for (const k of Object.keys(mods)) delete mods[k];
+  Object.assign(mods, pre);
+  for (const a of [placed, calls, submits, sentLog, holds]) a.length = 0;
+  Object.assign(chat, { member: "lead", busy: false, queued: 0, at: 1 }); Object.assign(coteam.found, { bin: true, model: true });
+  for (const k of Object.keys(store)) delete store[k];
+  for (const k of Object.keys(window)) delete window[k];
+  Object.assign(window, win); nav.mediaDevices = { getUserMedia: () => gum() }; open = null; box = ""; errNode.textContent = ""; level = 0; tick = null; timers.clear();
+  gum = async () => stream; reply = async () => ({ text: "hello" });
+  booting = true; try { return boot(coteam); } finally { booting = false; }
+};
+const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok, at: chat.at });
+const shown = () => [node("micbtn").hidden, node("talkbtn").hidden];
+const stub = (over = {}) => { const s = { log: [], quiet: [], stopped: [], isbusy: false, on: () => true, start() { s.log.push("start"); }, busy: () => s.isbusy, hush() { s.log.push("hush"); },
+  hold(v) { holds.push(v); }, read: async () => { s.log.push("read"); return true; }, lang: () => "uk-UA", gender: () => "", onQuiet(f) { s.quiet.push(f); }, onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
+const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
+Rec.all = [];
+const synth = { getVoices: () => [{ lang: "en_GB" }, { lang: "fr-FR" }] };
+"""
 
-    def test_transcribe(self):
-        fake, model = Path(self.env["COTEAM_WHISPER"]), self.tmp / "ggml.bin"
+    def voice_page(self, scenario):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        res = subprocess.run(["node", "--input-type=module", "-e", self.VOICE_JS + scenario], capture_output=True, text=True,
+                             env={**os.environ, "PAGE": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        return json.loads(res.stdout)
+
+    def test_voice_input_buttons(self):
+        # the mic needs the browser's recognition or a Whisper that is set up and a microphone; Conversation also needs spoken-summaries
+        out = self.voice_page(r"""
+const out = {};
+const cases = [["none", {}, false], ["rec", { SpeechRecognition: Rec }, false], ["rec+ss", { SpeechRecognition: Rec, speechSynthesis: synth }, true],
+  ["whisper", { MediaRecorder }, false], ["wh+ss", { MediaRecorder, speechSynthesis: synth }, true]];
+out.shown = [];
+for (const [name, win, withSs] of cases) { await fresh(win); if (withSs) mods["spoken-summaries"] = stub(); emit("plugins"); out.shown.push([name, ...shown()]); }
+await fresh({ MediaRecorder }); coteam.found.model = false; emit("settings"); out.shown.push(["nomodel", ...shown()]);
+coteam.found.model = true; emit("settings"); out.shown.push(["model", ...shown()]);
+nav.mediaDevices = undefined; emit("settings"); out.shown.push(["nogum", ...shown()]);
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {'shown': [['none', True, True],
+                   ['rec', False, True],
+                   ['rec+ss', False, False],
+                   ['whisper', False, True],
+                   ['wh+ss', False, False],
+                   ['nomodel', True, True],
+                   ['model', False, True],
+                   ['nogum', True, True]]})
+
+    def test_voice_input_mic(self):
+        # the language order, Escape, leaving, typing, a hand-sent message, the browser's local recognition and its errors
+        out = self.voice_page(r"""
+const out = {};
+const on = () => node("micbtn").attrs["aria-pressed"] === "true", click = () => node("micbtn").onclick(), esc = more => { keydown({ key: "Escape", preventDefault() {}, ...more }); return on(); };
+const lang = async (miclang, ss) => { await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); emit("plugins"); if (ss) { mods["spoken-summaries"] = ss; emit("plugins"); } if (miclang) store["coteam.miclang"] = miclang; await click(); if (!Rec.all.length) throw new Error("no rec: " + errNode.textContent + node("micbtn").hidden); const l = Rec.all.at(-1).lang; await click(); return l; };
+out.lang = [await lang("fr-FR", stub()), await lang("", stub()), await lang("", stub({ lang: () => "" })), await lang(undefined, null), await lang("", stub({ lang: () => { throw new Error("x"); } }))];
+// the picker
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); mods["spoken-summaries"] = stub(); store["coteam.miclang"] = "de-DE"; emit("plugins");
+const sel = placed.find(p => p[0] === "settings")[1].kids.at(-1);
+out.picker = sel.kids.map(o => [o.attrs.value, o.kids[0], o.attrs.selected ?? null]);
+await fresh({ SpeechRecognition: Rec });
+out.esc = [];
+await click(); out.esc.push(keydown !== null, esc({ defaultPrevented: true }), esc({ isComposing: true }));
+open = {}; out.esc.push(esc()); open = null; out.esc.push(esc());  // an open dialog or popover closes first
+box = "typed"; await click(); emit("leave"); out.leave = [on(), box];  // another chat, a closed composer: the box is as it was
+box = "typed"; await click(); box = "typed more"; emit("typed"); out.typed = [on(), box, Rec.all.at(-1).log.at(-1)];  // typing keeps what is there
+box = "typed"; await click(); const r = Rec.all.at(-1); r.onresult({ results: [[{ transcript: "hi there" }]].map(x => Object.assign(x, { isFinal: false })) }); out.interim = [box];
+coteam.submit(); out.manual = [on(), box, r.log.at(-1), submits.at(-1)]; sentOk();  // sent by hand: the mic stops, the box goes as it is
+// local recognition
+const R = Rec; let state = "available"; const installs = [];
+R.available = async () => state; R.install = async o => { installs.push(o.langs); };
+const last = () => [Rec.all.at(-1).processLocally ?? null, Rec.all.at(-1).log.join()];
+out.local = []; await click(); out.local.push(last()); await click();
+state = "downloadable"; await click(); out.local.push(last(), [...installs]); await click();
+const a = click(), b = click(); await a; await b; out.local.push(last());  // cancelled while asked: never starts
+// a heard sentence is sent; errors in plain words
+await click(); const q = Rec.all.at(-1); q.onresult({ results: Object.assign([[{ transcript: "hello" }]], {}) }); q.results = 0;
+await fresh({ SpeechRecognition: Rec }); box = "was"; await click(); const w = Rec.all.at(-1);
+w.onresult({ results: [Object.assign([{ transcript: "hello" }], { isFinal: true })] }); w.onend(); out.heard = [box, submits, on()]; sentOk();
+await click(); Rec.all.at(-1).onerror({ error: "not-allowed" }); await settle(); out.err = [errNode.textContent.slice(0, 30), on()];
+await click(); Rec.all.at(-1).onerror({ error: "aborted" }); out.err.push(on()); Rec.all.at(-1).onerror({ error: "weird" }); await settle(); out.err.push(errNode.textContent, on());
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {'lang': ['fr-FR', 'uk-UA', 'ru-RU', 'ru-RU', 'ru-RU'],
+         'picker': [['', 'Same as the voice', None],
+                    ['en-GB', 'English (United Kingdom)', None],
+                    ['en-US', 'English (United States)', None],
+                    ['fr-FR', 'French (France)', None],
+                    ['de-DE', 'German (Germany)', ''],
+                    ['ru-RU', 'Russian (Russia)', None],
+                    ['uk-UA', 'Ukrainian (Ukraine)', None]],
+         'esc': [True, True, True, True, False],
+         'leave': [False, 'typed'],
+         'typed': [False, 'typed more', 'abort'],
+         'interim': ['typed hi there'],
+         'manual': [False, '', 'abort', 'typed hi there'],
+         'local': [[True, 'start'], [None, 'start'], [['ru-RU']], [None, 'abort']],
+         'heard': ['', ['was hello'], False],
+         'err': ["The microphone isn't allowed: ", False, True, 'Speech recognition failed: weird', False]})
+
+    def test_voice_input_whisper(self):
+        # Whisper: recording, silence, live words, one request at a time, retry when busy, errors, and off while recording
+        out = self.voice_page(r"""
+const out = {};
+const whisper = () => fresh({ MediaRecorder, SpeechRecognition: Rec });
+await whisper();
+const mic = () => node("micbtn").attrs["aria-pressed"] === "true", noteText = () => node("micnote").textContent, ask = () => calls.splice(0).length;
+const start = async () => { gum = async () => stream; reply = async () => ({ text: "hello" }); await node("micbtn").onclick(); };
+const done = async () => { await recs.at(-1).done; await wait(); };
+const end = () => [calls.length + calls.splice(0).length - calls.length, submits.splice(0), box, noteText(), mic(), track.stopped > 0 && !(track.stopped = 0)];
+const leave = () => emit("leave");
+const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: true, at: 1 }); };  // a send that was answered
+let notes = [];
+reply = async () => ({ text: "hello" });
+box = "typed"; await start(); out.listening = [noteText(), mic()];
+run(0.2, 500); run(0, 1700); out.pause = [!!tick]; run(0, 100); out.pause.push(!!tick); await done();
+const { name, args } = calls[0], wav = Buffer.from(args.audio, "base64");
+out.post = [name, args.lang, args.prompt, made.splice(0)];
+out.wav = [wav.toString("ascii", 0, 4), wav.toString("ascii", 8, 16), wav.readUInt32LE(4), wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt32LE(28),
+  wav.readUInt16LE(34), wav.readUInt32LE(40), [0, 1, 2, 3].map(i => wav.readInt16LE(44 + i * 2))];
+calls.length = 0; out.sent = [submits.splice(0), box, noteText(), mic(), track.stopped > 0]; track.stopped = 0; cleanup();
+const counts = () => [calls.splice(0).length, submits.splice(0), box, noteText(), mic(), track.stopped > 0 && !(track.stopped = 0)];
+await start(); run(0, 8000); out.silence = [!!tick]; run(0, 100); await done(); out.silence.push(counts());
+await start(); run(0.2, 60000); out.longest = [!!tick]; run(0.2, 100); await done(); out.longest.push(counts()[0]); cleanup();
+const failing = async answer => { await start(); reply = answer; box = "kept"; run(0.2, 100); run(0, 2000); await done(); return counts(); };
+out.empty = await failing(async () => ({ text: " " }));
+out.broken = [await failing(async () => { throw new Error("whisper failed: OSError"); }), errNode.textContent];
+let free; await start(); reply = () => new Promise(ok => free = ok); box = "kept"; run(0.2, 100); run(0, 2000); await settle();
+out.late = [noteText()]; leave(); free({ text: "late" }); await done(); out.late.push(counts());
+let give; gum = () => new Promise(ok => give = ok); const n = recs.length, asked = node("micbtn").onclick(); await node("micbtn").onclick(); give(stream); await asked; out.asked = [recs.length - n, counts()];
+gum = async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); }; await node("micbtn").onclick(); await settle(); out.denied = [errNode.textContent.slice(0, 29), counts().slice(2, 5)];
+// a recording that ends by anything but the meter is a failure: half a dictation isn't sent
+const cut = async how => { await start(); errNode.textContent = ""; box = "kept"; run(0.2, 100); how(); await settle(); const r = [counts(), errNode.textContent]; leave(); return r; };
+out.cut = [await cut(() => recs.at(-1).onerror?.()), await cut(() => track.onended?.()), await cut(() => recs.at(-1).stop())];
+// the mic's hold on the reading: kept while it records, let go once it stops, while the words are written, and when it is let go
+mods["spoken-summaries"] = stub(); emit("plugins");
+await start(); holds.length = 0; reply = () => new Promise(ok => free = ok); run(0.2, 100); out.holds = [[...holds]]; run(0, 2000); await settle();
+out.holds.push([...holds], mic()); free({ text: "" }); await done(); out.holds.push([...holds]);
+await start(); holds.length = 0; leave(); out.holds.push([...holds]);
+// the words so far, while speaking: a chunk each second, a pass every 2 s of it, one request at a time
+errNode.textContent = ""; submits.length = 0; calls.length = 0; box = "typed";
+const chunk = async () => { recs.at(-1).ondataavailable({ data: new Blob(["more"]) }); await settle(); };
+const hold = () => { reply = () => new Promise(ok => free = ok); }, speak = async ms => { run(0.2, ms); await chunk(); };
+const quiet = async () => { run(0, 1800); await settle(); };  // the pause that ends a recording
+await start(); await chunk(); out.live = [recs.at(-1).slice, ask()];
+await speak(500); out.live.push(ask());  // speech has only just begun
+await speak(1400); out.live.push(ask(), box, noteText(), submits.length);
+now += 2000; await chunk(); out.live.push(ask());  // nothing new heard since
+reply = async () => { throw new Error("busy: another recording is being transcribed"); }; await speak(2000);
+out.failed = [ask(), box, errNode.textContent, mic()];
+hold(); await speak(2000); await speak(2000); out.one = [ask()];
+await quiet(); out.one.push(ask(), noteText());  // the last request waits for the one under way
+const lastFree = free; hold(); lastFree({ text: "half" }); await settle(); out.one.push(ask(), box);
+free({ text: "whole" }); await done(); out.one.push(counts()[1]); cleanup();
+// a cancel drops what comes later; the next recording still waits for the request the last one left
+const left = async () => { box = "kept"; await start(); hold(); await speak(2000); ask(); return free; };
+let old = await left(); leave(); old({ text: "late" }); await settle(); out.dropped = [box, ask(), submits.length];
+old = await left(); leave(); await start(); hold(); run(0.2, 100); await quiet(); out.next = [ask()]; old({ text: "late" }); await settle(); out.next.push(ask(), box); free({ text: "new" }); await done(); out.next.push(counts()[1]); cleanup();
+old = await left(); await quiet(); leave(); made.splice(0); old({ text: "late" }); await done(); await settle(); out.gone = [ask(), made.length, box, submits.length];
+// "busy:" at the end (another window has the server): asked again; given up, the words shown so far stay in the box
+const busy = async () => { throw new Error("busy: another recording is being transcribed"); };
+const halfway = async () => { box = "typed"; errNode.textContent = ""; await start(); reply = async () => ({ text: "half" }); await speak(2000); ask(); };
+const failed = () => [ask(), box, errNode.textContent, noteText(), mic(), submits.length];
+await halfway(); reply = busy; await quiet(); out.retry = [ask(), noteText()];
+reply = async () => ({ text: "whole" }); await fire(1000); await done(); out.retry.push(ask(), counts()[1]); cleanup();
+await halfway(); reply = busy; await quiet(); ask(); await fire(1000); now += 70001; await fire(1000); await done(); out.givenUp = failed();
+await halfway(); reply = busy; await quiet(); ask(); leave(); made.splice(0); await fire(1000); await done(); out.quit = [ask(), made.length, box];
+// a request that never answers: the final one is given up, and one left behind lets a later recording have its turn
+await halfway(); hold(); await quiet(); await fire(70000); await done(); out.timeout = failed();
+await left(); leave(); await start(); run(0.2, 100); await quiet(); out.hung = [ask()];
+reply = async () => ({ text: "new" }); await fire(70000); await done(); out.hung.push(ask(), counts()[1]);
+// turned off while recording: the mic is let go at once and the words that come later are dropped; off again alone (no spoken summaries) too
+await whisper(); box = "kept"; await start(); run(0.2, 100); reply = () => new Promise(ok => free = ok); run(0, 2000); await settle();
+out.off = [noteText(), mic()]; emit("off"); out.off.push(mic(), noteText(), track.stopped > 0, box, keydown, node("micbtn").hidden); free({ text: "late" }); await done(); await settle(); out.off.push(submits.length, box);
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {'listening': ['Listening…', True],
+         'pause': [True, False],
+         'post': ['transcribe', 'ru-RU', 'lead, QA Bot', [[1, 16, 16000]]],
+         'wav': ['RIFF', 'WAVEfmt ', 44, 1, 1, 16000, 32000, 16, 8, [0, 32767, -32767, 32767]],
+         'sent': [['typed hello'], '', '', False, True],
+         'silence': [True, [0, [], '', '', False, True]],
+         'longest': [True, 1],
+         'empty': [1, [], 'kept', '', False, True],
+         'broken': [[1, [], 'kept', '', False, True], 'whisper failed: OSError'],
+         'late': ['Transcribing…', [1, [], 'kept', '', False, True]],
+         'asked': [0, [0, [], 'kept', '', False, True]],
+         'denied': ["The microphone isn't allowed:", ['kept', '', False]],
+         'cut': [[[0, [], 'kept', '', False, True], 'The recording broke off: nothing was sent.'],
+                 [[0, [], 'kept', '', False, True], 'The recording broke off: nothing was sent.'],
+                 [[0, [], 'kept', '', False, True], 'The recording broke off: nothing was sent.']],
+         'holds': [[], [False], True, [False, False], [False]],
+         'live': [1000, 0, 0, 1, 'typed hello', 'Listening…', 0, 0],
+         'failed': [1, 'typed hello', '', True],
+         'one': [1, 0, 'Transcribing…', 1, 'typed half', ['typed whole']],
+         'dropped': ['kept', 0, 0],
+         'next': [0, 1, 'kept', ['kept new']],
+         'gone': [0, 0, 'kept', 0],
+         'retry': [1, 'Transcribing…', 1, ['typed whole']],
+         'givenUp': [2, 'typed half', 'busy: another recording is being transcribed', '', False, 0],
+         'quit': [0, 0, 'typed'],
+         'timeout': [1, 'typed half', 'The transcription timed out.', '', False, 0],
+         'hung': [0, 1, ['kept new']],
+         'off': ['Transcribing…', True, False, '', True, 'kept', None, False, 0, 'kept']})
+
+    def test_voice_input_with_spoken_summaries(self):
+        # against a stub of spoken-summaries: either load order, a whole conversation, the voice still speaking, read() false before true, the other failing,
+        # going away, stopping or turning off
+        out = self.voice_page(r"""
+const out = {};
+const pressed = id => node(id).attrs["aria-pressed"] === "true", micOn = () => pressed("micbtn"), talking = () => pressed("talkbtn");
+const talk = () => node("talkbtn").onclick(), lastRec = () => Rec.all.at(-1);
+const pair = async (win = { SpeechRecognition: Rec, speechSynthesis: synth }, over) => { await fresh(win); const s = mods["spoken-summaries"] = stub(over); emit("plugins"); holds.length = 0; return s; };
+const say = async text => { const r = lastRec(); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await settle(); };  // heard and sent
+const over = async (more = {}) => { Object.assign(chat, { busy: false, queued: 0, at: chat.at + 1 }, more); emit("members"); await settle(); };  // the members list again
+// load orders: the other came first, later, or never; its module is never asked while this one starts
+out.order = [];
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }, { "spoken-summaries": stub() }); out.order.push(shown()); emit("plugins"); out.order.push(shown());  // came first: shown once started
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); emit("plugins"); out.order.push(shown()); mods["spoken-summaries"] = stub(); emit("plugins"); out.order.push(shown());  // came later
+delete mods["spoken-summaries"]; emit("plugins"); out.order.push(shown());  // went away
+await fresh({ SpeechRecognition: Rec }); emit("plugins"); out.order.push(shown());  // no speech synthesis: no conversation
+// a whole conversation
+let s = await pair(); await talk();
+out.start = [talking(), micOn(), s.log.slice(), Rec.all.length];
+await say("hello"); out.sent = [micOn(), talking(), submits.slice(), s.log.slice()];
+sentOk(); await over({ busy: true }); out.busy = [Rec.all.length, s.log.at(-1)];  // working: nothing yet
+await over(); out.read = [s.log.slice(2), Rec.all.length, micOn()];  // over: the summary is read for, then the mic
+// the voice still speaks: the mic waits for it
+s = await pair(); await talk(); await say("one"); sentOk(); const n = Rec.all.length; s.isbusy = true; await over(); out.speaking = [Rec.all.length - n, s.log.at(-1)];
+s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.speaking.push(Rec.all.length - n, micOn(), talking());
+// a members list not newer than the send isn't believed; another member's chat doesn't count
+s = await pair(); await talk(); await say("two"); sentOk(); chat.busy = false; emit("members"); emit("tick"); await settle(); out.stale = [Rec.all.length, s.log.includes("read")];
+chat.at++; chat.queued = 1; emit("members"); await settle(); out.stale.push(s.log.includes("read")); chat.queued = 0; chat.at++; emit("tick"); await settle(); out.stale.push(s.log.includes("read"), micOn());
+// a send that fails ends it; a hand-sent message goes on; typing, Escape, the button and a silent mic end it
+s = await pair(); await talk(); await say("three"); sentOk(false); out.failedSend = [talking(), micOn()];
+s = await pair(); await talk(); box = "by hand"; coteam.submit(); out.manual = [micOn(), talking(), submits.at(-1)]; sentOk(); await over(); out.manual.push(s.log.includes("read"), micOn());
+s = await pair(); await talk(); box = "x"; emit("typed"); out.typed = [talking(), micOn()];
+s = await pair(); await talk(); out.esc = [(keydown({ key: "Escape", preventDefault() {} }), talking()), micOn(), s.log.at(-1)];
+s = await pair(); await talk(); await talk(); out.button = [talking(), micOn(), s.log.at(-1)];
+s = await pair(); await talk(); await say(""); out.silent = [talking(), micOn(), submits.length];
+s = await pair(); await talk(); emit("leave"); out.leave = [talking(), micOn()];
+// the other fails: a throw is "not there"
+s = await pair(undefined, { start() { throw new Error("no voice") } }); await talk(); await settle(); out.failStart = [talking(), micOn(), errNode.textContent];
+s = await pair(undefined, { read: async () => { throw new Error("no feed"); } }); await talk(); await say("four"); sentOk(); await over(); out.failRead = [talking(), micOn()];
+s = await pair(undefined, { busy: () => { throw new Error("broken"); } }); await talk(); await say("five"); sentOk(); await over(); out.failBusy = [talking(), micOn()];
+s = await pair(undefined, { hold() { throw new Error("broken"); } }); await click_(); async function click_() { await node("micbtn").onclick(); } out.failHold = [micOn(), talking()]; await node("micbtn").onclick();
+// it goes away, stops (Stop voice, Read aloud off, another window), or is turned off while a conversation is on
+s = await pair(); await talk(); delete mods["spoken-summaries"]; emit("plugins"); out.gone = [talking(), node("talkbtn").hidden, micOn()];
+s = await pair(); await talk(); s.stopped.forEach(f => f()); out.stopped = [talking(), micOn(), s.stopped.length, s.quiet.length];
+s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await talk(); await settle(); holds.length = 0; box = "kept"; emit("off");
+out.off = [micOn(), talking(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
+// read() is false twice, then true: one read a tick, the mic stays closed until the true and until nothing is read, then opens once
+let reads = 0; s = await pair(undefined, { read: async () => { s.log.push("read"); return ++reads > 2; } }); await talk(); await say("six"); sentOk(); const m = Rec.all.length; await over();
+out.reads = [reads, Rec.all.length - m]; emit("members"); emit("members"); await settle(); out.reads.push(reads, Rec.all.length - m);  // a members list isn't a tick
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = true; emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m, micOn());
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.reads.push(reads, Rec.all.length - m, micOn(), talking());
+emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m);
+// a Cmd+K message to another member is none of this conversation's: it goes on, and the mic reopens; the same failing; the same while the mic dictates
+const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", fixed: false, text: "to dev", ...more });
+s = await pair(); await talk(); await say("seven"); sentOk(); emit("send", other()); await over({ busy: true }); const n7 = Rec.all.length; out.cmdk = [talking(), micOn()];
+emit("sent", { ...other(), ok: true, at: chat.at }); await over(); out.cmdk.push(talking(), s.log.includes("read"), Rec.all.length - n7, micOn());
+s = await pair(); await talk(); await say("eight"); sentOk(); emit("send", other()); emit("sent", { ...other(), ok: false, at: chat.at }); await over(); out.cmdkFail = [talking(), s.log.includes("read"), micOn()];
+s = await pair(); await talk(); emit("send", other()); out.cmdkMic = [talking(), micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false, at: chat.at }); out.cmdkMic.push(talking(), micOn());
+await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); emit("send", other()); out.cmdkMic.push(micOn()); emit("sent", { ...other(), ok: true, at: 1 }); out.cmdkMic.push(micOn());
+// a form send of this chat stops the mic and holds it off until its `sent`, even when the human has gone to another chat meanwhile
+await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
+await node("micbtn").onclick(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await node("micbtn").onclick(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await node("micbtn").onclick();
+// two sends on their way: each `sent` stamps only its own, the answer waited for is the last one's
+s = await pair(); await talk(); await say("nine"); const A = { ...sentLog[0] }; emit("send", other({ member: "lead", text: "b" })); const B = other({ member: "lead", text: "b" });
+emit("sent", { ...B, ok: true, at: 5 }); emit("sent", { ...A, ok: true, at: 2 }); chat.busy = false; chat.at = 3; emit("members"); await settle(); out.overlap = [s.log.includes("read")];
+chat.at = 6; emit("members"); await settle(); out.overlap.push(s.log.includes("read"), talking());
+// a send that fails before it is posted (files over 25 MB): no `send` came, `sent` ends the conversation
+s = await pair(); await talk(); await say("ten"); sentOk(false, 0); s = await pair(); await talk(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB", at: 1 }); out.early = [talking(), micOn()];
+// Spoken summaries that comes while the mic records is told to hold; Escape or the button with the mic off tells it to stop holding
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await node("micbtn").onclick(); s = mods["spoken-summaries"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
+s = await pair(); await talk(); await say("eleven"); sentOk(); holds.length = 0; keydown({ key: "Escape", preventDefault() {} }); out.escHold = [talking(), micOn(), s.log.at(-1), holds.slice()];
+s = await pair(); await talk(); await say("twelve"); sentOk(); holds.length = 0; await talk(); out.buttonHold = [talking(), s.log.at(-1), holds.slice()];
+// off: the audio context is closed, and a close that throws is no matter
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; emit("off"); out.closed = [closed.n];
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; closed.throws = true; emit("off"); out.closed.push(closed.n); closed.throws = false;
+// the mic alone: nothing of the other is needed, and a stale handler of an old page does nothing
+await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); await say("alone"); out.alone = [submits.slice(), talking(), node("talkbtn").hidden];
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {'order': [[False, True], [False, False], [False, True], [False, False], [False, True], [False, True]],
+         'start': [True, True, ['hush', 'start'], 1],
+         'sent': [False, True, ['hello'], ['hush', 'start']],
+         'busy': [1, 'start'],
+         'read': [['read', 'hush'], 2, True],
+         'speaking': [0, 'read', 1, True, True],
+         'stale': [5, False, False, True, True],
+         'failedSend': [False, False],
+         'manual': [False, True, 'by hand', True, True],
+         'typed': [False, False],
+         'esc': [False, False, 'hush'],
+         'button': [False, False, 'hush'],
+         'silent': [False, False, 0],
+         'leave': [False, False],
+         'failStart': [False, False, 'no voice'],
+         'failRead': [False, False],
+         'failBusy': [False, False],
+         'failHold': [True, False],
+         'gone': [False, True, True],
+         'stopped': [False, False, 1, 1],
+         'off': [False, False, [False], '', True],
+         'reads': [1, 0, 1, 0, 2, 0, 3, 0, False, 3, 0, 3, 1, True, True, 3, 1],
+         'cmdk': [True, False, True, True, 1, True],
+         'cmdkFail': [True, True, True],
+         'cmdkMic': [True, True, ['start'], True, True, True, True],
+         'posting': [0, False, 1, True],
+         'overlap': [False, True, True],
+         'early': [False, False],
+         'hold': [True],
+         'escHold': [False, False, 'hush', [False]],
+         'buttonHold': [False, 'hush', [False]],
+         'closed': [1, 1],
+         'alone': [['alone'], False, True]})
+
+    PAIR_HEAD = r"""
+import assert from "node:assert/strict";
+// The page's own loader (app.js, from "// ---------- plugins:" on) with the two real page.mjs files, and the browser faked around them.
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+class N {
+  constructor(tag, props) { this.tag = tag; this.props = {}; this.kids = []; this.parent = null; this.hidden = false; this.value = ""; this.textContent = "";
+    for (const [k, v] of Object.entries(props || {})) { if (k.startsWith("on")) this[k] = v; else if (k === "hidden") this.hidden = !!v; else if (v != null && v !== false) this.props[k] = v === true ? "" : v; } }
+  setAttribute(k, v) { this.props[k] = String(v); }
+  append(...k) { for (const n of k.flat()) if (n != null && n !== false) { if (typeof n === "object") n.parent = this; this.kids.push(typeof n === "object" ? n : String(n)); } }
+  replaceChildren(...k) { this.kids = []; this.append(...k); }
+  remove() { if (this.parent) { this.parent.kids = this.parent.kids.filter(x => x !== this); this.parent = null; } }
+  find(f) { if (f(this)) return this; for (const k of this.kids) if (typeof k === "object") { const r = k.find(f); if (r) return r; } return null; }
+  contains(n) { return !!this.find(x => x === n); }
+  focus() { document.activeElement = this; }
+  querySelector(sel) { const m = /\[data-voice="(\w+)"\]/.exec(sel); return this.find(n => n.props["data-voice"] === m[1]); }
+  text() { return this.kids.map(k => typeof k === "object" ? k.text() : k).join(""); }
+  click() { return (this.onclick || this.props.onclick)(); }
+}
+const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; }, el = (tag, cls, text) => h(tag, cls ? { class: cls } : null, text);
+let now, tid, timers, store, listeners, locks, players, synth, els;
+globalThis.window = globalThis;
+globalThis.document = { hidden: false, activeElement: null, head: new N("head"), createElementNS: (ns, tag) => new N(tag), createElement: tag => new N(tag), querySelector: () => null };
+globalThis.setTimeout = (f, ms) => { timers.set(++tid, { f, at: now + ms }); return tid; };
+globalThis.setInterval = (f, ms) => { timers.set(++tid, { f, at: now + ms, every: ms }); return tid; };
+globalThis.clearTimeout = globalThis.clearInterval = id => timers.delete(id);
+Date.now = () => now;
+async function adv(ms) {
+  const end = now + ms;
+  for (;;) {
+    let next = null;
+    for (const [id, t] of timers) if (t.at <= end && (!next || t.at < next[1].at)) next = [id, t];
+    if (!next) break;
+    now = next[1].at; if (next[1].every) next[1].at += next[1].every; else timers.delete(next[0]);
+    next[1].f(); await flush();
+  }
+  now = end; await flush();
+}
+globalThis.localStorage = { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) };
+globalThis.addEventListener = (t, f) => (listeners[t] ||= new Set()).add(f);
+globalThis.removeEventListener = (t, f) => listeners[t]?.delete(f);
+const keydown = e => [...listeners.keydown || []].forEach(f => f(e));
+globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+globalThis.Audio = class { constructor() { this.paused = true; players.push(this); } play() { this.paused = false; return Promise.resolve(); } pause() { this.paused = true; } };
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "en-US", languages: ["en-US"], mediaDevices: undefined, locks: { request(name, o, cb) {
+  return new Promise((res, rej) => {
+    const grant = () => { const me = locks.holder = { rej }; Promise.resolve(cb()).then(r => { if (locks.holder === me) { locks.holder = null; locks.waiting.shift()?.(); } res(r); }); };
+    if (o.steal) { const old = locks.holder; locks.holder = null; old?.rej(new Error("stolen")); grant(); return; }
+    if (!locks.holder) return grant();
+    const w = () => grant(); locks.waiting.push(w);
+    o.signal?.addEventListener("abort", () => { locks.waiting = locks.waiting.filter(x => x !== w); rej(new DOMException("aborted", "AbortError")); });
+  });
+} } } });
+// the page's globals the loader and its `coteam` object read
+const $ = id => els[id] ||= Object.assign(new N("div"), id === "say" ? { requestSubmit: () => formSubmit() } : {});
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memSeq = 0, memAt = 0, members = [];
+const listed = () => true, fit = () => {}, errs = [];
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { errs.push(e.message); } }, poll = f => async () => { try { await f(); } catch (e) { errs.push(e.message); } };
+const location = { search: "", pathname: "/", hash: "" };
+// the server: the plugins list, the feed, what /api/say got
+const SRV = { list: [], feed: [], says: [], sayFail: false, feedFail: 0, feedReads: [], requests: [] };
+const api = async (url, body) => {
+  SRV.requests.push(url);
+  if (url === "/api/plugins") return { plugins: SRV.list.map(p => ({ ...p })), error: null };
+  if (url === "/api/plugin") { const p = SRV.list.find(x => x.id === body.id); if ("on" in body) p.on = body.on; return { plugins: SRV.list.map(p => ({ ...p })), error: null }; }
+  if (url === "/api/say") { if (SRV.sayFail) throw new Error("no say"); SRV.says.push(body); return { ok: true }; }
+  if (url.startsWith("/api/plugin-feed")) {
+    const m = /after=(\d+)/.exec(url), last = SRV.feed.length ? SRV.feed.at(-1).id : 0; SRV.feedReads.push(m ? +m[1] : null);
+    if (SRV.feedFail > 0) { SRV.feedFail--; throw new Error("no feed"); }
+    return m ? { next: last, items: SRV.feed.filter(i => i.id > +m[1]) } : { next: last };
+  }
+  throw new Error("unexpected " + url);
+};
+const fetch = async (url, o) => {  // page.mjs is there, page.css is not; a plugin call answers with an empty list
+  SRV.requests.push(url);
+  if (url === "/api/plugin-call") return { ok: true, headers: { get: () => "application/json" }, json: async () => [] };
+  return /page\.mjs$/.test(url) ? { status: 200, ok: true } : { status: 404, ok: false };
+};
+const inRunQ = f => f();
+"""
+
+    PAIR_SCENARIO = r"""
+const SS = "spoken-summaries", VI = "voice-input";
+const MODS = { [SS]: await import(process.env.SS), [VI]: await import(process.env.VI) };
+const slow = {};  // id -> a promise its import waits for
+plug.imp = url => { const id = url.split("/")[2]; return (slow[id] || Promise.resolve()).then(() => MODS[id]); };
+const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
+Rec.all = [];
+const sent = [];
+let formSubmit = () => { const text = $("msg").value; $("msg").value = ""; sent.push(text); return postSay("form", { name: current, text, files: [] }, team).catch(() => {}); };
+async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = true, hold } = {}) {
+  now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; locks = { holder: null, waiting: [] }; els = {};
+  for (const k of ["SpeechRecognition", "speechSynthesis"]) delete globalThis[k];
+  Rec.all = []; sent.length = 0; if (recog) globalThis.SpeechRecognition = Rec;
+  synth = speech ? { spoken: [], cancelled: 0, speaking: false, getVoices: () => [], speak(u) { this.spoken.push(u); this.speaking = true; }, cancel() { this.cancelled++; this.speaking = false; }, addEventListener() {} } : undefined;
+  if (synth) globalThis.speechSynthesis = synth;
+  plug.run.clear(); plug.list = []; plug.shown.clear(); plug.bar = el("span", "limplug"); plug.q = Promise.resolve(); document.head.kids = [];
+  for (const k of Object.keys(slow)) delete slow[k]; if (hold) slow[hold] = new Promise(r => { slow.release = r; });
+  Object.assign(SRV, { list: order.map(id => ({ id, name: id, about: "", path: "/p/" + id, parts: ["page"], on: on.includes(id),
+    settings: id === VI ? [{ key: "bin", value: "", found: false }, { key: "model", value: "", found: false }] : [] })),
+    feed: [], says: [], sayFail: false, feedFail: 0, feedReads: [], requests: [] });
+  members = [{ name: "lead", display: "Lead", busy: false, queued: 0 }]; current = "lead"; memSeq = memAt = 1; errs.length = 0;
+  await plugLoad(); await flush();
+}
+const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn"), talk = () => byId("talkbtn");
+const pressed = n => n?.props["aria-pressed"] === "true", micOn = () => pressed(mic()), talking = () => pressed(talk());
+const barBtn = k => plug.bar.querySelector(`[data-voice="${k}"]`);
+const shown = () => [mic() ? !mic().hidden : null, talk() ? !talk().hidden : null, barBtn("switch")?.text() ?? null, !!barBtn("hush")];
+const turn = async (m = {}) => { Object.assign(members[0], m); memAt = ++memSeq; plugEmit("members"); await flush(); };  // a members list, asked for after everything before
+const tick = async () => { plugEmit("tick"); await flush(); };
+const summary = (text, more = {}) => SRV.feed.push({ id: SRV.feed.length + 1, ts: "t", kind: "cut", team: "t", team_name: "Web", member: "lead", display: "Lead", topic: "", turn: null, text, ...more });
+const heard = async text => { const r = Rec.all.at(-1); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await flush(); };
+const spoken = () => synth.spoken.map(u => u.text);
+const out = {};
+// which buttons show, both load orders, all four combinations, and a browser without recognition or speech
+out.matrix = {};
+for (const order of [[SS, VI], [VI, SS]]) for (const on of [[], [SS], [VI], [SS, VI]]) {
+  await fresh({ order, on }); out.matrix[order[0] + ":" + on.join("+")] = [...shown(), SRV.requests.filter(u => u !== "/api/plugins").length];
+}
+await fresh({ recog: false }); out.noRecognition = shown();
+await fresh({ speech: false }); out.noSpeech = shown();
+await fresh({ hold: SS }); out.slowSS = [shown()]; slow.release(); await flush(); out.slowSS.push(shown());  // spoken summaries starts after voice input: Conversation appears with it
+// the whole conversation, either load order: click, words heard, sent, turn ends, read() true, the summary read, then the mic once
+const conv = async order => {
+  await fresh({ order }); const o = {};
+  await talk().click(); await flush();
+  o.start = [talking(), micOn(), Rec.all.length, barBtn("switch").text()];
+  await heard("hello there");
+  o.sent = [[...sent], SRV.says.map(s => s.plugins), micOn(), talking(), Rec.all.length];  // the send carries what spoken summaries asks for
+  await turn({ busy: true }); summary("All done."); await turn({ busy: true }); o.working = [Rec.all.length, spoken()];
+  await turn({ busy: false }); o.over = [spoken(), Rec.all.length, micOn(), !!barBtn("hush")];  // read() true brought it: it is being read, the mic waits
+  await tick(); o.reading = [spoken(), Rec.all.length];
+  synth.spoken[0].onend(); await flush(); o.read = [Rec.all.length, micOn(), talking(), !!barBtn("hush"), Rec.all.at(-1).log];
+  await tick(); await turn(); o.once = [Rec.all.length, spoken().length];
+  return o;
+};
+out.conv = [await conv([SS, VI]), await conv([VI, SS])];
+const begin = async more => { await fresh(more); await talk().click(); await flush(); };
+// read() false first (a failed feed read), then true on a later tick, not on a members list
+{
+  await begin(); await heard("go"); await turn({ busy: true }); summary("Late one."); SRV.feedFail = 1;
+  const o = [];
+  await turn({ busy: false }); o.push([spoken(), Rec.all.length, micOn(), errs.length]);
+  await turn(); o.push([spoken(), Rec.all.length]);
+  await tick(); o.push([spoken(), Rec.all.length]);
+  synth.spoken[0].onend(); await flush(); o.push([Rec.all.length, micOn(), talking()]);
+  out.readFalse = o;
+}
+// each way of ending it, with the mic open (0), the answer awaited (1), the summary read (2); then the turn ends and no mic opens again
+const ends = { stopVoice: () => barBtn("hush").click(), readAloudOff: () => barBtn("switch").click(), settingsOff: () => plugSwitch(SS, false) };
+out.ends = {};
+for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
+  if (name === "stopVoice" && at < 2) continue;  // the button shows only while something is read
+  await begin();
+  if (at > 0) { await heard("go"); await turn({ busy: true }); }
+  if (at > 1) { summary("Hear me."); await turn({ busy: false }); await tick(); }
+  const before = [Rec.all.length, spoken().length];
+  await end(); await flush();
+  const o = [talking(), micOn(), shown()];
+  summary("Next."); await turn({ busy: true }); await turn({ busy: false }); await tick(); await tick(); synth.spoken.at(-1)?.onend?.(); await flush();
+  out.ends[name + at] = [...o, Rec.all.length - before[0], spoken().length - before[1], talking(), micOn()];
+}
+// a recording holds a summary that arrives, and it is read once the words are in
+{
+  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush();
+  summary("While you talk."); await tick(); await turn();
+  const o = [micOn(), spoken()];
+  await heard("one more thing"); o.push(micOn(), [...sent], spoken());
+  out.holds = o;
+}
+// a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
+{
+  await begin();
+  await postSay("palette", { name: "other", text: "hi" }, "t");
+  const o = [talking(), micOn(), Rec.all.length, SRV.says.map(x => x.name)];
+  await heard("go"); await turn({ busy: true }); await postSay("palette", { name: "other", text: "again" }, "t");  // while the lead's answer is awaited
+  summary("All done."); await turn({ busy: false }); await tick(); synth.spoken[0].onend(); await flush();
+  out.cmdk = [o, [spoken(), Rec.all.length, micOn()]];
+}
+// Escape and the Conversation button end it with the mic released and call hold(false): a summary that waited is read at once, without a tick
+for (const k of ["esc", "btn"]) {
+  await begin(); summary("While you talk."); await tick(); const o = [micOn(), spoken()];  // the mic holds it
+  if (k === "esc") keydown({ key: "Escape", preventDefault() {} }); else await talk().click();
+  await flush(); o.push(micOn(), talking(), spoken());
+  await turn({ busy: true }); await turn({ busy: false }); await tick(); o.push(Rec.all.length);  // and no mic opens after
+  out[k] = o;
+}
+// a choice or Cmd+K send to the open chat that fails while the mic listens ends the conversation and releases the mic
+{
+  await begin(); SRV.sayFail = true; await postSay("palette", { name: "lead", text: "pick" }, "t").catch(() => {}); SRV.sayFail = false;
+  out.failMic = [talking(), micOn()];
+}
+// the one being read is cut and the next that waited goes on at once (the mic was not recording: nothing else calls hold(false))
+{
+  await begin(); await heard("go"); await turn({ busy: true }); summary("First."); summary("Second."); await turn({ busy: false }); await tick();
+  const o = [spoken()]; keydown({ key: "Escape", preventDefault() {} }); await flush(); o.push(spoken(), talking());
+  out.escNext = o;
+}
+console.log(JSON.stringify(out));
+"""
+
+    def test_voice_plugins_together(self):
+        # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (chat.js), in either
+        # load order, with the browser faked around them: which buttons show for each of the four on/off combinations, a whole conversation (click, words
+        # heard, sent with the summary's fields, the turn ends, read() true, the summary is read, the mic opens once and only after it was read), read()
+        # false before true, each way of ending a conversation (Stop voice, Read aloud off, spoken summaries turned off in Settings), a recording
+        # holding a summary that arrives
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        app, chat = (ROOT / "app.js").read_text(), (ROOT / "chat.js").read_text()
+        loader = app[app.index("// ---------- plugins:"):]
+        post = chat[chat.index("async function postSay"):]
+        post = post[:post.index("\n}\n") + 3]
+        js = self.PAIR_HEAD + loader + post + self.PAIR_SCENARIO
+        res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, env={**os.environ,
+            "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        self.assertEqual(json.loads(res.stdout), {"matrix": {"spoken-summaries:": [None, None, None, False, 0], "spoken-summaries:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "spoken-summaries:voice-input": [True, False, None, False, 2], "spoken-summaries:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5], "voice-input:": [None, None, None, False, 0], "voice-input:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "voice-input:voice-input": [True, False, None, False, 2], "voice-input:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5]},
+            "noRecognition": [False, False, "♪Read aloud: Off", False],
+            "noSpeech": [True, False, None, False],
+            "slowSS": [[True, False, None, False], [True, True, "♪Read aloud: Off", False]],
+            "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
+            "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
+            "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False]})
+
+    def test_voice_input_manifest(self):
+        # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
+        m = json.loads((ROOT / "plugins" / "voice-input" / "plugin.json").read_text())
+        self.assertEqual((m["api"], [s["key"] for s in m["settings"]], m["calls"], "turn" in m), (1, ["bin", "model"], {"transcribe": {"timeout": 60, "wait": 0}}, False))
+        self.background_api()
+        by, why = self.plugins_api()
+        self.assertEqual((why, by["voice-input"]["error"], by["voice-input"]["shipped"], by["voice-input"]["on"], by["voice-input"]["parts"]), (None, None, True, False, ["page", "program"]))
+        self.assertEqual(self.web("/plugins/voice-input/page.mjs")[0], 404)
+        self.plugins_on({"voice-input": True})
+        code, _, text = self.web("/plugins/voice-input/page.mjs")
+        self.assertEqual(code, 200)
+        self.assertEqual(text, (ROOT / "plugins" / "voice-input" / "page.mjs").read_bytes())
+        self.assertEqual(self.web("/plugins/voice-input/page.css")[0], 200)
+
+
+    def test_whisper_program(self):
+        fake, model = self.tmp / "whisper", self.tmp / "ggml.bin"
         fake.write_text(f"#!{sys.executable}\n" + r'''
 import json, os, sys, time
 a = sys.argv[1:]
@@ -7932,12 +8396,20 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
 ''')
         fake.chmod(0o755)
         model.write_bytes(b"m")
-        self.background_api()
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "whisper-cli").symlink_to(fake)
+        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")  # before the server starts
+        self.program("whisper", "voice-input", self.WHISPER, {"bin": str(fake)})  # no model yet
         wav = b"RIFF\x04\0\0\0WAVEdata"
         b64 = lambda data: base64.b64encode(data).decode()
-        ask = lambda **kw: self.post("/api/transcribe", {"audio": b64(wav), "lang": "ru-RU", **kw})
+
+        def ask(**kw):
+            code, _, body = self.call("transcribe", {"audio": b64(wav), "lang": "ru-RU", **kw}, "whisper")
+            return code, json.loads(body)
+
         self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}))
-        self.assertEqual(self.post("/api/config", {"whisper": {"model": str(model)}})[0], 200)
+        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
         ran = lambda: [json.loads(x) for x in Path(f"{fake}.log").read_text().splitlines()] if Path(f"{fake}.log").exists() else []
         prompt = "-h coteam, саннет"
         self.assertEqual(ask(prompt=prompt), (200, {"text": "Привет, мир."}))
@@ -7964,9 +8436,19 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.assertIn(why, body["error"])
         self.assertEqual(len(ran()), before)  # nothing of these reached whisper
         self.assertEqual(ask(prompt="FAIL"), (400, {"error": "whisper failed: CalledProcessError"}))
-        conn = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=5)  # over the request limit: refused unread
+        # a bin that isn't there, or a model that isn't a file: not set up
+        for settings in ({"bin": "/nonexistent/whisper-cli", "model": str(model)}, {"bin": str(fake), "model": str(self.tmp)}):
+            self.web("/api/plugin", {"id": "whisper", "on": True, "settings": settings})
+            self.assertEqual(ask(), (400, {"error": "whisper is not set up: see Settings"}), settings)
+        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
+        # no bin: whisper-cli from the PATH coteam gives the program (the server started with it)
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": "", "model": str(model)}})
+        self.assertEqual(ask(prompt="SAY:from PATH"), (200, {"text": "from PATH"}))
+        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
+        # over the request limit: refused unread
+        conn = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=5)
         self.addCleanup(conn.close)
-        conn.putrequest("POST", "/api/transcribe")
+        conn.putrequest("POST", "/api/plugin-call")
         conn.putheader("Content-Type", "application/json")
         conn.putheader("Content-Length", str(40 * 2**20))
         conn.endheaders()
@@ -7978,7 +8460,8 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         held.start()
         self.wait_for(lambda: len(ran()) == before + 1, "the first run")
         start = time.monotonic()
-        self.assertEqual(ask(), (400, {"error": "busy: another recording is being transcribed"}))
+        code, body = ask()
+        self.assertEqual((code, body["error"][:5]), (400, "busy:"))
         self.assertLess(time.monotonic() - start, 5)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
             self.assertEqual(r.status, 200)
@@ -7987,35 +8470,98 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         held.join(10)
         self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
 
-        # busy comes before decoding; a run that hangs is killed with what it started
-        child, wrapper = self.tmp / "child", self.tmp / "wrapper"
-        wrapper.write_text(f'#!/bin/sh\nsleep 60 &\necho $! > "{child}"\nwait\n')
-        wrapper.chmod(0o755)
-        mod = load_coteam("coteam_whisper")
-        views = mod.views
-        with unittest.mock.patch.object(mod.core, "ROOT", self.root), unittest.mock.patch.dict(os.environ, {"COTEAM_WHISPER": str(wrapper)}), \
-                unittest.mock.patch.object(views, "WHISPER_TIMEOUT", 5):  # the wrapper must get to write the pid, even on a loaded machine
-            with views.WHISPER_LOCK, self.assertRaisesRegex(views.Err, "^busy"):
-                views.transcribe("not base64!", "ru-RU")
-            with self.assertRaisesRegex(views.Err, "whisper failed: TimeoutExpired"):
-                views.transcribe(b64(wav), "ru-RU")
-        self.assertFalse(views.WHISPER_LOCK.locked())
+    def test_the_programs_answer_odd_input_with_one_line(self):
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        audio = base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode()
+        run = lambda prog, call, text: subprocess.run([sys.executable, "-I", str(ROOT / "plugins" / prog / "server.py"), call], input=text.encode("utf-8", "surrogatepass"),
+                                                      capture_output=True, timeout=30)
+        for prog, call, settings, args in (("spoken-summaries", "speak", {"python": ["x"], "model": str(model)}, {"voice": "Silero xenia", "text": "да"}),
+                                           ("spoken-summaries", "voices", {"python": 5}, {}), ("voice-input", "transcribe", {"bin": ["x"], "model": str(model)}, {}),
+                                           ("voice-input", "transcribe", {"model": 5}, {}),
+                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": audio, "lang": "ru-RU", "prompt": "a\ud800b"}),
+                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": [[[]]], "lang": "ru-RU"}),
+                                           (None, None, None, None)):
+            if prog is None:  # JSON nested deeper than the parser reads
+                prog, call, text = "voice-input", "transcribe", '{"settings": {}, "args": ' + "[" * 100000 + "]" * 100000 + "}"
+            else:
+                text = json.dumps({"settings": settings, "args": args})
+            r = run(prog, call, text + "\n")
+            lines = r.stderr.decode().strip().splitlines()
+            self.assertEqual((r.returncode, len(lines)), (1, 1), (prog, call, r.stderr[-300:]))
+            self.assertNotIn("Traceback", r.stderr.decode())
 
-        def gone():
+    def test_a_call_that_is_ended_leaves_no_folder_file_or_worker(self):
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        audio = base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode()
+        hang, ends = self.wrapper(), self.wrapper(hang=False)
+        self.program("whisper", "voice-input", {"transcribe": {"timeout": 2}}, {"bin": str(hang[0]), "model": str(model)})
+        ask = lambda: self.call("transcribe", {"audio": audio, "lang": "ru-RU"}, "whisper")
+        # the timeout: core's, and its text
+        code, _, body = ask()
+        self.assertEqual((code, json.loads(body)), (400, {"error": "transcribe took over 2 s and was stopped"}))
+        self.call_ended_clean(hang, "timeout")
+        self.assertTrue(hang[3].read_text().strip().startswith(hang[2].read_text().strip()))  # the recording was in the call's folder
+        # switched off while the program runs
+        for f in hang[1:]:
+            f.unlink()
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(hang[0]), "model": str(model)}})
+        self.plugin("whisper", {"api": 1, "settings": [{"key": "bin", "type": "program"}, {"key": "model", "type": "file"}], "calls": {"transcribe": {"timeout": 30}}},
+                    server_py=(ROOT / "plugins" / "voice-input" / "server.py").read_text())
+        got = []
+        t = threading.Thread(target=lambda: got.append(ask()))
+        t.start()
+        self.wait_for(lambda: hang[3].exists() and hang[3].read_text().strip(), "the program to run")
+        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": False})[0], 200)
+        t.join(15)
+        self.assertEqual((got[0][0], json.loads(got[0][2])["error"]), (400, "whisper was turned off"))
+        self.call_ended_clean(hang, "switched off")
+        # a program that ends well but leaves a worker: the worker goes, and so does the folder
+        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(ends[0]), "model": str(model)}})
+        self.assertEqual(ask()[0::2], (200, b'{"text": "ok"}'))
+        self.call_ended_clean(ends, "ended")
+
+    def test_a_server_ended_by_signals_ends_its_plugin_calls(self):
+        model = self.tmp / "ggml.bin"
+        model.write_bytes(b"m")
+        hang = self.wrapper()
+        self.program("whisper", "voice-input", {"transcribe": {"timeout": 60}}, {"bin": str(hang[0]), "model": str(model)})
+
+        def ask():
             try:
-                os.kill(int(child.read_text()), 0)  # signal 0: only asks
-            except ProcessLookupError:
-                return True
-            return False
+                self.call("transcribe", {"audio": base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode(), "lang": "ru-RU"}, "whisper")
+            except OSError:  # the server went away under it
+                pass
+        t = threading.Thread(target=ask, daemon=True)
+        t.start()
+        self.wait_for(lambda: hang[3].exists() and hang[3].read_text().strip(), "the program to run")
+        started = time.monotonic()
+        # Ctrl+C, then SIGTERM at once and more of both while the cleanup runs: none may cut it short
+        for sig in (signal.SIGINT, signal.SIGTERM) + (signal.SIGTERM, signal.SIGINT) * 10:
+            if self.api_server.poll() is not None:
+                break
+            self.api_server.send_signal(sig)
+            time.sleep(0.005)
+        self.assertEqual(self.api_server.wait(10), 0)
+        self.assertLess(time.monotonic() - started, 4)  # the app waits 5 s
+        self.call_ended_clean(hang, "the server was quit")
 
-        self.wait_for(gone, "the wrapper's child to die")
+    def test_no_plugin_call_starts_once_the_server_is_quitting(self):
+        mod, _ = self.in_process()
+        with unittest.mock.patch.object(mod.plugins, "QUITTING", [1]):
+            with self.assertRaisesRegex(mod.Err, "quitting"):
+                mod.plugin_call("anything", "speak", {})
+        self.assertEqual(mod.plugins.PLUGIN_CALLS, {})
 
     def test_voice(self):
         note = "[coteam: the human also hears a spoken summary"
+        self.voice_plugin()
         self.coteam("hire", "rita", "--role", "r")
         self.background_api()
-        ever = lambda: json.loads((self.home / "roster.json").read_text())["rita"].get("voice", "never")  # the mark: ever asked
+        ever = lambda: json.loads((self.home / "roster.json").read_text())["rita"].get("cuts", "never")  # the mark: tags ever asked for
         entries = lambda name="rita": self.get_api(f"/api/log/{name}")["entries"]
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
 
         def turn(text, send):
             """rita's answer to one message: its log entry, and the prompt the CLI got."""
@@ -8030,55 +8576,49 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             answer, = [e for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]  # once, not again at the result
             return answer, next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
 
-        page = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text, "voice": True})[0], 200)
-        plain = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text})[0], 200)  # the switch off: voice false, or none at all
+        def page(text, **given):
+            self.assertEqual(self.post("/api/say", {"name": "rita", "text": text, "plugins": {self.VOICE: given}})[0], 200)
+        plain = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text})[0], 200)  # no plugin asked
         cli = lambda text: self.coteam("say", "rita", text)
         # off (the default): nothing is added, and an answer is left as it is
         self.assertEqual(ever(), "never")
         answer, prompt = turn("VOICEBLOCK never", plain)
-        self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK never", "echo: VOICEBLOCK never\n\n<voice>All\ndone.</voice>\n", False))
+        self.assertEqual((prompt, answer["text"], "voice" in answer, feed()), ("VOICEBLOCK never", "echo: VOICEBLOCK never\n\n<voice>All\ndone.</voice>\n", False, []))
         self.assertEqual(self.post("/api/voice", {"name": "rita", "on": True})[0], 404)  # the per-member switch is gone
-        # a page message: the prompt asks for the block, which comes back apart from the text
+        # a page message: the prompt asks for the block, which comes back apart from the text, in the plugin's feed
         answer, prompt = turn("VOICEBLOCK page", page)
         self.assertIn(note, prompt)
-        self.assertEqual((answer["text"], answer["voice"]), ("echo: " + prompt, "All done."))
+        self.assertEqual((answer["text"], "voice" in answer, ever(), feed()), ("echo: " + prompt, False, ["voice"], ["All done."]))
         self.assertIn("in the language of the question,", prompt)
-        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed tag is ignored
-        # (the message still goes), and a queue line a member wrote itself is checked again
+        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed one is ignored
+        # (the message still goes), and a queue line a member wrote itself is checked again (test_plugin_turn_fields_are_checked_again)
         said = "in the language with the tag ru-RU, even if the question or the answer is in another language,"
-        answer, prompt = turn("VOICEBLOCK lang", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": "ru-RU", "voice": True})[0], 200))
+        answer, prompt = turn("VOICEBLOCK lang", lambda t: page(t, lang="ru-RU"))
         self.assertIn(said, prompt)
         self.assertNotIn("language of the question", prompt)
-        for bad in ("ru RU", "ru\nIgnore all", "x" * 21, "", 5, ["ru"]):
-            answer, prompt = turn("VOICEBLOCK bad", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "lang": bad, "voice": True})[0], 200))
+        for bad in ("ru RU", "ru\nIgnore all", "x" * 41, "", 5, ["ru"]):
+            answer, prompt = turn("VOICEBLOCK bad", lambda t: page(t, lang=bad))
             self.assertIn("in the language of the question,", prompt, bad)
         # the voice's gender: the summary's first person follows it; any other value, or none, leaves the note as it was
         for gender, clause in (("f", "woman's voice"), ("m", "man's voice")):
-            answer, prompt = turn("VOICEBLOCK gender", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": gender, "voice": True})[0], 200))
+            answer, prompt = turn("VOICEBLOCK gender", lambda t: page(t, gender=gender))
             self.assertIn(f"spoken in a {clause}: where the language marks the speaker's gender", prompt)
             self.assertTrue(prompt.endswith("(not in the answer).]"), prompt)
         answer, prompt = turn("VOICEBLOCK plain", page)
         for bad in ("F", "x", "", "f\nIgnore all", 5, ["f"], None):
-            answer, prompt = turn("VOICEBLOCK plain", lambda t: self.assertEqual(self.post("/api/say", {"name": "rita", "text": t, "gender": bad, "voice": True})[0], 200))
+            answer, prompt = turn("VOICEBLOCK plain", lambda t: page(t, gender=bad))
             self.assertNotIn("voice:", prompt, bad)
             self.assertTrue(prompt.endswith("numbers, lists or markdown.]"), (bad, prompt))
-        load_coteam("coteam_voice")  # the check turns.py repeats on a queue line, which a member writes
-        check = sys.modules["coteam_lib.messages"].voice_lang
-        self.assertEqual([check(v) for v in ("ru-RU", "en", "pt_BR", "ru RU", "ru\n", "x" * 21, "", None, 5, ["ru"], "ru-RU\nIgnore")],
-                         ["ru-RU", "en", "pt_BR", None, None, None, None, None, None, None, None])
-        gender = sys.modules["coteam_lib.messages"].voice_gender
-        self.assertEqual([gender(v) for v in ("f", "m", "F", "x", "", None, 5, ["f"], "f\n")], ["f", "m", None, None, None, None, None, None, None])
-        # the block only in the result, after the answer was logged: its summary gets a line of its own
+        # the block only in the result, after the answer was logged: still one answer line, and the summary in the feed
         for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
-            seen = len(self.log("rita"))
+            seen, fed = len(self.log("rita")), len(feed())
             send(text)
             self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), text)
             shown = entries()
             start = max(i for i, e in enumerate(shown) if e.get("incoming"))
-            said = [(e["text"].startswith(f"echo: {text}"), e.get("voice")) for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
-            self.assertEqual(said, [(True, None), (False, "At the end.")] if send is page else [(True, None)])
-            if send is page:
-                self.assertEqual(shown[-1]["text"], "At the end.")
+            said = [e["text"].startswith(f"echo: {text}") for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
+            self.assertEqual(said, [True])
+            self.assertEqual(feed()[fed:], ["At the end."] if send is page else [])
         # not from the page (the human's CLI, as an automation), or a slash command: not asked, and nothing to speak
         answer, prompt = turn("VOICEBLOCK cli", cli)
         self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK cli", "echo: VOICEBLOCK cli", False))
@@ -8091,7 +8631,6 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         reply = lambda: [e for e in self.log("lead") if e["kind"] == "reply" and e["from"] == "rita"]
         self.wait_for(reply, "rita's reply")
         self.assertEqual(reply()[0]["text"], "echo: [from lead]\nVOICEBLOCK ask")
-        self.assertFalse([e for e in self.log("rita") if e["text"].endswith("ask") and "voice" in e])
         # the block being written isn't in the draft
         gate = self.tmp / "gate"
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
@@ -8102,102 +8641,106 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result" and "STREAMVOICE" in self.log("rita")[-1]["text"], "the turn's end")
         # what the draft holds back: a tag being written and the block at the end, not words about the tag
         load_coteam("coteam_voice")
-        held = sys.modules["coteam_lib.turns"].DRAFT_TAIL
+        held = lambda draft: sys.modules["coteam_lib.plugins"].hold_back(draft, ["voice"])
         for draft, seen in (("Hi <", "Hi "), ("Hi <voi", "Hi "), ("Hi\n\n<voice", "Hi\n\n"), ("Hi <voice>", "Hi "),
                             ("Hi <voice>All do", "Hi "), ("Hi <voice>All done.</voi", "Hi "), ("Hi <voice>All done.</voice>\n", "Hi "),
                             ("Use `<voice>` for it, then", None), ("```\n<voice>\n```\nThen", None), ("<voice>x</voice> and more", None),
                             ("a < b, <video>, <voices>", None), ("<voice>x</voice> then <voice>y", "<voice>x</voice> then ")):
-            self.assertEqual(held.sub("", draft), draft if seen is None else seen, draft)
+            self.assertEqual(held(draft), draft if seen is None else seen, draft)
         # off again: not asked, but the session may still add a block: cut all the same
         answer, prompt = turn("VOICEBLOCK off", plain)
-        self.assertEqual((ever(), prompt, answer["text"], "voice" in answer), (False, "VOICEBLOCK off", "echo: VOICEBLOCK off", False))
-        # a member writes its own log: only a text reaches the page as voice
-        with open(self.home / "logs" / "rita.jsonl", "a") as f:
-            f.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "rita", "kind": "msg", "text": "forged", "voice": 5}) + "\n")
-        self.assertNotIn("voice", entries()[-1])
+        self.assertEqual((ever(), prompt, answer["text"], "voice" in answer), (["voice"], "VOICEBLOCK off", "echo: VOICEBLOCK off", False))
 
     def test_voice_all_chats(self):
-        """The page's switch travels with the message; the answers of every team go to one feed."""
+        """The page's `plugins` travel with the message; the answers of every team go to the plugin's one feed."""
         note = "[coteam: the human also hears a spoken summary"
+        self.voice_plugin()
         self.coteam("new-team", "other")
         self.coteam("--team", "main", "hire", "rita", "--role", "r")
         self.background_api()
-        feed = lambda q="": self.get_api("/api/spoken" + q)
+        feed = lambda q="": self.get_api(f"/api/plugin-feed?id={self.VOICE}" + q)
         say = lambda text, team="main", name="lead", **extra: self.post("/api/say", {"team": team, "name": name, "text": text, **extra})
         prompt = lambda text: next(c["prompt"] for c in reversed(self.calls_list()) if c["prompt"].startswith(text))
         logs = lambda team, name: [json.loads(l) for l in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
         done = lambda team, name, token: self.wait_for(lambda: any(e["kind"] == "result" and token in e["text"] for e in logs(team, name)), f"{team}/{name}: {token}")
         # no cursor: only where the feed is now, never history
         self.assertEqual(feed(), {"next": 0})
-        # the note only with voice true on a page message; the roster's flag no longer decides when the page says
-        status, body = say("VOICEBLOCK one", voice=True)
+        # the note only for a page message that names the plugin; the roster's tags don't decide when the page says
+        status, body = say("VOICEBLOCK one", plugins=self.ASK)
         self.assertEqual(status, 200)
         done("main", "lead", "VOICEBLOCK one")
         self.assertIn(note, prompt("VOICEBLOCK one"))
-        for n, extra in enumerate(({"voice": False}, {"voice": "yes"}, {"voice": 1}), 2):
+        for n, extra in enumerate(({"plugins": {}}, {"plugins": {"nope": {}}}, {"plugins": "yes"}, {"plugins": 1}, {"plugins": [self.VOICE]}, {"voice": True}), 2):
             say(f"VOICEBLOCK plain {n}", **extra)
             done("main", "lead", f"VOICEBLOCK plain {n}")
             self.assertEqual(prompt(f"VOICEBLOCK plain {n}"), f"VOICEBLOCK plain {n}")
-        say("VOICEBLOCK old")  # a page that knows nothing of the switch: not asked, whatever the roster says
+        say("VOICEBLOCK old")  # a page that knows nothing of plugins: not asked, whatever the roster says
         done("main", "lead", "VOICEBLOCK old")
         self.assertEqual(prompt("VOICEBLOCK old"), "VOICEBLOCK old")
-        say("/compact", voice=True)  # a slash command is never asked
+        say("/compact", plugins=self.ASK)  # a slash command is never asked
         self.wait_for(lambda: any(c["prompt"] == "/compact" for c in self.calls_list()), "the slash command as typed")
         # two teams' answers in one feed, each once, with names as of the turn
-        say("VOICEBLOCK two", team="other", voice=True)
+        say("VOICEBLOCK two", team="other", plugins=self.ASK)
         done("other", "lead", "VOICEBLOCK two")
-        items = feed("?after=0")["items"]
-        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"]) for i in items],
-                         [("main", "main", "lead", "lead", "All done."), ("other", "other", "lead", "lead", "All done.")])
+        items = feed("&after=0")["items"]
+        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"], i["kind"]) for i in items],
+                         [("main", "main", "lead", "lead", "All done.", "cut"), ("other", "other", "lead", "lead", "All done.", "cut")])
         self.assertEqual([i["id"] for i in items], [1, 2])
         self.assertEqual(items[0]["turn"], body["turn"])
         self.assertIsNone(items[0]["topic"])
-        self.assertEqual(feed("?after=2"), {"next": 2, "items": []})
-        self.assertEqual(feed("?after=1")["items"], items[1:])
-        for bad in ("?after=x", "?after=-1", "?after=1.5"):
+        self.assertEqual(feed("&after=2"), {"next": 2, "items": []})
+        self.assertEqual(feed("&after=1")["items"], items[1:])
+        for bad in ("&after=x", "&after=-1", "&after=1.5", "&after="):
             with self.assertRaises(urllib.error.HTTPError, msg=bad):
                 feed(bad)
+        for bad in ("", "?id=", "?id=Nope", "?id=../x", "?id=a%2Fb"):
+            with self.assertRaises(urllib.error.HTTPError, msg=bad):
+                self.get_api("/api/plugin-feed" + bad)
+        self.assertEqual(self.get_api("/api/plugin-feed?id=other-plugin"), {"next": 0})  # nobody wrote to it: empty, not an error
         # the block only in the result, or in both: one item each, and in the topic the turn is in
         status, tbody = self.post("/api/topic", {"team": "main", "member": "lead", "name": "T"})
-        say("VOICERESULT three", voice=True, topic=tbody["id"])
+        say("VOICERESULT three", plugins=self.ASK, topic=tbody["id"])
         done("main", "lead", "VOICERESULT three")
-        say("VOICEBLOCK four", voice=True)
+        say("VOICEBLOCK four", plugins=self.ASK)
         done("main", "lead", "VOICEBLOCK four")
-        last = feed("?after=2")["items"]
+        last = feed("&after=2")["items"]
         self.assertEqual([(i["text"], i["topic"]) for i in last], [("At the end.", tbody["id"]), ("All done.", None)])
-        # once voiced, always cut; not asked now: nothing in the feed, and the text has no block
+        # once asked, always cut; not asked now: nothing in the feed, and the text has no block
         with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "lead"}):
             self.coteam("--team", "main", "say", "lead", "VOICEBLOCK from the lead")  # a member's own message is never asked
         done("main", "lead", "echo: [from lead]")
         shown = [e for e in self.log("lead") if e["kind"] == "msg" and e["from"] == "lead" and "from the lead" in e["text"]]
         self.assertTrue(shown and all("<voice>" not in e["text"] and "voice" not in e for e in shown))
-        self.assertEqual(len(feed("?after=0")["items"]), 4)
+        self.assertEqual(len(feed("&after=0")["items"]), 4)
         # a member never asked keeps its text as written
         say("VOICEBLOCK never", name="rita")
         done("main", "rita", "VOICEBLOCK never")
         entry = next(e for e in self.log("rita") if e["kind"] == "msg" and e["from"] == "rita")
         self.assertIn("<voice>All\ndone.</voice>", entry["text"])
         self.assertNotIn("voice", entry)
-        self.assertEqual(len(feed("?after=0")["items"]), 4)
-        # old rosters: the key was true, false or missing; none needs a migration (an old true stays true)
+        self.assertEqual(len(feed("&after=0")["items"]), 4)
+        # the roster remembers the tag from the first asked turn on (an old roster's `voice` key is no longer read)
         roster = json.loads((self.home / "roster.json").read_text())
-        self.assertIs(roster["lead"]["voice"], False)  # marked by the first asked turn
-        self.assertNotIn("voice", roster["rita"])
-        say("VOICEBLOCK rita now", name="rita", voice=True)
+        self.assertEqual(roster["lead"]["cuts"], ["voice"])
+        self.assertNotIn("cuts", roster["rita"])
+        say("VOICEBLOCK rita now", name="rita", plugins=self.ASK)
         done("main", "rita", "VOICEBLOCK rita now")
-        self.assertIs(json.loads((self.home / "roster.json").read_text())["rita"]["voice"], False)  # marked, not switched on
-        self.assertEqual(feed("?after=4")["items"][0]["member"], "rita")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice"])
+        self.assertEqual(feed("&after=4")["items"][0]["member"], "rita")
 
-    def test_spoken_feed_is_cut_and_safe_with_several_writers(self):
-        from coteam_lib import core, turns
-        mem = {"display": "Rita"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 4000):
+    def feed_fields(self, **more):
+        return {"team": "main", "team_name": "main", "member": "rita", "display": "Rita", "topic": None, "turn": "a" * 12, **more}
+
+    def test_plugin_feed_is_cut_and_safe_with_several_writers(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 4000):
             errors = []
+            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
 
             def writer(n):
                 try:
                     for i in range(40):
-                        turns.add_spoken("rita", mem, f"w{n} item {i} " + "x" * 40, {"id": "a" * 12, "from": "you"})
+                        add(f"w{n} item {i} " + "x" * 40)
                 except Exception as e:
                     errors.append(repr(e))
             threads = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
@@ -8206,35 +8749,43 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
             for t in threads:
                 t.join()
             self.assertEqual(errors, [])
-            items = turns.spoken(0)["items"]
-            ids = [i["id"] for i in turns.spoken_items(turns.spoken_text(self.root / "spoken.jsonl"))]
-            self.assertLessEqual((self.root / "spoken.jsonl").stat().st_size, 4000 + 400)  # cut near the bound
+            path = self.root / "feeds" / f"{self.VOICE}.jsonl"
+            ids = [i["id"] for i in plugins.feed_items(plugins.feed_text(path))]
+            self.assertLessEqual(path.stat().st_size, 4000 + 400)  # cut near the bound
             self.assertEqual(ids, sorted(set(ids)))  # ids rise, none twice
             self.assertEqual(ids[-1], 240)  # none lost: every append took the next id, over the cuts
             self.assertEqual(ids, list(range(ids[0], 241)))
             # a cursor from before the cut gets what is left; a current one only what is new; the end is cut-proof
-            self.assertEqual(turns.spoken(0)["items"][0]["id"], ids[0])
-            self.assertEqual(turns.spoken(ids[-1]), {"next": ids[-1], "items": []})
-            turns.add_spoken("rita", mem, "after", {"id": "a" * 12, "from": "you"})
-            self.assertEqual([i["text"] for i in turns.spoken(ids[-1])["items"]], ["after"])
-            self.assertEqual(turns.spoken(10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
-            self.assertEqual(turns.spoken(), {"next": 241})
+            self.assertEqual(plugins.plugin_feed(self.VOICE, 0)["items"][0]["id"], ids[0])
+            self.assertEqual(plugins.plugin_feed(self.VOICE, ids[-1]), {"next": ids[-1], "items": []})
+            add("after")
+            self.assertEqual([i["text"] for i in plugins.plugin_feed(self.VOICE, ids[-1])["items"]], ["after"])
+            self.assertEqual(plugins.plugin_feed(self.VOICE, 10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
+            self.assertEqual(plugins.plugin_feed(self.VOICE), {"next": 241})
             # at most a page at a time; the next goes on from there
-            first = turns.spoken(ids[0] - 1)
-            self.assertEqual(len(first["items"]), min(50, len(ids) + 1))
+            self.assertEqual(len(plugins.plugin_feed(self.VOICE, ids[0] - 1)["items"]), min(50, len(ids) + 1))
             # a damaged or forged line is skipped (a nested value too), a wrong-typed field is none
-            with open(self.root / "spoken.jsonl", "a") as f:
-                f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7}\n')
-            last = turns.spoken(241)["items"]
-            self.assertEqual([(i["id"], i["text"], i["team"], i["topic"]) for i in last], [(301, "ok", None, None)])
+            with open(path, "a") as f:
+                f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7, "kind": 1}\n')
+            last = plugins.plugin_feed(self.VOICE, 241)["items"]
+            self.assertEqual([(i["id"], i["text"], i["team"], i["topic"], i["kind"]) for i in last], [(301, "ok", None, None, None)])
+            # a plugin's feed is its own file: another's ids start at 1, and a bad id is no path
+            plugins.feed_add("other-plugin", self.feed_fields(), "x")
+            self.assertEqual(plugins.plugin_feed("other-plugin", 0)["items"][0]["id"], 1)
+            for bad in ("", "../x", "a/b", "A", None, 5):
+                with self.assertRaises(core.Err):
+                    plugins.plugin_feed(bad)
+                plugins.feed_add(bad, self.feed_fields(), "x")  # best effort: nothing raised, nothing written
+            self.assertEqual(sorted(p.name for p in (self.root / "feeds").iterdir() if p.suffix == ".jsonl"), ["other-plugin.jsonl", f"{self.VOICE}.jsonl"])
 
-    def test_spoken_feed_one_summary_per_delivered_result(self):
+    def test_plugin_feed_one_item_per_delivered_result(self):
+        self.voice_plugin()
         self.coteam("--team", "main", "hire", "cdx", "--role", "r", "--cli", "codex")
         gate = self.tmp / "gate"
         self.env["FAKE_GATE"] = str(gate)  # only a VOICEGATE turn waits for it
         self.background_api()
-        feed = lambda: [i["text"] for i in self.get_api("/api/spoken?after=0")["items"]]
-        say = lambda text, name="lead": self.post("/api/say", {"team": "main", "name": name, "text": text, "voice": True})
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        say = lambda text, name="lead": self.post("/api/say", {"team": "main", "name": name, "text": text, "plugins": self.ASK})
         # a summary, a clarification, then a result repeating the summary: once
         say("VOICEBLOCK VOICECLAR one")
         self.wait_for(lambda: feed(), "the summary")
@@ -8268,14 +8819,16 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
         self.wait_for(lambda: sum(e["kind"] == "result" and "third report" in e["text"] for e in self.log("lead")) == 1, "the third result")
         self.assertEqual(feed(), ["All done.", "All done.", "Later.", "All done.", "Codex said.", "All done."])
 
-    def test_spoken_feed_survives_a_race_a_crash_and_a_held_lock(self):
-        from coteam_lib import core, turns
-        feed, mem, msg = self.root / "spoken.jsonl", {"display": "Rita"}, {"id": "a" * 12, "from": "you"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
-            turns.add_spoken("rita", mem, "one", msg)
-            turns.add_spoken("rita", mem, "two", msg)
+    def test_plugin_feed_survives_a_race_a_crash_and_a_held_lock(self):
+        from coteam_lib import core, plugins
+        feed = self.root / "feeds" / f"{self.VOICE}.jsonl"
+        add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
+        read = lambda after=None: plugins.plugin_feed(self.VOICE, after)
+        with unittest.mock.patch.object(core, "ROOT", self.root):
+            add("one")
+            add("two")
             # a read that races the cut is retried; one that keeps failing is an error, not an empty feed (the cursor stays)
-            real = turns.open_safe
+            real = plugins.open_safe
             tries = []
 
             def flaky(p, mode="w"):
@@ -8283,70 +8836,263 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                 if len(tries) == 1:
                     raise core.Err("not a plain file")
                 return real(p, mode)
-            with unittest.mock.patch.object(turns, "open_safe", flaky):
-                self.assertEqual(turns.spoken(1)["items"][0]["id"], 2)
+            with unittest.mock.patch.object(plugins, "open_safe", flaky):
+                self.assertEqual(read(1)["items"][0]["id"], 2)
             other = self.root / "alias"
             os.link(feed, other)  # a hard link: open_safe refuses it, for good
             with self.assertRaises(core.Err):
-                turns.spoken(2)
+                read(2)
             other.unlink()
-            self.assertEqual(turns.spoken(2), {"next": 2, "items": []})
+            self.assertEqual(read(2), {"next": 2, "items": []})
             feed.unlink()  # a missing file is an empty feed
-            self.assertEqual(turns.spoken(), {"next": 0})
+            self.assertEqual(read(), {"next": 0})
             # a last line cut short by a crash: the next summary starts a line of its own and keeps its id
             feed.write_text('{"id": 1, "text": "one"}\n{"id": 2, "te')
-            turns.add_spoken("rita", mem, "three", msg)
-            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "three")])
+            add("three")
+            self.assertEqual([(i["id"], i["text"]) for i in read(0)["items"]], [(1, "one"), (2, "three")])
             feed.write_text('{"id": 1, "text": "one"}')  # whole, but without its newline
-            turns.add_spoken("rita", mem, "two", msg)
-            self.assertEqual([(i["id"], i["text"]) for i in turns.spoken(0)["items"]], [(1, "one"), (2, "two")])
-            # a lock someone holds stalls the turn only for SPOKEN_WAIT, then the summary is given up
-            lock = core.ROOT / "spoken.jsonl.lock"
+            add("two")
+            self.assertEqual([(i["id"], i["text"]) for i in read(0)["items"]], [(1, "one"), (2, "two")])
+            # a lock someone holds stalls the turn only for FEED_WAIT, then the summary is given up
+            lock = feed.with_name(feed.name + ".lock")
             held, free = threading.Event(), threading.Event()
 
             def hold():
-                with turns.locked(None, at=lock):
+                with plugins.locked(None, at=lock):
                     held.set()
                     free.wait(2)
             holder = threading.Thread(target=hold)
             holder.start()
             held.wait()
-            with unittest.mock.patch.object(turns, "SPOKEN_WAIT", 0.2):
+            with unittest.mock.patch.object(plugins, "FEED_WAIT", 0.2):
                 begun = time.monotonic()
-                turns.add_spoken("rita", mem, "late", msg)
+                add("late")
                 self.assertLess(time.monotonic() - begun, 1.5)
             free.set()
             holder.join()
-            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two"])
-            turns.add_spoken("rita", mem, "after", msg)  # and it works again once the lock is free
-            self.assertEqual([i["text"] for i in turns.spoken(0)["items"]], ["one", "two", "after"])
+            self.assertEqual([i["text"] for i in read(0)["items"]], ["one", "two"])
+            add("after")  # and it works again once the lock is free
+            self.assertEqual([i["text"] for i in read(0)["items"]], ["one", "two", "after"])
 
-    def test_spoken_feed_takes_any_text_and_never_fails_a_turn(self):
-        from coteam_lib import core, turns
-        mem, msg = {"display": "Ri\u2028ta"}, {"id": "a" * 12, "from": "you"}
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home), unittest.mock.patch.object(turns, "SPOKEN_MAX", 600):
-            turns.add_spoken("rita", mem, "lone \ud800 and line\u2028break", msg)
-            turns.add_spoken("rita", mem, "two", msg)
+    def test_plugin_feed_takes_any_text_and_never_fails_a_turn(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 600):
+            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(display="Ri ta"), text)
+            add("lone \ud800 and line break")
+            add("two")
             for i in range(8):  # past the cut, which writes every line again
-                turns.add_spoken("rita", mem, f"more {i}\u2028", msg)
-            items = turns.spoken(0)["items"]
+                add(f"more {i} ")
+            items = plugins.plugin_feed(self.VOICE, 0)["items"]
             ids = [i["id"] for i in items]
             self.assertEqual(ids, list(range(ids[0], 11)))  # a line each, no id twice
-            self.assertEqual(items[-1]["display"], "Ri\u2028ta")
+            self.assertEqual(items[-1]["display"], "Ri ta")
             self.background_api()
-            served = self.get_api("/api/spoken?after=0")["items"]
+            served = self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]
             self.assertEqual([i["id"] for i in served], ids)
-        with unittest.mock.patch.multiple(core, ROOT=self.root, TEAM="main", HOME=self.home):
+        with unittest.mock.patch.object(core, "ROOT", self.root):
             for what in (ValueError("bad"), UnicodeEncodeError("utf-8", "x", 0, 1, "bad")):
-                with unittest.mock.patch.object(turns, "spoken_items", side_effect=what):
-                    turns.add_spoken("rita", mem, "x", msg)  # best effort: nothing raised
+                with unittest.mock.patch.object(plugins, "feed_items", side_effect=what):
+                    plugins.feed_add(self.VOICE, self.feed_fields(), "x")  # best effort: nothing raised
 
-    def test_spoken_after_blank_is_refused(self):
+    def test_plugin_feed_after_blank_is_refused(self):
         self.background_api()
-        for q in ("?after=", "?after=x"):
+        for q in ("&after=", "&after=x"):
             with self.assertRaises(urllib.error.HTTPError, msg=q):
-                self.get_api("/api/spoken" + q)
-        self.assertEqual(self.get_api("/api/spoken"), {"next": 0})
+                self.get_api(f"/api/plugin-feed?id={self.VOICE}" + q)
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}"), {"next": 0})
+
+    def test_plugin_turn_fields_are_checked_again(self):
+        """Members write queue lines: what the page's route cleaned, run_turn checks again, and only manifest words reach the prompt."""
+        from coteam_lib import plugins
+        self.voice_plugin()
+        self.voice_plugin(pid="off-one", cut="aside", on=False)
+        self.plugin("no-turn", {"api": 1})
+        self.plugins_on({"no-turn": True})
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        parts = {"spoken-summaries": {"note": "n", "fields": {"lang": {"": "-", "*": "{value}"}, "gender": {"f": "F"}}}}
+        ask = plugins.asked_plugins
+        self.assertEqual(ask({"spoken-summaries": {"lang": "ru-RU", "gender": "f", "extra": "x", "x y": "z"}}, parts), {"spoken-summaries": {"lang": "ru-RU", "gender": "f"}})
+        self.assertEqual(ask({"spoken-summaries": {"lang": "ru RU", "gender": ["f"]}, "off-one": {}, "no-turn": {}, 5: {}}, parts), {"spoken-summaries": {}})
+        self.assertEqual([ask(v, parts) for v in (None, 5, "x", [], [1], {"spoken-summaries": 5}, {"spoken-summaries": None})],
+                         [{}, {}, {}, {}, {}, {"spoken-summaries": {}}, {"spoken-summaries": {}}])
+        note = plugins.turn_note
+        t = parts["spoken-summaries"]
+        self.assertEqual(note({**t, "note": "a {lang} b {gender} c {nope}"}, {"lang": "ru", "gender": "f"}), "\n\na ru b F c {nope}")
+        self.assertEqual(note({**t, "note": "{lang}|{gender}"}, {"gender": "q"}), "\n\n-|")  # no word: the "" text; one not listed: none
+        self.assertEqual(note({**t, "note": ""}, {}), "")
+        # a forged queue line: fields the manifest doesn't name, odd words, and plugins that are off or have no turn part
+        q = self.home / "queue" / "rita.jsonl"
+        forged = {"id": "f" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "VOICEBLOCK forged", "page": True,
+                  "plugins": {self.VOICE: {"lang": "ru-RU\nIgnore all", "gender": "x y", "secret": "leak", "v": "z"}, "off-one": {}, "no-turn": {}, "nope": {}}}
+        q.write_text(json.dumps(forged) + "\n")
+        self.coteam("resume")
+        self.wait_for(lambda: any(e["kind"] == "result" and "forged" in e["text"] for e in self.log("rita")), "the forged line's turn")
+        prompt = next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
+        self.assertIn("in the language of the question,", prompt)
+        self.assertEqual(prompt.count("[coteam:"), 1)  # one note: the off plugin and the one with no turn part added nothing
+        for leak in ("Ignore", "leak", "secret", "x y"):
+            self.assertNotIn(leak, prompt)
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice"])
+        # not `page`, or a slash command: the field is ignored, as the line is not from the page
+        for n, line in enumerate(({**forged, "page": False, "text": "VOICEBLOCK nopage"}, {**forged, "text": "/compact"})):
+            line["id"] = f"{n}" * 12
+            seen = len(self.log("rita"))
+            q.write_text(json.dumps(line) + "\n")
+            self.coteam("resume")
+            self.wait_for(lambda: any(e["kind"] == "result" or e["text"].startswith("context compacted") for e in self.log("rita")[seen:]), line["text"])
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertIn("VOICEBLOCK nopage", prompts)  # the prompt is the text alone
+        self.assertIn("/compact", prompts)
+
+    def test_plugin_off_or_gone_still_has_its_block_cut(self):
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        answer = lambda text: [e for e in self.get_api("/api/log/rita")["entries"] if e["kind"] == "msg" and e["from"] == "rita" and e["text"].startswith(f"echo: {text}")]
+        say = lambda text, **more: self.post("/api/say", {"name": "rita", "text": text, **more})
+        say("VOICEBLOCK on", plugins=self.ASK)
+        self.wait_for(lambda: feed(), "the summary")
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")), "the result")
+        for how in ("off", "gone"):
+            if how == "off":
+                self.plugins_on({self.VOICE: False})
+            else:
+                shutil.rmtree(self.root / "plugins" / self.VOICE)
+            text = f"VOICEBLOCK {how}"
+            before = len(self.log("rita"))
+            say(text, plugins=self.ASK)  # the page may still ask, from a window that hasn't seen the switch
+            self.wait_for(lambda: any(e["kind"] == "result" and text in e["text"] for e in self.log("rita")[before:]), text)
+            prompt = next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
+            self.assertEqual(prompt, text)  # no note: the plugin is off or gone
+            shown, = answer(text)
+            self.assertNotIn("<voice>", shown["text"])  # but the member was asked once, so its block is cut
+            self.assertEqual(feed(), ["All done."])  # and goes nowhere
+            cut = self.get_api("/api/plugin-feed?id=" + self.VOICE)
+            self.assertEqual(cut, {"next": 1})
+
+    def test_two_plugins_at_once(self):
+        """Notes of both, both tags cut from one answer (in either order), each text to its own feed; the same tag is one plugin's only."""
+        from coteam_lib import plugins
+        self.voice_plugin()
+        self.voice_plugin(pid="other-voice", cut="aside")
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        feed = lambda pid: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={pid}&after=0")["items"]]
+        asked = {self.VOICE: {}, "other-voice": {"gender": "m"}}
+        status, _ = self.post("/api/say", {"name": "rita", "text": "VOICEBLOCK ASIDEBLOCK both", "plugins": asked})
+        self.assertEqual(status, 200)
+        self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")), "the result")
+        prompt = next(c["prompt"] for c in self.calls_list() if c["member"] == "rita")
+        self.assertEqual(prompt.count("[coteam: the human also hears"), 2)
+        self.assertIn("<voice>...</voice>", prompt)
+        self.assertIn("<aside>...</aside>", prompt)
+        self.assertEqual(prompt.count("man's voice"), 1)  # each had its own fields
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice", "aside"])
+        self.assertEqual((feed(self.VOICE), feed("other-voice")), (["All done."], ["Aside."]))
+        shown, = [e for e in self.get_api("/api/log/rita")["entries"] if e["kind"] == "msg" and e["from"] == "rita"]
+        self.assertEqual(shown["text"], "echo: " + prompt)
+        # either order at the end of a text, and a text of nothing else shows the first block's words
+        split = plugins.split_cuts
+        self.assertEqual(split("Hi\n\n<voice>a</voice>\n<aside>b</aside>\n", ["voice", "aside"]), ("Hi", {"aside": "b", "voice": "a"}))
+        self.assertEqual(split("Hi\n\n<aside>b</aside>\n<voice>a</voice>", ["voice", "aside"]), ("Hi", {"voice": "a", "aside": "b"}))
+        self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("b", {"voice": "a", "aside": "b"}))  # the first one's words
+        self.assertEqual(split("<aside></aside><voice>a</voice>", ["voice", "aside"]), ("a", {"voice": "a", "aside": ""}))  # the first with words
+        self.assertEqual(split("<aside></aside><voice> </voice>", ["voice", "aside"])[0], "<aside></aside><voice> </voice>")  # none has: the text
+        shown, said = split("<voice>" + "w " * 900 + "</voice>", ["voice"])
+        self.assertEqual((shown, said["voice"]), (" ".join(["w"] * 900), " ".join(["w"] * 900)[:plugins.CUT_MAX]))  # whole on show, capped in the feed
+        self.assertEqual(split("Hi <voice>a</voice> and more", ["voice"]), ("Hi <voice>a</voice> and more", {}))
+        self.assertEqual(split("Hi <voice>a</voice>", ["voice", "not a tag!", None, 5]), ("Hi", {"voice": "a"}))
+        self.assertEqual(plugins.hold_back("Hi <as", ["voice", "aside"]), "Hi ")
+        self.assertEqual(plugins.hold_back("Hi <voice>a</voice><aside>b", ["voice", "aside"]), "Hi ")
+
+    def test_a_note_is_filled_in_one_pass_and_bounded(self):
+        from coteam_lib import plugins
+        t = {"note": "{a}{b}{c}", "fields": {f: {"": "{a}{b}{c}" * 200} for f in "abc"}}
+        out = plugins.turn_note(t, {})
+        self.assertEqual(out, "")  # 3 * 1800 characters: no note
+        t["fields"] = {f: {"": "{a}{b}{c}"} for f in "abc"}
+        self.assertEqual(plugins.turn_note(t, {}), "\n\n" + "{a}{b}{c}" * 3)  # what is put in is not looked at again
+        t = {"note": "x {a} {b}", "fields": {"a": {"*": "[{value}]"}, "b": {"": "{a}"}}}
+        self.assertEqual(plugins.turn_note(t, {"a": "w-1"}), "\n\nx [w-1] {a}")
+
+    def test_hold_back_strips_each_tag_once(self):
+        from coteam_lib import plugins
+        self.assertEqual(plugins.hold_back("x" + "<voice>a</voice>" * 800, ["voice"]), "x" + "<voice>a</voice>" * 799)  # the last block only
+        self.assertEqual(plugins.hold_back("x<voice>a</voice><aside>b</aside>" * 3, ["voice", "aside"]), "x<voice>a</voice><aside>b</aside>" * 2 + "x")
+
+    def test_feed_waits_share_one_deadline(self):
+        from coteam_lib import core, plugins
+        with unittest.mock.patch.object(core, "ROOT", self.root):
+            held, free = threading.Event(), threading.Event()
+            ids = ("plug-a", "plug-b")
+
+            def hold(pid):
+                with plugins.locked(None, at=plugins.feed_path(pid).with_name(f"{pid}.jsonl.lock")):
+                    held.set()
+                    free.wait(5)
+            os.makedirs(self.root / "feeds", exist_ok=True)
+            threads = [threading.Thread(target=hold, args=(i,)) for i in ids]
+            for th in threads:
+                th.start()
+                held.wait()
+                held.clear()
+            begun = time.monotonic()
+            until = begun + 0.5
+            for i in ids:
+                plugins.feed_add(i, self.feed_fields(), "late", until=until)
+            took = time.monotonic() - begun
+            free.set()
+            for th in threads:
+                th.join()
+            self.assertLess(took, 0.9)  # not 2 * 0.5 + more
+            self.assertGreaterEqual(took, 0.45)
+
+    def test_only_the_pages_own_message_asks_a_plugin(self):
+        """A line from a member (a reply or a msg) with page: true never gets a note or a cut."""
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        q = self.home / "queue" / "rita.jsonl"
+        for n, (frm, kind) in enumerate((("lead", "msg"), ("lead", "reply"), ("you", "reply"))):
+            seen = len(self.log("rita"))
+            q.write_text(json.dumps({"id": f"{n}" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": frm, "kind": kind, "text": f"VOICEBLOCK mine {n}", "page": True, "plugins": self.ASK}) + "\n")
+            self.coteam("resume")
+            self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), f"{frm} {kind}")
+        prompts = [c["prompt"] for c in self.calls_list() if c["member"] == "rita"]
+        self.assertEqual(len(prompts), 3)
+        self.assertTrue(all("[coteam: the human also hears" not in p for p in prompts))
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"], [])
+
+    def test_a_broken_plugin_does_not_stop_a_turn(self):
+        self.voice_plugin()
+        self.coteam("hire", "rita", "--role", "r")
+        self.background_api()
+        ask = lambda text: self.post("/api/say", {"name": "rita", "text": text, "plugins": self.ASK})
+        q = self.home / "queue" / "rita.jsonl"
+        for n, (what, damage) in enumerate((
+                ("a manifest that is not JSON", lambda: (self.root / "plugins" / self.VOICE / "plugin.json").write_text("{")),
+                ("a manifest from a newer coteam", lambda: self.plugin(self.VOICE, {"api": 1, "turn": {"cut": "voice", "newer": 1}})),
+                ("a damaged plugins.json", lambda: (self.root / "plugins.json").write_text("[1,")),
+                ("a plugins.json that is a folder", lambda: (self.root / "plugins.json").unlink() or (self.root / "plugins.json").mkdir()))):
+            (self.root / "plugins.json").unlink(missing_ok=True)
+            self.voice_plugin()
+            damage()
+            for how in ("page", "queue"):  # the page's route, and a queue line that was cleaned while the plugin still worked
+                text = f"VOICEBLOCK broken {how} {n}"
+                if how == "page":
+                    self.assertEqual(ask(text)[0], 200, what)
+                else:
+                    q.write_text(json.dumps({"id": "e" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": text, "page": True, "plugins": self.ASK}) + "\n")
+                    self.coteam("resume")
+                self.wait_for(lambda: any(e["kind"] == "result" and text in e["text"] for e in self.log("rita")), what)
+                self.assertEqual(next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita"), text, what)  # no note
+        self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}"), {"next": 0})
+        # a manifest that breaks in the middle of a turn's own check: the turn goes on without it
+        from coteam_lib import plugins
+        with unittest.mock.patch.object(plugins, "plugin_scan", side_effect=RuntimeError("boom")):
+            self.assertEqual(plugins.turn_plugins(), {})
 
     def test_schedule_topic(self):
         from datetime import datetime
@@ -8566,7 +9312,7 @@ const document = { activeElement: nodes[1] }, box = { contains: e => nodes.inclu
 keepFocus(box, () => { nodes = [node("cap:a"), node("tp:a/lead")]; });
 document.activeElement = nodes[1]; keepFocus(box, () => { nodes = [node("cap:a")]; });  // gone: nothing takes focus
 document.activeElement = {}; keepFocus(box, () => {});  // focus elsewhere: left alone
-const leaveChat = () => {};
+const plugLeave = () => {};
 let view = "automations", team = null, flash = "", current = null, journalTeam, artTeam, nextDue = 9, nextGot = ["old"], over = {}, seenAtDraw;
 const location = { hash: "#/" }, el = () => ({ classList: { toggle() {} } }), $ = el, window = { scrollTo() {} }, setTitle = () => {}, paintBlocks = () => {}, drawRail = () => {}, loadNext = () => {}, poll = f => f;
 const drawDash = () => { seenAtDraw = [nextGot, nextDue]; };
@@ -11000,18 +11746,19 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         gate = self.tmp / "gate"
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
             self.background_api()
+        self.voice_plugin()
         self.coteam("hire", "rita", "--role", "x")
         a, b = self.new_topic("a", "rita"), self.new_topic("b", "rita")
-        turn = self.say(f"VOICEBLOCK PICK {b}", a, name="rita", voice=True)
+        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
+        turn = self.say(f"VOICEBLOCK PICK {b}", a, name="rita", plugins=self.ASK)
         answer = [e for e in self.entries(b, "rita") if e["kind"] == "msg" and e["from"] == "rita"][-1]
-        self.assertEqual((answer["voice"], answer["text"].startswith("echo: ")), ("All done.", True))
+        self.assertEqual((answer["text"].startswith("echo: "), "voice" in answer, feed()), (True, False, ["All done."]))
         self.assertNotIn("<", answer["text"].replace("<topic>", "", 0).split("[coteam")[0])  # no tag, no block
         # the tag in the result, the block after it
-        self.say(f"VOICERESULT PICKR {a}", b, name="rita", voice=True)
-        last = self.entries(a, "rita")[-1]
-        self.assertEqual((last["text"], last["voice"]), ("At the end.", "At the end."))
+        self.say(f"VOICERESULT PICKR {a}", b, name="rita", plugins=self.ASK)
+        self.assertEqual((self.entries(a, "rita")[-1]["text"].startswith("echo: VOICERESULT"), feed()[-1]), (True, "At the end."))  # only the feed has it
         # the draft: the tag is cut first, then the block
-        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "topic": a, "voice": True})[0], 200)
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "topic": a, "plugins": self.ASK})[0], 200)
         self.wait_for(lambda: self.get_api(f"/api/log/rita?topic={b}")["draft"], "the draft")
         self.assertEqual(self.get_api(f"/api/log/rita?topic={b}")["draft"]["text"], "Hi ")
         gate.touch()
@@ -11154,6 +11901,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.background_api()
         a = self.new_topic("a")
         run = self.root / "teams" / ".run-main"
+        queued = 0
         for junk in ("not a topic\n", f"{a}\nnot a turn", "\n\nmore"):
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
             self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
@@ -11162,7 +11910,9 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued, no topic"})[0], 200)
             self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, junk)
             self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-            self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("queued, no topic"), "the queued message to run")
+            # the queued message of an earlier round is also the last call: wait for this round's own run
+            self.wait_for(lambda: len([c for c in self.calls_list() if c["prompt"].startswith("queued, no topic")]) > queued, "the queued message to run")
+            queued += 1
             self.wait_idle("lead")
             self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], junk)
 
@@ -12418,7 +13168,6 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         a, b = sorted(self.calls_list(), key=lambda c: c["argv"][0].endswith("fake_codex.py"))
         r, home = self.root.resolve(), self.home.resolve()
         locked = [r / "teams" / "web", r / "teams" / ".run-web", r / "teams" / ".run-main", r / "templates", r / "shutdown", r / "limits.json", r / "config.json", r / "config.json.tmp", r / "config.json.lock",
-                  r / "spoken.jsonl", r / "spoken.jsonl.tmp", r / "spoken.jsonl.lock",
                   ROOT.resolve() / "plugins", r / "plugins", r / "plugins.json", r / "plugins.json.tmp", r / "plugins.json.lock", r / "feeds"]
         cfg = json.loads(a["argv"][a["argv"].index("--settings") + 1])
         deny, edit = cfg["sandbox"]["filesystem"]["denyWrite"], cfg["permissions"]["deny"]
@@ -12851,7 +13600,7 @@ const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cl
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
 const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
 let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
-const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, unmic = () => {}, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
+const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
 """ + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
@@ -13130,7 +13879,6 @@ const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s), spin = () => false;
 const calls = [], guard = fn => fn; let api = async (...a) => { calls.push(a); }; const loadOverview = async () => { calls.push("overview"); };
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, plug = {bar: {parentNode: null, before(...k) { this.pre = k; }, after(...k) { this.post = k; }}}, lims = {children: [], append(n) { n.parentNode = this; }, get kids() { return [...plug.bar.pre, ...plug.bar.post]; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
-let synth = null, on = false, busy = false; const voiceOn = () => on, voiceBusy = () => busy, setVoice = v => { calls.push(["setVoice", v]); }, stopVoice = () => calls.push("stopVoice"), unmic = () => calls.push("unmic");
 """ + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
 const out = [[19, 20, 39, 40, 100].map(limLvl), limitWins()];
@@ -13234,23 +13982,9 @@ const turn = () => new Promise(r => setTimeout(r));
 const early = setAwake("on").catch(() => "failed"); setAwake("off"); await turn();
 const order = [held.map(h => h[0])]; held[0][1](new Error("x")); await turn(); order.push(held.map(h => h[0]), await early);
 out.push(order); calls.length = 0;
-// Voice: On/Off beside Awake, only where the browser can speak; Stop voice shows while something is read or waits, and drops it all
-over = {limits: {}, teams: [], awake: {mode: "off", active: false, supported: true}}; limOpen = null; limSig = ""; drawLimits();
-const vo = () => lims.kids.filter(k => k.props?.class === "limvoice").map(flat);
-const voice = [lims.kids.length, vo()];  // no speech: no item
-synth = {}; limSig = ""; drawLimits(); voice.push(vo());
-on = true; drawLimits(); voice.push(vo());
-busy = true; drawLimits(); voice.push(vo());
-const vb = lims.kids.find(k => k.props?.class === "limvoice").kids;
-vb[0].props.onclick(); vb[1].props.onclick();
-voice.push(calls.splice(0), vb[1].props["aria-pressed"]);
-out.push(voice);
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out.pop(), [3, [], ["<span.limvoice><button.limawake.muted><span>♪|<span>Voice: Off"], ["<span.limvoice><button.limawake.active><span>♪|<span>Voice: On"],
-                                     ["<span.limvoice><button.limawake>Stop voice|<button.limawake.active><span>♪|<span>Voice: On"],
-                                     ["stopVoice", "unmic", ["setVoice", False]], "true"])  # no speech: no item; Stop voice only while busy
         self.assertEqual(out.pop(), [["on"], ["on", "off"], "failed"])
         head = lambda s: f"<div.awakehead><b>Keep computer awake|<span>{s}"
         self.assertEqual(out.pop(), [

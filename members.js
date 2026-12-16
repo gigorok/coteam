@@ -117,6 +117,10 @@ function hireDefaults() { const c = cfg[$("h-cli").value] || {}; showModels(c.mo
 $("h-cli").onchange = hireDefaults;  // a Claude model makes no sense for Codex: the new CLI's defaults
 $("hire").onreset = () => setTimeout(hireDefaults);  // reset puts "Runs on" back to the first CLI
 guard(async () => { await loadCfg(); hireClis(true); delete lastDraw.members; loadMembers(); })();  // the composer's menu lists them
+// A CLI may be turned on or off in another window: the config is read again on coming back to this one.
+// shortcut: a change made while this page stays focused is seen only on the next return to it; poll the config if that matters
+const reloadCfg = poll(async () => { if (!document.hidden) { await loadCfg(); hireClis(); delete lastDraw.members; } });
+addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloadCfg);
 
 // ---------- activity page (#/activity[/<team>]): every team's journal, merged by day ----------
 // journal: per team {t, members, lines: [{l, day}] entries newest first, err}; journalTeam: the team filter ("" = all); journalSig: the teams it was loaded for

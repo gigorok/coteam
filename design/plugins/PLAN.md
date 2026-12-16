@@ -144,7 +144,8 @@ and changes any app setting would lose every plugin's switch and paths. The cost
 `POST /api/plugin-call {id, call, args}` runs
 `<coteam's python> -I <folder>/server.py <call>`, with `{"settings": …, "args": …}` as one line of JSON on stdin. Its stdout is
 the reply; a non-zero exit is an error, with the last line of stderr as the text. It runs from `aside` (a thread),
-through `run_group` (own process group, killed at the timeout), one call at a time per plugin and call name.
+through `run_group` (own process group, killed at the timeout, and when the program ends, so a worker it left goes too), one call at a time per plugin and call name.
+Each call gets a temp folder of its own as `TMPDIR`, which core removes when the call is over however it ended (done, error, timeout, switched off), after the group is killed and before the call's lock is released; a program needs no timeout or SIGTERM handler for its files.
 
 | | Program per call (chosen) | Python inside the server |
 |---|---|---|
@@ -174,7 +175,7 @@ means "asked". It replaces the `voice`, `lang` and `gender` keys.
 
 `GET /api/plugin-feed?id=<id>&after=<n>` is today's `/api/spoken` for one plugin, with the same cursor rules.
 One file per plugin, so a busy one can't push out another's items. Each item has a `kind`, in stage 1 always `"cut"`; readers skip kinds they don't know.
-Any error in all this (a bad manifest, no `plugins.json`) means no note, and a quiet line in the log. The turn goes on.
+Any error in all this (a bad manifest, no `plugins.json`) means no note. The turn goes on; Settings lists a broken plugin with its reason.
 
 ### Page side
 
@@ -211,7 +212,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 | Event | When |
 |---|---|
 | `send` | before a message is posted; the returned object goes along as this plugin's fields (`/api/say` gets `plugins: {<id>: {...}}`, nothing when none returned any). The handler is synchronous (a promise is junk), and what it returns passes a JSON round trip and must be a plain object. It gets `{by, team, member, topic, fixed, text}`; `by` is `form`, `choice`, `palette` or `compact` |
-| `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed, and `at`: the members list number as of the moment the post ended, so `chat().at > sent.at` means a list asked for after it (one already in flight when it ended doesn't count) |
+| `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed, and `at`: the members list number as of the moment the post ended, so `chat().at > sent.at` means a list asked for after it (one already in flight when it ended doesn't count). A send that fails before it is posted (files over 25 MB, an unreadable file) gives `sent` with `ok: false` and no `send` before it |
 | `leave` | another chat, topic, reply target or page; the composer closed (fires beside the `unmic()` calls of the draft swap, `setReply` and leaving the chat page, and once when the composer goes from open to closed: a closed topic or a fired member; one event for the several calls of a switch, none when the composer was not open, not on each redraw) |
 | `typed`, `members` | the human typed in the box; a new members list was drawn (no argument: ask `chat()`) |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |
@@ -391,6 +392,9 @@ voice, but nothing asks for it.
 - **Check:** today's voice and feed tests (`test_voice`, `test_voice_all_chats`, `test_spoken_*`, `test_topic_tag_with_voice`), now with a test plugin
   that has the real note: same prompts, same cuts. New: forged fields on a queue line, a plugin off or gone still has its block cut,
   two plugins at once, a broken manifest doesn't stop the turn.
+- **Built:** helpers in `plugins.py` (`turn_plugins`, `asked_plugins`, `turn_note`, `split_cuts`, `hold_back`, `feed_add`, `plugin_feed`); `feed_cut` in `turns.py`.
+  A non-dict value for a known plugin still counts as asked, with no fields. The second log entry that carried a result-only summary is gone: the
+  summary lives in the feed alone, and `voice` is no log key any more. The page still sends `voice` and reads `/api/spoken` until step 3.
 - **Known effect:** a member asked for summaries before this step may now and then still write a `<voice>` block without being asked. It shows as text
   until the first message sent with the plugin on.
 
@@ -399,12 +403,25 @@ voice, but nothing asks for it.
 - **Files:** the two programs, `views.py`, `core.py`, `server.py`.
 - **Check:** the Silero and Whisper tests, now against the programs, with the fake Python and fake Whisper; never the real tools.
   `rg -i 'voice|whisper|silero'` over `coteam_lib` finds nothing.
+- **Done (branch back-plugin-programs). What steps 6 and 7 put in the manifests:**
+  - spoken-summaries: settings `python` (`file`) and `model` (`file`). Calls: `speak` `{timeout: 60, wait: 10, reply: "audio/wav"}`, args
+    `{voice: "Silero xenia", text}` (text 1 to 1000 characters) -> WAV bytes; `voices` `{timeout: 5}` (wait 0, JSON), args `{}` ->
+    `[{name, lang: "ru_RU"}]`, `[]` while not set up (an extra call: the page's voice list comes from it, as `/api/voices` did).
+  - voice-input: settings `bin` (`program`, `default: "whisper-cli"`) and `model` (`file`). Call `transcribe` `{timeout: 60, wait: 0}`, args
+    `{audio: base64 16 kHz mono 16-bit WAV, lang: "ru-RU", prompt?: up to 500 characters}` -> `{text}` (`""` for silence).
+  - Neither program has a timeout or signal handler of its own: core's timeout kills the group and removes the call's `TMPDIR`.
+    Quitting: `coteam ui` ends on SIGTERM (the Mac app) as on Ctrl+C, and kills every call in flight (`quit_calls`) and removes its folder before it exits; no call starts after that. A SIGKILL or a crash of the server can't, so its calls and folders stay.
+    Errors are the old texts (`no such voice`, `whisper is not set up: see Settings`, `busy: …` from core's lock; a timeout is core's `<call> took over N s and was stopped`). The old `whisper` and `silero`
+    keys in `config.json` are ignored and the first save drops them. The page still calls the old routes until step 3.
 
 **Step 6. Plugin: spoken summaries.** `plugin.json` (the note from step 4's test plugin, which then uses this file), `page.mjs`, `page.css`, and a
 `README.md` with what `AGENTS.md` said about it. From the old `chat.js:940-1064`, `app.js:235-242` and the Voice setting.
 - **Files:** the plugin's folder, tests, `.github/workflows` (`node --check` for `.mjs`). A change to core here means the contract was wrong: say so.
 - **Check:** the old page tests, from git, against the module: window lock, hung feed read, Stop voice during a read, decode error, fallback voice.
   Off: no switch, no request, no `page.mjs`. Turned off while reading: silence. The human listens once, as members don't play sound.
+- **Built:** `plugins/spoken-summaries/` (`plugin.json`, `page.mjs`, `page.css`, `README.md`); it uses only the `coteam` object, core is unchanged. Its object
+  for step 7: `{on, start, busy, hush, hold, read, lang, gender, onQuiet, onStopped}`. `read()` resolves to true only when a feed read that began after the call succeeded in that window (what it brought is queued), false in every other case (failed or timed out, which shows as a poll's error and clears at the next good read, no scrolling; off; no lock; the generation changed; a browser that can't speak); it never rejects. A saved Silero voice is kept while Silero isn't set up (the picker shows
+  "(not set up)") and dropped only when the program lists voices without it. A `send` handler that returns `{lang: "", gender: ""}` still asks (an empty object wouldn't be sent).
 
 **Step 7. Plugin: voice input.** The same, from the old `chat.js:1065-1303` and the Mic language setting, with Conversation.
 - **Files:** the plugin's folder, tests. **Check:** the four mic tests, from git. All four combinations of the two plugins,

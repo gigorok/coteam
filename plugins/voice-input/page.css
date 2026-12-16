@@ -1,0 +1,6 @@
+#micbtn, #talkbtn { color: var(--muted); background: none; border-color: transparent; }
+#micbtn:hover, #talkbtn:hover { color: var(--text); background: var(--raise); }
+#say #micbtn[aria-pressed="true"], #say #talkbtn[aria-pressed="true"] { color: #fff; background: var(--block); }  /* listening, or in a conversation */
+#micnote { flex: none; font-size: 12px; white-space: nowrap; color: var(--muted); }
+#micnote:empty { margin-right: -8px; }  /* takes no gap; not display:none, or its first word isn't announced */
+#micbtn[hidden], #talkbtn[hidden] { display: none; }
