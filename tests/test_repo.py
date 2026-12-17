@@ -83,5 +83,46 @@ class ParTest(unittest.TestCase):
         self.assertEqual((res.returncode, res.stderr), (1, "FAILED: no test matches -k *plum*\n"))
 
 
+
+class PageHarnessTest(CoteamTest):
+    def test_the_fake_page_says_what_it_cannot_do(self):
+        self.assertEqual(self.page("""
+const box = h("div", { class: "a b", "data-x": "1" }, h("p", null, "one ", h("b", null, "<two>")), h("a", { href: "#/x" }, h("img")));
+const n = s => box.querySelectorAll(s).length;
+return [box.outerHTML, n("p > b"), n("div.a b"), n(":scope > b"), n("a:has(> img), p:not(.c)"), $("log").closest("#v-team").hidden];"""),
+                         ['<div class="a b" data-x="1"><p>one <b>&lt;two></b></p><a href="#/x"><img></a></div>', 1, 1, 0, 2, True])
+        # lists as a browser gives them: live (removing in the loop skips every second one), without an array's map
+        self.assertEqual(self.page("""
+const box = h("div", null, h("p"), h("p"), h("p")), all = box.querySelectorAll("p"), kinds = [box.children, box.childNodes, all].map(l => [typeof l.map, typeof l.forEach]);
+for (const p of box.children) p.remove();
+return [kinds, box.children.length, all.length];"""), [[["undefined", "undefined"], ["undefined", "function"], ["undefined", "function"]], 1, 3])
+        # a select: the value set, "" for one that no option has, the marked or first option while none is set or the options are new
+        self.assertEqual(self.page("""
+const opts = (...v) => v.map(x => h("option", { value: x }, x)), s = h("select", null, opts("a", "b")), out = [s.value];
+for (const v of ["b", "nope"]) { s.value = v; out.push(s.value); }
+s.replaceChildren(...opts("c", "d")); out.push(s.value);
+return out;"""), ["a", "b", "", "c"])
+        self.assertIn("null", self.page("await guard(() => null.x)(); return fake.error();"))
+        # options is live: a saved list sees what is added later
+        self.assertEqual(self.page("const s = h('select'), all = s.options; s.append(h('option')); return all.length;"), 1)
+        # focus: not for what is disabled, inert, hidden or inside such an element
+        self.assertEqual(self.page("""
+const b = h("button"), box = h("div", null, b), out = [], got = () => { document.activeElement?.blur?.(); b.focus(); out.push(document.activeElement === b); };
+document.body.append(box); got();
+for (const n of [b, box]) for (const k of ["hidden", "inert"]) { n.toggleAttribute(k, true); got(); n.toggleAttribute(k, false); }
+b.disabled = true; got(); b.disabled = false; got();
+return out;"""), [True, False, False, False, False, False, True])
+        for js, says in (("document.querySelector('p:first-child')", "doesn't know :first-child"), ("document.querySelector('p ~ b')", "can't read the selector"),
+                         ("document.querySelector('p >')", "can't read the selector"), ("document.querySelector('p,')", "can't read the selector"),
+                         ("document.body.innerHTML = 'x'", "no innerHTML"), ("await api('/api/x')", "never ended"),
+                         ("await guard(() => null.x)()", "showed an error the test didn't take"),
+                         # reading the line, as the page's poll() does, doesn't take it; one shown after the code returned counts too
+                         ("await guard(() => null.x)(); return $('err').textContent;", "showed an error the test didn't take"),
+                         ("fake.settle().then(guard(() => null.x)); return 1;", "showed an error the test didn't take"),
+                         ("h('div').querySelector('p:first-child')", "doesn't know :first-child"), ("return nope", "nope is not defined")):
+            with self.assertRaisesRegex(AssertionError, says):
+                self.page(js)
+
+
 if __name__ == "__main__":
     unittest.main()
