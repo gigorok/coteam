@@ -1,6 +1,6 @@
 # Topics and filing
 
-The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the tabs and moves in `chat.js`.
+The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the tabs and moves in `topics.js`.
 
 ## Topics
 
@@ -78,7 +78,7 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
 
 ## The page: moves
 
-- The page (chat.js): a moved message shows where it is now: a quiet line by it (`filedMark`: "Filed here automatically
+- The page (topics.js): a moved message shows where it is now: a quiet line by it (`filedMark`: "Filed here automatically
   · from X" or "Moved here by you · …" in the topic it went to; "Filed in X automatically" or "Moved to X by you" in
   All), and where it was sent a one-line stub (`stubOf`: its start and "↪ moved to X", a link that opens that topic at
   the message; no answer, Reply or Pin there).
@@ -101,7 +101,7 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
 
 ## The page: tabs
 
-- A chat's topics (chat.js, the topics section; see Topics above) are tabs under its head: All (the whole chat; what you
+- A chat's topics (topics.js; see Topics above) are tabs under its head: All (the whole chat; what you
   write there has no topic, except a Reply or choice answer to a topic's entry, which goes into that topic (for a closed
   one the Reopen bar replaces the composer), and a line marks each change of topic) and one per open topic, with what
   doesn't fit and the closed ones in a `popover` menu; with no topics there is only + New topic in the head.

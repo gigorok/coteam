@@ -408,7 +408,7 @@
   #queue li { margin: 4px 0; } #queue .meta { font-size: 12px; color: var(--muted); }
   #queue .qt { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   #queue .qt.all { display: block; }
-  /* topics: the tabs under the chat's head (chat.js drawTopics fits them into one row) */
+  /* topics: the tabs under the chat's head (topics.js drawTopics fits them into one row) */
   #topics { flex: none; display: flex; align-items: stretch; gap: 2px; min-height: 34px; padding: 0 8px; overflow: hidden; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   .tp { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 6px; max-width: 190px; padding: 0 8px; color: var(--muted); white-space: nowrap; border-bottom: 2px solid transparent; cursor: pointer; }
   .tp:hover { color: var(--text); }
@@ -698,7 +698,7 @@
   .entry.peer .body.fold { max-height: 5.3em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 calc(100% - 1em), transparent); }  /* 3 lines and a faded bit of the 4th */
   .entry .more { margin-top: 4px; }
   .entry:not(.as-written) .more ~ .more { margin-left: 6px; }
-  /* a report's card (reportCard in chat.js): what the member wrote, so it stays quiet */
+  /* a report's card (reportCard in md.js): what the member wrote, so it stays quiet */
   .rc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 1px 0 9px 10px; border-left: 2px solid var(--who, var(--queue)); font-size: 12.5px; line-height: 1.5; white-space: normal; color: var(--text); }
   .rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .rc-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-height: 22px; max-width: 100%; padding: 0 7px; font: 12px/18px var(--mono); overflow-wrap: anywhere; color: var(--text); background: var(--panel); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 5px; }

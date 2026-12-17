@@ -301,7 +301,7 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNa
 
     @objc func reload() { web.reload() }
 
-    // Find is the chat's own search (coteamFind, chat.js); elsewhere ⌘F does nothing.
+    // Find is the chat's own search (coteamFind, search.js); elsewhere ⌘F does nothing.
     @objc func showFind() { web.evaluateJavaScript("window.coteamFind?.()") }
 
     // Cmd-C and Cmd-V only reach a WKWebView through menu items.

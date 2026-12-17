@@ -1,13 +1,14 @@
 # The page
 
-`index.html`, `app.css` and the five scripts: routes, the window, history, sizes. The chat is in `chat.md`, topics in
+`index.html`, `app.css` and its scripts: routes, the window, history, sizes. The chat is in `chat.md`, topics in
 `topics.md`, Live in `live.md`, the Plugins page and `coteam` object in `plugins.md`.
 
 ## Files
 
-- `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope, in load order:
+- `index.html`: the page. Plain HTML with `app.css` and classic scripts sharing one global scope, in load order:
   `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list, the Teams tree, team header, routing),
-  `chat.js`, `members.js` (the hire form and the CLI switch, the Activity, Artifacts and Live pages), `settings.js`
+  `md.js` (markdown, links, choices, report cards), `chat.js` (the log, the header, the inspector), `search.js` (search
+  and pins), `composer.js` (drafts, sending, attachments, commands), `topics.js`, `members.js` (the hire form and the CLI switch, the Activity, Artifacts and Live pages), `settings.js`
   (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its
   `STATIC` route. No build step, no dependencies, no requests outside this machine (no web fonts).
 - The server reads them from disk on every request, so a page-only change needs a reload, not a restart.

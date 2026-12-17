@@ -111,7 +111,7 @@
   is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
   there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
-  `plugins`, every message through `postSay`, chat.js); `leave` fires once each time an open composer changes or closes
+  `plugins`, every message through `postSay`, composer.js); `leave` fires once each time an open composer changes or closes
   (a closed topic, a fired member, another chat, topic, reply or page; `plugLeave` is the one emitter, which says
   nothing when the composer was already left; `route()` checks the composer too, so the chat shown again from Settings
   or another page counts as open: an extra `leave` is harmless, a missed one is not), `members` after a members poll,

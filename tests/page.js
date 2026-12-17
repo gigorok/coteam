@@ -1,4 +1,4 @@
-// The whole page in node, for CoteamTest.page(): index.html as a small fake DOM, its five scripts as they are, then the test's code (on stdin)
+// The whole page in node, for CoteamTest.page(): index.html as a small fake DOM, its scripts as they are, then the test's code (on stdin)
 // in their scope. Before you change this, read docs/dev/tests.md.
 // shortcut: no layout (sizes are 0 unless a test sets them), no CSS and only the DOM the page uses; what is missing throws, so add it here then.
 const fs = require("fs"), path = require("path"), vm = require("vm");

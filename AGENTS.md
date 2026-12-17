@@ -9,7 +9,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | Before you touch | Read `docs/dev/` |
 |---|---|
 | `messages.py`, `turns.py`, `stop.py`, `artifacts.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
-| Topics, filing, moves (`topics.py`, `turns.py`, `logs.py`'s `read_log`, `chat.js`) | `topics.md` |
+| Topics, filing, moves (`topics.py`, `turns.py`, `logs.py`'s `read_log`, `topics.js`) | `topics.md` |
 | `clis.py`, MCP servers, the models list, switching a member's CLI | `clis.md` |
 | `usage.py`: spend, the cap, plan limits | `spend.md` |
 | The sandbox; reading or writing a file members can write | `sandbox.md` |
@@ -17,7 +17,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | `appconfig.py`: app settings, the team settings form, Terminal button, Keep awake | `settings.md` |
 | `schedules.py`, the Automations page | `schedules.md` |
 | `index.html`, `app.css`, any page script: routes, the tree, history, zoom, CSP | `page.md` |
-| `chat.js`: search, report cards, choices | `chat.md` |
+| The chat: `chat.js`, `md.js`, `composer.js`, `search.js` | `chat.md` |
 | The Live page | `live.md` |
 | `plugins.py`, `plugin_run.py`, `plugin_turn.py`, `watch.py`, `plugins/`, the page's `coteam` object, `via` | `plugins.md`, then the plugin's README.md |
 | `plugins/talk/`, the team `assistant`, `/api/say`, the notes a turn's prompt gets, look-only turns and the commands they may run (`coteam`) | `talk.md` |
@@ -35,8 +35,8 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
   `server`. A module star-imports the layers below it; the few
   calls upward are function-local imports. The mutable globals (`ROOT`, `TEAM`, `HOME`, `CLAUDE_DIR`, `SELF`,
   `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.
-- `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope: `app.js`, `rail.js`,
-  `chat.js`, `members.js`, `settings.js`. No build step, no dependencies, no requests outside this machine (no web fonts).
+- `index.html`: the page. Plain HTML with `app.css` and classic scripts sharing one global scope: `app.js`, `rail.js`, `md.js`,
+  `chat.js`, `search.js`, `composer.js`, `topics.js`, `members.js`, `settings.js`. No build step, no dependencies, no requests outside this machine (no web fonts).
 - `lead.md`: the lead's role, copied into `roles/lead.md` when a team is created. Existing leads
   keep their copy, so prompt changes that must reach them go in `system_prompt()` instead.
 - `templates/`: shipped team templates. A test loads every file, so keep them valid.

@@ -9,7 +9,7 @@ How to run the tests is in AGENTS.md.
   run twice). One file alone: `python3 tests/par.py -k test_talk.` (with the dot:
   other files have tests named `test_talk_…` or `test_page_…` too).
 - A page test calls the page's real functions: `self.page(js)` runs `js` in the whole page under node (`tests/page.js`: `index.html`
-  as a small fake DOM and the five scripts, loaded as they are) and gives back what it `return`s.
+  as a small fake DOM and its scripts, loaded as they are) and gives back what it `return`s.
   - In `js` the page's own names are there: set its state (`team = "t"; members = [...]`), call a function, read the nodes it drew
     (`$("log").querySelector(".who").textContent`). Don't cut functions out of the source: such a test breaks when code moves.
   - `fake` steers the rest: `fake.answer = (url, body) => ...` is the server, `fake.asked` the requests, `fake.run()` runs the waiting

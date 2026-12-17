@@ -112,7 +112,7 @@ const HUES = [212, 25, 165, 320, 95, 245, 45, 188, 0, 135, 280, 62];
 const hueOf = m => HUES[(typeof m.hue === "number" ? m.hue : [...m.name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0) >>> 0) % HUES.length];
 // The member's emoji, no tint behind it.
 const avatar = m => h("span", { class: "mav", "aria-hidden": "true" }, m.icon || "👤");
-// Model names come from the table in /api/models (modelList, chat.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
+// Model names come from the table in /api/models (modelList, composer.js). modelName is for an id it doesn't list: "claude-opus-5-5" reads "Opus 5.5".
 const modelName = v => v.replace(/^claude-([a-z]+)-(\d+(?:-\d{1,2})*)(?:-\d{8})?(\[.*\])?$/, (_, f, n, rest = "") => `${f[0].toUpperCase()}${f.slice(1)} ${n.replaceAll("-", ".")}${rest}`);
 const modelEntry = (cli, v) => { const c = modelList.cli?.[cli]; return v && c ? [...c.models, c.default].find(x => x && (x.alias === v || x.id === v)) : undefined; };
 const modelLabel = (cli, v) => v && v !== "default" ? modelEntry(cli, v)?.name || modelName(v) : "Default";

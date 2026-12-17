@@ -630,7 +630,7 @@ const who = () => boxes().filter(b => b.cls.includes("entry")).map(b => b.queryS
 
     def test_page_plugin_core(self):
         # app.js's plugin core under node: the `coteam` object, the places, the events, load order, a failed start, off and on later,
-        # what `send` handlers add to /api/say, and where chat.js, rail.js and index.html fire the events
+        # what `send` handlers add to /api/say, and where composer.js, chat.js, rail.js and index.html fire the events
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
