@@ -1,7 +1,7 @@
 // Voice input (README.md here): a mic button in the message box, and, where Spoken summaries is on too, a Conversation button.
 // What is heard goes into the box after what was typed and is sent once the speaker stops. The browser hears, unless Whisper is set up in this
 // plugin's settings: then this page records and the plugin's program (the `transcribe` call) writes the text.
-// Other plugins get `record({pause, signal, onTaken, ...})`, `release()`, `beside()` and `onUse(fn)` from the default function
+// Other plugins get `record({pause, signal, onTaken, ...})`, `release()`, `wake()`, `beside()` and `onUse(fn)` from the default function
 // (coteam.get("voice-input")): the same ears, nothing written or sent; onUse tells them when the chat's own mic or Conversation button starts.
 // Only the `coteam` object is used. Spoken summaries is reached through coteam.get("spoken-summaries"), each time anew and never while starting:
 // it may be off, not loaded yet, or broken, and then the mic works alone and a conversation ends.
@@ -142,7 +142,7 @@ export default function (coteam) {
   }
   // Listen until a pause, then ask for the words, and meanwhile for those so far. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
   async function tape(lent) {
-    ears ||= new AudioContext(); ears.resume();
+    wake();
     let stream, source, timer;
     const end = () => { clearInterval(timer); source?.disconnect(); if (stream !== kept) stop(stream); };
     const me = { r: { abort: () => { me.off = true; end(); } }, before: coteam.text(), capturing: true, lent };
@@ -313,6 +313,8 @@ export default function (coteam) {
     });
   }
   function release() { stop(kept); kept = null; }
+  // For a plugin whose first record() comes after an await: call this in the click, and the meter's AudioContext is made there.
+  function wake() { ears ||= new AudioContext(); ears.resume(); }
   // on window, so it comes last: whatever is open takes its Escape first
   // the one being read first, then the mic, then what waits goes on (a mic that was off has told nothing to hold)
   const stopVoice = () => { via(s => s.hush()); unmic(); via(s => s.hold(false)); };
@@ -407,5 +409,5 @@ export default function (coteam) {
   });
   draw();
   // beside: record() can hear over what is read (the page records itself, with echo cancelling); the browser's recognition can't
-  return { record, release, beside: whisperOn, onUse: fn => { uses.push(fn); } };
+  return { record, release, wake: () => { if (whisperOn()) wake(); }, beside: whisperOn, onUse: fn => { uses.push(fn); } };
 }

@@ -8,7 +8,9 @@ once, with no yes. Off until you switch it on on the Plugins page.
 ## Using it
 
 Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Then
-press **◉ Talk** in the bottom bar. The panel opens and listens.
+press **◉ Talk** in the bottom bar. The panel, titled **Assistant** (a link to the assistant's chat), opens and listens. Without a
+[personal assistant](../../README.md#personal-assistant) (none set up, or archived) it opens with the mic off and one line saying what to
+press; open Talk again after that.
 
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.
@@ -17,10 +19,11 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
-  pass it to the assistant: "To your assistant: … Yes or no?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
+  pass it to the assistant: "To your assistant: … Yes or no?".
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
-  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; go on talking meanwhile. With the assistant
-  in the middle of something else, Talk says your question waits. Three questions can be out at once.
+  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the panel shows "looking, 0:34" meanwhile,
+  and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
+  at once.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end (a yes said over the reading sends
   nothing), or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.

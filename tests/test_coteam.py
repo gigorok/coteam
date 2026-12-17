@@ -8922,6 +8922,7 @@ console.log(JSON.stringify(out));
     TALK_JS = r"""
 class N { constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.text = ""; this.hidden = false; }
   setAttribute(k, v) { this.attrs[k] = String(v); } append(...k) { this.kids.push(...k); for (const n of k) if (n instanceof N) n.parent = this; } replaceChildren(...k) { this.kids = []; this.text = ""; this.append(...k); }
+  removeAttribute(k) { delete this.attrs[k]; }
   remove() { this.parent.kids = this.parent.kids.filter(k => k !== this); }
   get textContent() { return this.kids.length ? this.kids.map(textOf).join("") : this.text; } set textContent(v) { this.kids = []; this.text = v; }
   get children() { return this.kids.filter(k => k instanceof N); } get firstChild() { return { remove: () => this.kids.shift() }; }
@@ -8935,7 +8936,7 @@ const textOf = n => typeof n === "string" ? n : n.textContent;
 const all = n => [n, ...n.children.flatMap(all)];
 let openDialog = null, keydown = null, timerId = 0, clicks = 0, boot_ = null;
 const store = {}, timers = new Map(), intervals = new Map(), placed = [], handlers = {}, calls = [], records = [], says = [], uses = [], mods = {};
-const sound = { hushed: 0, busy: false, audible: false }, mic = { beside: true, released: 0 };
+const sound = { hushed: 0, busy: false, audible: false }, mic = { beside: true, released: 0, woken: 0 };
 globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
 const winOn = {}, late = new Map(), lateMs = new Set();  // late: the calls' deadlines, which fire() doesn't run
 globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog };
@@ -8961,7 +8962,7 @@ const coteam = { h, el, add: (place, node) => { placed.push([place, node]); retu
   call: (name, args, signal) => { calls.push([name, args]); if (signal && name === "next") signal.addEventListener("abort", () => takers.length = 0); return (reply[name] || fake[name])(args, signal); },
   chat: () => ({ team: "website", member: "lead", shown: true }), get: id => mods[id] };
 const emit = e => (handlers[e] || []).forEach(f => f());
-mods["voice-input"] = { onUse: f => uses.push(f), beside: () => mic.beside, release: () => mic.released++, record: opts => { const r = { ...opts };
+mods["voice-input"] = { onUse: f => uses.push(f), beside: () => mic.beside, release: () => mic.released++, wake: () => mic.woken++, record: opts => { const r = { ...opts };
   records.push(r); const p = new Promise((resolve, reject) => Object.assign(r, { resolve, reject })); return Promise.race([p, abortable(opts.signal)]); } };
 mods["spoken-summaries"] = { busy: () => sound.busy, audible: () => sound.audible, hush() { sound.hushed++; sound.audible = false; for (const s of says) s.done(false); },
   say: text => new Promise(done => says.push({ text, done })) };
@@ -9004,9 +9005,9 @@ const order = { id: "o1", team: "website", team_name: "Website", text: "Fix the 
         out = self.talk_page(r"""
 const out = {};
 out.shut = [panel.hidden, records.length, calls.length];
-button.onclick();  // the first recording is asked for in the click itself
-out.click = [records.length, rec().pause, rec().keep, named("open").length, panel.hidden, button.attrs["aria-expanded"]];
-await settle(); out.listening = [state(), btn("Stop and listen") === undefined, all(panel).find(n => textOf(n) === "Listen").hidden];
+button.onclick();  // the ears are woken in the click itself; the mic waits for `open`
+out.click = [records.length, mic.woken, named("open").length, panel.hidden, button.attrs["aria-expanded"]];
+await settle(); out.first = [records.length, rec().pause, rec().keep]; out.listening = [state(), btn("Stop and listen") === undefined, all(panel).find(n => textOf(n) === "Listen").hidden];
 await speech(); const first = await taken(); out.taken = [state(), clicks, records.length];
 await words(first, "how is it going");
 out.said = [named("say")[0], log()];
@@ -9022,14 +9023,15 @@ console.log(JSON.stringify(out));
 process.exit(0);
 """)
         self.assertEqual(out["shut"], [True, 0, 0])
-        self.assertEqual(out["click"], [1, 1.5, True, 1, False, "true"])
+        self.assertEqual(out["click"], [0, 1, 1, False, "true"])
+        self.assertEqual(out["first"], [1, 1.5, True])
         self.assertEqual(out["listening"], ["Listening…", True, True])
         self.assertEqual(out["taken"], ["Thinking…", 1, 2])  # the mic is on again at once
         self.assertEqual(out["said"], [{"talk": "T1", "text": "how is it going", "team": "website"}, ["You: how is it going"]])
         self.assertEqual(out["speaking"], ["Thinking…", ["All is well.", "Two are working."], 2, "Speaking: speak to interrupt"])
         self.assertEqual(out["still"], 2)  # the same recording goes on
-        self.assertEqual(out["again"], [2, 1, "Listening…", ["Talk: All is well.", "Talk: Two are working."]])
-        self.assertEqual(out["result"], [["Website has finished.", "Nothing new."], ["website: Website has finished.", "Talk: Nothing new."]])
+        self.assertEqual(out["again"], [2, 1, "Listening…", ["Assistant: All is well.", "Assistant: Two are working."]])
+        self.assertEqual(out["result"], [["Website has finished.", "Nothing new."], ["website: Website has finished.", "Assistant: Nothing new."]])
 
     def test_talk_interrupt_and_close(self):
         out = self.talk_page(r"""
@@ -9119,7 +9121,7 @@ process.exit(0);
         self.assertEqual(out["hiddenPage"], ["o1", True])  # hidden, but the read-back was spoken to its end
         self.assertEqual(out["send"], [{"talk": "T1", "order": "o1", "send": True}, True, True, "Order sent to the lead of Website."])
         self.assertEqual(out["not"], [False, True, "Order not sent to Website."])
-        self.assertEqual(out["late"], [True, ["Talk: Not sent: no answer.", "Order not sent: no answer in time."]])
+        self.assertEqual(out["late"], [True, ["Assistant: Not sent: no answer.", "Order not sent: no answer in time."]])
         self.assertEqual(out["gone"], [True, "that order is no longer waiting"])
 
     def test_talk_yes_needs_the_read_back_heard(self):
@@ -9179,7 +9181,7 @@ process.exit(0);
 """)
         self.assertEqual(out["speaking"], "Listening…")
         self.assertEqual(out["held"], 0)
-        self.assertEqual(out["thinking"], [["fix the footer", "fix the footer and the header"], ["New."], ["You: fix the footer and the header", "Talk: New."]])
+        self.assertEqual(out["thinking"], [["fix the footer", "fix the footer and the header"], ["New."], ["You: fix the footer and the header", "Assistant: New."]])
         self.assertEqual((out["waits"], out["whisper"]), (0, [["one two"], "Thinking…"]))
         self.assertEqual((out["before"], out["cough"]), (0, [["how is it going"], ["Fine."], 1]))
         self.assertEqual(out["queued"], [0, 1, "first second"])
@@ -9283,16 +9285,58 @@ process.exit(0);
 """)
         self.assertEqual(out["unnumbered"], 0)
         self.assertEqual(out["told"], ["Short."])
-        self.assertEqual(out["after"], ["Listening…", ["You: tell me everything", "You: shorter", "Talk: Short."]])
+        self.assertEqual(out["after"], ["Listening…", ["You: tell me everything", "You: shorter", "Assistant: Short."]])
 
-    def test_talk_sends_nothing_once_ended_before_it_opened(self):
+    def test_talk_records_nothing_before_it_opened(self):
         out = self.talk_page(r"""
+const out = {};
 let opened; reply.open = () => new Promise(r => opened = r);
-button.onclick(); await settle(); await hear("tell website to fix the footer"); btn("End Talk").onclick(); opened({ talk: "slow" }); await settle();
-console.log(JSON.stringify([named("say"), named("close")]));
+button.onclick(); await settle(); await fire(); out.waiting = [records.length, state()];
+btn("End Talk").onclick(); opened({ talk: "slow" }); await settle(); await fire(); out.ended = [records.length, named("close")];
+console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out, [[], [{"talk": "slow"}]])
+        self.assertEqual(out, {"waiting": [0, "Starting…"], "ended": [0, [{"talk": "slow"}]]})
+
+    def test_talk_panel_is_the_assistants(self):
+        # its name and its chat's link; "looking, m:ss" beside the state, from `looking` on every `next`; a look's result is the assistant's
+        out = self.talk_page(r"""
+const out = {}; const title = () => all(panel).find(n => n.tag === "a" && textOf(n) === "Assistant"), looking = () => part("talk-looking").textContent;
+const since = s => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, "+00:00");
+button.onclick(); await settle(); out.head = [title().attrs.href, panel.attrs["aria-label"], textOf(button)];
+out.none = looking();
+await push({ looking: since(34) }); out.one = [looking(), state()];
+await hear("and you?"); await push({ a: 1, say: "Fine.", looking: since(75) }, { a: 1, end: true, looking: since(75) }); out.meanwhile = [looking(), log().at(-1)];
+await sayDone();
+await push({ result: true, look: true, a: 2, team: "assistant", team_name: "Pip", say: "It is done." }); out.result = [looking(), log().at(-1)];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["head"], ["#/teams/assistant/chat/lead", "Assistant", "◉Talk"])
+        self.assertEqual(out["none"], "")
+        self.assertEqual(out["one"], ["looking, 0:34", "Listening…"])
+        self.assertEqual(out["meanwhile"], ["looking, 1:15", "Assistant: Fine."])
+        self.assertEqual(out["result"], ["", "Assistant: It is done."])
+
+    def test_talk_without_an_assistant(self):
+        out = self.talk_page(r"""
+const out = {}; const title = () => all(panel).find(n => n.tag === "a" && textOf(n) === "Assistant");
+const line = "No assistant yet: press Set up assistant at the top of the Teams tree.";
+reply.open = async () => ({ no_assistant: line });
+button.onclick(); await settle(); await fire(); await fire();
+out.shown = [panel.hidden, records.length, note(), state(), part("talk-foot").hidden, "href" in title().attrs, calls.map(c => c[0]), esc()];
+winOn.pagehide(); out.left = note() === line;
+btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle();
+out.again = [named("open").length, records.length, note(), part("talk-foot").hidden, "href" in title().attrs, state()];
+btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: line }); button.onclick(); await settle();
+uses[0](); await settle(); out.chat = note() === line;  // the chat's mic leaves the line alone
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["shown"], [False, 0, "No assistant yet: press Set up assistant at the top of the Teams tree.", "", True, False, ["open"], False])
+        self.assertTrue(out["left"])
+        self.assertEqual(out["again"], [2, 1, "", False, True, "Listening…"])
+        self.assertTrue(out["chat"])
 
     def test_talk_call_that_never_answers_is_given_up(self):
         out = self.talk_page(r"""
@@ -9349,7 +9393,7 @@ button.onclick(); await fire(); out.open = now();
 // the pause setting
 const input = all(placed.find(p => p[0] === "settings")[1]).find(n => n.tag === "input"), set = v => { const e = { target: { value: v } }; input.onchange(e); return e.target.value; };
 delete reply.open; btn("End Talk").onclick();
-const pauses = []; for (const v of ["2", "99", ""]) { const shownAs = set(v); button.onclick(); pauses.push([shownAs, rec().pause]); btn("End Talk").onclick(); }
+const pauses = []; for (const v of ["2", "99", ""]) { const shownAs = set(v); button.onclick(); await settle(); pauses.push([shownAs, rec().pause]); btn("End Talk").onclick(); }
 out.pauses = pauses;
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -9366,7 +9410,7 @@ process.exit(0);
         self.assertEqual(out["taken"], ["Paused", "Talk was opened in another window. Press Listen to take it back.", 0])
         self.assertEqual(out["reopened"], [2, ""])
         self.assertEqual(out["restarted"], [3, "Talk's program started again: say that again.", 1])
-        self.assertEqual(out["error"], ["Paused", "Talk couldn't answer. Press Listen to try again.", 0, "Talk: Haiku hung"])
+        self.assertEqual(out["error"], ["Paused", "Talk couldn't answer. Press Listen to try again.", 0, "Assistant: Haiku hung"])
         self.assertEqual(out["off"], ["Paused", "Talk needs the Voice input plugin: switch it on on the Plugins page. Open Plugins", 0])
         self.assertIn("Spoken summaries", out["off2"])
         self.assertEqual(out["open"], ["Paused", "Talk didn't start: talk couldn't start", 0])
