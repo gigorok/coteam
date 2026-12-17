@@ -172,6 +172,14 @@ class CoteamTest(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0, res.stdout)
         return res
 
+    def page(self, js):
+        """What js returns, run in the whole page under node (tests/page.js): its own functions and state, by name."""
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        res = subprocess.run(["node", str(ROOT / "tests" / "page.js")], input=js, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
     def calls_list(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
