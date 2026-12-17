@@ -8,28 +8,31 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 
 | Before you touch | Read `docs/dev/` |
 |---|---|
-| `messages.py`, `turns.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
-| Topics, filing, moves (`messages.py`, `turns.py`, `views.py`'s `read_log`, `chat.js`) | `topics.md` |
+| `messages.py`, `turns.py`, `stop.py`, `artifacts.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
+| Topics, filing, moves (`topics.py`, `turns.py`, `logs.py`'s `read_log`, `chat.js`) | `topics.md` |
 | `clis.py`, MCP servers, the models list, switching a member's CLI | `clis.md` |
-| Spend, the cap, plan limits | `spend.md` |
+| `usage.py`: spend, the cap, plan limits | `spend.md` |
 | The sandbox; reading or writing a file members can write | `sandbox.md` |
 | `teams.py`, templates | `teams.md` |
-| App settings, the team settings form, Terminal button, Keep awake | `settings.md` |
+| `appconfig.py`: app settings, the team settings form, Terminal button, Keep awake | `settings.md` |
 | `schedules.py`, the Automations page | `schedules.md` |
 | `index.html`, `app.css`, any page script: routes, the tree, history, zoom, CSP | `page.md` |
 | `chat.js`: search, report cards, choices | `chat.md` |
 | The Live page | `live.md` |
-| `plugins.py`, `watch.py`, `plugins/`, the page's `coteam` object, `via` | `plugins.md`, then the plugin's README.md |
+| `plugins.py`, `plugin_run.py`, `plugin_turn.py`, `watch.py`, `plugins/`, the page's `coteam` object, `via` | `plugins.md`, then the plugin's README.md |
 | `plugins/talk/`, the team `assistant`, `/api/say`, the notes a turn's prompt gets, look-only turns and the commands they may run (`coteam`) | `talk.md` |
 | `app/` (the Mac app) | `mac-app.md` |
 | `tests/`, the fake CLIs | `tests.md` |
 
 - `coteam`: the CLI entry point (argparse `main()`), stdlib only (Python 3.9+). It imports the
   app from `coteam_lib/`, one module per layer, lower first: `core` (constants, the current team
-  `core.TEAM`/`core.HOME`, name checks, team readers, safe writes), `settings`, `roster`,
-  `messages` (queues, drain), `plugins` (plugin manifests, `plugins.json`, program calls, `run_group`), `clis` (claude/codex command lines, event streams, session files),
-  `turns` (run_turn, stop, shutdown, resume), `schedules`, `teams` (use_team, new team, templates,
-  archive), `views` (members, usage), `server`. A module star-imports the layers below it; the few
+  `core.TEAM`/`core.HOME`, name checks, team readers, safe writes and locks), `settings`, `roster`, `topics`
+  (ids, tags, moves), `messages` (queues, replies), `plugins` (manifests, `plugins.json`), `plugin_run` (their
+  programs, `run_group`), `plugin_turn` (what a turn and the feed use), `clis` (claude/codex command lines, event
+  streams, session files), `usage` (the spend ledger), `artifacts` (files and links), `stop` (Stop, shutdown,
+  resume), `turns` (run_turn, drain), `schedules`, `teams` (use_team, new team, templates, archive), `appconfig`
+  (app settings, Keep awake), `logs` (a member's log for the page, pins), `views` (members, overview, Live),
+  `server`. A module star-imports the layers below it; the few
   calls upward are function-local imports. The mutable globals (`ROOT`, `TEAM`, `HOME`, `CLAUDE_DIR`, `SELF`,
   `CODEX_DIR`) are read as `core.X` outside core.py: core exports none of them (`__all__`), since a star-imported copy goes stale after `use_team`.
 - `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope: `app.js`, `rail.js`,

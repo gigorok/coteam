@@ -11,15 +11,8 @@ from .schedules import *
 
 
 def use_team(team, create=False, archived_ok=False):
-    """Switch to a team. An archived team is read-only: only callers that just read pass archived_ok."""
-    tid = to_id(team, True)
-    home = home_of(tid)
-    if not create and not (home / "roster.json").exists():
-        have = ", ".join(t["id"] for t in teams()) or "none yet"
-        raise Err(f"no team named {team} (teams: {have}); create one with `coteam new-team NAME` or pick one with --team")
-    if not create and not archived_ok and archived(home):
-        raise Err(f"team {team} is archived and read-only; restore it first (`coteam restore {tid}`)")
-    core.TEAM, core.HOME = tid, home
+    """switch_team(), and with create=True make the team: its folders, its lead, its name."""
+    switch_team(team, create, archived_ok)
     if create:
         init()
         if not path("team.json").exists():

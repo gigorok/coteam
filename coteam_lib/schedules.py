@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from . import core
 from .core import *
 from .roster import *
+from .topics import *
 from .messages import *
 
 
@@ -319,7 +320,6 @@ def post(to, text, frm="you", topic=None):
     False: queued, but no drainer started. Raises only before the message is queued."""
     if not topic:
         return send(to, "[schedule] " + text, frm)
-    from .turns import run_file
     with locked("topics", at=run_file("topics.lock")):
         saved = read_topics(strict=True)
         t = next((t for t in saved if t["id"] == topic and t["member"] == to), None)
@@ -343,10 +343,9 @@ def schedule_run(sid, frm):
     whether it was started. team.json isn't written: an error after the send would make a retry send it twice. Not started,
     it stays queued and goes with the member's next message, `coteam resume`, the server's next start, or when another
     turn in the team ends."""
-    from .teams import use_team
     sc = find(automations(), sid)
     to, text = sc.get("to"), sc.get("text")
-    use_team(target(sc.get("team"), to, sc.get("topic")))
+    switch_team(target(sc.get("team"), to, sc.get("topic")))
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
     return to, post(to, text, frm, sc.get("topic")) is not False
@@ -354,7 +353,6 @@ def schedule_run(sid, frm):
 
 def run_schedules(at_time=None):
     """Send what is due. One whose team is missing, archived or unreadable is skipped and kept."""
-    from .teams import use_team
     at_time = at_time or datetime.now()
     for sc in schedules():
         try:
@@ -366,7 +364,7 @@ def run_schedules(at_time=None):
                 if k:  # queued on an earlier tick, but no drainer started: retry just the kick, where and for whom it was queued
                     team, who = (k["team"], k["who"]) if isinstance(k, dict) else (cur["team"], k if isinstance(k, str) else cur["to"])
                     try:
-                        use_team(live_team(team)[0])
+                        switch_team(live_team(team)[0])
                     except (Err, OSError, ValueError):
                         pass  # kept for when that team can be read again
                     else:
@@ -376,7 +374,7 @@ def run_schedules(at_time=None):
                             kick(who)
                             del cur["kick"]
                 try:
-                    use_team(live_team(cur["team"])[0])
+                    switch_team(live_team(cur["team"])[0])
                 except (Err, OSError, ValueError):
                     return
                 if cur.get("paused") is True or not schedule_due(cur, at_time):
@@ -399,7 +397,7 @@ def run_schedules(at_time=None):
             pass
         except (Err, OSError) as e:  # shown in the member's chat; shortcut: logged every minute while it lasts, dedupe if that gets noisy
             try:
-                use_team(sc["team"])
+                switch_team(sc["team"])
                 log(check_name(sc["to"]), "coteam", f"schedule {sc.get('id')}: {e}; retrying next minute", "error")
             except (Err, OSError, KeyError, TypeError):
                 pass

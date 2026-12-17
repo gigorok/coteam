@@ -1,6 +1,6 @@
 # The CLIs: Claude and Codex
 
-`clis.py`: command lines, event streams, session files; the models list (`views.py`), MCP servers, and switching a
+`clis.py`: command lines, event streams, session files; the models list (`appconfig.py`), MCP servers, and switching a
 member's CLI (`roster.py`).
 
 ## Their files
@@ -32,7 +32,7 @@ member's CLI (`roster.py`).
 
 ## Model names and effort
 
-- Model names: `/api/models` `cli` (views.py `models()`) is built from `CLAUDE_MODELS`, a hand-kept alias table (update
+- Model names: `/api/models` `cli` (appconfig.py `models()`) is built from `CLAUDE_MODELS`, a hand-kept alias table (update
   it on a release; `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` from the shell or settings.json `env`, which wins, replaces an id),
   Codex's `models_cache.json`, and `models` in config.json. Nothing is read from members' turns.
 - `default` is `default_model` (clis.py): what a turn without `--model` runs, so the app's new-hire default (written

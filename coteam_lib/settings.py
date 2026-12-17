@@ -210,7 +210,7 @@ def autocompact():
 
 def over_cap():
     """Why the team may not start new turns, or None."""
-    from .views import read_usage
+    from .usage import read_usage
     info = team_info(core.HOME)
     if info.get("cap_usd") is None and info.get("cap_tokens") is None:
         return None
