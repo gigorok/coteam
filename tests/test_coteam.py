@@ -9263,12 +9263,14 @@ process.exit(0);
 const out = {};
 button.onclick(); await settle(); await hear("remind me");
 await push({ a: 1, say: "Yes or no?", order: { ...order, team: "assistant", team_name: "Assistant" } }, { a: 1, end: true });
-out.card = textOf(card()); reply.order = async () => ({ a: 2, sent: true }); btn("Send").onclick(); await settle(); out.log = log().at(-1);
+out.card = textOf(card()); reply.order = async () => ({ a: 2, sent: true }); btn("Send").onclick(); await settle(); out.log = [log().at(-1)];
+await push({ a: 3, say: "Yes or no?", order: { ...order, id: "o2", team: "assistant" } }, { a: 3, end: true }); reply.order = async () => ({ a: 4, sent: false }); btn("Don't send").onclick(); await settle(); out.log.push(log().at(-1));
+await push({ result: true, a: 5, team: "assistant", team_name: "Pip", say: "Done." }); out.log.push(log().at(-1));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
         self.assertTrue(out["card"].startswith("To your assistant:Fix the footer."), out["card"])
-        self.assertEqual(out["log"], "Order sent to your assistant.")
+        self.assertEqual(out["log"], ["Order sent to your assistant.", "Order not sent to your assistant.", "Assistant: Done."])
 
     def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
         out = self.talk_page(r"""
