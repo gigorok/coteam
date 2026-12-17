@@ -1,10 +1,9 @@
-"""Messages: attachments, chat topics, queues, kicking a drainer and the drain loop that runs turns one by one."""
+"""Messages: attachments, chat topics, queues, and kicking a drainer."""
 # Before you change this, read docs/dev/turns.md, docs/dev/topics.md and docs/dev/talk.md (/api/say's look and said).
 import base64
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -49,7 +48,6 @@ def line_topic(line, moves):
 
 def read_topics(strict=False, team=None):
     """The team's (or another one's, `team`: its id) chat topics, oldest first: [{id, name, member, created, closed}]. In the run folder, which members can't write."""
-    from .turns import run_file
     try:
         with open_safe(core.ROOT / "teams" / f".run-{team}" / "topics.json" if team else run_file("topics.json"), "r") as f:
             return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
@@ -63,7 +61,6 @@ def read_topics(strict=False, team=None):
 
 def save_topic(id=None, name=None, of=None, closed=None):
     """Create a topic in the chat with member `of` (no id), or rename, close or reopen one (closed: True/False). Returns its id."""
-    from .turns import run_file
     if name is not None or id is None:
         name = " ".join(name.split()) if isinstance(name, str) else ""
         if not 0 < len(name) <= TOPIC_NAME_MAX:
@@ -117,7 +114,6 @@ def read_moves(name, strict=False):
     """{turn: {topic: a topic id or "" for none, by: "auto" | "you"}}: where a turn of the human's, in this member's chat, was moved
     to, from the member's own pick or the human's. One file per member in the run folder, which members can't write (queue ids
     are only unique within one queue)."""
-    from .turns import run_file
     try:
         with open_safe(run_file(f"{name}.moves.json"), "r") as f:
             got = json.load(f)
@@ -143,7 +139,6 @@ def eff_topic(e, moves):
 def move(name, turn, topic, by):
     """Put a turn of the human's (its queue id) into one open topic of this chat, or, with topic None, into none; by: "you" (the
     page) or "auto" (the member's pick, which never replaces a choice of the human's). True if it was recorded."""
-    from .turns import run_file
     member(name)
     if not turn_id(turn):
         raise Err("bad turn id")
@@ -261,7 +256,6 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
         member(name)  # again under the lock: fire clears the queue under it, so a message can't land after that for a later rehire
         mid = mid or uuid.uuid4().hex[:12]
         if origin:  # where the answer goes: kept where members can't write, so a queue line can't send text into another team
-            from .turns import run_file
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
         q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {}), **({"look": True} if look else {}), **({"said": said} if said else {})}) + "\n"
@@ -302,7 +296,6 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
 
 def rewrite(name, text):
     """Replace a member's queue whole, staged in the run folder (members can't write there). Call under the queue lock."""
-    from .turns import run_file
     # shortcut: the run folder must be on the queue's filesystem (os.replace); EXDEV if COTEAM_HOME's teams/ is a mount, stage elsewhere then
     replace_safe(path("queue", f"{name}.jsonl"), text, run_file(f"{name}.queue.tmp"))
 
@@ -312,6 +305,14 @@ def log_quiet(name, text):
         log(name, "coteam", text, "error")
     except (Err, OSError):
         pass  # the caller has already changed the queue: a log error must not undo that
+
+
+def log_quietly(name, text, kind="event", **extra):
+    """A stop's or requeue's line; a log that can't be written (a member can break its own) mustn't undo either."""
+    try:
+        log(name, "coteam", text, kind, **extra)
+    except (OSError, Err):
+        pass
 
 
 def team_env():
@@ -428,7 +429,6 @@ def tell_sender(name, msg, text):
 
 def far_sender(name, msg):
     """send()'s record of a message to name from another team's member, {to, team, from, topic}; else None."""
-    from .turns import run_file
     mid = msg.get("id")
     if not isinstance(mid, str) or not re.fullmatch("[0-9a-f]{12}", mid):  # it becomes a file name, and members write queues
         return None
@@ -443,17 +443,15 @@ def far_sender(name, msg):
 def retire_sender(name, msg):
     """Forget where msg came from once it is answered or removed: members can read its id and queue it again."""
     # shortcut: a drainer killed mid-turn (shutdown) and a fired member's cleared queue leave their records; sweep them if that matters
-    from .turns import run_file
     if far_sender(name, msg):
         with suppress(Err, OSError):
             unlink_safe(run_file(f"{msg['id']}.from"))
 
 
 def reply_across(name, far, text):
-    from .teams import use_team
     here, frm = (core.TEAM, core.HOME), f"{name}@{core.TEAM}"
     try:
-        use_team(far["team"])  # refuses a missing or archived one
+        switch_team(far["team"])  # refuses a missing or archived one
         send(far["from"], text, frm=frm, kind="reply", topic=far["topic"], start=False)
         try:  # here, not in send(): it leaves a sandboxed team's to the end of a turn there, and none is running for this
             kick(far["from"])
@@ -461,61 +459,3 @@ def reply_across(name, far, text):
             log_quiet(far["from"], f"queued, but no drainer started: {e}")
     finally:
         core.TEAM, core.HOME = here
-
-
-def drain(name, kicked=None):
-    from .turns import read_pid, run_file, run_turn, signal_group
-    def stale():
-        # A drainer kicked before the last shutdown started late (slow Python startup): it must not run a turn
-        # the shutdown meant to stop. Checked under the run lock, before each pop: shutdown either sees us busy or we see its marker.
-        try:
-            return bool(kicked) and float(kicked) < float((core.ROOT / "shutdown").read_text())
-        except (OSError, ValueError):
-            return False
-    while True:
-        with locked(f"{name}.run", block=False, wait=PROBE_WAIT) as got:
-            if not got:
-                return  # another drainer is on it
-            # shortcut: shutdown and drain hand off without a lock of their own: a popped message whose turn hasn't started
-            # can be lost on shutdown, overlapping shutdowns can let turns start early, and a turn can start right as shutdown
-            # runs; upgrade to a queue that keeps the message until the CLI has it, and a shutdown that owns an flock
-            if stale():  # we may have waited out the drainer shutdown just killed: halt() still needs its .pid
-                return
-            write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
-            unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
-            with suppress(Err, OSError):  # so is a draft a crash left; the page shows one only with a pid file, which this turn writes after its own unlink
-                unlink_safe(path("logs", f"{name}.draft.json"))
-            while True:
-                if stale():
-                    return  # the message stays queued for `coteam resume`
-                cap = queued(name) and over_cap()
-                if cap:
-                    last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
-                    try:  # noted already? only coteam's own event counts: any other line may quote the phrase
-                        e = log_entry(last)
-                        noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
-                    except (ValueError, KeyError, TypeError, AttributeError):
-                        noted = False
-                    if not noted:
-                        log(name, "coteam", f"spend cap reached ({cap}); messages wait until the cap is raised "
-                                            "in team settings", "event")
-                    return  # the message stays queued; apply_settings kicks us again
-                msg = pop(name)
-                if not msg:
-                    break
-                try:
-                    run_turn(name, msg)
-                except Exception as e:  # e.g. the CLI is missing (FileNotFoundError): the next message still runs
-                    detail = str(e) if isinstance(e, Err) else f"{type(e).__name__}: {e}"
-                    pid = read_pid(run_file(f"{name}.pid"))
-                    if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
-                        signal_group(pid, signal.SIGTERM)
-                        unlink_safe(run_file(f"{name}.pid"))
-                    log(name, "coteam", f"turn failed: {detail}", "error", **topic_tag(msg.get("topic")), **turn_tag(msg))
-                    tell_sender(name, msg, f"(turn failed: {detail})")
-                retire_sender(name, msg)  # every answer of its turn has gone; a requeued one (SystemExit) keeps its record
-                for other in roster():  # messages this turn queued from a sandbox
-                    if other != name and queued(other) and not busy(other):
-                        kick(other)
-        if not queued(name):  # re-check: a message may have landed after our last pop
-            return

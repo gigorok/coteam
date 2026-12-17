@@ -1,4 +1,4 @@
-"""A member's turn: files and links it names, run_turn, stop/halt, shutdown and resume."""
+"""A member's turn: files and links it names, run_turn and the drain loop that runs turns one by one, stop/halt, shutdown and resume."""
 # Before you change this, read docs/dev/turns.md, docs/dev/topics.md and docs/dev/talk.md (turn notes, look-only turns).
 import contextlib
 import functools
@@ -616,6 +616,63 @@ def run_turn(name, msg):
             r[name]["context_hash"] = digest
 
 
+def drain(name, kicked=None):
+    def stale():
+        # A drainer kicked before the last shutdown started late (slow Python startup): it must not run a turn
+        # the shutdown meant to stop. Checked under the run lock, before each pop: shutdown either sees us busy or we see its marker.
+        try:
+            return bool(kicked) and float(kicked) < float((core.ROOT / "shutdown").read_text())
+        except (OSError, ValueError):
+            return False
+    while True:
+        with locked(f"{name}.run", block=False, wait=PROBE_WAIT) as got:
+            if not got:
+                return  # another drainer is on it
+            # shortcut: shutdown and drain hand off without a lock of their own: a popped message whose turn hasn't started
+            # can be lost on shutdown, overlapping shutdowns can let turns start early, and a turn can start right as shutdown
+            # runs; upgrade to a queue that keeps the message until the CLI has it, and a shutdown that owns an flock
+            if stale():  # we may have waited out the drainer shutdown just killed: halt() still needs its .pid
+                return
+            write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
+            unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
+            with suppress(Err, OSError):  # so is a draft a crash left; the page shows one only with a pid file, which this turn writes after its own unlink
+                unlink_safe(path("logs", f"{name}.draft.json"))
+            while True:
+                if stale():
+                    return  # the message stays queued for `coteam resume`
+                cap = queued(name) and over_cap()
+                if cap:
+                    last = (read("logs", f"{name}.jsonl").splitlines() or [""])[-1]
+                    try:  # noted already? only coteam's own event counts: any other line may quote the phrase
+                        e = log_entry(last)
+                        noted = e["kind"] == "event" and e["text"].startswith("spend cap reached")
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        noted = False
+                    if not noted:
+                        log(name, "coteam", f"spend cap reached ({cap}); messages wait until the cap is raised "
+                                            "in team settings", "event")
+                    return  # the message stays queued; apply_settings kicks us again
+                msg = pop(name)
+                if not msg:
+                    break
+                try:
+                    run_turn(name, msg)
+                except Exception as e:  # e.g. the CLI is missing (FileNotFoundError): the next message still runs
+                    detail = str(e) if isinstance(e, Err) else f"{type(e).__name__}: {e}"
+                    pid = read_pid(run_file(f"{name}.pid"))
+                    if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
+                        signal_group(pid, signal.SIGTERM)
+                        unlink_safe(run_file(f"{name}.pid"))
+                    log(name, "coteam", f"turn failed: {detail}", "error", **topic_tag(msg.get("topic")), **turn_tag(msg))
+                    tell_sender(name, msg, f"(turn failed: {detail})")
+                retire_sender(name, msg)  # every answer of its turn has gone; a requeued one (SystemExit) keeps its record
+                for other in roster():  # messages this turn queued from a sandbox
+                    if other != name and queued(other) and not busy(other):
+                        kick(other)
+        if not queued(name):  # re-check: a message may have landed after our last pop
+            return
+
+
 def kill_grace(default):
     """Seconds between a TERM and the KILL. Only the tests set COTEAM_KILL_GRACE, so those with a TERM-ignoring process don't wait it out.
     Never raises: a value that isn't 0 to 60 means the default, or a Stop could die between its TERM and its KILL."""
@@ -852,21 +909,6 @@ def stop_task(name, task_id):
     log(name, "coteam", f"background task stopped by {who()}: {desc}", "event", **topic_tag(topic), **turn_mark(turn))
 
 
-def run_file(name):
-    """A drain's or turn's pid file. Not in locks/, which members can write: stop, halt and shutdown signal these pids."""
-    d = core.ROOT / "teams" / f".run-{core.TEAM}"  # outside every team's folder; teams() skips it (no roster)
-    os.close(dir_fd(d, make=True))
-    return d / name
-
-
-def read_pid(p):
-    try:
-        pid = int(p.read_text().split("\n")[0])
-    except (OSError, ValueError):
-        return None
-    return pid if pid > 1 else None  # killpg(0) or (-1) would hit us or everything
-
-
 def read_turn(p):
     """A turn's pid file in one read: (pid, start time), either None if missing (a pid without a start time proves nothing)."""
     try:
@@ -917,14 +959,6 @@ def say_topic():
         return env
 
 
-def log_quietly(name, text, kind="event", **extra):
-    """A stop's or requeue's line; a log that can't be written (a member can break its own) mustn't undo either."""
-    try:
-        log(name, "coteam", text, kind, **extra)
-    except (OSError, Err):
-        pass
-
-
 def signal_group(pid, sig):
     try:
         os.killpg(pid, sig)
@@ -970,8 +1004,7 @@ def halt(name):
 
 def team_members(t):
     """Switch to team t and return its member names; a team whose roster can't be read is skipped with a line on stderr."""
-    from .teams import use_team
-    use_team(t["id"])
+    switch_team(t["id"])
     try:
         return list(roster())
     except (ValueError, OSError, KeyError, TypeError, AttributeError):

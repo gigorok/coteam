@@ -193,7 +193,7 @@ class TurnsTest(CoteamTest):
         self.assertEqual([c["prompt"] for c in self.calls_list()], ["hi"])
         # a holder that stays (a real drainer) still makes a second one give up, and its message stays queued
         self.coteam("say", "lead", "later", CODEX_SANDBOX="1")
-        with mod.locked("lead.run"), unittest.mock.patch.object(sys.modules["coteam_lib.messages"], "PROBE_WAIT", 0.05):
+        with mod.locked("lead.run"), unittest.mock.patch.object(sys.modules["coteam_lib.turns"], "PROBE_WAIT", 0.05):
             mod.drain("lead")
         self.assertEqual(mod.queued("lead"), 1)
         # one from before a shutdown that gets the lock while halt() is at work leaves the turn's pid file to it
