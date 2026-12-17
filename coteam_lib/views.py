@@ -45,40 +45,22 @@ def background(name):
 
 
 def plan(name):
-    """The running turn's checklist ([] if none), under the same conditions as draft(): a left-over file counts for nothing."""
-    if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return []
-    try:
-        with open_safe(path("logs", f"{name}.plan.json"), "rb") as f:
-            raw = f.read(DRAFT_MAX + 1)  # 100 steps of 200 characters fit, even all emoji
-        return plan_steps((s.get("text"), s.get("status")) for s in json.loads(raw)) if len(raw) <= DRAFT_MAX else []  # the member can write it
-    except (OSError, Err, ValueError, TypeError, AttributeError, RecursionError):
+    """The running turn's checklist ([] if none)."""
+    try:  # 100 steps of 200 characters fit in DRAFT_MAX, even all emoji
+        return plan_steps((s.get("text"), s.get("status")) for s in live_file(name, "plan", DRAFT_MAX) or [])
+    except (ValueError, TypeError, AttributeError, RecursionError):
         return []
 
 
 def out_tokens(name, m):
-    """Output tokens the running turn has generated, or None (not working, nothing from the model yet, Codex). Like plan(),
-    only with a CLI on record, and shape-checked: the member can write the file."""
-    if m.get("cli", "claude") != "claude" or not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return None
-    try:
-        with open_safe(path("logs", f"{name}.tokens.json"), "rb") as f:
-            n = json.loads(f.read(64))
-    except (OSError, Err, ValueError, RecursionError):
-        return None
+    """Output tokens the running turn has generated, or None (not working, nothing from the model yet, Codex)."""
+    n = live_file(name, "tokens", 64) if m.get("cli", "claude") == "claude" else None
     return n if type(n) is int and 0 <= n < 10 ** 12 else None
 
 
 def compacting(name, m):
-    """When the running turn's compaction began (ISO time), or None: no compaction, not working, Codex. Like out_tokens(),
-    only with a CLI on record, and shape-checked: the member can write the file."""
-    if m.get("cli", "claude") != "claude" or not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return None
-    try:
-        with open_safe(path("logs", f"{name}.compacting.json"), "rb") as f:
-            t = json.loads(f.read(100))
-    except (OSError, Err, ValueError, RecursionError):
-        return None
+    """When the running turn's compaction began (ISO time), or None: no compaction, not working, Codex."""
+    t = live_file(name, "compacting", 100) if m.get("cli", "claude") == "claude" else None
     try:
         datetime.strptime(t, "%Y-%m-%dT%H:%M:%S+00:00")  # what now() writes, and a real date
     except (TypeError, ValueError):
@@ -285,6 +267,30 @@ def member_view(name, m, now):
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": marked}
 
 
+OUTCOMES = ("failed", "failed-after", "stopped", "requeued", "compacted")  # a coteam log line's `outcome`: what it says of the turn
+
+
+def line_outcome(e):
+    """A line's `outcome`, else (logs from before the field) what its words say; None: nothing. The member can write the log,
+    so a value not in OUTCOMES counts as none."""
+    if e.get("outcome") in OUTCOMES:
+        return e["outcome"]
+    kind, text = e["kind"], e["text"]
+    if kind == "event":
+        if text.startswith("stopped by ") or text == "stopped: app closed":
+            return "stopped"
+        if text.startswith("context compacted"):
+            return "compacted"
+    elif kind == "error":
+        if "the message is back in the queue" in text:
+            return "requeued"
+        if text.startswith("turn failed"):
+            return "failed"
+        if text.startswith(("a later result failed", "process ended with exit")):
+            return "failed-after"
+    return None
+
+
 def log_turns(name, entries, running):
     """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}, plus
     `to_you` where a result was for the human. An incoming message starts one; nothing marks a good end, so `end` is its
@@ -313,22 +319,21 @@ def log_turns(name, entries, running):
                     cur["to_you"] = True
         elif frm != "coteam":
             continue
-        elif kind == "event" and (text.startswith("stopped by ") or text == "stopped: app closed"):
-            cur.update(end=ts, outcome="stopped", closed=True)
-        elif kind == "error":
-            if "the message is back in the queue" in text:  # it never ran; the retry logs it again
-                turns.pop()
-                cur = None
-            elif text.startswith("turn failed"):
-                cur.update(end=ts, outcome="failed", closed=True)
-            elif text.startswith(("a later result failed", "process ended with exit")):
-                cur.update(end=ts, outcome="failed")
         elif kind == "block":
             cur["end"] = ts
-        elif kind == "event" and text.startswith("context compacted"):
-            cur["end"] = ts
-            if cur["text"] == "/compact":  # its answer is this line: the CLI's result is empty, so no mark
-                cur["outcome"] = "done"
+        else:
+            said = line_outcome(e)
+            if said in ("stopped", "failed"):
+                cur.update(end=ts, outcome=said, closed=True)
+            elif said == "failed-after":  # the turn goes on
+                cur.update(end=ts, outcome="failed")
+            elif said == "requeued":  # it never ran; the retry logs it again
+                turns.pop()
+                cur = None
+            elif said == "compacted":
+                cur["end"] = ts
+                if cur["text"] == "/compact":  # its answer is this line: the CLI's result is empty, so no mark
+                    cur["outcome"] = "done"
     if running and turns and not turns[-1]["closed"]:
         turns[-1].update(end=None, outcome=None)
     return [{**{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")}, **({"to_you": True} if t.get("to_you") else {})} for t in turns]
@@ -424,7 +429,7 @@ def overview():
             for e in m.pop("entries"):
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
-                    stats["failed"] += e["kind"] == "error" and e["text"].startswith("turn failed")
+                    stats["failed"] += line_outcome(e) == "failed"
                     stats["from_you"] += e["kind"] == "msg" and e["from"] == "you"
                 # answers are the results marked as the human's; a log written before results were marked shows none
                 answer = e["kind"] == "result" and e.get("to") == "you"

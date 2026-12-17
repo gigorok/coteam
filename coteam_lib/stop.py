@@ -37,7 +37,7 @@ def stop(name, turn=None):
         pid, start = read_turn(pidfile)
         if not busy(name) or pid is None:
             raise Err(f"{name} isn't working")
-        if start is None:  # run_turn found no ps that gives start times
+        if start is None:  # start_cli found no ps that gives start times
             raise Err(f"{name}'s turn can't be stopped here: it needs ps with -p and -o lstart to tell its CLI from a later process")
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
@@ -69,7 +69,7 @@ def stop(name, turn=None):
             with contextlib.suppress(ValueError, AttributeError, RecursionError):
                 retire_sender(name, json.loads(lines[i]))
         note = f"; can't tell which topic it is in ({unsure}), so the queue was left alone" if unsure else ""
-        log_quietly(name, f"stopped by {who()}{note}", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        log_quietly(name, f"stopped by {who()}{note}", outcome="stopped", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
         if unread:
             raise unread
 
@@ -274,7 +274,7 @@ def turn_state(name, strict=False):
             raise
         return None, None
     raw, turn = turn.strip(), turn_id(turn.strip())
-    if strict and (first and not topic_id(first) or raw and not turn):  # not what run_turn writes: it can't say where the turn is
+    if strict and (first and not topic_id(first) or raw and not turn):  # not what start_cli writes: it can't say where the turn is
         raise Err("can't read the turn's topic: the file is damaged")
     mv = read_moves(name, strict).get(turn)
     return ((mv["topic"] or None) if mv else topic_id(first)), turn
@@ -341,7 +341,7 @@ def halt(name):
             return None
         if res:
             topic, turn = turn_state(name)
-            log_quietly(name, "stopped: app closed", **topic_tag(topic), **turn_mark(turn))  # still locked, as in stop()
+            log_quietly(name, "stopped: app closed", outcome="stopped", **topic_tag(topic), **turn_mark(turn))  # still locked, as in stop()
     return res
 
 

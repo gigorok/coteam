@@ -347,6 +347,7 @@ const leave = () => {
         self.wait_idle("lead")
         last = lead()[-1]
         self.assertEqual((last["outcome"], last["end"] is None), ("stopped", False))
+        self.assertEqual([e["outcome"] for e in self.log("lead") if "outcome" in e], ["failed", "stopped"])
 
     def test_live_reads_fake_logs(self):
         self.coteam("new-team", "old")
@@ -418,6 +419,28 @@ const leave = () => {
         for query in ("since=0", "since=-5", "since=soon"):
             self.assertEqual(get(query)[0], 400, query)
 
+    def test_live_takes_how_a_turn_ended_from_the_field_not_the_words(self):
+        mod, lead = self.live_in_process()
+
+        def turn(text, *lines):
+            mod.log("lead", "you", text, incoming=True)
+            mod.log("lead", "lead", "Bash: x", "tool")
+            for kind, words, extra in lines:
+                mod.log("lead", "coteam", words, kind, **extra)
+        said = lambda o: {"outcome": o}  # noqa: E731
+        turn("failed", ("error", "it broke", said("failed")))
+        turn("stopped", ("event", "halted by you", said("stopped")))
+        turn("requeued", ("error", "it waits", said("requeued")))
+        turn("after", ("error", "the follow-up is lost", said("failed-after")))
+        turn("/compact", ("event", "summary made", said("compacted")))
+        turn("old line", ("event", "stopped by you", {}))  # from before the field
+        turn("unknown value", ("error", "turn failed: x", said("exploded")), ("event", "halted", said(7)))  # member-written: the words count
+        turn("says nothing", ("event", "halted by you", said("done")))
+        self.assertEqual([(t["text"], t["outcome"]) for t in lead()], [
+            ("failed", "failed"), ("stopped", "stopped"), ("after", "failed"), ("/compact", "done"), ("old line", "stopped"),
+            ("unknown value", "failed"), ("says nothing", None)])
+        self.assertEqual(mod.overview()["today"]["failed"], 2)  # "failed" and "unknown value": not what went wrong after an answer
+
     def test_live_draws_messages_between_teams(self):
         self.coteam("new-team", "other")
         get = self.live_server()
@@ -464,6 +487,7 @@ const leave = () => {
             mod.drain("lead")
         turn, = lead()
         self.assertEqual((turn["text"], turn["outcome"]), ("go", "failed"))
+        self.assertEqual(self.log("lead")[-1]["outcome"], "failed")
 
     def test_live_keeps_a_finished_turn_closed_while_the_drainer_is_busy(self):
         mod, lead = self.live_in_process()

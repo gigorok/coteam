@@ -26,7 +26,7 @@ class TurnsTest(CoteamTest):
         self.wait_for(lambda: not any(self.alive(p) for p in pids), "drains and CLIs to die")
         for home, text in ((self.home, "next up"), (other, "other next")):
             log = [json.loads(line) for line in (home / "logs" / "lead.jsonl").read_text().splitlines()]
-            self.assertEqual(log[-1]["text"], "stopped: app closed")
+            self.assertEqual((log[-1]["text"], log[-1]["outcome"]), ("stopped: app closed", "stopped"))
             self.assertEqual(json.loads((home / "queue" / "lead.jsonl").read_text())["text"], text)
         time.sleep(0.5)  # the dead drains don't pop the next message
         self.assertFalse(any(c["prompt"].endswith("next up") or c["prompt"].endswith("other next") for c in self.calls_list()))
@@ -444,7 +444,7 @@ class TurnsTest(CoteamTest):
         self.wait_idle("rita")
         self.assertIsNone(since())
         self.assertFalse(f.exists())
-        self.assertTrue(any(e["kind"] == "event" and e["text"].startswith("context compacted (manual)") for e in self.log("rita")))
+        self.assertTrue(any(e.get("outcome") == "compacted" and e["text"].startswith("context compacted (manual)") for e in self.log("rita")))
         # a file left behind by a crash counts for nothing once the member isn't working; Codex has none whatever its file says
         f.write_text(json.dumps(started))
         (self.home / "logs" / "bob.compacting.json").write_text(json.dumps(started))
@@ -491,7 +491,7 @@ class TurnsTest(CoteamTest):
         self.coteam("say", "rita", "TOKENSDIE", COTEAM_MEMBER="lead")
         self.wait_for(lambda: any("(turn failed" in c["prompt"] for c in self.calls_list()), "the failure reply to the sender")
         self.wait_idle("rita")
-        self.assertTrue(any(e["kind"] == "error" and e["text"].startswith("turn failed (exit 3)") for e in self.log("rita")), self.log("rita"))
+        self.assertTrue(any(e.get("outcome") == "failed" and e["text"].startswith("turn failed (exit 3)") for e in self.log("rita")), self.log("rita"))
 
     def test_a_bad_draft_file_never_fails_a_turn(self):
         # a folder where the draft goes (a member can plant one in logs/): no draft, but the turn, its answer and its end are fine
@@ -638,7 +638,7 @@ class TurnsTest(CoteamTest):
             self.coteam("say", "rita", text, COTEAM_MEMBER="lead")
             self.wait_for(lambda: len(replies()) == before + len(want), f"replies to {text}")
             self.assertEqual(replies()[before:], want)
-        self.wait_for(lambda: any("a later result failed" in e["text"] for e in self.log("rita") if e["kind"] == "error"), "later error")
+        self.wait_for(lambda: any("a later result failed" in e["text"] and e["outcome"] == "failed-after" for e in self.log("rita") if e["kind"] == "error"), "later error")
         rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines()]
         self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
         self.assertEqual(sum(e["text"] == "second report" and e["kind"] != "result" for e in self.log("rita")), 1)  # logged, though no text event said it
@@ -1115,7 +1115,7 @@ class TurnsTest(CoteamTest):
         with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, no_fork), self.assertRaises(SystemExit):
             mod.drain("lead")
         last = self.log("lead")[-1]
-        self.assertEqual(("back in the queue" in last["text"], last.get("turn")), (True, mid))
+        self.assertEqual(("back in the queue" in last["text"], last.get("turn"), last["outcome"]), (True, mid, "requeued"))
 
     def test_a_ps_timeout_with_a_broken_log_still_puts_the_message_back(self):
         mod, turns = self.in_process()

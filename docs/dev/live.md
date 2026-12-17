@@ -9,9 +9,11 @@
 - A turn is `{start, end, outcome, from, text}` (`log_turns`): an incoming line starts it (in logs from before the
   `incoming` mark: a `reply`, or a `msg` not from the member; a message to itself merges into the turn before), `end` is
   its last own line, null while the member is working (busy with a CLI on record: the drainer stays busy a while after a
-  turn); `outcome` is `done` (a `result` mark, or a `/compact`'s event), `failed` (coteam's `turn failed…` errors,
-  `drain`'s for a crash included, and the follow-up ones), `stopped` (`stopped by …`, `stopped: app closed`), else null
-  (running, an empty answer, an old log, a crash).
+  turn); `outcome` is `done` (a `result` mark, or a `/compact`'s event), `failed` (the turn failed, `drain`'s line for a
+  crash included, or something after its answer did), `stopped`, else null (running, an empty answer, an old log, a crash).
+- How a turn ended is the `outcome` of coteam's log line, written where the line is (`Turn`, `drain`, `stop`, `halt`):
+  `failed`, `failed-after` (after the answer: the turn isn't closed), `stopped`, `requeued`, `compacted`. `line_outcome`
+  (views.py) reads it; a line without one (older logs) is read by its words, and an unknown value counts as none.
 - `start`, `from` and `text` are null when the incoming line is further back than the tail. A turn also has
   `to_you: true` where a `result` mark is for the human (a turn on a member's reply answers the human too, unless it is
   the lead's reply to a member, which `from` can't tell).
@@ -19,8 +21,8 @@
   in another team, where the turn's own `from` is `name@team`, and that team may have no lane: archived and quiet), `t`
   when it was sent (the incoming line's `sent`, the queue line's `ts`; the turn's start on lines without it), and only
   if that is in the window; queued ones don't show.
-- An error saying the message is back in the queue drops the turn (the retry logs it again). Changing those log texts
-  changes the outcomes. The stop lines are logged under the queue lock, so they can't land in the next turn.
+- A `requeued` line drops the turn (the retry logs it again). The stop lines are logged under the queue lock, so they
+  can't land in the next turn.
 
 ## The page
 
