@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 import uuid
+from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -70,6 +71,205 @@ def open_upload(p):
     return os.fdopen(fd, "rb")
 
 
+Raw = namedtuple("Raw", "code body ctype headers", defaults=("application/json", ()))  # an answer that isn't a 200 with JSON
+NOT_FOUND = Raw(404, {"error": "not found"})
+ASIDE = object()  # a thread answers (Handler.aside)
+NOSNIFF, NOSTORE = ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")
+
+
+def get_page(r):
+    return Raw(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8", [("Content-Security-Policy", PAGE_CSP)])
+
+
+def get_static(r):  # the page's own files, by name only; read per request like the page, so an edit shows on reload
+    return Raw(200, (APP / r.url.path[1:]).read_bytes(), STATIC[r.url.path], [NOSTORE])
+
+
+def get_theme(r):  # the theme plugin that is on, else empty
+    return Raw(200, theme_css().encode(), "text/css; charset=utf-8", [NOSNIFF, NOSTORE])
+
+
+def get_plugin_file(r):  # a plugin's page.mjs or page.css, only while it is on; anything else is one 404
+    _, _, pid, name = (r.url.path.split("/") + ["", ""])[:4]
+    data = plugin_page(pid, name) if r.url.path.count("/") == 3 else None
+    return NOT_FOUND if data is None else Raw(200, data, PAGE_TYPES[name], [NOSNIFF, NOSTORE])
+
+
+def get_plugin_feed(r):  # what one plugin's turns gave it, after a cursor, from one file
+    after = parse_qs(r.url.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
+    if after is not None and not after.isdigit():
+        raise Err("after takes the next of an earlier answer")
+    return plugin_feed(r.q.get("id"), int(after) if after is not None else None)
+
+
+def get_file(r):
+    """A file the team's members named in an answer, or one the person attached."""
+    p, f = r.q.get("path", ""), None
+    if not any(x["path"] == p and x["exists"] for x in team_files()):
+        f = open_upload(p)  # the person's attachments
+        if not f:
+            return Raw(404, {"error": "not one of the team's files"})
+    if not f:  # nonblock and a plain file: a fifo or device swapped in after the isfile check must not hang the server
+        f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb")
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            f.close()
+            return Raw(404, {"error": "not one of the team's files"})
+    with f:
+        big = os.fstat(f.fileno()).st_size > MAX_SERVE
+        data = b"" if big else f.read(MAX_SERVE + 1)  # one over: it can grow after the fstat
+    if big or len(data) > MAX_SERVE:
+        return Raw(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
+    kind = mimetypes.guess_type(p)[0] or ""
+    safe = kind.startswith("image/") and "svg" not in kind
+    if kind.startswith("text/") and kind != "text/html":  # code, markdown, csv: show as plain text
+        kind, safe = "text/plain; charset=utf-8", True
+    return Raw(200, data, kind if safe else "application/octet-stream", [
+        NOSNIFF, ("Content-Security-Policy", "sandbox"),
+        ("Content-Disposition", ("inline" if safe else "attachment") + '; filename="' + re.sub(r"[^\w.-]", "_", os.path.basename(p)) + '"')])
+
+
+def done(note):
+    return {"ok": True, "note": note}
+
+
+def post_teams(r):
+    tid, moved = new_team(r.s("name"), r.given, r.s("template") or None, r.b.get("members"))
+    return {"ok": True, "id": tid, "moved": moved}
+
+
+def post_plugin(r):  # only what changes: `on`, `settings`; answers with the whole list
+    plugin_set(r.b.get("id"), r.b.get("on"), r.b.get("settings"), r.b.get("theme"))
+    r.plugins_changed()  # an Off or a saved setting acts now
+    return plugins_view()
+
+
+def post_config(r):
+    saved = save_config({k: v for k, v in r.b.items() if k != "team"})  # the page names a team in every POST
+    keep_awake()  # a changed mode applies now, not at the next tick
+    return saved
+
+
+# automations aren't scoped to a team: `team` is the automation's own (add, edit), and ignored by the rest
+def post_schedule_add(r):
+    b, s = r.b, r.s
+    if b.get("topic") is not None and not isinstance(b["topic"], str):
+        raise Err("topic must be text")
+    return {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team(), topic=b.get("topic"))}
+
+
+def post_schedule_edit(r):
+    b = r.b
+    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name", "topic")):
+        raise Err("team, to, at, days, text, name and topic must be text")
+    f = {k: b[k] for k in ("team", "to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
+    schedule_edit(r.s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"), team=f.get("team"),
+                  topic=b["topic"] or "" if "topic" in b else None)  # null or "" clears it
+    return {"ok": True}
+
+
+def post_schedule_pause(r):
+    schedule_pause(r.s("id"), r.b.get("paused"))
+    return {"ok": True}
+
+
+def post_schedule_run(r):
+    to, started = schedule_run(r.s("id"), "you")
+    return {"ok": True, "to": to, "started": started, "team": core.TEAM}  # the automation's: it may have moved
+
+
+def post_restore(r):  # global: it switches by itself, as it writes to an archived team
+    use_team(r.s("team") or no_team(), archived_ok=True)
+    return done(restore())
+
+
+def post_settings(r):
+    apply_settings(clean_settings(r.given, team_info(core.HOME).get("repo")))
+    return {"ok": True}
+
+
+def post_say(r):  # the reply carries the turn's id: the page follows it if it is filed elsewhere
+    b, turn = r.b, uuid.uuid4().hex[:12]
+    note = page_say(to_id(r.s("name")), r.s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("plugins"), b.get("via"), bool(b.get("look")), b.get("said"))
+    return {"ok": True, "note": note, "turn": turn}
+
+
+# A route is one line in one of these tables, plus its function. A route gets the request: r.q (GET: the query's first values),
+# r.name (the member in the path), r.b (POST: the JSON body) with r.s(key) and r.need(key). It returns what to send as JSON,
+# or Raw for another answer. Global routes run before any team is switched to (some before one exists).
+GET_GLOBAL = {
+    "/": get_page,
+    **dict.fromkeys(STATIC, get_static),
+    "/theme.css": get_theme,  # and /plugins/<id>/<file>: get_plugin_file
+    "/api/teams": lambda r: teams(),
+    "/api/templates": lambda r: templates(),
+    "/api/template": lambda r: load_template(r.q.get("name", "")),
+    "/api/overview": lambda r: overview(),
+    "/api/live": lambda r: live(r.q.get("since")),  # every team's turns and messages in a time window
+    "/api/models": lambda r: models(),
+    "/api/efforts": lambda r: EFFORTS,
+    "/api/config": lambda r: app_config(),
+    "/api/plugins": lambda r: plugins_view(),  # every plugin, found and checked on each read
+    "/api/plugin-feed": get_plugin_feed,
+    "/api/schedules": lambda r: schedules(team=r.q.get("team") or None),  # every team's automations, or ?team=X's
+}
+# Team routes run after `team=` is switched to. GETs only read, so archived teams can be viewed.
+GET_TEAM = {
+    "/api/members": lambda r: members(),
+    "/api/usage": lambda r: usage(),
+    "/api/mcp": lambda r: mcp_available(),
+    "/api/settings": lambda r: settings(),
+    "/api/groups": lambda r: member_groups(),
+    "/api/commands": lambda r: commands(r.q.get("name", "")),
+    "/api/bgtail": lambda r: bg_tail(to_id(r.q.get("name", "")), r.q.get("id", "")),
+    "/api/files": lambda r: team_files(),
+    "/api/links": lambda r: team_links(),
+    "/api/file": get_file,
+    "/api/journal": lambda r: {"text": read("log.md")},
+}
+GET_MEMBER = {  # team routes about one member: <the key><member>
+    "/api/queue/": lambda r: queue_list(r.name),
+    "/api/pins/": lambda r: read_pins(r.name),
+    "/api/search/": lambda r: search_log(r.name, r.q.get("q", "")),
+    "/api/log/": lambda r: read_log(r.name, int(r.q.get("after", 0)), int(r.q.get("limit", 0)), int(r.q["before"]) if "before" in r.q else None, r.q.get("topic")),
+}
+POST_GLOBAL = {
+    "/api/teams": post_teams,
+    "/api/plugin": post_plugin,
+    "/api/plugin-call": lambda r: r.aside(lambda: plugin_call(r.b.get("id"), r.b.get("call"), r.b.get("args"))),
+    "/api/config": post_config,
+    "/api/template-put": lambda r: {"ok": True, "name": put_template(r.s("name"), r.b.get("settings", {}), r.b.get("members", []), r.s("old_name") or None)},
+    "/api/template-delete": lambda r: done(delete_template(r.s("name"))),
+    "/api/schedule-add": post_schedule_add,
+    "/api/schedule-edit": post_schedule_edit,
+    "/api/schedule-pause": post_schedule_pause,
+    "/api/schedule-run": post_schedule_run,
+    "/api/schedule-rm": lambda r: done(schedule_rm(r.s("id"))),
+    "/api/restore": post_restore,
+}
+# Team routes run after the body's `team` is switched to; an archived team is refused, as every one of them writes.
+POST_TEAM = {
+    "/api/template-save": lambda r: {"ok": True, "name": save_template(r.s("name"), r.b.get("members"))},
+    "/api/settings": post_settings,
+    # no id: create (member, name); an id: rename and/or close or reopen
+    "/api/topic": lambda r: {"ok": True, "id": save_topic(r.b.get("id"), r.b.get("name"), None if r.b.get("id") is not None else to_id(r.s("member")), r.b.get("closed"))},
+    "/api/group-save": lambda r: {"ok": True, "name": save_group(r.s("name"), r.s("text"), r.b.get("new") is True)},
+    "/api/archive": lambda r: {"ok": True, "notes": archive()},
+    "/api/say": post_say,
+    "/api/move": lambda r: done(move(to_id(r.s("name")), r.s("turn"), r.b.get("topic") or None, "you")),
+    "/api/hire": lambda r: done(hire(r.s("name"), r.s("role"), r.s("repo").strip() or None, split_groups(r.s("groups")), r.s("cli") or "claude",
+                                     r.s("model").strip() or None, r.s("effort").strip() or None, r.b.get("permanent") is True, r.b.get("icon"))),
+    "/api/fire": lambda r: done(fire(to_id(r.s("name")))),
+    "/api/pin": lambda r: done(set_pin(to_id(r.s("name")), r.s("key"), r.s("who"), r.s("ts"), r.s("text"), r.b.get("on") is True)),
+    "/api/queue-drop": lambda r: done(drop(to_id(r.s("name")), r.s("id"), r.s("ts"), r.s("from"), r.s("text"), r.s("topic"))),
+    "/api/stop": lambda r: done(stop(to_id(r.s("name")), page_turn(r.b.get("turn")))),
+    "/api/terminal": lambda r: done(open_terminal(to_id(r.s("name")))),
+    "/api/bgstop": lambda r: done(stop_task(to_id(r.s("name")), r.s("id"))),
+    "/api/model": lambda r: done(set_model(to_id(r.s("name")), r.need("model"))),
+    "/api/effort": lambda r: done(set_effort(to_id(r.s("name")), r.need("effort"))),
+    "/api/cli": lambda r: done(set_cli(to_id(r.s("name")), r.need("cli"), r.b.get("session"))),
+}
+
+
 def serve(port):
     allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
     core.version()  # fill the cache now: the page shows the version the server started with
@@ -122,6 +322,7 @@ def serve(port):
                     pass
 
             threading.Thread(target=run, daemon=True).start()
+            return ASIDE
 
         def trusted(self):
             # Any web page you visit could otherwise POST here (or DNS-rebind to it) and make members run code.
@@ -131,108 +332,35 @@ def serve(port):
             self.reply(403, {"error": "forbidden"})
             return False
 
+        plugins_changed = staticmethod(tend)
+
+        def answer(self, out):
+            if out is not ASIDE:
+                self.reply(*out) if isinstance(out, Raw) else self.reply(200, out)
+
+        def s(self, k):
+            return str(self.b.get(k) or "")
+
+        def need(self, k):  # for fields where "" means something ("default"), so a missing one mustn't read as it
+            if not isinstance(self.b.get(k), str):
+                raise Err(f"no {k} given")
+            return self.b[k]
+
         def do_GET(self):
             if not self.trusted():
                 return
             u = urlsplit(self.path)
-            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            self.q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path == "/favicon.ico":  # asked for by browsers that skip the page's <link rel="icon">
+                u = u._replace(path="/app/icon.png")
+            self.url = u
             try:
-                if u.path == "/":
-                    return self.reply(200, (APP / "index.html").read_bytes(), "text/html; charset=utf-8", [("Content-Security-Policy", PAGE_CSP)])
-                if u.path == "/favicon.ico":  # asked for by browsers that skip the page's <link rel="icon">
-                    u = u._replace(path="/app/icon.png")
-                if u.path in STATIC:  # the page's own files, by name only; read per request like the page, so an edit shows on reload
-                    return self.reply(200, (APP / u.path[1:]).read_bytes(), STATIC[u.path], [("Cache-Control", "no-store")])
-                if u.path == "/api/teams":
-                    return self.reply(200, teams())
-                if u.path == "/api/templates":  # global, so before the team switch
-                    return self.reply(200, templates())
-                if u.path == "/api/template":
-                    return self.reply(200, load_template(q.get("name", "")))
-                if u.path == "/api/overview":
-                    return self.reply(200, overview())
-                if u.path == "/api/live":  # every team's turns and messages in a time window
-                    return self.reply(200, live(q.get("since")))
-                if u.path == "/api/models":
-                    return self.reply(200, models())
-                if u.path == "/api/efforts":
-                    return self.reply(200, EFFORTS)
-                if u.path == "/api/config":  # app-wide, so before the team switch
-                    return self.reply(200, app_config())
-                if u.path == "/api/plugins":  # app-wide: every plugin, found and checked on each read
-                    return self.reply(200, plugins_view())
-                if u.path == "/theme.css":  # the theme plugin that is on, else empty
-                    return self.reply(200, theme_css().encode(), "text/css; charset=utf-8", [("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")])
-                if u.path.startswith("/plugins/"):  # a plugin's page.mjs or page.css, only while it is on; anything else is one 404
-                    _, _, pid, name = (u.path.split("/") + ["", ""])[:4]
-                    data = plugin_page(pid, name) if u.path.count("/") == 3 else None
-                    if data is None:
-                        return self.reply(404, {"error": "not found"})
-                    return self.reply(200, data, PAGE_TYPES[name], [("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")])
-                if u.path == "/api/plugin-feed":  # what one plugin's turns gave it, after a cursor, from one file
-                    after = parse_qs(u.query, keep_blank_values=True).get("after", [None])[0]  # a blank one is no cursor: refused below
-                    if after is not None and not after.isdigit():
-                        raise Err("after takes the next of an earlier answer")
-                    return self.reply(200, plugin_feed(q.get("id"), int(after) if after is not None else None))
-                if u.path == "/api/schedules":  # every team's automations, or ?team=X's
-                    return self.reply(200, schedules(team=q.get("team") or None))
-                use_team(q.get("team") or no_team(), archived_ok=True)  # GETs only read, so archived teams can be viewed
-                if u.path == "/api/members":
-                    return self.reply(200, members())
-                if u.path == "/api/usage":
-                    return self.reply(200, usage())
-                if u.path == "/api/mcp":
-                    return self.reply(200, mcp_available())
-                if u.path == "/api/settings":
-                    return self.reply(200, settings())
-                if u.path == "/api/groups":
-                    return self.reply(200, member_groups())
-                if u.path == "/api/commands":
-                    return self.reply(200, commands(q.get("name", "")))
-                if u.path == "/api/bgtail":
-                    return self.reply(200, bg_tail(to_id(q.get("name", "")), q.get("id", "")))
-                if u.path == "/api/files":
-                    return self.reply(200, team_files())
-                if u.path == "/api/links":
-                    return self.reply(200, team_links())
-                if u.path == "/api/file":
-                    p, f = q.get("path", ""), None
-                    if not any(x["path"] == p and x["exists"] for x in team_files()):
-                        f = open_upload(p)  # the person's attachments
-                        if not f:
-                            return self.reply(404, {"error": "not one of the team's files"})
-                    if not f:  # nonblock and a plain file: a fifo or device swapped in after the isfile check must not hang the server
-                        f = os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY), "rb")
-                        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                            f.close()
-                            return self.reply(404, {"error": "not one of the team's files"})
-                    with f:
-                        big = os.fstat(f.fileno()).st_size > MAX_SERVE
-                        data = b"" if big else f.read(MAX_SERVE + 1)  # one over: it can grow after the fstat
-                    if big or len(data) > MAX_SERVE:
-                        return self.reply(413, {"error": f"over {MAX_SERVE // 2**20} MB"})
-                    kind = mimetypes.guess_type(p)[0] or ""
-                    safe = kind.startswith("image/") and "svg" not in kind
-                    if kind.startswith("text/") and kind != "text/html":  # code, markdown, csv: show as plain text
-                        kind, safe = "text/plain; charset=utf-8", True
-                    return self.reply(200, data, kind if safe else "application/octet-stream", [
-                        ("X-Content-Type-Options", "nosniff"), ("Content-Security-Policy", "sandbox"),
-                        ("Content-Disposition", ("inline" if safe else "attachment") + '; filename="' + re.sub(r"[^\w.-]", "_", os.path.basename(p)) + '"')])
-                if u.path == "/api/journal":
-                    return self.reply(200, {"text": read("log.md")})
-                m = re.fullmatch(r"/api/queue/([a-z0-9-]+)", u.path)
-                if m:
-                    return self.reply(200, queue_list(m[1]))
-                m = re.fullmatch(r"/api/pins/([a-z0-9-]+)", u.path)
-                if m:
-                    return self.reply(200, read_pins(m[1]))
-                m = re.fullmatch(r"/api/search/([a-z0-9-]+)", u.path)
-                if m:
-                    return self.reply(200, search_log(m[1], q.get("q", "")))
-                m = re.fullmatch(r"/api/log/([a-z0-9-]+)", u.path)
-                if m:
-                    return self.reply(200, read_log(m[1], int(q.get("after", 0)), int(q.get("limit", 0)), int(q["before"]) if "before" in q else None, q.get("topic")))
-                self.reply(404, {"error": "not found"})
+                route = GET_GLOBAL.get(u.path) or (get_plugin_file if u.path.startswith("/plugins/") else None)
+                if not route:
+                    use_team(self.q.get("team") or no_team(), archived_ok=True)
+                    m = re.fullmatch(r"(/api/[a-z]+/)([a-z0-9-]+)", u.path)
+                    route, self.name = (GET_MEMBER.get(m[1]), m[2]) if m else (GET_TEAM.get(u.path), None)
+                self.answer(route(self) if route else NOT_FOUND)
             except (Err, ValueError) as e:
                 self.reply(400, {"error": str(e)})
             except Exception as e:  # answer instead of dropping the connection
@@ -247,94 +375,20 @@ def serve(port):
             if size > MAX_UPLOAD * 4 // 3 + 2**20:  # base64 is 4/3 of the bytes, plus the rest of the JSON
                 return self.reply(413, {"error": f"files are over {MAX_UPLOAD // 2**20} MB"})
             try:
-                b = json.loads(self.rfile.read(size) or b"{}")
+                self.b = b = json.loads(self.rfile.read(size) or b"{}")
                 if not isinstance(b, dict):
                     raise Err("expected a JSON object")
-                s = lambda k: str(b.get(k) or "")  # noqa: E731
-                given = {k: s(k) for k in SETTINGS if k in b}
+                self.given = {k: self.s(k) for k in SETTINGS if k in b}
                 if "mcp" in b and not isinstance(b["mcp"], str):  # false or null would read as "" and lift the restriction
                     raise Err("mcp must be a string: names, none, or empty for every server")
                 for k in ("sandbox", "favorite"):  # [], {}, null or 0 would read as "": sandbox off, star gone
                     if k in b and not isinstance(b[k], (bool, str)):
                         raise Err(f"{k} must be true or false")
-
-                def need(k):  # for fields where "" means something ("default"), so a missing one mustn't read as it
-                    if not isinstance(b.get(k), str):
-                        raise Err(f"no {k} given")
-                    return b[k]
-                if self.path == "/api/teams":
-                    tid, moved = new_team(s("name"), given, s("template") or None, b.get("members"))
-                    return self.reply(200, {"ok": True, "id": tid, "moved": moved})
-                if self.path == "/api/plugin":  # only what changes: `on`, `settings`; answers with the whole list
-                    plugin_set(b.get("id"), b.get("on"), b.get("settings"), b.get("theme"))
-                    tend()  # an Off or a saved setting acts now
-                    return self.reply(200, plugins_view())
-                if self.path == "/api/plugin-call":
-                    return self.aside(lambda: plugin_call(b.get("id"), b.get("call"), b.get("args")))
-                if self.path == "/api/config":
-                    saved = save_config({k: v for k, v in b.items() if k != "team"})  # the page names a team in every POST
-                    keep_awake()  # a changed mode applies now, not at the next tick
-                    return self.reply(200, saved)
-                if self.path == "/api/template-put":
-                    return self.reply(200, {"ok": True, "name": put_template(s("name"), b.get("settings", {}), b.get("members", []), s("old_name") or None)})
-                if self.path == "/api/template-delete":
-                    return self.reply(200, {"ok": True, "note": delete_template(s("name"))})
-                # automations aren't scoped to a team: `team` is the automation's own (add, edit), and ignored by the rest
-                if self.path == "/api/schedule-add":
-                    if b.get("topic") is not None and not isinstance(b["topic"], str):
-                        raise Err("topic must be text")
-                    return self.reply(200, {"ok": True, "id": schedule_add(to_id(s("to")), s("at"), s("days"), s("text"), name=b.get("name"), team=s("team") or no_team(), topic=b.get("topic"))})
-                if self.path == "/api/schedule-edit":
-                    if any(b.get(k) is not None and not isinstance(b[k], str) for k in ("team", "to", "at", "days", "text", "name", "topic")):
-                        raise Err("team, to, at, days, text, name and topic must be text")
-                    f = {k: b[k] for k in ("team", "to", "at", "days", "text", "name") if b.get(k) is not None}  # only the given keys change
-                    schedule_edit(s("id"), to_id(f["to"]) if "to" in f else None, f.get("at"), f.get("days"), f.get("text"), name=f.get("name"), team=f.get("team"),
-                                  topic=b["topic"] or "" if "topic" in b else None)  # null or "" clears it
-                    return self.reply(200, {"ok": True})
-                if self.path == "/api/schedule-pause":
-                    schedule_pause(s("id"), b.get("paused"))
-                    return self.reply(200, {"ok": True})
-                if self.path == "/api/schedule-run":
-                    to, started = schedule_run(s("id"), "you")
-                    return self.reply(200, {"ok": True, "to": to, "started": started, "team": core.TEAM})  # the automation's: it may have moved
-                if self.path == "/api/schedule-rm":
-                    return self.reply(200, {"ok": True, "note": schedule_rm(s("id"))})
-                if self.path == "/api/restore":
-                    use_team(s("team") or no_team(), archived_ok=True)
-                    return self.reply(200, {"ok": True, "note": restore()})
-                use_team(s("team") or no_team())  # refuses an archived team: every POST below writes
-                if self.path == "/api/template-save":
-                    return self.reply(200, {"ok": True, "name": save_template(s("name"), b.get("members"))})
-                if self.path == "/api/settings":
-                    apply_settings(clean_settings(given, team_info(core.HOME).get("repo")))
-                    return self.reply(200, {"ok": True})
-                if self.path == "/api/topic":  # no id: create (member, name); an id: rename and/or close or reopen
-                    return self.reply(200, {"ok": True, "id": save_topic(b.get("id"), b.get("name"), None if b.get("id") is not None else to_id(s("member")), b.get("closed"))})
-                if self.path == "/api/group-save":
-                    return self.reply(200, {"ok": True, "name": save_group(s("name"), s("text"), b.get("new") is True)})
-                if self.path == "/api/archive":
-                    return self.reply(200, {"ok": True, "notes": archive()})
-                if self.path == "/api/say":  # the reply carries the turn's id: the page follows it if it is filed elsewhere
-                    turn = uuid.uuid4().hex[:12]
-                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("plugins"), b.get("via"), bool(b.get("look")), b.get("said")), "turn": turn})
-                actions = {
-                    "/api/move": lambda: move(to_id(s("name")), s("turn"), b.get("topic") or None, "you"),
-                    "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,
-                                              split_groups(s("groups")),
-                                              s("cli") or "claude", s("model").strip() or None, s("effort").strip() or None, b.get("permanent") is True, b.get("icon")),
-                    "/api/fire": lambda: fire(to_id(s("name"))),
-                    "/api/pin": lambda: set_pin(to_id(s("name")), s("key"), s("who"), s("ts"), s("text"), b.get("on") is True),
-                    "/api/queue-drop": lambda: drop(to_id(s("name")), s("id"), s("ts"), s("from"), s("text"), s("topic")),
-                    "/api/stop": lambda: stop(to_id(s("name")), page_turn(b.get("turn"))),
-                    "/api/terminal": lambda: open_terminal(to_id(s("name"))),
-                    "/api/bgstop": lambda: stop_task(to_id(s("name")), s("id")),
-                    "/api/model": lambda: set_model(to_id(s("name")), need("model")),
-                    "/api/effort": lambda: set_effort(to_id(s("name")), need("effort")),
-                    "/api/cli": lambda: set_cli(to_id(s("name")), need("cli"), b.get("session")),
-                }
-                if self.path not in actions:
-                    return self.reply(404, {"error": "not found"})
-                self.reply(200, {"ok": True, "note": actions[self.path]()})
+                route = POST_GLOBAL.get(self.path)
+                if not route:
+                    use_team(self.s("team") or no_team())  # refuses an archived team: every route in POST_TEAM writes
+                    route = POST_TEAM.get(self.path)
+                self.answer(route(self) if route else NOT_FOUND)
             except (Err, ValueError) as e:
                 self.reply(400, {"error": str(e)})
             except Exception as e:  # answer instead of dropping the connection

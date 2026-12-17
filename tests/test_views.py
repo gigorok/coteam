@@ -805,6 +805,18 @@ class ViewsTest(CoteamTest):
         self.assertEqual(call("/api/restore", {"team": "web-team"}, **js)[0], 400)
         self.assertEqual([m["name"] for m in json.loads(call("/api/members?team=web-team")[1]) if m["state"] == "active"], ["lead"])
 
+    def test_every_post_route_checks_the_origin_and_a_team_route_refuses_an_archived_team(self):
+        tables = load_coteam("coteam_mod_routes")  # a new route is covered by being in one of them
+        self.coteam("new-team", "gone")
+        self.coteam("archive", "gone")
+        self.background_api()
+        for path in [*tables.POST_GLOBAL, *tables.POST_TEAM]:
+            self.assertEqual(self.web(path, {"team": "main"}, {"Origin": "http://evil.example"})[0], 403, path)
+        for path in tables.POST_TEAM:
+            code, _, body = self.web(path, {"team": "gone"})
+            self.assertEqual(code, 400, path)
+            self.assertIn("is archived and read-only", body.decode(), path)
+
 
 if __name__ == "__main__":
     unittest.main()
