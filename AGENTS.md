@@ -41,7 +41,8 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 ## Run and check
 
 ```sh
-python3 tests/par.py                    # no tokens; every test, a process each, 8 at once (-j N): about 90 s
+python3 tests/par.py                    # no tokens; every test, a process each, 12 at once (-j N): 60-90 s on a 14-core Mac
+python3 tests/par.py -k <pattern>       # only tests whose id contains <pattern> (or matches it, with *); repeatable: use while working
 python3 -m unittest discover tests      # the same in one process, about 9 min on a busy Mac; the reference run; needs lsof (without it, tests skip)
 ./coteam ui --port 7790                 # with COTEAM_HOME set to a scratch folder
 ```
