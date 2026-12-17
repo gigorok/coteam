@@ -5,6 +5,7 @@
 // shortcut: a page reloaded or closed doesn't send `close`: the program ends that Talk at the next `open`.
 const KEY = "coteam.talkpause", PAUSE = 1.5, TRIES = 2, LINES = 30;
 const INTERRUPT = "coteam.talkinterrupt";  // "0": the mic doesn't listen while Talk speaks
+const MODEL = "coteam.talkmodel";  // the model that answers, sent with each `open`
 // while a voice is coming out, speech has to be this loud (RMS of the mic, 0..1) for this many looks in a row (100 ms each) to count:
 // raise them if Talk hears itself, lower them if it misses you
 const OVER = { level: 0.025, ticks: 3 };
@@ -14,6 +15,7 @@ const CALL_WAIT = 60000;  // over every call's own limits (plugin.json: 45 s and
 const saved = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
 const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
 const pauseS = () => { const v = Number(saved(KEY)); return v >= 0.3 && v <= 5 ? v : PAUSE; };
+const model = () => saved(MODEL) === "haiku" ? "haiku" : "sonnet";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export default function (coteam) {
@@ -136,7 +138,7 @@ export default function (coteam) {
   function openTalk(s, again) {
     const p = s.id = (async () => {
       for (let i = 0; ; i++) try {
-        const r = await call("open", {});
+        const r = await call("open", { model: model() });
         // no assistant to talk to: no Talk, and the mic stays shut; only opening the panel again asks again
         if (r.no_assistant && live(s) && s.id === p) { s.id = null; s.none = true; pause(s, r.no_assistant); }
         return r.talk;
@@ -372,6 +374,10 @@ export default function (coteam) {
   coteam.add("settings", h("label", { class: "check hint talk-interrupt" },
     h("input", { type: "checkbox", checked: saved(INTERRUPT) !== "0", onchange: e => save(INTERRUPT, e.target.checked ? "1" : "0") }),
     h("span", null, "Interrupt by voice", el("small", "", "Speak while it talks and it stops to listen. Turn it off if it hears itself."))));
+  coteam.add("settings", h("label", { class: "talk-model" }, "Model",
+    el("small", "", "Sonnet is quicker and more exact; Haiku uses less of your limit. Used from the next time you open Talk."),
+    h("select", { onchange: e => save(MODEL, e.target.value) },
+      [["sonnet", "Sonnet (default)"], ["haiku", "Haiku"]].map(([v, name]) => h("option", { value: v, selected: v === model() }, name)))));
   coteam.on("plugins", () => { const gone = missing(); if (cur && gone) needs(cur, gone); });
   coteam.on("off", () => { close(); removeEventListener("keydown", onKey); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
 }

@@ -14,6 +14,8 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.
+- **Model** there chooses which model answers: Sonnet (the default) is quicker and more exact, Haiku uses less of your limit. A change is used
+  from the next time you open Talk.
 - The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
   is the same sentence: both parts are sent as one.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk

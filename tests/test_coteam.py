@@ -9209,6 +9209,22 @@ process.exit(0);
 """)
         self.assertEqual(out, {"watching": 1, "after": [0, "Paused", "The chat is using the microphone. Press Listen to go on with Talk."]})
 
+    def test_talk_model_setting(self):
+        # the model chosen in Talk's row goes with every `open`, the one after "closed" too; anything else saved counts as sonnet
+        out = self.talk_page(r"""
+const out = {};
+const box = () => placed.filter(p => p[0] === "settings").flatMap(p => all(p[1])).find(n => n.tag === "select");
+const sent = () => named("open").at(-1);
+out.row = box().children.map(o => [o.attrs.value, textOf(o), "selected" in o.attrs]);
+button.onclick(); await settle(); out.first = sent();
+box().onchange({ target: { value: "haiku" } }); await push({ over: "closed" }); await fire(); out.again = [sent(), named("open").length];
+store["coteam.talkmodel"] = "opus"; await push({ over: "closed" }); await fire(); out.unknown = sent();
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"row": [["sonnet", "Sonnet (default)", True], ["haiku", "Haiku", False]], "first": {"model": "sonnet"},
+                               "again": [{"model": "haiku"}, 2], "unknown": {"model": "sonnet"}})
+
     def test_talk_releases_the_mic_while_it_reconnects(self):
         out = self.talk_page(r"""
 const out = {}; let opened;
