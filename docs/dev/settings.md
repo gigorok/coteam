@@ -1,6 +1,6 @@
 # Settings
 
-The app-wide settings (`views.py`, `#/settings`), the team's settings form, the Terminal button and Keep awake.
+The app-wide settings (`appconfig.py`, `#/settings`), the team's settings form, the Terminal button and Keep awake.
 
 ## App-wide settings
 
@@ -40,7 +40,7 @@ The app-wide settings (`views.py`, `#/settings`), the team's settings form, the 
 
 ## Keep awake
 
-- Keep awake: the `awake` setting (`off` unset, `agent`, `on`) is applied by `keep_awake` (views.py) from the server
+- Keep awake: the `awake` setting (`off` unset, `agent`, `on`) is applied by `keep_awake` (appconfig.py) from the server
   loop every 10 s and after `POST /api/config`: at most one child (`caffeinate -i -w <server pid>`; Linux
   `systemd-inhibit ... tail --pid=<server pid>`, in its own group), killed when not wanted and on exit. `agent` = any
   live team's member holds its run lock.

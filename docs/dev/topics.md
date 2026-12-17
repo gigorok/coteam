@@ -1,6 +1,6 @@
 # Topics and filing
 
-The human's threads in a member's chat: `messages.py`, the pick in `turns.py`, the tabs and moves in `chat.js`.
+The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the tabs and moves in `chat.js`.
 
 ## Topics
 
