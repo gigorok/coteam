@@ -22,26 +22,35 @@ class Event {
   preventDefault() { this.defaultPrevented = true; }
   stopPropagation() { this.stopped = true; }
 }
+// What childNodes, children, options and querySelectorAll give: an array's map or filter is missing, as in a browser, and children has
+// no forEach either. Read anew each time, so a loop that removes nodes skips some, as there (querySelectorAll's list stays as it was).
+const collection = (get, each) => new Proxy({}, { get(_, k) {
+  if (k === Symbol.iterator) return function* () { for (let i = 0; i < get().length; i++) yield get()[i]; };
+  if (k === "forEach" && each) return f => { for (let i = 0; i < get().length; i++) f(get()[i], i); };
+  return k === "length" || /^\d+$/.test(String(k)) ? get()[k] : undefined;
+} });
 class Node extends Target {
   parentNode = null;
-  childNodes = [];
+  _nodes = [];
   get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
   get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === document; }
-  get firstChild() { return this.childNodes[0] || null; }
-  get lastChild() { return this.childNodes.at(-1) || null; }
-  get children() { return this.childNodes.filter(n => n instanceof Element); }
-  get firstElementChild() { return this.children[0] || null; }
-  get lastElementChild() { return this.children.at(-1) || null; }
-  get nextSibling() { return this._beside("childNodes", 1); }
-  get nextElementSibling() { return this._beside("children", 1); }
-  get previousElementSibling() { return this._beside("children", -1); }
+  get childNodes() { return collection(() => this._nodes, true); }
+  get firstChild() { return this._nodes[0] || null; }
+  get lastChild() { return this._nodes.at(-1) || null; }
+  get _elements() { return this._nodes.filter(n => n instanceof Element); }
+  get children() { return collection(() => this._elements); }
+  get firstElementChild() { return this._elements[0] || null; }
+  get lastElementChild() { return this._elements.at(-1) || null; }
+  get nextSibling() { return this._beside("_nodes", 1); }
+  get nextElementSibling() { return this._beside("_elements", 1); }
+  get previousElementSibling() { return this._beside("_elements", -1); }
   _beside(list, by) { const l = this.parentNode?.[list]; return l?.[l.indexOf(this) + by] || null; }
   _put(at, kids) {  // at: the node to put them before, null for the end
-    for (const k of kids.flatMap(k => k instanceof Fragment ? [...k.childNodes] : [k])) {
+    for (const k of kids.flatMap(k => k instanceof Fragment ? [...k._nodes] : [k])) {
       const n = k instanceof Node ? k : new Text(String(k));
       if (n.contains(this)) throw new Error("a node can't go into itself");
       n.remove();
-      this.childNodes.splice(at ? this.childNodes.indexOf(at) : this.childNodes.length, 0, n);
+      this._nodes.splice(at ? this._nodes.indexOf(at) : this._nodes.length, 0, n);
       n.parentNode = this;
     }
   }
@@ -52,12 +61,15 @@ class Node extends Target {
   before(...kids) { this.parentNode._put(this, kids); }
   after(...kids) { const p = this.parentNode, mark = new Text(""); p._put(this.nextSibling, [mark]); p._put(mark, kids); mark.remove(); }
   replaceWith(...kids) { this.parentNode?._put(this, kids); this.remove(); }
-  replaceChildren(...kids) { for (const k of [...this.childNodes]) k.remove(); this._put(null, kids); }
-  remove() { const p = this.parentNode; if (p) p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentNode = null; }
+  replaceChildren(...kids) { for (const k of [...this._nodes]) k.remove(); this._put(null, kids); }
+  remove() { const p = this.parentNode; if (p) p._nodes.splice(p._nodes.indexOf(this), 1); this.parentNode = null; }
   contains(n) { while (n && n !== this) n = n.parentNode; return !!n; }
-  get textContent() { return this.childNodes.map(n => n.textContent).join(""); }
+  get textContent() { return this._nodes.map(n => n.textContent).join(""); }
   set textContent(v) { this.replaceChildren(...v == null || v === "" ? [] : [String(v)]); }
-  querySelectorAll(sel) { const all = n => n.children.flatMap(k => [k, ...all(k)]); return all(this).filter(n => matches(n, sel, this)); }
+  querySelectorAll(sel) {
+    const all = n => n._elements.flatMap(k => [k, ...all(k)]), found = all(this).filter(n => matches(n, sel, this));
+    return collection(() => found, true);
+  }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
 }
 class Text extends Node {
@@ -91,17 +103,24 @@ class Element extends Node {
   set href(v) { this.attrs.href = String(v); }
   get tabIndex() { return +(this.attrs.tabindex ?? (/^(a|button|input|select|textarea|summary)$/.test(this.localName) ? 0 : -1)); }
   set tabIndex(v) { this.attrs.tabindex = String(v); }
-  get options() { return this.querySelectorAll("option"); }
+  get options() { const all = this.querySelectorAll("option"); return collection(() => [...all]); }
   get value() {
-    if (this.localName === "select") return this._value ?? (this.options.find(o => o.hasAttribute("selected")) || this.options[0])?.value ?? "";
+    if (this.localName === "select") {  // what was set, while it is (still) one of the options; none that has it: ""
+      const all = [...this.options], set = this._set;
+      if (set && (set.option ? all.includes(set.option) : all.length === set.all.length && all.every((o, i) => o === set.all[i]))) return set.option?.value ?? "";
+      return (all.find(o => o.hasAttribute("selected")) || all[0])?.value ?? "";
+    }
     return this._value ?? (this.localName === "textarea" ? this.textContent : this.attrs.value ?? (this.localName === "option" ? this.textContent : this.type === "checkbox" || this.type === "radio" ? "on" : ""));
   }
-  set value(v) { this._value = String(v ?? ""); }
+  set value(v) {
+    this._value = String(v ?? "");
+    if (this.localName === "select") { const all = [...this.options]; this._set = { all, option: all.find(o => o.value === this._value) }; }
+  }
   get checked() { return this._checked ?? "checked" in this.attrs; }
   set checked(v) { this._checked = !!v; }
   get content() { return this; }  // a template's
   get offsetParent() { for (let n = this; n; n = n.parentElement) if (n.hidden) return null; return this.isConnected ? document.body : null; }
-  get innerHTML() { return this.childNodes.map(n => n.outerHTML).join(""); }
+  get innerHTML() { return this._nodes.map(n => n.outerHTML).join(""); }
   get outerHTML() {
     const attrs = Object.entries(this.attrs).map(([k, v]) => ` ${k}="${v}"`).join("");
     return `<${this.localName}${attrs}>${VOID.test(this.localName) ? "" : `${this.innerHTML}</${this.localName}>`}`;
@@ -109,8 +128,8 @@ class Element extends Node {
   set innerHTML(v) { throw new Error("no innerHTML: what agents write is untrusted"); }
   matches(sel) { return matches(this, sel, this); }
   closest(sel) { let n = this; while (n && !n.matches(sel)) n = n.parentElement; return n; }
-  cloneNode(deep) { const n = new Element(this.localName); Object.assign(n.attrs, this.attrs); if (deep) n.append(...this.childNodes.map(k => k.cloneNode(true))); return n; }
-  focus() { if (!this.isConnected || this.disabled) return; document.activeElement = this; this.dispatchEvent(new Event("focus")); }
+  cloneNode(deep) { const n = new Element(this.localName); Object.assign(n.attrs, this.attrs); if (deep) n.append(...this._nodes.map(k => k.cloneNode(true))); return n; }
+  focus() { if (!this.isConnected || this.disabled || this.closest("[inert], [hidden], dialog:not([open])")) return; document.activeElement = this; this.dispatchEvent(new Event("focus")); }
   blur() { if (document.activeElement === this) document.activeElement = document.body; this.dispatchEvent(new Event("blur")); }
   click() { if (!this.disabled) this.dispatchEvent(new Event("click", { bubbles: true })); }
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }; }
@@ -153,11 +172,16 @@ function compile(sel) {  // [[combinator, [test, ...]], ...], the last compound 
     comb = next[1] || " ";
     rest = rest.slice(next[0].length);
   }
+  if (!steps.length || comb === ">") throw new Error(`tests/page.js can't read the selector ${sel}`);
   return steps;
 }
 const compiled = new Map();
 function matches(n, sel, scope) {
-  if (!compiled.has(sel)) compiled.set(sel, sel.match(/(?:[^,("[]|\([^()]*(?:\([^()]*\)[^()]*)*\)|"[^"]*"|\[[^\]]*\])+/g).map(compile));
+  if (!compiled.has(sel)) {
+    const list = sel.match(/(?:[^,("[]|\([^()]*(?:\([^()]*\)[^()]*)*\)|"[^"]*"|\[[^\]]*\])+/g) || [];
+    if (list.join() !== sel) throw new Error(`tests/page.js can't read the selector ${sel}`);  // "a," or a bracket left open
+    compiled.set(sel, list.map(compile));
+  }
   const fits = (n, steps, i) => {
     if (!steps[i][1].every(t => t(n, scope))) return false;
     if (i === steps.length - 1) return true;
@@ -225,8 +249,17 @@ scripts.pop();  // the last one starts the page: the first route and the polls. 
 for (const s of scripts) vm.runInContext(s.src ? fs.readFileSync(path.join(ROOT, s.src), "utf8") : s, win, { filename: s.src || "index.html" });
 fake.asked.length = 0;  // not what the scripts ask for as they load
 
+// What the page caught and only showed on its error line (guard, poll) fails the test too, unless the test read that line.
+let shown = "";
+const line = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+Object.defineProperty(document.getElementById("err"), "textContent", { get() { shown = ""; return line.get.call(this); }, set(v) { shown ||= v; line.set.call(this, v); } });
+
 let done = false;
 process.on("exit", code => { if (!done && !code) { console.error("the test's code never ended: it waits for an answer fake.answer doesn't give, or a timer fake.run() didn't run"); process.exitCode = 1; } });
 vm.runInContext(`(async () => {${fs.readFileSync(0, "utf8")}\n})()`, win, { filename: "the test's code" }).then(
-  out => { done = true; fs.writeSync(1, JSON.stringify(out) ?? "null"); },
+  out => {
+    done = true;
+    if (shown) { console.error(`the page showed an error the test didn't read ($("err").textContent): ${shown}`); process.exitCode = 1; }
+    else fs.writeSync(1, JSON.stringify(out) ?? "null");
+  },
   e => { done = true; console.error(e); process.exitCode = 1; });

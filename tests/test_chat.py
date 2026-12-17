@@ -22,7 +22,7 @@ return ["https://h/api is the endpoint, ask @lead", "'https://a.com/x'.", "[see 
     def test_page_draft_is_the_last_entry_until_the_full_answer_is_drawn(self):
         out = self.page("""
 team = "t"; current = "rita"; members = [{ name: "rita" }, { name: "bob" }];
-const log = $("log"), out = [], kinds = () => log.children.map(c => c.classList.contains("draft") ? "draft" : "answer").join(), answer = () => log.append(el("div", "entry msg"));
+const log = $("log"), out = [], kinds = () => [...log.children].map(c => c.classList.contains("draft") ? "draft" : "answer").join(), answer = () => log.append(el("div", "entry msg"));
 log.scrollHeight = 500; log.clientHeight = 100;
 const scrolled = () => { const to = log.scrollTop; log.scrollTop = 0; return to; };
 drawDraft({ text: "Hel", ts: "t" }); out.push(kinds(), scrolled());  // shown, and follows the bottom
@@ -31,12 +31,12 @@ box.remove(); answer(); drawDraft({ text: "Hel", ts: "t" }); out.push(log.lastCh
 drawDraft({ text: "Hello", ts: "t" }); out.push(log.lastChild !== box, kinds(), log.lastChild.textContent);  // new text: a new node, last
 pin(false); out.push($("newmsg").textContent); scrolled(); answer(); drawDraft({ text: "Hello!", ts: "t" });
 out.push(scrolled(), kinds(), $("newmsg").textContent);  // a reader who is up isn't scrolled, but "New messages" shows: the draft is below the view
-log.lastChild.remove(); answer(); drawDraft(null); out.push(kinds());  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
-drawDraft({ text: "x", ts: "t" }); current = "bob"; drawDraft({ text: "x", ts: "t" }); out.push(kinds(), log.lastChild.querySelector(".who").textContent);  // another member's chat: its own node, never rita's
-tab = "members"; drawDraft({ text: "x", ts: "t" }); out.push(kinds());  // not the chat tab
+log.lastChild.remove(); answer(); drawDraft(null); out.push(kinds(), draftBox);  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
+drawDraft({ text: "x", ts: "t" }); current = "bob"; drawDraft({ text: "x", ts: "t" }); out.push(kinds(), log.lastChild.querySelector(".who").textContent, draftBox._who);  // another member's chat: its own node, never rita's
+tab = "members"; drawDraft({ text: "x", ts: "t" }); out.push(kinds(), draftBox);  // not the chat tab
 return out;""")
         self.assertEqual(out, ["draft", 500, True, True, "answer,draft", True, "answer,draft", "ritawriting…Hello", "↓", 0, "answer,answer,draft", "New messages ↓",
-                               "answer,answer,answer", "answer,answer,answer,draft", "bob", "answer,answer,answer"])
+                               "answer,answer,answer", None, "answer,answer,answer,draft", "bob", "t/bob", "answer,answer,answer", None])
 
     def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
         # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
@@ -180,7 +180,7 @@ const notes = ["**Now:** nothing", "- **Item:** x", "**Needs you:** none.", "**N
   "```", "**In:** code", "```", "**one two three four:** long", "**Open:**"].join("\\n");
 const table = ["a | b", "--- | ---", "**Build:** package | ok", "plain | row"].join("\\n");
 const html = nodes => nodes.map(n => n.outerHTML ?? n).join("");
-return [md(notes, true).filter(r => r.className?.startsWith("kv")).map(r => [r.className, ...r.children.map(k => k.innerHTML)]),
+return [md(notes, true).filter(r => r.className?.startsWith("kv")).map(r => [r.className, ...[...r.children].map(k => k.innerHTML)]),
   html(md(notes, true)), html(md(table, true)) === html(md(table)), html(md(table, true)), html(md(notes)).includes('"kv')];""")
         self.assertEqual(rows, [["kv", "Now", "nothing"], ["kv", "Needs you", "none."], ["kv kvyou", "Needs you", "merge x"],
                                 ["kv", "<code>PATH</code>", "y"]])
@@ -197,13 +197,13 @@ return [md(notes, true).filter(r => r.className?.startsWith("kv")).map(r => [r.c
                  "see http://x.test: down", "#49: shots", "> Note: x", "| Note: x", "1) Note: x", "(see note: x) later", "Run `a: b` now", "Open:", "A" * 33 + ": x",
                  "Go (" + "x" * 48 + "): y",
                  "[Build: logs](https://example.test/jobs)"]
-        rows, chat = self.page(f"""
+        rows, chat, blocks = self.page(f"""
 const text = {json.dumps(chr(10).join(labels + [""] + plain))};
-return [md(text, true).map(r => [r.className, r.className === "ln" ? r.textContent : r.firstChild.textContent]), md(text).map(n => n.textContent ?? n).join("")];""")
+return [md(text, true).map(r => [r.className, r.className === "ln" ? r.textContent : r.firstChild.textContent]), md(text).map(n => n.textContent ?? n).join(""), md(text).filter(n => n.localName && !["code", "a"].includes(n.localName)).length];""")
         shown = lambda s: re.sub(r"`|\[(.*)\]\(.*\)", r"\1", s)  # noqa: E731  (what the reader sees of `code` and a link)
         self.assertEqual(rows, [["kv kvyou" if x.startswith("Needs") and not x.endswith("none") else "kv", "Needs you" if x.startswith("Needs") else x.split(": ")[0]] for x in labels]
                          + [["ln", shown(x)] for x in plain])
-        self.assertEqual(chat, "\n".join(labels + [""] + [shown(x) for x in plain]))  # chat messages stay one run of text
+        self.assertEqual((chat, blocks), ("\n".join(labels + [""] + [shown(x) for x in plain]), 0))  # chat messages stay one run of text
 
     def test_page_status_panel_is_not_rebuilt_when_the_stale_age_ticks(self):
         out = self.page("""
@@ -244,26 +244,27 @@ return out;""")
 
     def test_page_report_card(self):
         out = self.page(r"""
-team = "t"; view = "team";
+team = "t"; view = "team"; members = [{ name: "rita" }];
 const up = "/x/uploads/front/20260101-120000-abcdef-b.png";
 const full = `Branch: \`coteam/front-x\`\nCommit: 4d86ae5f00\nTests: Ran 321 tests in 20s OK (skipped=1)\nScreenshots: /tmp/a.png, ${up}, /tmp/run.log\nNot checked: WebKit\n\nWhat changed:\n- a card`;
 const report = reportOf(full), none = [
   "Done.\nBranch: x", "Tests: 3 passed\n\nmore", "Commit: message wording fixed", "Branch: new parser for reports", " Branch: x", "branch: x", "Branch:", "Not checked: x\n"].map(reportOf);
-const card = reportCard(report, new Date().toISOString()), all = (n, sel) => n.querySelectorAll(sel);
-const chips = all(card, ".rc-chip").map(c => [c.localName, c.textContent]), shots = () => card.querySelector(".rc-shots").children, tags = shots().map(k => k.localName);
+const card = reportCard(report, new Date().toISOString()), all = (n, sel) => [...n.querySelectorAll(sel)];
+const chips = all(card, ".rc-chip").map(c => [c.localName, c.textContent]), shots = () => card.querySelector(".rc-shots").children, tags = [...shots()].map(k => k.localName);
 all(shots()[1], "img")[0].onerror();  // another team's upload: the picture is a 404
-let files = [];
+let files = [{ path: "/tmp/run.log", exists: true }, { path: "/tmp/a.png", exists: false }];
 fake.answer = () => files;
-await showThumbs();
+const waits = () => thumbWait.map(w => w.path), wait = [waits()];
+await showThumbs(); wait.push(waits());
 const early = shots()[0].localName;
-files = [{ path: "/tmp/a.png", exists: true }, { path: "/tmp/run.log", exists: true }];
-await showThumbs();
-const prose = s => { const c = reportCard({ Branch: "x", Tests: s }, "").querySelector(".prose"); return [c.title === s, c.lastChild.childNodes.map(k => k.localName ? [k.localName, k.textContent] : k.textContent)]; };
+files[1].exists = true;
+await showThumbs(); wait.push(waits());
+const prose = s => { const c = reportCard({ Branch: "x", Tests: s }, "").querySelector(".prose"); return [c.title === s, [...c.lastChild.childNodes].map(k => k.localName ? [k.localName, k.textContent] : k.textContent)]; };
 // as the log draws it: agents' words only
 const log = el("div"), say = (from, kind) => { draw([{ ts: "2026-01-01T00:00:00Z", from, kind, text: full }], log, "rita", "t", []); return !!log.lastChild.querySelector(".rc"); };
-return { report, none, chips, tags, early, late: [shots()[0].localName, shots()[0].title], log: shots()[2].localName, gone: [shots()[1].localName, shots()[1].className, shots()[1].textContent],
+return { report, none, chips, tags, wait, early, late: [shots()[0].localName, shots()[0].title], log: shots()[2].localName, gone: [shots()[1].localName, shots()[1].className, shots()[1].textContent],
   nc: card.querySelector(".rc-nc").textContent, crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"), drawn: [say("rita", "msg"), say("qa", "reply"), say("you", "msg"), say("coteam", "msg"), say("rita", "result")],
-  prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "x".repeat(59) + "`tail`", "x".repeat(55) + "`code`", "one ` stray"].map(prose),
+  prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "x".repeat(59) + "`tail`", "x".repeat(55) + "`code`", "one ` stray", "ask @rita, see [log](https://a.com/x)"].map(prose),
   tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(testResult),
   unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
     "5 passed, 1 failure", "5 passed, 2 of 7 failed", "Ran 3 tests OK; 1 failure in lint", "5 passed, 1 timed out"].map(testResult) };""")
@@ -273,6 +274,7 @@ return { report, none, chips, tags, early, late: [shots()[0].localName, shots()[
         self.assertEqual(out["none"], [None] * 8)  # anything else stays plain text
         self.assertEqual(out["chips"], [["span", "coteam/front-x"], ["button", "4d86ae5"], ["span", "320 passed1 skipped"], ["span", "/tmp/a.png"], ["span", "/tmp/run.log"]])
         self.assertEqual(out["tags"], ["span", "a", "span"])  # an upload is a thumbnail at once
+        self.assertEqual(out["wait"], [["/tmp/a.png"], ["/tmp/a.png"], []])  # looked for until it is there, then no more; a .log never
         self.assertEqual(out["gone"], ["span", "rc-chip path", up])  # not a dead link
         self.assertEqual(out["crlf"], {"Branch": "x", "Commit": "4d86ae5", "rest": "done"})
         self.assertEqual((out["early"], out["late"], out["log"]), ("span", ["a", "/tmp/a.png"], "span"))  # a team file once the list has it; a .log is never a picture
@@ -284,7 +286,8 @@ return { report, none, chips, tags, early, late: [shots()[0].localName, shots()[
         self.assertEqual(out["prose"], [[True, [["code", "./check.sh"], " green"]],  # words it can't read: text, with `code` as code
                                         [True, ["./tools/check.sh green, build ", ["code", "proto/build/obby-yard-slice-l"], "…"]],  # the cut closes its code span
                                         [True, ["x" * 59 + "`", "…"]],  # a stray one, with none past the cut, stays
-                                        [True, ["x" * 59, "…"]], [True, ["x" * 55, ["code", "code"], "…"]], [True, ["one ` stray"]]])
+                                        [True, ["x" * 59, "…"]], [True, ["x" * 55, ["code", "code"], "…"]], [True, ["one ` stray"]],
+                                        [True, ["ask @rita, see ", "log"]]])  # no chips or links in a badge
 
     def test_page_folds_only_long_messages_from_other_members(self):
         page = page_text()
@@ -1537,14 +1540,14 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
         swift = (ROOT / "app" / "main.swift").read_text()
         self.assertIn('evaluateJavaScript("window.coteamFind?.()")', swift)  # the Mac app's ⌘F
         self.assertNotRegex(swift, "NSSearchField|findNext")  # and no whole-page find of its own
-        snips, seq = self.page(r"""
+        snips, seq, when = self.page(r"""
 team = "t"; current = "lead"; view = "team"; tab = "chat"; $("v-team").hidden = false;
 const long = "a".repeat(50) + "\n\nThe Rate  limit is 60 (a+b)." + "z".repeat(300), s = snippet(long, "rate limit");
 const snips = [[s[0], s[1], s[2].slice(0, 12), s[2].length], snippet("see (A+B) here", "(a+b)"), snippet("Straße", "strasse"), snippet("short x1 y", "x1")];
 const hit = text => ({ ts: "2026-01-01T00:00:00Z", from: "lead", kind: "msg", text }), log = $("log"), seq = [];
-const rows = () => $("searchhits").children.map(li => [li.querySelector("b").textContent, li.querySelector(".snip").textContent, li.querySelector("mark").textContent, li.getAttribute("aria-selected")]);
+const rows = () => [...$("searchhits").children].map(li => [li.querySelector(".meta").textContent, li.querySelector(".snip").textContent, li.querySelector("mark").textContent, li.getAttribute("aria-selected")]);
 const type = v => { $("searchq").value = v; $("searchq").oninput(); }, enter = () => $("searchq").onkeydown({ key: "Enter", preventDefault() {} });
-const show = (...es) => { log.replaceChildren(); draw(es, log, "lead", "t", []); }, jumped = () => log.querySelectorAll(".hl").map(b => b._e.text);
+const show = (...es) => { log.replaceChildren(); draw(es, log, "lead", "t", []); }, jumped = () => [...log.querySelectorAll(".hl")].map(b => b._e.text);
 let answer; fake.answer = () => new Promise(r => answer = r);
 const search = async (q, hits, more = false, meanwhile = () => {}) => { const p = runSearch(q); meanwhile(); answer({ hits, more }); await p; };
 await search("x y&", [hit("an x y& one"), hit("x Y& two")], true);
@@ -1574,11 +1577,12 @@ for (const close of [false, true]) {
 }
 // ⌘F and the Mac app's menu: the chat's search where a chat is shown, else nothing
 seq.push([coteamFind(), $("search").hidden, document.activeElement.id], (tab = "hire", coteamFind()), (tab = "chat", view = "dash", coteamFind()));
-return [snips, seq];""")
+return [snips, seq, pinWhen(hit("").ts)];""")
         self.assertEqual(snips[0], ["…" + "a" * 25 + " The ", "Rate limit", " is 60 (a+b)", 160])
         self.assertEqual(snips[1:], [["see ", "(A+B)", " here"], ["Straße", "", ""], ["short ", "x1", " y"]])
+        self.assertRegex(when, r"\d")  # a day, as the locale writes it
         self.assertEqual(seq[0], [["/api/search/lead?q=x%20y%26&team=t"]])
-        self.assertEqual(seq[1], [["lead", "an x y& one", "x y&", "true"], ["lead", "x Y& two", "x Y&", "false"]])
+        self.assertEqual(seq[1], [[f"lead {when}", "an x y& one", "x y&", "true"], [f"lead {when}", "x Y& two", "x Y&", "false"]])
         self.assertEqual(seq[2:9], ["The 2 newest matches; there are more.", "hit-0", 2, 2, 0, "No matches.", [0, [], 0]])
         self.assertEqual(seq[9], [["/api/search/lead?q=older&team=t"]])
         self.assertEqual(seq[10], [True, ["Roadmap BB"]])
@@ -1606,13 +1610,13 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         # the first thing the member says after it; one tick is tabbable; an open popover gets the answer that arrives
         out = self.page(r"""
 team = "t"; $("v-team").hidden = false;
-const log = $("log"), map = $("turnmap"), pop = () => $("turnpop").children.map(x => x.textContent);
+const log = $("log"), map = $("turnmap"), pop = () => [...$("turnpop").children].map(x => x.textContent);
 Object.assign(log, { scrollHeight: 1000, clientHeight: 100 });
 const say = (top, from, text, more) => { draw([{ ts: "2026-01-01T00:00:00Z", kind: "msg", from, text, ...more }], log, "me", "t", []); log.lastChild.offsetTop = top; return log.lastChild; };
 const own = { incoming: true };
 say(0, "me", "before any message"); say(10, "you", "> [me]\n> old\n\nnew q"); say(20, "coteam", "task stopped", own); say(30, "qa", "peer, no mark"); say(40, "me", "note to self", own);
 say(50, "me", " first answer "); say(60, "me", "more"); say(300, "you", "unanswered", own); const third = say(600, "you", "third");
-const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])], tabs = () => map.children.map(b => `${b.tabIndex},${b.getAttribute("aria-current") || ""}`);
+const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])], tabs = () => [...map.children].map(b => `${b.tabIndex},${b.getAttribute("aria-current") || ""}`);
 drawTurns(); out.push(tabs());
 log.scrollTop = 600; markTurn(); out.push(tabs());
 showTurn(third); out.push(pop());
