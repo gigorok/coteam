@@ -1417,7 +1417,7 @@ console.log(JSON.stringify(out));
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        app, chat = (ROOT / "app.js").read_text(), (ROOT / "chat.js").read_text()
+        app, chat = (ROOT / "app.js").read_text(), chat_text()
         loader = app[app.index("// ---------- plugins:"):]
         post = chat[chat.index("async function postSay"):]
         post = post[:post.index("\n}\n") + 3]

@@ -72,65 +72,37 @@ def page_text():
     return "\n".join((ROOT / f).read_text() for f in PAGE)
 
 
+def chat_text():  # the chat's scripts (between rail.js and members.js), for a test that reads their source
+    return "\n".join((ROOT / f).read_text() for f in PAGE[PAGE.index("rail.js") + 1:PAGE.index("members.js")])
+
+
 def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions, effortChoices
     return src[src.index("// Model names come from"):src.index("const badge = ")]
 
 
-def chat_log_js(src):
-    # chat.js under node: a small fake DOM, the api of a server with a log, and the chat code itself (shared by the page tests of the log)
-    return r"""
-class N {
-  constructor(tag, props) { this.tag = tag; this.props = props || {}; this.kids = []; this.parent = null; this.cls = this.props.class || ""; this.scrollTop = 0; }
-  get children() { return this.kids.filter(k => typeof k !== "string"); }
-  get childNodes() { return [...this.kids]; } get firstChild() { return this.kids[0]; } get lastElementChild() { return this.children.at(-1) || null; }
-  get textContent() { return this.kids.map(k => typeof k === "string" ? k : k.textContent).join(""); }
-  set textContent(v) { this.kids = [v]; }
-  get parentNode() { return this.parent; }
-  contains(n) { while (n && n !== this) n = n.parent; return n === this; }
-  get isConnected() { let n = this; while (n.parent) n = n.parent; return n === log; }
-  get offsetTop() { return boxes().indexOf(this) * 50; }
-  get nextElementSibling() { const c = this.parent.children; return c[c.indexOf(this) + 1] || null; }
-  get previousElementSibling() { const c = this.parent.children; return c[c.indexOf(this) - 1] || null; }
-  querySelectorAll() { return []; }  // no ```choice blocks here
-  get classList() { return { contains: c => this.cls.split(" ").includes(c), add: c => { this.cls += " " + c; }, toggle: () => false, remove: () => {} }; }
-  take(ns, to = this) { for (const n of ns) if (typeof n !== "string") { n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = to; } return ns; }
-  before(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
-  append(...ns) { this.kids.push(...this.take(ns)); } prepend(...ns) { this.kids.unshift(...this.take(ns)); }
-  after(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
-  replaceWith(...ns) { const p = this.parent; this.take(ns, p); p.kids.splice(p.kids.indexOf(this), 1, ...ns); this.parent = null; }
-  remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
-  replaceChildren(...ns) { for (const k of this.kids) if (typeof k !== "string") k.parent = null; this.kids = []; this.append(...ns); }
-  toggleAttribute(a, on) { this[a] = on; } removeAttribute(a) { delete this[a]; }
-  querySelector(sel) {
-    const c = sel.replace(":scope > ", "").slice(1), has = n => n.cls.split(" ").includes(c);
-    if (sel.startsWith(":scope")) return this.children.find(has) || null;
-    const dfs = n => { for (const k of n.children) { if (has(k)) return k; const f = dfs(k); if (f) return f; } return null; };
-    return dfs(this);
-  }
-  getBoundingClientRect() {  // 50 px per box in the log; a display: contents wrapper is no box
-    return { top: boxes().indexOf(this) * 50 - log.scrollTop };
-  }
-}
-const log = new N("div"); log.hidden = true; log.offsetTop = 0; log.offsetHeight = 0;
-const boxes = () => { const out = []; const walk = n => n.children.forEach(k => k.props.style === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
-const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return n; };
-const el = (tag, cls, text) => h(tag, { class: cls }, text);
-let draftBox = null; const drawDraft = () => {}, els = {}, $ = id => id === "log" ? log : els[id] ||= Object.assign(new N("div"), { dataset: {}, setAttribute() {}, focus() {}, reset() {} }), guard = f => f, document = { querySelector: () => null, hidden: false }, drawLimits = () => {};
-$("conv-head").append($("inspbtn")); const docked = () => false;  // drawPanel moves the header's buttons
-let lastTop = 0, pinned = true, lastIn = null, memAt = 0, memSeq = 0, thumbWait = [], next = 0, pinGone = "", calls = 0, loadingLog = false, current = "lead", team = "t", view = "team", tab = "chat", unseen = false;
-log.clientHeight = 500; Object.defineProperty(log, "scrollHeight", { get: () => Math.max(500, boxes().length * 50) });
-log.getBoundingClientRect = () => ({ top: 0 }); Object.defineProperty(log, "offsetParent", { get: () => (els["tab-chat"] ? !els["tab-chat"].hidden : tab === "chat") ? log : null });  // once drawPanel ran, only the DOM says
-const pin = v => { pinned = v; }, toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; }, loadQueue = () => {}, loadPins = () => {}, showThumbs = () => {}, attached = s => [s, []], brief = s => s, attachment = s => s, drawPins = () => {}, drawInsp = () => {}, closePins = () => {}, drawJump = () => {}, poll = () => () => {};
-const uiZoom = () => 1, quoteParts = s => [s], md = s => s, nameOf = s => s, whoNames = {}, whoOf = s => whoNames[s] || s, hueOf = () => 0, time = () => "T", pinKey = e => e.ts, markSeen = (t, n, ts) => { if ((seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, paintBlock = () => {}, paintCap = () => {};
-let down = false, LOG = [], LOGS = {}, seen = {}, logKey = "t/lead", members = [{ name: "lead" }], wantMember = null, flash = "", over = null;
-let pins = [];
-const saved = new Map(), location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const plugEmit = () => {}, plugFields = () => ({});  // no plugin here
-let sayGate = {}, logGate; const sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
-const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) plugLeave(); },  // as the real one begins
-   disarm = noop, render = noop, setTitle = noop, fit = noop, ASSISTANT = "assistant", teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
-let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: () => null }, st = s => s, drawTopics = () => {}, urls = [];
-const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
+# For self.page: an open chat over a log the test fills (LOG, or LOGS by member), each line of it 50 px high (the harness has no layout),
+# with the polls and panels beside the log left out. Shared by the page tests of the log.
+LOG_PAGE = r"""
+let down = false, LOG = [], LOGS = {}, urls = [], calls = 0, sayGate = {}, logGate; const sentBodies = [];
+const log = $("log"), els = new Proxy({}, { get: (_, id) => $(id) }), Node_ = Object.getPrototypeOf(log);
+const boxes = () => { const out = []; const walk = n => [...n.children].forEach(k => k.getAttribute("style") === "display: contents" ? walk(k) : out.push(k)); walk(log); return out; };
+// short names for what a test reads of a drawn node
+Object.defineProperties(Node_, { cls: { get() { return this.className; } }, kids: { get() { return [...this.childNodes].map(n => n.data ?? n); } },
+  props: { get() { const n = this; return new Proxy({}, { get: (_, k) => k.startsWith("on") ? n[k] : n.getAttribute(k) }); } } });
+Node_.getBoundingClientRect = function () { const top = boxes().indexOf(this) * 50 - log.scrollTop; return { top, bottom: top + 50 }; };
+const make = document.createElement;
+document.createElement = tag => { const e = make(tag); Object.defineProperty(e, "offsetTop", { get: () => boxes().indexOf(e) * 50, set() {} }); return e; };
+Object.defineProperties(log, { clientHeight: { get: () => 500 }, scrollHeight: { get: () => Math.max(500, boxes().length * 50) },
+  offsetParent: { get: () => tab === "chat" && !$("tab-chat").hidden ? document.body : null } });
+toBottom = () => { log.scrollTop = log.scrollHeight - 500; pinned = true; };  // where a browser would clamp scrollHeight to
+log.getBoundingClientRect = () => ({ top: 0 });
+// a short wait passes at once; a long one (a highlight going) doesn't
+const later = setTimeout; setTimeout = (f, ms = 0) => ms < 1000 ? void fake.settle().then(() => f()) : later(f, ms);
+drawDraft = drawPins = drawInsp = closePins = drawLimits = loadQueue = loadPins = showThumbs = render = setTitle = fit = disarm = () => {};
+drawRail = drawTopics = paintBlock = paintCap = plugEmit = loadCommands = loadJournal = fillSettings = closePanels = () => {};
+loadMembers = async () => {}; plugFields = () => ({});
+view = "team"; tab = "chat"; team = "t"; current = "lead"; logKey = "t/lead"; members = [{ name: "lead" }]; seen = {};
+api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
   calls++; await logGate;
   if (down) throw new Error("down");
@@ -139,7 +111,7 @@ const api = async (url, body) => {  // the server's slicing: after, or `limit` l
   const end = q.has("before") ? Math.min(+q.get("before"), LOG_.length) : LOG_.length, start = limit > 0 ? Math.max(0, end - limit) : after;
   return { entries: LOG_.slice(start, end), next: LOG_.length, start };
 };
-""" + src[src.index("function select(name)"):src.index("// Thumbnails under replies")] + src[src.index("function stash()"):src.index("// The button under the log")] + src[src.index("function route()"):src.index('window.addEventListener("hashchange", route)')] + src[src.index("// The team page shows one of these"):src.index("// ----------", src.index("function switchTeam"))] + src[src.index("function settleChoices"):src.index("// Consecutive tool entries")] + src[src.index("function foldTool"):src.index("// Pins: kept on the server")] + src[src.index("async function entryOf"):src.index("function openSearch")] + src[src.index("function saveTopic"):src.index("function startNaming")] + src[src.index("let queueOpen"):src.index("async function loadQueue")] + "\n"
+"""
 
 
 class CoteamTest(unittest.TestCase):

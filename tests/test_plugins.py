@@ -604,20 +604,14 @@ elif call == "audio":
 
     def test_page_chat_marks_a_message_that_came_through_a_plugin(self):
         # `via` (a plugin's id) on a message of yours, sent or queued; one that arrives in an open chat is another window's, not this page's
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        js = chat_log_js(page_text()) + r"""
-const plug = { list: [] };
-Object.defineProperty(N.prototype, "dataset", { get() { return this.ds ||= { via: this.props["data-via"] }; }, set(v) { this.ds = v; } });
+        first, named, live, queued = self.page(LOG_PAGE + r"""
 const you = (ts, text, via) => ({ ts, from: "you", kind: "msg", text, incoming: true, ...via !== undefined && { via } });
 const who = () => boxes().filter(b => b.cls.includes("entry")).map(b => b.querySelector(".who").textContent);
-(async () => {
   LOG = [you("1", "a", "telegram"), you("2", "b"), you("3", "c", 7), you("4", "d", { a: 1 }), you("5", "e", "x".repeat(41)), you("6", "f", ""), { ts: "7", from: "lead", kind: "msg", text: "g", via: "telegram" }];
   await loadLog();
   const out = [who()];
   plug.list = [{ id: "telegram", name: "Telegram" }];  // the names come after the first draw
-  boxes()[0].querySelector(".who").children.forEach(paintVia);
+  [...boxes()[0].querySelector(".who").children].forEach(paintVia);
   out.push(who()[0]);
   // one more from the phone while you read further up, with words in the box
   LOG = [...LOG, ...Array.from({ length: 20 }, (_, i) => you(`8${i}`, "old"))]; await loadLog();
@@ -626,11 +620,8 @@ const who = () => boxes().filter(b => b.cls.includes("entry")).map(b => b.queryS
   out.push([who().at(-1), log.scrollTop, pinned, unseen, $("msg").value, sentBodies.length]);
   const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
   queueOpen = true; drawQueue([{ from: "you", ts: "1", text: "x", via: "telegram" }, { from: "you", ts: "2", text: "y" }]);
-  out.push(els.queue.kids[1].kids.map(li => text(li.kids[0])));
-  console.log(JSON.stringify(out));
-})();
-"""
-        first, named, live, queued = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+  out.push(els.queue.kids[1].kids.map((li, i) => text(li.kids[0]).replace(time(String(i + 1)), "T")));
+  return out;""")
         self.assertEqual(first, ["you via telegram", "you", "you", "you", "you", "you", "lead"])
         self.assertEqual(named, "you via Telegram")
         self.assertEqual(live, ["you via Telegram", 0, False, True, "half typed", 0])
@@ -757,7 +748,7 @@ const out = {};
         self.assertEqual(out["none"], {})
         self.assertEqual(out["settings"], [1, "w", False])
         # where the page fires them: on a draft or reply change, after a members poll, on a send, on the 3 s timer
-        chat, rail, html = ((ROOT / f).read_text() for f in ("chat.js", "rail.js", "index.html"))
+        chat, rail, html = chat_text(), (ROOT / "rail.js").read_text(), (ROOT / "index.html").read_text()
         self.assertEqual(chat.count("plugLeave()"), 4)  # swapDraft, setReply; composerCheck; plus its definition
         self.assertEqual(chat.count("composerCheck()"), 3)  # defined; drawn by render() and drawShut(): `leave` once when the composer goes from open to closed
         self.assertIn('plugEmit("members");', chat)

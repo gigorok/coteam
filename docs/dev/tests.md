@@ -19,6 +19,8 @@ How to run the tests is in AGENTS.md.
     unless the test takes it with `fake.error()`, which gives the line's text; reading `$("err")` doesn't count.
   - The route and the polls don't start by themselves. There is no layout or CSS: a test sets the sizes it needs, and looks are
     checked in a browser (AGENTS.md). What the DOM lacks throws: add it to `page.js`.
+  - A test of the chat's log puts `LOG_PAGE` (base.py) before its `js`: a fake log server and 50 px a line. One that must read the
+    chat's source takes `chat_text()`, not one file.
   - Many tests still cut functions out of the source. When one breaks and you are there anyway, move it to `self.page`.
 - Tests run git with no global or system config (set at the top of `tests/base.py`): a developer's global hooks
   cost ~0.2 s per commit. Wait with `wait_for`, not a fixed sleep; sleep only to check that nothing happens.
