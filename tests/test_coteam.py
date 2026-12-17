@@ -17464,7 +17464,9 @@ console.log(JSON.stringify(out));
     def test_talk_the_two_minutes_count_from_the_question_asked_again(self):
         mod = self.program_module("talk")
         clock = [100.0]
-        mod.time.monotonic = lambda: clock[0]
+        patch = unittest.mock.patch.object(mod.time, "monotonic", lambda: clock[0])  # the whole process's time module: put back
+        patch.start()
+        self.addCleanup(patch.stop)
         talk = mod.Talk("", "")
         talk.id = "t"
         talk.order = {"id": "o1", "team": "website", "lang": "en", "read_say": "All of it?", "shown": {"id": "o1"}, "until": 101.0}
