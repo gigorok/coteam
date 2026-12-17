@@ -18,6 +18,8 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; go on talking meanwhile. With the assistant
   in the middle of something else, Talk says your question waits. Three questions can be out at once.
+- It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
+  it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
@@ -26,7 +28,7 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
+errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
@@ -48,8 +50,14 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
   these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
   sends its new lead the work.
+- **What the assistant is told of the talk:** with an order or a look, your last three phrases before it and the orders sent meanwhile (not
+  what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
+  them. Small talk you never followed up doesn't reach it.
+- **What the talker is told of the chat:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
+- **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
+  which is cut from the chat and spoken as it is, what it needs from you too. An answer without it is retold by the talker, as other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
-- The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats.
+- The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
 
@@ -95,7 +103,8 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
   reply, so it can be up to 25 s late when `next` isn't being called.
-- Each turn of a lead is told as its own result, so two answers that are ready at once are two results.
+- Each turn of a lead is told as its own result, so two answers that are ready at once are two results. The assistant's result is its own
+  `<spoken>` sentences where it wrote them, else the talker's retelling: the items look the same.
 
 - `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
   and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one
