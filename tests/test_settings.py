@@ -134,7 +134,7 @@ class SettingsTest(CoteamTest):
         self.assertEqual((mod.awake_status(), starts()), ({"mode": "off", "active": False, "supported": True}, []))
         mod.save_config({"awake": "on"})
         mod.keep_awake()
-        proc = mod.views.AWAKE["proc"]
+        proc = mod.appconfig.AWAKE["proc"]
         mod.keep_awake()  # one child, not one per tick
         self.wait_for(lambda: starts(), "caffeinate to start")
         self.assertEqual(starts(), [[str(proc.pid), "-i", "-w", str(os.getpid())]])
@@ -166,7 +166,7 @@ class SettingsTest(CoteamTest):
             mod.keep_awake()
             mod.keep_awake()
         self.assertEqual(out.getvalue().count("keep awake:"), 1)
-        self.assertFalse(mod.views.awake_active())
+        self.assertFalse(mod.appconfig.awake_active())
 
     def test_keep_awake_first_check_at_server_start(self):
         starts = self.fake_caffeinate()
@@ -178,10 +178,10 @@ class SettingsTest(CoteamTest):
     def test_keep_awake_scan_skips_a_team_it_cannot_use(self):
         mod = load_coteam("coteam_awake_gone")
         mod.core.ROOT = self.root
-        with unittest.mock.patch.object(mod.views, "teams", lambda: [{"id": "gone"}, {"id": "main"}]):
+        with unittest.mock.patch.object(mod.appconfig, "teams", lambda: [{"id": "gone"}, {"id": "main"}]):
             mod.use_team("main")
             with mod.locked("lead.run"):
-                self.assertTrue(mod.views.anyone_working())
+                self.assertTrue(mod.appconfig.anyone_working())
 
     def test_keep_awake_api(self):
         starts = self.fake_caffeinate()

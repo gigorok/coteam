@@ -1244,19 +1244,19 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
 
     def test_no_plugin_call_starts_once_the_server_is_quitting(self):
         mod, _ = self.in_process()
-        with unittest.mock.patch.object(mod.plugins, "QUITTING", [1]):
+        with unittest.mock.patch.object(mod.plugin_run, "QUITTING", [1]):
             with self.assertRaisesRegex(mod.Err, "quitting"):
                 mod.plugin_call("anything", "speak", {})
-        self.assertEqual(mod.plugins.PLUGIN_CALLS, {})
+        self.assertEqual(mod.plugin_run.PLUGIN_CALLS, {})
 
     def feed_fields(self, **more):
         return {"team": "main", "team_name": "main", "member": "rita", "display": "Rita", "topic": None, "turn": "a" * 12, **more}
 
     def test_plugin_feed_is_cut_and_safe_with_several_writers(self):
-        from coteam_lib import core, plugins
-        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 4000):
+        from coteam_lib import core, plugin_turn
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugin_turn, "FEED_MAX", 4000):
             errors = []
-            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
+            add = lambda text: plugin_turn.feed_add(self.VOICE, self.feed_fields(), text)
 
             def writer(n):
                 try:
@@ -1271,32 +1271,32 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
                 t.join()
             self.assertEqual(errors, [])
             path = self.root / "feeds" / f"{self.VOICE}.jsonl"
-            ids = [i["id"] for i in plugins.feed_items(plugins.feed_text(path))]
+            ids = [i["id"] for i in plugin_turn.feed_items(plugin_turn.feed_text(path))]
             self.assertLessEqual(path.stat().st_size, 4000 + 400)  # cut near the bound
             self.assertEqual(ids, sorted(set(ids)))  # ids rise, none twice
             self.assertEqual(ids[-1], 240)  # none lost: every append took the next id, over the cuts
             self.assertEqual(ids, list(range(ids[0], 241)))
             # a cursor from before the cut gets what is left; a current one only what is new; the end is cut-proof
-            self.assertEqual(plugins.plugin_feed(self.VOICE, 0)["items"][0]["id"], ids[0])
-            self.assertEqual(plugins.plugin_feed(self.VOICE, ids[-1]), {"next": ids[-1], "items": []})
+            self.assertEqual(plugin_turn.plugin_feed(self.VOICE, 0)["items"][0]["id"], ids[0])
+            self.assertEqual(plugin_turn.plugin_feed(self.VOICE, ids[-1]), {"next": ids[-1], "items": []})
             add("after")
-            self.assertEqual([i["text"] for i in plugins.plugin_feed(self.VOICE, ids[-1])["items"]], ["after"])
-            self.assertEqual(plugins.plugin_feed(self.VOICE, 10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
-            self.assertEqual(plugins.plugin_feed(self.VOICE), {"next": 241})
+            self.assertEqual([i["text"] for i in plugin_turn.plugin_feed(self.VOICE, ids[-1])["items"]], ["after"])
+            self.assertEqual(plugin_turn.plugin_feed(self.VOICE, 10**6), {"next": 241, "items": []})  # a cursor past the end (the file was replaced)
+            self.assertEqual(plugin_turn.plugin_feed(self.VOICE), {"next": 241})
             # at most a page at a time; the next goes on from there
-            self.assertEqual(len(plugins.plugin_feed(self.VOICE, ids[0] - 1)["items"]), min(50, len(ids) + 1))
+            self.assertEqual(len(plugin_turn.plugin_feed(self.VOICE, ids[0] - 1)["items"]), min(50, len(ids) + 1))
             # a damaged or forged line is skipped (a nested value too), a wrong-typed field is none
             with open(path, "a") as f:
                 f.write('{"id": 300, "text": 5}\nnot json\n{"id": 301, "text": "ok", "team": 5, "topic": 7, "kind": 1}\n')
-            last = plugins.plugin_feed(self.VOICE, 241)["items"]
+            last = plugin_turn.plugin_feed(self.VOICE, 241)["items"]
             self.assertEqual([(i["id"], i["text"], i["team"], i["topic"], i["kind"]) for i in last], [(301, "ok", None, None, None)])
             # a plugin's feed is its own file: another's ids start at 1, and a bad id is no path
-            plugins.feed_add("other-plugin", self.feed_fields(), "x")
-            self.assertEqual(plugins.plugin_feed("other-plugin", 0)["items"][0]["id"], 1)
+            plugin_turn.feed_add("other-plugin", self.feed_fields(), "x")
+            self.assertEqual(plugin_turn.plugin_feed("other-plugin", 0)["items"][0]["id"], 1)
             for bad in ("", "../x", "a/b", "A", None, 5):
                 with self.assertRaises(core.Err):
-                    plugins.plugin_feed(bad)
-                plugins.feed_add(bad, self.feed_fields(), "x")  # best effort: nothing raised, nothing written
+                    plugin_turn.plugin_feed(bad)
+                plugin_turn.feed_add(bad, self.feed_fields(), "x")  # best effort: nothing raised, nothing written
             self.assertEqual(sorted(p.name for p in (self.root / "feeds").iterdir() if p.suffix == ".jsonl"), ["other-plugin.jsonl", f"{self.VOICE}.jsonl"])
 
     def test_plugin_feed_one_item_per_delivered_result(self):
@@ -1341,15 +1341,15 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(feed(), ["All done.", "All done.", "Later.", "All done.", "Codex said.", "All done."])
 
     def test_plugin_feed_survives_a_race_a_crash_and_a_held_lock(self):
-        from coteam_lib import core, plugins
+        from coteam_lib import core, plugin_turn
         feed = self.root / "feeds" / f"{self.VOICE}.jsonl"
-        add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(), text)
-        read = lambda after=None: plugins.plugin_feed(self.VOICE, after)
+        add = lambda text: plugin_turn.feed_add(self.VOICE, self.feed_fields(), text)
+        read = lambda after=None: plugin_turn.plugin_feed(self.VOICE, after)
         with unittest.mock.patch.object(core, "ROOT", self.root):
             add("one")
             add("two")
             # a read that races the cut is retried; one that keeps failing is an error, not an empty feed (the cursor stays)
-            real = plugins.open_safe
+            real = plugin_turn.open_safe
             tries = []
 
             def flaky(p, mode="w"):
@@ -1357,7 +1357,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
                 if len(tries) == 1:
                     raise core.Err("not a plain file")
                 return real(p, mode)
-            with unittest.mock.patch.object(plugins, "open_safe", flaky):
+            with unittest.mock.patch.object(plugin_turn, "open_safe", flaky):
                 self.assertEqual(read(1)["items"][0]["id"], 2)
             other = self.root / "alias"
             os.link(feed, other)  # a hard link: open_safe refuses it, for good
@@ -1379,13 +1379,13 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
             held, free = threading.Event(), threading.Event()
 
             def hold():
-                with plugins.locked(None, at=lock):
+                with plugin_turn.locked(None, at=lock):
                     held.set()
                     free.wait(2)
             holder = threading.Thread(target=hold)
             holder.start()
             held.wait()
-            with unittest.mock.patch.object(plugins, "FEED_WAIT", 0.2):
+            with unittest.mock.patch.object(plugin_turn, "FEED_WAIT", 0.2):
                 begun = time.monotonic()
                 add("late")
                 self.assertLess(time.monotonic() - begun, 1.5)
@@ -1396,14 +1396,14 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
             self.assertEqual([i["text"] for i in read(0)["items"]], ["one", "two", "after"])
 
     def test_plugin_feed_takes_any_text_and_never_fails_a_turn(self):
-        from coteam_lib import core, plugins
-        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugins, "FEED_MAX", 600):
-            add = lambda text: plugins.feed_add(self.VOICE, self.feed_fields(display="Ri ta"), text)
+        from coteam_lib import core, plugin_turn
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.object(plugin_turn, "FEED_MAX", 600):
+            add = lambda text: plugin_turn.feed_add(self.VOICE, self.feed_fields(display="Ri ta"), text)
             add("lone \ud800 and line break")
             add("two")
             for i in range(8):  # past the cut, which writes every line again
                 add(f"more {i} ")
-            items = plugins.plugin_feed(self.VOICE, 0)["items"]
+            items = plugin_turn.plugin_feed(self.VOICE, 0)["items"]
             ids = [i["id"] for i in items]
             self.assertEqual(ids, list(range(ids[0], 11)))  # a line each, no id twice
             self.assertEqual(items[-1]["display"], "Ri ta")
@@ -1412,8 +1412,8 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
             self.assertEqual([i["id"] for i in served], ids)
         with unittest.mock.patch.object(core, "ROOT", self.root):
             for what in (ValueError("bad"), UnicodeEncodeError("utf-8", "x", 0, 1, "bad")):
-                with unittest.mock.patch.object(plugins, "feed_items", side_effect=what):
-                    plugins.feed_add(self.VOICE, self.feed_fields(), "x")  # best effort: nothing raised
+                with unittest.mock.patch.object(plugin_turn, "feed_items", side_effect=what):
+                    plugin_turn.feed_add(self.VOICE, self.feed_fields(), "x")  # best effort: nothing raised
 
     def test_plugin_feed_after_blank_is_refused(self):
         self.background_api()
@@ -1424,7 +1424,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
 
     def test_plugin_turn_fields_are_checked_again(self):
         """Members write queue lines: what the page's route cleaned, run_turn checks again, and only manifest words reach the prompt."""
-        from coteam_lib import plugins
+        from coteam_lib import plugin_turn
         self.voice_plugin()
         self.voice_plugin(pid="off-one", cut="aside", on=False)
         self.plugin("no-turn", {"api": 1})
@@ -1432,12 +1432,12 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.coteam("hire", "rita", "--role", "r")
         self.background_api()
         parts = {"spoken-summaries": {"note": "n", "fields": {"lang": {"": "-", "*": "{value}"}, "gender": {"f": "F"}}}}
-        ask = plugins.asked_plugins
+        ask = plugin_turn.asked_plugins
         self.assertEqual(ask({"spoken-summaries": {"lang": "ru-RU", "gender": "f", "extra": "x", "x y": "z"}}, parts), {"spoken-summaries": {"lang": "ru-RU", "gender": "f"}})
         self.assertEqual(ask({"spoken-summaries": {"lang": "ru RU", "gender": ["f"]}, "off-one": {}, "no-turn": {}, 5: {}}, parts), {"spoken-summaries": {}})
         self.assertEqual([ask(v, parts) for v in (None, 5, "x", [], [1], {"spoken-summaries": 5}, {"spoken-summaries": None})],
                          [{}, {}, {}, {}, {}, {"spoken-summaries": {}}, {"spoken-summaries": {}}])
-        note = plugins.turn_note
+        note = plugin_turn.turn_note
         t = parts["spoken-summaries"]
         self.assertEqual(note({**t, "note": "a {lang} b {gender} c {nope}"}, {"lang": "ru", "gender": "f"}), "\n\na ru b F c {nope}")
         self.assertEqual(note({**t, "note": "{lang}|{gender}"}, {"gender": "q"}), "\n\n-|")  # no word: the "" text; one not listed: none
@@ -1495,7 +1495,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
 
     def test_two_plugins_at_once(self):
         """Notes of both, both tags cut from one answer (in either order), each text to its own feed; the same tag is one plugin's only."""
-        from coteam_lib import plugins
+        from coteam_lib import plugin_turn
         self.voice_plugin()
         self.voice_plugin(pid="other-voice", cut="aside")
         self.coteam("hire", "rita", "--role", "r")
@@ -1515,42 +1515,42 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         shown, = [e for e in self.get_api("/api/log/rita")["entries"] if e["kind"] == "msg" and e["from"] == "rita"]
         self.assertEqual(shown["text"], "echo: " + prompt)
         # either order at the end of a text, and a text of nothing else shows the first block's words
-        split = plugins.split_cuts
+        split = plugin_turn.split_cuts
         self.assertEqual(split("Hi\n\n<voice>a</voice>\n<aside>b</aside>\n", ["voice", "aside"]), ("Hi", {"aside": "b", "voice": "a"}))
         self.assertEqual(split("Hi\n\n<aside>b</aside>\n<voice>a</voice>", ["voice", "aside"]), ("Hi", {"voice": "a", "aside": "b"}))
         self.assertEqual(split("<aside>b</aside><voice>a</voice>", ["voice", "aside"]), ("b", {"voice": "a", "aside": "b"}))  # the first one's words
         self.assertEqual(split("<aside></aside><voice>a</voice>", ["voice", "aside"]), ("a", {"voice": "a", "aside": ""}))  # the first with words
         self.assertEqual(split("<aside></aside><voice> </voice>", ["voice", "aside"])[0], "<aside></aside><voice> </voice>")  # none has: the text
         shown, said = split("<voice>" + "w " * 900 + "</voice>", ["voice"])
-        self.assertEqual((shown, said["voice"]), (" ".join(["w"] * 900), " ".join(["w"] * 900)[:plugins.CUT_MAX]))  # whole on show, capped in the feed
+        self.assertEqual((shown, said["voice"]), (" ".join(["w"] * 900), " ".join(["w"] * 900)[:plugin_turn.CUT_MAX]))  # whole on show, capped in the feed
         self.assertEqual(split("Hi <voice>a</voice> and more", ["voice"]), ("Hi <voice>a</voice> and more", {}))
         self.assertEqual(split("Hi <voice>a</voice>", ["voice", "not a tag!", None, 5]), ("Hi", {"voice": "a"}))
-        self.assertEqual(plugins.hold_back("Hi <as", ["voice", "aside"]), "Hi ")
-        self.assertEqual(plugins.hold_back("Hi <voice>a</voice><aside>b", ["voice", "aside"]), "Hi ")
+        self.assertEqual(plugin_turn.hold_back("Hi <as", ["voice", "aside"]), "Hi ")
+        self.assertEqual(plugin_turn.hold_back("Hi <voice>a</voice><aside>b", ["voice", "aside"]), "Hi ")
 
     def test_a_note_is_filled_in_one_pass_and_bounded(self):
-        from coteam_lib import plugins
+        from coteam_lib import plugin_turn
         t = {"note": "{a}{b}{c}", "fields": {f: {"": "{a}{b}{c}" * 200} for f in "abc"}}
-        out = plugins.turn_note(t, {})
+        out = plugin_turn.turn_note(t, {})
         self.assertEqual(out, "")  # 3 * 1800 characters: no note
         t["fields"] = {f: {"": "{a}{b}{c}"} for f in "abc"}
-        self.assertEqual(plugins.turn_note(t, {}), "\n\n" + "{a}{b}{c}" * 3)  # what is put in is not looked at again
+        self.assertEqual(plugin_turn.turn_note(t, {}), "\n\n" + "{a}{b}{c}" * 3)  # what is put in is not looked at again
         t = {"note": "x {a} {b}", "fields": {"a": {"*": "[{value}]"}, "b": {"": "{a}"}}}
-        self.assertEqual(plugins.turn_note(t, {"a": "w-1"}), "\n\nx [w-1] {a}")
+        self.assertEqual(plugin_turn.turn_note(t, {"a": "w-1"}), "\n\nx [w-1] {a}")
 
     def test_hold_back_strips_each_tag_once(self):
-        from coteam_lib import plugins
-        self.assertEqual(plugins.hold_back("x" + "<voice>a</voice>" * 800, ["voice"]), "x" + "<voice>a</voice>" * 799)  # the last block only
-        self.assertEqual(plugins.hold_back("x<voice>a</voice><aside>b</aside>" * 3, ["voice", "aside"]), "x<voice>a</voice><aside>b</aside>" * 2 + "x")
+        from coteam_lib import plugin_turn
+        self.assertEqual(plugin_turn.hold_back("x" + "<voice>a</voice>" * 800, ["voice"]), "x" + "<voice>a</voice>" * 799)  # the last block only
+        self.assertEqual(plugin_turn.hold_back("x<voice>a</voice><aside>b</aside>" * 3, ["voice", "aside"]), "x<voice>a</voice><aside>b</aside>" * 2 + "x")
 
     def test_feed_waits_share_one_deadline(self):
-        from coteam_lib import core, plugins
+        from coteam_lib import core, plugin_turn
         with unittest.mock.patch.object(core, "ROOT", self.root):
             held, free = threading.Event(), threading.Event()
             ids = ("plug-a", "plug-b")
 
             def hold(pid):
-                with plugins.locked(None, at=plugins.feed_path(pid).with_name(f"{pid}.jsonl.lock")):
+                with plugin_turn.locked(None, at=plugin_turn.feed_path(pid).with_name(f"{pid}.jsonl.lock")):
                     held.set()
                     free.wait(5)
             os.makedirs(self.root / "feeds", exist_ok=True)
@@ -1562,7 +1562,7 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
             begun = time.monotonic()
             until = begun + 0.5
             for i in ids:
-                plugins.feed_add(i, self.feed_fields(), "late", until=until)
+                plugin_turn.feed_add(i, self.feed_fields(), "late", until=until)
             took = time.monotonic() - begun
             free.set()
             for th in threads:
@@ -1770,22 +1770,22 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.wait_for(lambda: self.run_view()["state"] == "running" and len(self.run_starts()) == n + 1, "the lock is free again")
 
     def test_a_plugins_program_waits_twice_as_long_each_time_up_to_ten_minutes(self):
-        from coteam_lib import core, plugins
+        from coteam_lib import core, plugin_run
         self.plugin("tg", {"api": 1, "run": True}, server_py="import sys\nsys.exit(1)\n")
         self.plugins_on({"tg": True})
-        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(plugins.RUNS, clear=True):
-            plugins.supervise(1)
-            r, waits = plugins.RUNS["tg"], []
+        with unittest.mock.patch.object(core, "ROOT", self.root), unittest.mock.patch.dict(plugin_run.RUNS, clear=True):
+            plugin_run.supervise(1)
+            r, waits = plugin_run.RUNS["tg"], []
             for n in range(9):
                 r.p.wait(20)
                 if n == 8:
                     r.started -= 61  # it had run well for a while: from the start again
-                soon = plugins.supervise(1)
+                soon = plugin_run.supervise(1)
                 waits.append(round(r.due - time.monotonic()))
                 self.assertLessEqual(soon, 10)  # it still looks every 10 s
                 self.assertEqual((r.state, r.p), ("waiting", None))
                 r.due = 0
-                plugins.supervise(1)
+                plugin_run.supervise(1)
             self.assertEqual(waits, [10, 20, 40, 80, 160, 320, 600, 600, 10])
             r.p.wait(20)
 
@@ -1865,9 +1865,9 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
                 self.assertEqual(next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita"), text, what)  # no note
         self.assertEqual(self.get_api(f"/api/plugin-feed?id={self.VOICE}"), {"next": 0})
         # a manifest that breaks in the middle of a turn's own check: the turn goes on without it
-        from coteam_lib import plugins
-        with unittest.mock.patch.object(plugins, "plugin_scan", side_effect=RuntimeError("boom")):
-            self.assertEqual(plugins.turn_plugins(), {})
+        from coteam_lib import plugin_turn
+        with unittest.mock.patch.object(plugin_turn, "plugin_scan", side_effect=RuntimeError("boom")):
+            self.assertEqual(plugin_turn.turn_plugins(), {})
 
 
 if __name__ == "__main__":

@@ -19,8 +19,12 @@ from . import core
 from .core import *
 from .settings import *
 from .roster import *
+from .topics import *
 from .messages import *
-from .turns import *
+from .plugin_run import *
+from .plugin_turn import *
+from .artifacts import *
+from .stop import *
 from .schedules import *
 from .teams import *
 from .views import *
