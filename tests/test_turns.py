@@ -643,6 +643,30 @@ class TurnsTest(CoteamTest):
         self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
         self.assertEqual(sum(e["text"] == "second report" and e["kind"] != "result" for e in self.log("rita")), 1)  # logged, though no text event said it
 
+    def test_an_error_before_a_good_answer_does_not_fail_the_turn(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "cody", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        mod = load_coteam("coteam_mod_err")
+        replies = lambda who: [e["text"] for e in self.log("lead") if e["from"] == who and e["kind"] == "reply"]  # noqa: E731
+        for who, text, answer, error in [("cody", "RECONNECT", "codex: RECONNECT", "Reconnecting... 1/5"),
+                                         ("cody", "LATENOTICE", "codex: LATENOTICE", "model at capacity"),
+                                         ("rita", "ERRFIRST", "second report", "echo: [from lead]\nERRFIRST")]:
+            before = len(replies(who))
+            self.coteam("say", who, text, COTEAM_MEMBER="lead")
+            self.wait_for(lambda: len(replies(who)) > before, f"{who}'s reply to {text}")
+            self.wait_idle(who)
+            log = self.log(who)
+            self.assertEqual(replies(who)[before:], [answer])
+            self.assertEqual([e for e in log if e["kind"] == "error"], [])
+            self.assertEqual([e["text"] for e in log if e["from"] == "coteam" and e["kind"] == "event"][-1], f"an error before the answer: {error}")
+            self.assertEqual(mod.log_turns(who, log, False)[-1]["outcome"], "done")
+        # still failures: nothing at all to say after the error, and a turn the CLI says failed
+        for text, failure in [("NOTEXT", "Reconnecting... 1/5"), ("TURNFAILED", "stream lost")]:
+            self.coteam("say", "cody", text, COTEAM_MEMBER="lead")
+            self.wait_for(lambda: f"(turn failed: {failure})" in replies("cody"), f"the failure reply to {text}")
+            self.wait_idle("cody")
+            self.assertEqual(mod.log_turns("cody", self.log("cody"), False)[-1]["outcome"], "failed")
+
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
         self.assertTrue(self.alive(int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))

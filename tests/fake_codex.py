@@ -67,10 +67,15 @@ for event in (
         {"type": "item.updated", "item": {"id": "p", "type": "todo_list", "items": [
             {"text": "Read the code", "completed": True}, {"text": "Fix it", "completed": False}]}},
         {"type": "gate"}] if "TODOS" in last else []),
+    # RECONNECT: a stream error the CLI gets over, then the answer. LATENOTICE: the error comes after the last message.
+    # NOTEXT: an error, no message at all. TURNFAILED: the turn fails after its message
+    *([{"type": "error", "message": "Reconnecting... 1/5"}] if "RECONNECT" in prompt or "NOTEXT" in prompt else []),
     # EARLYBLOCK: a message on the way with a spoken summary, then the answer without one
     *([{"type": "item.completed", "item": {"type": "agent_message", "text": "Starting on it.\n\n<voice>I am starting.</voice>"}}]
       if "EARLYBLOCK" in prompt else []),
-    {"type": "item.completed", "item": {"type": "agent_message", "text": "codex: " + last + ("\n\n<voice>Codex said.</voice>" if "VOICEBLOCK" in prompt else "") + ("\n\n<phone>Codex short.</phone>" if "SUMBLOCK" in prompt else "")}},
+    *([] if "NOTEXT" in prompt else [{"type": "item.completed", "item": {"type": "agent_message", "text": "codex: " + last + ("\n\n<voice>Codex said.</voice>" if "VOICEBLOCK" in prompt else "") + ("\n\n<phone>Codex short.</phone>" if "SUMBLOCK" in prompt else "")}}]),
+    *([{"type": "error", "message": "model at capacity"}] if "LATENOTICE" in prompt else []),
+    {"type": "turn.failed", "error": {"message": "stream lost"}} if "TURNFAILED" in prompt else
     {"type": "turn.completed", "usage": {"input_tokens": 2000 * turns, "cached_input_tokens": 1500 * turns, "output_tokens": 30 * turns}},
 ):
     if event["type"] == "gate":  # hold the turn until the test writes FAKE_GATE

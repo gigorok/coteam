@@ -301,6 +301,9 @@ class Turn:
         if text in self.results or self.stopped():  # a result still in the pipe after a Stop stays undelivered
             return
         self.results.append(text)
+        error = None  # an earlier one the CLI got over (Codex tells a real failure with no turn.completed): no failure
+        if self.error and text.strip():
+            error, self.error = self.error, None
         if value.strip() and value.strip() != self.answer.strip():  # the text events logged the rest
             self.log(self.name, value)
         # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
@@ -311,6 +314,8 @@ class Turn:
                 feed_cut(pid, self.name, self.m, self.msg, feed[cut], until)
         record_files(self.name, self.m["workdir"], self.written, text)
         self.reply(text or "(no answer)")
+        if error:
+            log_quietly(self.name, f"an error before the answer: {error}", **topic_tag(self.topic), **turn_tag(self.msg))
         if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
             try:
                 self.log(self.name, first_line(text.strip())[:200], "result", to=self.to)
