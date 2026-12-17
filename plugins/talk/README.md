@@ -1,7 +1,7 @@
 # Talk
 
 You speak, a fast model (through your Claude Code) answers at once from what coteam already knows, and real work goes to a
-team's lead as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
+team's lead, or to the member whose chat you have open, as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
 [personal assistant](../../README.md#personal-assistant). A question that takes a look at the code or files goes to the assistant at
 once, with no yes. Off until you switch it on on the Plugins page.
 
@@ -36,7 +36,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
   A yes begun over the reading, even over its last word, sends nothing, and so does one so close after it that the mic heard no quiet
   first (the browser's recognition can't tell: it judges only by what it hears after the reading). Neither does one that follows something you said which came to no
   words (a cough, noise, a failed transcription): what follows may be only the end of it.
-- After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
+- After hearing nothing twice the mic goes off; the answer to an order is still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
@@ -66,7 +66,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
   in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
   team (the assistant's sandbox is off).
-- The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
+- Whom it is for gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose lead or member is a new one by
   then (archived and restored, or made anew under the same id) is not sent.
 - An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
   these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
@@ -82,7 +82,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
   other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
-- The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats (the phrases sent along stay in the assistant's session).
+- The talk itself is saved nowhere. Orders, looks and answers are in the chats of those they went to (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
 
