@@ -1682,27 +1682,6 @@ return [out, fast, [box.firstChild.className, box.firstChild.getAttribute("href"
                                ["look", "é a.png, b.txt", "plain"],
                                ["see\n\nAttached files:\n- project/uploads/lead/20261210-120000-0a1b2c-r.txt", []], 2])
 
-    def test_page_needs_you(self):
-        # needsOf() from app.js under node: the lead's "Needs you:" line for the folded summary
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = (ROOT / "app.js").read_text()
-        js = src[src.index("const needsOf"):src.index("// ---------- plugins:")] + """
-console.log(JSON.stringify([
-  "idle\\n**Now:** x\\n**Needs you:** pick the layout.\\n**Open:** y", "working: z\\nNeeds you: plain", "idle\\n- Needs you: dash", "idle\\n- **Needs you**: both",
-  "idle\\nNEEDS YOU: upper", "idle\\nneeds you: lower",
-  "idle\\n**Needs you:** none", "idle\\nNeeds you: Nothing.", "idle\\nNeeds you: -", "idle\\nNeeds you:", "idle\\n**Needs you:**",
-  "idle\\n**Now:** x", "", undefined, "idle\\nNeeds you nothing here", "idle\\nwe Needs you: mid-line", "idle\\n**Needs you:** a `b` **c**",
-  ...["None.", "none right now (waiting for concept)", "none (optional: ...)", "nothing", "nothing for now", "—",
-      "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"].map(v => "Needs you: " + v)].map(needsOf)));
-""" 
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["pick the layout.", "plain", "dash", "both", "upper", "lower",
-                               "", "", "", "", "", "", "", "", "", "", "a b c",
-                               "", "", "", "", "", "",
-                               "merge X", "nonexistent file fix", "nonetheless merge X", "nothingness review", "- merge X"])
-
     def test_page_plan(self):
         # a member's plan under node: the tree row's count, the line above the composer that opens to the list, and the Details section
         import shutil

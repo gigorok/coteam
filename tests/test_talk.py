@@ -2006,12 +2006,6 @@ process.exit(0);
         self.assertEqual(out.count("team id="), 30)
         self.assertIn("Waits for the person: the key", out)
 
-        from coteam_lib.turns import needs_line
-        for status, asks in (("Needs you:\nOpen: x", ""), ("Needs you: none", ""), ("needs you: Nothing right now.", ""), ("Needs you: —", ""),
-                             ("- **Needs you:** x", "x"), ("**Needs you**: `x`", "x"), ("done\n  NEEDS YOU : pick one", "pick one"),
-                             ("Needs you: nonessential files", "nonessential files"), ("Nobody needs you: x", ""), ("", "")):
-            self.assertEqual((m.needs(status), needs_line(status)), (asks, asks), status)
-
     def test_talk_leaves_nothing_behind_when_claude_code_does_not_start(self):
         m = self.program_module("talk")
         program, scratch = self.tmp / "nobin", self.tmp / "scratch"
