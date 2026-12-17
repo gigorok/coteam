@@ -322,7 +322,7 @@ def run_turn(name, msg):
             if line != needed:
                 needed = line
                 if line:
-                    feed_event("needs", name, m, None, line)
+                    feed_event("needs", name, m, msg, line)
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
     unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
 

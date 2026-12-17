@@ -91,7 +91,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
-| a result with `"look": true` too | it answers a look; also what Talk says when a look got no answer (stopped, failed, removed from the queue) |
+| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) |
 
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
   reply, so it can be up to 25 s late when `next` isn't being called.

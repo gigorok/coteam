@@ -16988,6 +16988,19 @@ console.log(JSON.stringify(out));
         self.assertEqual({(i["look"], i["team"], i["team_name"]) for i in result}, {(True, "assistant", "assistant")})
         self.assertNotIn("looking", self.talk("next"))
 
+    def test_talk_tells_a_look_that_left_only_a_needs_you_line(self):
+        self.talk_on()
+        self.coteam("new-team", "assistant")
+        self.heard("LOOK VOICEFAIL STATUS[Needs you: pick a colour]")  # the turn fails: no answer, a changed line
+        result = self.listen(result=True)
+        self.assertEqual({(i["result"], i["look"], i["team"]) for i in result}, {(True, True, "assistant")})
+        self.assertFalse([s for s in self.said(result) if "no answer" in s], result)
+        self.assertNotIn("looking", self.talk("next"))
+        [told] = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
+        self.assertIn("Needs you: pick a colour", told)
+        [item] = map(json.loads, (self.root / "feeds" / "talk.jsonl").read_text().splitlines())
+        self.assertEqual((item["kind"], item["turn"]), ("needs", self.orders_in("assistant")[0]["turn"]))
+
     def test_talk_takes_no_look_with_an_order_or_from_an_answer(self):
         self.talk_on()
         self.coteam("new-team", "assistant")
@@ -17033,6 +17046,24 @@ console.log(JSON.stringify(out));
                 return {"next": int(path.rsplit("=", 1)[1]) + 1, "items": pages.pop(0) if pages else []}
             return {"next": 0}
         return api, overview
+
+    def test_talk_goes_by_the_lead_where_its_queue_cant_be_read(self):
+        def broken(path, body=None):
+            if path.startswith("/api/queue/"):
+                raise m.Failed("can't read the queue")
+        api, overview = self.assistant_api([], broken)
+        m, talk, tid = self.talk_module(api)
+        talk.call("say", {"talk": tid, "text": "where is it"})
+        talk.look(talk.question, overview)
+        talk.question = None  # no worker here
+        lead = overview["teams"][0]["members"][0]
+        for state in ("working", "queued"):  # it may be the look's: still out
+            lead["state"] = state
+            talk.poll(tid, talk.cursor)
+            self.assertEqual((list(talk.looks), list(talk.told)), (["aaaa"], []), state)
+        lead["state"] = "idle"
+        talk.poll(tid, talk.cursor)
+        self.assertEqual((talk.looks, [i.get("say") for i in talk.told][0]), ({}, m.SAY["en"]["nolook"]))
 
     def test_talk_follows_a_look_by_its_turn_and_not_the_assistant(self):
         def answer(turn, text):
