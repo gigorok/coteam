@@ -15,19 +15,28 @@ from .stop import turn_topic
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
 
 
-def draft(name, topic=None):
-    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it. Only while the CLI's pid file exists: a draft left by a
-    crash can't show in the moment between a new drainer taking the run lock and its turn clearing it."""
+def live_file(name, what, limit):
+    """The JSON a running turn keeps in logs/<name>.<what>.json, or None: no CLI on record (a file left by a crash counts for
+    nothing, also between a new drainer taking the run lock and its turn clearing it), over `limit` bytes, or damaged.
+    The member can write it: check the shape."""
     if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
         return None
     try:
-        with open_safe(path("logs", f"{name}.draft.json"), "rb") as f:
-            raw = f.read(DRAFT_MAX + 1)
-        d = json.loads(raw) if len(raw) <= DRAFT_MAX else None
-        ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64  # the member can write it
+        with open_safe(path("logs", f"{name}.{what}.json"), "rb") as f:
+            raw = f.read(limit + 1)
+        return json.loads(raw) if len(raw) <= limit else None
+    except (OSError, Err, ValueError, RecursionError):  # a deeply nested file overflows the parser's stack
+        return None
+
+
+def draft(name, topic=None):
+    """The answer a running turn is writing so far ({text, ts}), or None; topic: only if the turn is in it."""
+    d = live_file(name, "draft", DRAFT_MAX)
+    try:
+        ok = isinstance(d["text"], str) and isinstance(d["ts"], str) and len(d["ts"]) <= 64
         # the file's own topic and turn id: the next turn may have started, and a move since the draft began puts it elsewhere
         return {"text": d["text"][-20000:], "ts": d["ts"]} if ok and (not topic or eff_topic(d, read_moves(name)) == topic) else None
-    except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):  # a deeply nested file overflows the parser's stack
+    except (OSError, Err, ValueError, KeyError, TypeError, RecursionError):
         return None
 
 

@@ -45,40 +45,22 @@ def background(name):
 
 
 def plan(name):
-    """The running turn's checklist ([] if none), under the same conditions as draft(): a left-over file counts for nothing."""
-    if not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return []
-    try:
-        with open_safe(path("logs", f"{name}.plan.json"), "rb") as f:
-            raw = f.read(DRAFT_MAX + 1)  # 100 steps of 200 characters fit, even all emoji
-        return plan_steps((s.get("text"), s.get("status")) for s in json.loads(raw)) if len(raw) <= DRAFT_MAX else []  # the member can write it
-    except (OSError, Err, ValueError, TypeError, AttributeError, RecursionError):
+    """The running turn's checklist ([] if none)."""
+    try:  # 100 steps of 200 characters fit in DRAFT_MAX, even all emoji
+        return plan_steps((s.get("text"), s.get("status")) for s in live_file(name, "plan", DRAFT_MAX) or [])
+    except (ValueError, TypeError, AttributeError, RecursionError):
         return []
 
 
 def out_tokens(name, m):
-    """Output tokens the running turn has generated, or None (not working, nothing from the model yet, Codex). Like plan(),
-    only with a CLI on record, and shape-checked: the member can write the file."""
-    if m.get("cli", "claude") != "claude" or not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return None
-    try:
-        with open_safe(path("logs", f"{name}.tokens.json"), "rb") as f:
-            n = json.loads(f.read(64))
-    except (OSError, Err, ValueError, RecursionError):
-        return None
+    """Output tokens the running turn has generated, or None (not working, nothing from the model yet, Codex)."""
+    n = live_file(name, "tokens", 64) if m.get("cli", "claude") == "claude" else None
     return n if type(n) is int and 0 <= n < 10 ** 12 else None
 
 
 def compacting(name, m):
-    """When the running turn's compaction began (ISO time), or None: no compaction, not working, Codex. Like out_tokens(),
-    only with a CLI on record, and shape-checked: the member can write the file."""
-    if m.get("cli", "claude") != "claude" or not busy(name) or read_pid(run_file(f"{name}.pid")) is None:
-        return None
-    try:
-        with open_safe(path("logs", f"{name}.compacting.json"), "rb") as f:
-            t = json.loads(f.read(100))
-    except (OSError, Err, ValueError, RecursionError):
-        return None
+    """When the running turn's compaction began (ISO time), or None: no compaction, not working, Codex."""
+    t = live_file(name, "compacting", 100) if m.get("cli", "claude") == "claude" else None
     try:
         datetime.strptime(t, "%Y-%m-%dT%H:%M:%S+00:00")  # what now() writes, and a real date
     except (TypeError, ValueError):
