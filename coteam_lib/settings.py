@@ -21,6 +21,10 @@ def clean_settings(changes, stored_repo=None):
         if k not in SETTINGS:
             raise Err(f"unknown setting {k}")
         v = (v or "").strip()
+        try:
+            v.encode()  # a lone surrogate (half an emoji, cut by a paste) would be saved and then break every turn
+        except UnicodeEncodeError:
+            raise Err(f"{k} has a broken character (half an emoji?): paste it again") from None
         if k == "name" and (not v or len(v) > 60 or not v.isprintable()):
             raise Err("name must be 1 to 60 characters on one line")
         if k == "character" and (len(v) > 1000 or "\0" in v):
