@@ -14,7 +14,7 @@ NEEDS = [
     # nothing is asked
     ("**Needs you:** none", ""), ("**Needs you:** none.", ""), ("Needs you: None.", ""), ("Needs you: `none`", ""), ("Needs you: none (all done)", ""),
     ("Needs you: none right now (waiting for concept)", ""), ("Needs you: none (optional: ...)", ""), ("Needs you: nothing", ""),
-    ("needs you: Nothing right now.", ""), ("Needs you: nothing for now", ""), ("Needs you: -", ""), ("Needs you: —", ""), ("Needs you: —.", ""),
+    ("needs you: Nothing right now.", ""), ("Needs you: nothing for now", ""), ("Needs you: -", ""), ("Needs you: —", ""), ("Needs you: —.", ""), ("Needs you: .", ""),
     # an empty value, or no line at all; the next line is not the value
     ("Needs you:", ""), ("**Needs you:**", ""), ("Needs you:\nOpen: x", ""), ("idle\n**Now:** x", ""), ("idle", ""), ("", ""),
     # words that only start like "none", and a value with a dash of its own
@@ -22,7 +22,7 @@ NEEDS = [
     ("Needs you: nonexistent file fix", "nonexistent file fix"), ("Needs you: nonetheless merge X", "nonetheless merge X"),
     ("Needs you: nothingness review", "nothingness review"), ("Needs you: - merge X", "- merge X"),
     # not the label: inside a sentence or backticks, no colon, two spaces, another bullet or a quote
-    ("we Needs you: mid-line", ""), ("It needs you: no", ""), ("Nobody needs you: x", ""), ("`Needs you:` x", ""), ("Needs you nothing here", ""),
+    ("we Needs you: mid-line", ""), ("It needs you: no", ""), ("Nobody needs you: x", ""), ("`Needs you:` x", ""), ("Needs you to merge", ""),
     ("Needs  you: x", ""), ("* Needs you: x", ""), ("> Needs you: x", ""),
     # code blocks are not told apart
     ("```\nNeeds you: in a block\n```", "in a block"),
