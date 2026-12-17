@@ -112,58 +112,71 @@ def unmark(text):
     return TALK_MARK.sub("(quoted ", text) if core.TEAM == "assistant" else text
 
 
+def plugin_asks(name, msg, prompt, to):
+    """{id: (its turn part, the fields' words)} of the plugins whose note this turn's prompt gets. `to`: who the answer is for."""
+    if SLASH.match(prompt):  # a slash command: anything added would become its arguments
+        return {}
+    try:
+        parts, asked = turn_plugins(), {}
+        # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
+        # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
+        if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
+            asked = asked_plugins(msg.get("plugins"), parts)
+        if to == "you":
+            asked = with_always(asked, parts, name == "lead" and core.TEAM == "assistant")
+        return {pid: (parts[pid], given) for pid, given in asked.items()}
+    except Exception:  # nothing in a plugin may fail a turn
+        return {}
+
+
+def build_prompt(name, msg, topic, to):
+    """What the member is told, the message and coteam's notes after it, and what the answer is then read for:
+    (prompt, {plugin id: the tag whose block its feed gets, or None}, the tags cut from every answer, whether the member was
+    asked to file the message). The roster gets the tags too, and loses the last suggestion."""
+    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
+    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
+    # turn that answers the human has the `always` ones too (`"assistant"`: the assistant lead's only); each adds its note, and the tags the member was ever asked for
+    # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
+    # turned off or gone).
+    asked = plugin_asks(name, msg, prompt, to)
+    feeds = {pid: part.get("cut") for pid, (part, _) in asked.items()}
+    new = [cut for cut in feeds.values() if cut]
+    with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
+        r[name]["suggestion"] = ""
+        cuts = cut_tags(r[name].get("cuts"))
+        if new:
+            r[name]["cuts"] = cuts = list(dict.fromkeys([*cuts, *new]))
+    # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
+    topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
+    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
+    if offered:
+        here = next((t for t in topics if t["id"] == topic), None)
+        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
+                                   where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
+    for part, given in asked.values():
+        prompt += turn_note(part, given)
+    if msg.get("look") is True:
+        prompt += LOOK_NOTE
+    if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
+            and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
+        # round brackets: a "]" in a phrase would end the note early
+        prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
+    return prompt, feeds, cuts, offered
+
+
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
     topic = topic_id(msg.get("topic"))
     tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
-    prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
-    prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
-    prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
     to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
-    # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
-    # turn that answers the human has the `always` ones too (`"assistant"`: the assistant lead's only); each adds its note, and the tags the member was ever asked for
-    # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
-    # turned off or gone).
-    parts, asked = {}, {}
-    if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
-        try:
-            parts = turn_plugins()
-            # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
-            # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
-            if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
-                asked = asked_plugins(msg.get("plugins"), parts)
-            if to == "you":
-                asked = with_always(asked, parts, name == "lead" and core.TEAM == "assistant")
-        except Exception:  # nothing in a plugin may fail a turn
-            parts, asked = {}, {}
-    new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
-    with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
-        r[name]["suggestion"] = ""
-        if new:
-            r[name]["cuts"] = cuts = list(dict.fromkeys([*cut_tags(r[name].get("cuts")), *new]))
-        else:
-            cuts = cut_tags(r[name].get("cuts"))
-    # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
-    topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
-    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
+    prompt, feeds, cuts, offered = build_prompt(name, msg, topic, to)
     picked = False  # the filing is settled
-    if offered:
-        here = next((t for t in topics if t["id"] == topic), None)
-        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
-                                   where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
-    for pid, given in asked.items():
-        prompt += turn_note(parts[pid], given)
-    look = msg.get("look") is True
-    if look:
-        prompt += LOOK_NOTE
-    if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
-            and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
-        # round brackets: a "]" in a phrase would end the note early
-        prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
@@ -173,7 +186,7 @@ def run_turn(name, msg):
     todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
     env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
            **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
-           "COTEAM_LOOK": "1" if look else "",
+           "COTEAM_LOOK": "1" if msg.get("look") is True else "",
            "PATH": turn_path()}
     needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
 
@@ -363,9 +376,9 @@ def run_turn(name, msg):
                     # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
                     # before one says nothing, and a block said on the way and repeated by the result isn't twice
                     until = time.monotonic() + FEED_WAIT  # one wait for all of this result's writes
-                    for pid in asked:
-                        if feed.get(parts[pid].get("cut")):
-                            feed_cut(pid, name, m, msg, feed[parts[pid]["cut"]], until)
+                    for pid, cut in feeds.items():
+                        if feed.get(cut):
+                            feed_cut(pid, name, m, msg, feed[cut], until)
                     record_files(name, m["workdir"], written, text)
                     reply(text or "(no answer)")
                     if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
