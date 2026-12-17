@@ -166,9 +166,11 @@ export default function (coteam) {
       // loud: when it was last; asked: when words were last asked for (before the first time: when speech began);
       // run, first: the loud looks in a row and when they began; wanted: whether the meter stopped the recording, as any other end would send half a dictation
       let loud = 0, asked = 0, wanted = false, run = 0, first = 0;
-      let low = 0, still = false;  // the quiet looks in a row; whether there has been quiet (not when speech was going as this recording began)
+      // the quiet looks in a row and when they began; still: when the last quiet run before the speech began (0: none, so speech was going
+      // as this recording began), and nothing from before it is sent with `keep`
+      let low = 0, since = 0, still = 0;
       const words = async () => {  // of all that is recorded so far
-        const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }), lent?.keep ? Math.max(0, (first - began) / 1000 - LEAD) : 0);
+        const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }), lent?.keep ? Math.max(0, (first - began) / 1000 - LEAD, (still - began) / 1000) : 0);
         if (me.off) return "";  // cancelled: not sent
         const prompt = coteam.members().join(", ").slice(0, 500);  // so it spells their names
         return (await coteam.call("transcribe", { audio, lang: micLang(), prompt })).text.trim();
@@ -216,10 +218,11 @@ export default function (coteam) {
         // speech begins once the level has held for a few looks in a row (record()'s onset), and goes on at LOUD
         const need = !loud && lent?.onset?.() || { level: LOUD, ticks: 1 };
         const level = Math.hypot(...samples) / Math.sqrt(samples.length);
-        if (level > LOUD) low = 0; else if (++low >= STILL) still = true;
+        if (level > LOUD) low = 0;
+        else { if (!low++) since = now; if (low >= STILL && !loud) still = since; }
         if (level > need.level && now - began > (lent?.keep ? DEAF : 0)) {
           if (!run++) first = loud ? first : now;
-          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me, still); }
+          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me, !!still); }
         } else run = 0;
         if (lent?.aside && holds() !== holding) hold();
         if (loud ? now - loud > (lent?.ms ?? PAUSE) || now - began > LONGEST : !run && now - began > NOBODY) { clearInterval(timer); wanted = true; rec.stop(); }

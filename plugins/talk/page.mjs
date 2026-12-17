@@ -128,6 +128,10 @@ export default function (coteam) {
   }
   const needs = (s, what) => pause(s, `Talk needs the ${what} plugin: switch it on on the Plugins page.`, true);
   function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk."); s.chat = true; }
+  // never beside the chat's mic or Conversation
+  function watch(mic) {
+    if (mic && mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }
+  }
 
   function openTalk(s, again) {
     const p = s.id = (async () => {
@@ -155,6 +159,7 @@ export default function (coteam) {
     Object.assign(s, { paused: "", chat: false, answering: false }); set(note, "");
     voice()?.hush();
     ears()?.wake?.();  // still in the click, though the first recording waits for `open`
+    watch(ears());  // the chat's mic may start before `open` answers: it pauses Talk then too
     if (!s.id) openTalk(s);
     record(s);
   }
@@ -164,7 +169,7 @@ export default function (coteam) {
     if (gone) return needs(s, gone);
     if (!s.talk) return;  // not before there is an assistant to talk to
     const mic = ears();
-    if (mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }  // never beside the chat's mic or Conversation
+    watch(mic);
     // spoken: speech has begun; order: the one a spoken yes may send; quiet: nothing of Talk's went on all along; text: its words, once written
     // a spoken yes sends an order only from a recording that began after its read-back was played to the end
     const r = s.rec = { ctl: new AbortController(), spoken: false, order: s.order?.read ? s.order : undefined, quiet: true, text: null };
@@ -286,7 +291,7 @@ export default function (coteam) {
   }
   // The program has another Talk, or none: nothing of this one's answers or orders is left.
   function over(s, why) {
-    stopRec(s); if (s.sound) voice()?.hush(); setOrder(s, null);
+    stopRec(s); ears()?.release?.(); if (s.sound) voice()?.hush(); setOrder(s, null);  // the mic isn't live while Talk reconnects
     Object.assign(s, { id: null, talk: null, looking: null, min: 0, max: 0, answering: false });
     if (why !== "closed") return pause(s, "Talk was opened in another window. Press Listen to take it back.");
     if (++s.reopens > 3) return pause(s, "Talk's program keeps restarting. Press Listen to try again.");

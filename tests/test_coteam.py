@@ -8889,6 +8889,28 @@ console.log(JSON.stringify(out));
 """)
         self.assertEqual(out, [False, False, True])
 
+    def test_voice_input_record_sends_nothing_from_before_the_quiet(self):
+        # the half second sent from before the speech must not reach back over a quiet into what was said earlier; one quiet look, and
+        # a soft start under LOUD, cut nothing of the first word
+        out = self.voice_page(r"""
+const cuts = [];
+globalThis.AudioContext.prototype.decodeAudioData = async () => ({ duration: 10 });
+globalThis.OfflineAudioContext.prototype.createBufferSource = () => ({ connect() {}, start: (at, from) => cuts.push(from) });
+const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
+nav.mediaDevices = { getUserMedia: () => gum() };
+reply = async () => ({ text: "x" });
+const one = async (need, ...runs) => {
+  const got = api.record({ keep: true, onset: () => need }); await settle();
+  for (const [level, ms] of runs) run(level, ms);
+  run(0, 2000); await got;
+};
+await one(undefined, [0.5, 200], [0, 200], [0.5, 300]);  // sound at the start, quiet, speech
+await one({ level: 0.025, ticks: 3 }, [0, 1000], [0.5, 200], [0, 100], [0.5, 300]);  // a short word and one quiet look before the speech
+await one(undefined, [0, 1000], [0.009, 500], [0.5, 300]);  // a soft start
+console.log(JSON.stringify(cuts.map(c => Math.round(c * 10) / 10)));
+""")
+        self.assertEqual(out, [0.3, 0.9, 1.1])
+
     def test_voice_input_record_given_up_leaves_no_recorder(self):
         # an aborted record({keep}) stops its recorder, or they would pile up on the open stream; what it recorded is dropped
         out = self.voice_page(r"""
@@ -9174,6 +9196,30 @@ process.exit(0);
         self.assertEqual(out["not"], [False, True, "Order not sent to Website."])
         self.assertEqual(out["late"], [True, ["Assistant: Not sent: no answer.", "Order not sent: no answer in time."]])
         self.assertEqual(out["gone"], [True, "that order is no longer waiting"])
+
+    def test_talk_chat_mic_before_open_answers_pauses_it(self):
+        out = self.talk_page(r"""
+const out = {}; let opened;
+reply.open = () => new Promise(r => opened = r);
+button.onclick(); await settle(); out.watching = uses.length;
+uses[0](); opened({ talk: "T1" }); await settle(); await fire();
+out.after = [records.length, state(), note()];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"watching": 1, "after": [0, "Paused", "The chat is using the microphone. Press Listen to go on with Talk."]})
+
+    def test_talk_releases_the_mic_while_it_reconnects(self):
+        out = self.talk_page(r"""
+const out = {}; let opened;
+button.onclick(); await settle(); const before = mic.released;
+reply.open = () => new Promise(r => opened = r);
+await push({ over: "closed" }); out.closed = [mic.released - before, live(), records.length];
+opened({ talk: "T2" }); await settle(); await fire(); out.again = [records.length, live()];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"closed": [1, 0, 1], "again": [2, 1]})
 
     def test_talk_yes_needs_the_read_back_heard(self):
         out = self.talk_page(r"""
