@@ -11294,12 +11294,14 @@ exec(compile(code, "silero", "exec"), {})
         tg.write("x", user=7, reply_to_message={"text": "я" * 200000})
         for _ in range(12):
             tg.write("я" * 4096, user=7)
-        tg.write("after the pile", thread=1)
+        pile = tg.write("after the pile", thread=1)
         p, lines = run()
         self.wait_for(lambda: said() == ["after the pile"], "the pile")
         self.assertEqual({c[1]["limit"] for c in tg.method("getUpdates")}, {10})
         self.assertFalse([x for x in lines if "damaged" in x], lines)
         # the place can't be saved: said, reading goes on, nothing twice; nor does an odd update end it
+        # asked for what follows the pile: the program is done saving, so offset.tmp is free to plant
+        self.wait_for(lambda: any(c[1]["offset"] == pile + 1 for c in tg.method("getUpdates")), "the pile's place saved")
         (data / "offset.tmp").mkdir()
         tg.write("one", thread=1)
         self.wait_for(lambda: said()[-1] == "one", "one")
