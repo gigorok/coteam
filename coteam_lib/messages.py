@@ -106,7 +106,7 @@ def via_tag(msg):
 
 
 def said_lines(v):
-    """A queue line's or page's `said` (what was said aloud before the message, see SAID_NOTE) -> one-line strings, the last
+    """A queue line's or page's `said` (what was said or sent to the phone before the message, see SAID_NOTE) -> one-line strings, the last
     SAID_MAX; anything else is none."""
     return [" ".join(s.split())[:600] for s in v[-SAID_MAX:] if isinstance(s, str) and s.strip()] if isinstance(v, list) else []
 
@@ -188,7 +188,7 @@ def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None,
     manifest names, go on the queue line, and anything else is dropped (the message is worth more than the extras). via: the
     plugin that sends it for the human (see via_tag); only one that is on. look: a question to look into and change nothing for
     (Talk's, passed on with no yes), so only for the personal assistant; its turn gets LOOK_NOTE and COTEAM_LOOK. said: what was
-    said aloud before it, for the personal assistant only (else dropped): added to its prompt as data, not to the chat."""
+    said or sent to the phone before it, for the personal assistant only (else dropped): added to its prompt as data, not to the chat."""
     if look and (core.TEAM != "assistant" or name != "lead"):
         raise Err("only the personal assistant can be asked to look")
     if look and text.lstrip().startswith("/"):

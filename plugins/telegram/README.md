@@ -1,7 +1,7 @@
 # Telegram
 
 Brings your [personal assistant](../../README.md#personal-assistant) to your phone, through a Telegram bot of your own: what it answers and
-what it needs from you comes there, and what you write to the bot goes to it. Nothing of your other teams is sent. It needs the assistant set
+what it needs from you comes there, as does what any other team needs from you, and what you write to the bot goes to it. It needs the assistant set
 up. Off until you switch it on on the Plugins page.
 
 **What that means:** whoever holds your unlocked phone, or gets into your Telegram account, can give your assistant orders, and the assistant
@@ -25,12 +25,14 @@ Once the id is set, what is written to the bot is read as below. To see your id 
 ## What is sent, and who can read it
 
 - `Needs you: <line>`: the assistant's `Needs you:` line, as it is written.
+- `<team> needs you: <line>`: another team's lead's `Needs you:` line, when a turn changes it; it takes no model turn and no tokens. **So the
+  words of every team's "Needs you" go to Telegram.** Nothing else of those teams is sent.
 - **A short summary of each of the assistant's answers** (up to 1,000 characters), which it writes for the phone. An answer to a message you
   sent with [Spoken summaries](../spoken-summaries/README.md) reading aloud has the spoken one instead.
 - Where an answer has no summary, **the beginning of the answer**, as one plain line of about 200 characters: its first prose, passing over a
   report's lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images. With neither (only code, say) it is `answered`.
 
-A team the assistant sends your order to answers in its own chat: nothing of it reaches the phone unless the assistant tells you.
+A team the assistant sends your order to answers in its own chat: of that only its `Needs you:` reaches the phone, unless the assistant tells you.
 
 **It costs some tokens:** each of the assistant's turns that answers you gets a note asking for the summary (about 90 tokens), and the summary
 is a few dozen words of output. Both stay in its session; the chat doesn't show them. No other team is asked, and no extra model call is made.
@@ -46,7 +48,10 @@ comes back as a normal message.
 - **👀 on your message** means coteam has it. Not that the assistant has read it: a busy one takes it next, and over its spend cap keeps it
   until the cap is raised. **No 👀 doesn't always mean it wasn't sent** (the mark is tried once): look in the assistant's chat before you send
   it again.
-- A reply takes nothing of the quoted message along, so say what you mean.
+- **To answer a team's question, just write** (`yes, merge`). The teams' needs you got since you last wrote (at most 5) go to the assistant
+  with your next message, as data beside your words, and if you use Telegram's Reply on one of the bot's messages, that message goes too. The
+  assistant sends your answer to that team's lead without asking again, and asks first where it isn't clear which question you mean. A new
+  order it still shows you first. After a restart of coteam it has only the teams' status files to go by.
 - **Plain text only.** For a photo, voice, sticker, file or a message with formatting only Telegram's rich editor makes, the bot answers
   `Only plain text can be sent to coteam for now.`; a caption is not sent either. What a bot or a channel wrote, forwarded by you or made through
   a bot, is not sent.

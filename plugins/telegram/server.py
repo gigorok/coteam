@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Telegram: a program that stays, run by coteam as `python -I server.py run` while the plugin is on. It reads the plugin's feed
-from coteam and sends the human, through their own bot, what the personal assistant answers or needs, nothing of another team. A
-second thread reads what is written to the bot: only the human's text goes to coteam, to the assistant's lead. While no id is set,
+from coteam and sends the human, through their own bot, what the personal assistant answers or needs, and of another team only that
+it needs them. A second thread reads what is written to the bot: only the human's text goes to coteam, to the assistant's lead. While no id is set,
 only who wrote is read, to show the human their id. stderr
 lines are what the Plugins page shows; the end of stdin means stop. Imports nothing from coteam. The token is in every Telegram
 URL: no URL or exception text is ever printed."""
+import collections
+import contextlib
 import http.client
 import json
 import os
@@ -33,6 +35,10 @@ NO_ASSISTANT = {
     f"no team named {ASSISTANT} ": "Not sent: there is no assistant yet, so press Set up assistant on coteam's Teams page and send it again.",
     f"team {ASSISTANT} is archived": "Not sent: your assistant is archived, so press Restore for it on coteam's Teams page and send it again.",
 }
+# The other teams' needs sent since the human last wrote, which go with what they write next, so the assistant knows what a "yes"
+# answers. shortcut: kept in memory; after a restart the assistant has the teams' status files
+asked = collections.deque(maxlen=5)
+SLASH = re.compile(r"/[\w:-]+(\s|$)")  # as coteam knows a slash command: it takes nothing along
 ONLY_TEXT = "Only plain text can be sent to coteam for now."
 TOO_OLD = "Too old, so it was not sent to the assistant. Send it again."
 # what a message carries instead of text; one with none of these (a renamed topic, a pin) is Telegram's own and gets no answer
@@ -240,10 +246,13 @@ def gist(text):
 
 
 def message(item):
-    """What goes to the phone for one feed item, None for nothing. The one place for the wording. Only the assistant's lead is
-    carried, so nothing names a team or a member."""
-    if item.get("team") != ASSISTANT or item.get("member") != "lead":
+    """What goes to the phone for one feed item, None for nothing. The one place for the wording. A lead's only: all of the
+    assistant's, which needs no name in front, and of another team what it needs."""
+    if item.get("member") != "lead":
         return None
+    if item.get("team") != ASSISTANT:
+        name = item.get("team_name") or item.get("team")
+        return f"{name} needs you: {item.get('text')}" if item.get("kind") == "needs" else None
     if item.get("kind") == "needs":
         return f"Needs you: {item.get('text')}"
     if item.get("kind") == "answer":
@@ -312,11 +321,12 @@ def feed(url, after=None):
             wait(10)
 
 
-def post(url, text, written):
-    """The text to the assistant's lead, as the page sends it. "" once coteam has it, else what to answer; a coteam that can't be
+def post(url, text, written, before):
+    """The text to the assistant's lead, as the page sends it, and `before` as what it refers to (`said`: data, not words of the
+    human's). "" once coteam has it, else what to answer; a coteam that can't be
     reached is waited for, and one that is slow to answer too: a try given up is still carried out. shortcut: the connection lost
     after coteam took the text, it is sent twice; /api/say needs an id for that."""
-    body = json.dumps({"team": ASSISTANT, "name": "lead", "text": text, "via": "telegram"}).encode()
+    body = json.dumps({"team": ASSISTANT, "name": "lead", "text": text, "via": "telegram", **({"said": before} if before else {})}).encode()
     req = urllib.request.Request(f"{url}/api/say", body, {"Content-Type": "application/json"})
     while time.time() - written < OLD:
         try:
@@ -357,10 +367,17 @@ def take(token, chat, url, msg, taken):
     if (text.split() or [""])[0].split("@")[0] == "/start":
         answer(HELLO)
     else:
-        why = post(url, text, msg["date"])
+        given = [] if SLASH.match(text) else list(asked)
+        quoted = msg.get("reply_to_message") or {}
+        mine = str((quoted.get("from") or {}).get("id")) == token.split(":")[0] and isinstance(quoted.get("text"), str)
+        # the quote last: coteam keeps the last lines
+        why = post(url, text, msg["date"], given + ([f"they are replying to this message of yours: {quoted['text']}"] if mine else []))
         if why:
             answer(why)  # the place is saved after this: stopped before, the message is tried again, not lost without a word
         else:
+            for line in given:
+                with contextlib.suppress(ValueError):  # pushed out meanwhile
+                    asked.remove(line)
             taken()
             try:  # the sign that coteam has it; tried once
                 call(token, "setMessageReaction", {"chat_id": chat, "message_id": msg["message_id"], "reaction": [{"type": "emoji", "emoji": "👀"}]}, 30)
@@ -458,6 +475,8 @@ def tell(token, chat, data, url):
             if wanted and not stale(item):
                 tell_old()
                 if send(token, chat, message(item), lambda: stale(item)):
+                    if item.get("team") != ASSISTANT:
+                        asked.append(f"team {item.get('team')} ({item.get('team_name')}) needs you: {item.get('text')}")
                     after = item["id"]
                     save()
                     continue

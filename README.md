@@ -161,7 +161,7 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
   after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. A question that takes a look at the code goes to
   your personal assistant at once, to look only. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
-  what it answers and needs from you comes there, and what you write to the bot goes to it. While it is on, each of its answers to you is asked
+  what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked
   to end with a short summary, which costs some tokens. **So whoever holds your unlocked phone or Telegram account can order the assistant, which
   can order every team, and teams run commands on this computer.** Telegram can read what is sent and what you write.
 

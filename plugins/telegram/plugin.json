@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "Telegram",
-  "about": "Your own Telegram bot brings your personal assistant to your phone: its answers and what it needs from you; what you write goes to it. It can order every team, so whoever holds your unlocked phone or Telegram account can have agents run commands here. Telegram reads it all. Costs some tokens.",
+  "about": "Your own Telegram bot brings your personal assistant to your phone: its answers, and what it or a team needs from you; what you write goes to it. It can order every team, so whoever holds your unlocked phone or Telegram account can have agents run commands here. Telegram reads it all. Costs tokens.",
   "settings": [
     {"key": "token", "label": "Bot token", "type": "secret", "hint": "From @BotFather."},
     {"key": "chat", "label": "Your Telegram id", "type": "text", "hint": "A positive number. Empty: write to your bot, and your id shows here."}
