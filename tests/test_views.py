@@ -4,6 +4,33 @@ from base import *
 
 
 class ViewsTest(CoteamTest):
+    def test_version_marks_changes_and_leaves_the_index_alone(self):
+        from coteam_lib import core
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init")
+        (repo / "f").write_text("x")
+        git("add", "f"); git("commit", "-m", "x"); git("tag", "v1")
+        self.addCleanup(core.version.cache_clear)
+
+        def version():
+            core.version.cache_clear()
+            with unittest.mock.patch.object(core, "APP", repo):
+                return core.version()
+        (repo / "untracked").write_text("x")
+        os.utime(repo / "f", (1, 1))  # touched, not changed: what makes git want to write the index
+        before = (repo / ".git" / "index").stat()
+        self.assertEqual(version(), "v1")
+        after = (repo / ".git" / "index").stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        (repo / "f").write_text("y")
+        self.assertEqual(version(), "v1-dirty")
+        git("add", "f")
+        self.assertEqual(version(), "v1-dirty")  # staged
+        git("commit", "-m", "y"); git("tag", "-d", "v1")
+        self.assertRegex(version(), "^[0-9a-f]{7,}$")  # no tags
+
     def test_version_is_served_from_git_or_unknown(self):
         from coteam_lib import core
         repo = Path(tempfile.mkdtemp())
@@ -31,7 +58,7 @@ class ViewsTest(CoteamTest):
         shutil.rmtree(str(repo) + "x", True)
         trap = Path(tempfile.mkdtemp())  # a git that leaves a mark: ordinary commands must not run it, --version must
         self.addCleanup(shutil.rmtree, trap, True)
-        (trap / "git").write_text(f"#!/bin/sh\ntouch {trap}/ran\necho vtrap\n")
+        (trap / "git").write_text(f"#!/bin/sh\ntouch {trap}/ran\ncase $* in *describe*) echo vtrap;; esac\n")
         (trap / "git").chmod(0o755)
         # macOS checks a new script on its first run: seconds when many start at once, more than version() waits. Pay that here.
         subprocess.run([str(trap / "git")], capture_output=True, check=True, timeout=30)
