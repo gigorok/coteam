@@ -1409,7 +1409,7 @@ console.log(JSON.stringify(out));
 """
 
     def test_voice_plugins_together(self):
-        # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (chat.js), in either
+        # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (composer.js), in either
         # load order, with the browser faked around them: which buttons show for each of the four on/off combinations, a whole conversation (click, words
         # heard, sent with the summary's fields, the turn ends, read() true, the summary is read, the mic opens once and only after it was read), read()
         # false before true, each way of ending a conversation (Stop voice, Read aloud off, spoken summaries turned off in Settings), a recording
@@ -1417,7 +1417,7 @@ console.log(JSON.stringify(out));
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        app, chat = (ROOT / "app.js").read_text(), (ROOT / "chat.js").read_text()
+        app, chat = (ROOT / "app.js").read_text(), chat_text()
         loader = app[app.index("// ---------- plugins:"):]
         post = chat[chat.index("async function postSay"):]
         post = post[:post.index("\n}\n") + 3]

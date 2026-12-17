@@ -1,4 +1,4 @@
-// The whole page in node, for CoteamTest.page(): index.html as a small fake DOM, its five scripts as they are, then the test's code (on stdin)
+// The whole page in node, for CoteamTest.page(): index.html as a small fake DOM, its scripts as they are, then the test's code (on stdin)
 // in their scope. Before you change this, read docs/dev/tests.md.
 // shortcut: no layout (sizes are 0 unless a test sets them), no CSS and only the DOM the page uses; what is missing throws, so add it here then.
 const fs = require("fs"), path = require("path"), vm = require("vm");
@@ -62,7 +62,10 @@ class Node extends Target {
   after(...kids) { const p = this.parentNode, mark = new Text(""); p._put(this.nextSibling, [mark]); p._put(mark, kids); mark.remove(); }
   replaceWith(...kids) { this.parentNode?._put(this, kids); this.remove(); }
   replaceChildren(...kids) { for (const k of [...this._nodes]) k.remove(); this._put(null, kids); }
-  remove() { const p = this.parentNode; if (p) p._nodes.splice(p._nodes.indexOf(this), 1); this.parentNode = null; }
+  remove() {  // a moved or removed node loses the focus, as in a browser
+    if (document.activeElement && this.contains(document.activeElement)) document.activeElement = document.body;
+    const p = this.parentNode; if (p) p._nodes.splice(p._nodes.indexOf(this), 1); this.parentNode = null;
+  }
   contains(n) { while (n && n !== this) n = n.parentNode; return !!n; }
   get textContent() { return this._nodes.map(n => n.textContent).join(""); }
   set textContent(v) { this.replaceChildren(...v == null || v === "" ? [] : [String(v)]); }
@@ -138,6 +141,7 @@ class Element extends Node {
   scrollTo(to) { this.scrollTop = to.top; }
   scrollIntoView() {}
   select() {}
+  reset() { for (const f of this.querySelectorAll("input, textarea, select")) { delete f._value; delete f._checked; delete f._set; } }  // a form's
   setSelectionRange() {}
   setCustomValidity() {}
   showModal() { this.open = true; }

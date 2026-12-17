@@ -40,121 +40,95 @@ return out;""")
 
     def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
         # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        part = src[src.index("async function sendMessage()"):src.index("// Pins: kept on the server")]
-        js = """const box = { value: "  hello " }, $ = () => box, key = "t/lead";
-let pending = [], current = "lead", team = "t", draftKey = key, replyTo = null, unreadable = false, posted = [];
-const memSeq = 7, topicOf = () => null, quoted = (r, t) => t, drafts = new Map(), showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
-const b64 = async () => { if (unreadable) throw new Error("unreadable"); return "x"; }, sendTo = async (...a) => { posted.push(a); }, emitted = [], plugEmit = (ev, info) => emitted.push([ev, info]);
-""" + part + """
-(async () => {
-  const out = [];
-  for (const [files, bad] of [[[{ name: "big", size: 26 * 2 ** 20 }], false], [[{ name: "a", size: 1 }], true], [[{ name: "a", size: 1 }], false]]) {
-    pending = files; unreadable = bad;
-    try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
-  }
-  console.log(JSON.stringify([out, emitted, posted.length]));
-})();"""
-        out, emitted, posted = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out, emitted, posted = self.page("""
+let posted = 0; const emitted = [], out = [];
+plugEmit = (ev, info) => { if (ev === "sent") emitted.push([ev, info]); };
+sendTo = async () => { posted++; }; loadLog = () => {}; loadMembers = () => {};
+window.FileReader = class { readAsDataURL(f) { Promise.resolve().then(() => { if (f.bad) { this.error = new Error("unreadable"); this.onerror(); } else { this.result = "data:x,eA=="; this.onload(); } }); } };
+team = "t"; current = "lead"; memSeq = 7; swapDraft("t/lead"); $("msg").value = "  hello ";
+for (const file of [{ name: "big", size: 26 * 2 ** 20 }, { name: "a", size: 1, bad: true }, { name: "a", size: 1 }]) {
+  pending = [file];
+  try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
+}
+return [out, emitted, posted];""")
         info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False, "at": 7}
         self.assertEqual(out, ["files are over 25 MB", "unreadable", "ok"])
         self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
         self.assertEqual(posted, 1)
 
     def test_page_chat_composer_draft_stays_with_its_member(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        part = src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
-        js = """const box = { value: "" }, say = {}, $ = id => id === "msg" ? box : id === "say" ? say : {}, guard = f => f;
-let pending = [], current = null, team = "t", replyTo = null, release, sent = [];
-const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), memSeq = 0, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadMembers = () => {}, quoted = () => "", b64 = async () => "", inRunQ = f => f();
-const topicOf = id => id && { id };
-const into = [], api = (url, body, t) => { into.push(body.topic ?? null); sent.push([t, body.name, body.text, body.files.map(f => f.name)]); return new Promise(ok => release = ok); };
-""" + part + """
+        out, sent, into = self.page("""
+let release; const sent = [], into = [], out = [];
+fake.answer = (url, body) => {
+  if (url !== "/api/say") return new Promise(() => {});
+  into.push(body.topic ?? null); sent.push([body.team, body.name, body.text, body.files.map(f => f.name)]);
+  return new Promise(ok => release = () => ok({}));
+};
+loadLog = () => {}; loadMembers = () => {};
+window.FileReader = class { readAsDataURL() { Promise.resolve().then(() => { this.result = "data:x,eA=="; this.onload(); }); } };
+members = [{ name: "a" }, { name: "b", topics: [{ id: "0c0ffee0", name: "Deploy" }] }];
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; };
-const show = () => [box.value, pending.map(f => f.name)];
-(async () => {
-  const out = [];
-  go("t", "a"); box.value = "for a"; pending.push({ name: "f", size: 1 });
-  go("t", "b"); out.push(show()); box.value = "for b";
-  go("u", "a"); out.push(show());  // the same name in another team
-  go("t", "a"); out.push(show());
-  const p = sendMessage(); go("t", "b");  // switched while the files are being read
-  await new Promise(setImmediate); release(); await p;
-  out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
-  const q = sendMessage(); await new Promise(setImmediate); release(); await q;
-  go("t", "a"); go("t", "b"); out.push(show());
-  // a topic of a chat has its own draft, and what it sends goes into the topic
-  box.value = "plain"; swapDraft("t/b/0badcafe"); out.push(show()); box.value = "in the topic";
-  const r = sendMessage(); await new Promise(setImmediate); release(); await r;
-  swapDraft("t/b"); out.push(show());
-  // from All a reply goes into its entry's topic; a command quotes nothing, so doesn't; a topic's tab wins
-  replyTo = { topic: "0c0ffee0" };
-  for (const [key, text] of [["t/b", "yes"], ["t/b", "/compact"], ["t/b/0badcafe", "here"]]) {
-    swapDraft(key); box.value = text; const s = sendMessage(); await new Promise(setImmediate); release(); await s;
-  }
-  console.log(JSON.stringify([out, sent.slice(0, 3), into]));
-})();"""
-        out, sent, into = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+const show = () => [$("msg").value, pending.map(f => f.name)], type = text => { $("msg").value = text; };
+const send = async (meanwhile = () => {}) => { const p = sendMessage(); meanwhile(); await fake.settle(); release(); await p; };
+go("t", "a"); type("for a"); pending.push({ name: "f", size: 1 });
+go("t", "b"); out.push(show()); type("for b");
+go("u", "a"); out.push(show());  // the same name in another team
+go("t", "a"); out.push(show());
+await send(() => go("t", "b"));  // switched while the files are being read
+out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
+await send();
+go("t", "a"); go("t", "b"); out.push(show());
+// a topic of a chat has its own draft, and what it sends goes into the topic
+type("plain"); swapDraft("t/b/0badcafe"); out.push(show()); type("in the topic");
+await send();
+swapDraft("t/b"); out.push(show());
+// from All a reply goes into its entry's topic; a command quotes nothing, so doesn't; a topic's tab wins
+replyTo = { who: "lead", text: "q", topic: "0c0ffee0" };
+for (const [key, text] of [["t/b", "yes"], ["t/b", "/compact"], ["t/b/0badcafe", "here"]]) { swapDraft(key); type(text); await send(); }
+return [out, sent.slice(0, 3), into];""")
         self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
         self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
+        src = page_text()
         self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        part = src[src.index("// a member's model or effort (the composer"):src.index("\n});\n", src.index("const saveRun =")) + 5]
-        part += src[src.index("const drafts = new Map()"):src.index("// Pins: kept on the server")]
-        fire = src[src.index('$("fire").onclick'):src.index("// Archive asks first")]
-        js = """const els = {}, $ = id => els[id] ||= { value: "", textContent: "" }, guard = f => f;
-let pending = [], current = null, team = "t", replyTo = null, logKey = null, release, loaded = 0;
-const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {}, plugFields = () => ({}), memSeq = 0, saved = new Map(), arm = () => true, nameOf = n => n, showChips = () => {}, fit = () => {}, setReply = () => {}, toBottom = () => {}, loadLog = () => {}, loadOverview = () => {}, poll = () => () => {}, quoted = () => "", b64 = async () => "", topicOf = () => undefined;
-const loadMembers = async () => {};
-const calls = [], api = u => u === "/api/members" ? Promise.resolve([{ name: "ann", cli: "claude" }]) : (calls.push(u), new Promise(ok => release = () => ok({})));
-""" + part + fire + """
+        out = self.page("""
+let release; const calls = [], out = [];
+fake.answer = url => url.startsWith("/api/members") ? [{ name: "ann", cli: "claude" }] : (calls.push(url), new Promise(ok => release = () => ok({})));
+arm = () => true; loadLog = () => {}; loadMembers = async () => {}; loadOverview = () => {};
+window.FileReader = class { readAsDataURL() { Promise.resolve().then(() => { this.result = "data:x,eA=="; this.onload(); }); } };
 const go = (t, n) => { swapDraft(n && `${t}/${n}`); team = t; current = n; logKey = n && `${t}/${n}`; };
-const box = $("msg"), show = () => [box.value, pending.map(f => f.name)], file = name => ({ name, size: 1 });
-const during = async (start, meanwhile) => { const p = start(); await new Promise(setImmediate); meanwhile(); release(); await p; };
-(async () => {
-  const out = [];
-  // a follow-up typed after switching away and back, then left behind before the send completes
-  go("t", "ann"); box.value = "first"; pending.push(file("a"));
-  await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); box.value = "follow-up"; pending.push(file("b")); go("t", "bob"); });
-  go("t", "ann"); out.push(show());
-  // the same, still in the box when it completes
-  await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); box.value = "again"; pending.push(file("c")); });
-  out.push(show());
-  // an archived team's drafts go, in the box and stored; other teams keep theirs
-  go("tt", "lead"); box.value = "kept"; go("t", "bob"); box.value = "bob"; go("t", "lead"); box.value = "old lead";
-  dropTeamDrafts("t"); out.push(show()); go("t", "bob"); out.push(show()); go("tt", "lead"); out.push(show());
-  // a late Fire answer: another team's member of that name is on screen
-  go("t", "ann"); box.value = "bye"; saved.set("t/ann", 1); saved.set("u/ann", 2);
-  await during($("fire").onclick, () => { go("u", "ann"); box.value = "hi"; });
-  out.push([team, current, logKey, [...saved.keys()], ...show()]); go("t", "ann"); out.push(show());
-  await during($("fire").onclick, () => {});
-  out.push([current, logKey]);
-  // a message sent while a model or effort save is pending goes after it, so it can't run with the old settings
-  go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t", "claude"); box.value = "after the pick";
-  const p = sendMessage(); await new Promise(setImmediate); out.push([...calls]);
-  release(); await new Promise(setImmediate); release(); await p; out.push([...calls, box.value]);
-  console.log(JSON.stringify(out));
-})();"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+const show = () => [$("msg").value, pending.map(f => f.name)], file = name => ({ name, size: 1 }), type = text => { $("msg").value = text; };
+const during = async (start, meanwhile) => { const p = start(); await fake.settle(); meanwhile(); release(); await p; };
+// a follow-up typed after switching away and back, then left behind before the send completes
+go("t", "ann"); type("first"); pending.push(file("a"));
+await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); type("follow-up"); pending.push(file("b")); go("t", "bob"); });
+go("t", "ann"); out.push(show());
+// the same, still in the box when it completes
+await during(sendMessage, () => { go("t", "bob"); go("t", "ann"); type("again"); pending.push(file("c")); });
+out.push(show());
+// an archived team's drafts go, in the box and stored; other teams keep theirs
+go("tt", "lead"); type("kept"); go("t", "bob"); type("bob"); go("t", "lead"); type("old lead");
+dropTeamDrafts("t"); out.push(show()); go("t", "bob"); out.push(show()); go("tt", "lead"); out.push(show());
+// a late Fire answer: another team's member of that name is on screen
+go("t", "ann"); type("bye"); saved.set("t/ann", 1); saved.set("u/ann", 2);
+await during($("fire").onclick, () => { go("u", "ann"); type("hi"); });
+out.push([team, current, logKey, [...saved.keys()], ...show()]); go("t", "ann"); out.push(show());
+await during($("fire").onclick, () => {});
+out.push([current, logKey]);
+// a message sent while a model or effort save is pending goes after it, so it can't run with the old settings
+go("t", "ann"); calls.length = 0; saveRun("model", "ann", "opus", "t", "claude"); type("after the pick");
+const p = sendMessage(); await fake.settle(); out.push([...calls]);
+release(); await fake.settle(); release(); await p; out.push([...calls, $("msg").value]);
+return out;""")
         self.assertEqual(out.pop(), ["/api/model", "/api/say", ""])
         self.assertEqual(out.pop(), ["/api/model"])
         self.assertEqual(out, [["follow-up", ["b"]], ["again", ["c"]], ["", []], ["", []], ["kept", []],
                                ["u", "ann", "u/ann", ["u/ann"], "hi", []], ["", []], [None, None]])
-        self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
+        self.assertIn("if (t.archived) dropTeamDrafts(t.id);", page_text())
 
     def test_page_stale_working_headline(self):
         out = self.page("""
@@ -362,20 +336,13 @@ console.log(JSON.stringify(out));
 
     def test_page_jump_to_an_entry_keeps_a_log_that_fits_pinned(self):
         # showEntry (pins, search hits, a moved message's stub link) unpinned even when the log can't scroll, so a short chat got the ↓
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat = (ROOT / "chat.js").read_text()
-        i = chat.index("function showEntry")
-        js = """let pinned = true, lastTop = 0; const pin = v => { pinned = v; }, out = [];
-""" + chat[i:chat.index("\n}\n", i) + 3] + """
-const log = { offsetTop: 0, scrollTop: 0, scrollHeight: 400, clientHeight: 500 }, $ = () => log, box = { offsetTop: 100, classList: { add() {}, remove() {} } };
+        out = self.page("""
+const log = $("log"), box = el("div", "entry"), out = [];
+log.append(box); box.offsetTop = 100; Object.assign(log, { scrollHeight: 400, clientHeight: 500 });
 showEntry(box); out.push(pinned);  // fits: the message is in view at the bottom
-Object.assign(log, { scrollHeight: 1500 }); Object.defineProperty(log, "scrollTop", { get() { return 94; }, set() {} });
+log.scrollHeight = 1500; Object.defineProperty(log, "scrollTop", { get: () => 94, set() {} });
 showEntry(box); out.push(pinned);  // a taller log, jumped to the middle
-console.log(JSON.stringify(out));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+return out;""")
         self.assertEqual(out, [True, False])
 
     def test_page_log_ignores_its_own_scroll_event_and_follows_layout_when_pinned(self):
@@ -493,87 +460,51 @@ console.log(JSON.stringify(out));"""
         self.assertEqual(out["pin"], ["doc by @back at https://z.io. c", ["b", "code"]])
 
     def test_page_inspector_moves_the_status_pins_and_facts_beside_the_chat_and_back(self):
-        src = (Path(__file__).parent.parent / "chat.js").read_text()
-        cut = lambda a, b: src[src.index(a):src.index(b)]
-        js = r"""
-const els = {}, saved = {}, calls = { render: 0, fit: 0 }, document = { body: "body", activeElement: "body" };
-class N {
-  constructor(id) { this.id = id; this.kids = []; this.parent = null; this.dataset = {}; this.attrs = {}; this.hidden = false; this.cls = new Set(); if (id === "insp-member") this.append(new N("dl")); }
-  get lastElementChild() { return this.kids.at(-1); }
-  take(ns) { for (const n of ns) { if (n.contains(document.activeElement)) document.activeElement = document.body; n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = this; } return ns; }
-  append(...ns) { this.kids.push(...this.take(ns)); }
-  prepend(...ns) { this.take(ns); this.kids.unshift(...ns); }
-  before(...ns) { const p = this.parent; p.take(ns); p.kids.splice(p.kids.indexOf(this), 0, ...ns); }
-  after(...ns) { const p = this.parent; p.take(ns); p.kids.splice(p.kids.indexOf(this) + 1, 0, ...ns); }
-  get children() { return this.kids; }
-  get isConnected() { return true; }
-  get textContent() { return this.text || ""; }
-  set textContent(v) { this.text = v; this.writes = (this.writes || 0) + 1; }
-  appendChild(n) { this.append(n); return n; }
-  remove() { this.parent.kids.splice(this.parent.kids.indexOf(this), 1); this.parent = null; }
-  get classes() { return (this.a?.class || "").split(" "); }
-  replaceChildren(...k) { for (const n of this.kids) { if (n.contains(document.activeElement)) document.activeElement = document.body; n.parent = null; } this.kids = []; this.append(...k); }
-  setAttribute(k, v) { this.attrs[k] = v; }
-  contains(n) { return !!n && (n === this || this.kids.some(c => c.contains(n))); }
-  querySelectorAll(sel) { const hit = n => sel === "li" ? n.tag === "li" : sel[0] === "." && n.classes.includes(sel.slice(1)); return this.kids.flatMap(c => [...(hit(c) ? [c] : []), ...c.querySelectorAll(sel)]); }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  addEventListener() {}
-  focus() { for (let n = this; n; n = n.parent) if (n.hidden) return; document.activeElement = this; }
-}
-const $ = id => els[id] ||= new N(id), kids = id => $(id).kids.map(n => n.id).join(" ");
-$("tab-chat").append($("conv"), $("insp"));
-$("conv").append($("conv-head"), $("lead-status"), $("bg"), $("status"), $("logbox"));
-$("logbox").append($("pins"), $("log"));
-$("thead").append($("t-name"), $("t-facts"));
-$("insp").append($("insp-member"), $("insp-team"));
-const node = (tag, a, ...k) => { const n = new N(tag); n.tag = tag; n.a = a; n.classList_ = null; n.append(...k.filter(x => typeof x !== "string")); n.text = k.filter(x => typeof x === "string").join(""); return n; };
-const el = (tag, cls, text) => node(tag, { class: cls }, ...(text ? [text] : [])), h = node, tok = n => `${n / 1000}k`;
-const localStorage = { getItem: k => saved[k] ?? null, setItem: (k, v) => { saved[k] = v; } };
-let listen; const window = { addEventListener: (t, f) => { if (t === "resize") listen = f; } };  // the plan line listens for releases too
-let zoomed = 1, innerWidth = 1100; const uiZoom = () => zoomed;
-Object.defineProperty(N.prototype, "classList", { get() { const n = this; return { contains: c => n.cls.has(c) || n.classes.includes(c), toggle: (c, on) => on ? n.cls.add(c) : n.cls.delete(c) }; } });
-let tab = "chat"; const render = () => calls.render++, fit = () => calls.fit++, guard = f => f, time = () => "T", stamp = ts => "full " + ts, jumpPin = null, setPin = null;
-const drawFacts = () => {}, inline = s => s;
-const compacting = () => null, ctime = () => "t";
-const CLI_NAMES = { claude: "Claude" }, modelLabel = (c, v) => v, shownModel = m => m.model, effortChoices = () => ({ dflt: "high" }), ctxText = () => ({ pct: 10 });
-""" + cut('const folderOf', 'function drawTools') + cut('// The inspector, right of the chat', '// Sandbox blocks') + cut('let pins = [], pinsOpen', 'function closePins') + cut('const openKey', 'function toggleStatus') + r"""
-const where = () => [kids("tab-chat"), kids("conv"), kids("logbox"), kids("insp"), kids("insp-team"), kids("thead")];
-const state = () => [docked(), $("insp").hidden, $("pins").hidden, $("pinbtn").hidden, $("inspbtn").hidden, $("inspbtn").attrs["aria-expanded"]];
-const out = { open: isOpen.lead };
-pins = [{ key: "k", who: "you", ts: "t", text: "x" }];
+        out = self.page("""
+const calls = { render: 0, fit: 0 }; render = () => calls.render++; fit = () => calls.fit++; drawFacts = () => {}; effortChoices = () => ({ dflt: "high" });
+// the chat of an open team, its gear beside the chat's head as route() leaves it; what a poll would show is shown
+for (const id of ["v-team", "lead-status", "bg", "status"]) $(id).hidden = false;
+$("inspbtn").before($("t-actions"));
+const tname = $("t-name").parentNode, conv = $("tab-chat").querySelector(".conv");
+const MOVE = ["conv", "insp", "conv-head", "lead-status", "bg", "status", "logbox", "pins", "log", "insp-member", "insp-team", "t-name", "t-facts"];
+const kids = n => [...n.children].map(c => c.id || c.className).filter(x => MOVE.includes(x)).join(" ");
+const where = () => [kids($("tab-chat")), kids(conv), kids($("logbox")), kids($("insp")), kids($("insp-team")), kids(tname)];
+const state = () => [docked(), $("insp").hidden, $("pins").hidden, $("pinbtn").hidden, $("inspbtn").hidden, $("inspbtn").getAttribute("aria-expanded")];
+const out = { open: isOpen.lead }, TS = "2026-12-14T10:00:00+00:00";
+pins = [{ key: "k", who: "you", ts: TS, text: "x" }];
 const home = where();
 drawInsp(); out.docked = [where(), state()];
-out.stamp = $("pins").querySelectorAll(".meta")[0].a.title;
+out.stamp = $("pins").querySelector(".meta").title === stamp(TS);
 drawInsp(); out.same = calls.render;
-$("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(), saved["coteam.insp"], calls.fit];
-$("inspbtn").onclick(); out.again = [docked(), saved["coteam.insp"]];
+$("inspbtn").onclick(); out.folded = [String(where()) === String(home), state(), localStorage.getItem("coteam.insp"), calls.fit];
+$("inspbtn").onclick(); out.again = [docked(), localStorage.getItem("coteam.insp")];
 // a window resize docks and folds the panel: the composer is measured again, and focus stays on what moved
-const status = $("lead-status"), toggle = status.appendChild(new N("toggle"));
-const resize = (small, on) => { on.focus(); const fits = calls.fit; innerWidth = small ? 900 : 1100; listen(); return [document.activeElement.id || document.activeElement.classes[0], calls.fit - fits]; };
+const toggle = $("lead-status").appendChild(el("button", "toggle"));
+const at = () => document.activeElement.id || document.activeElement.className.split(" ")[0];
+const listen = () => dispatchEvent(new Event("resize"));
+const resize = (small, on) => { on.focus(); const fits = calls.fit; innerWidth = small ? 900 : 1100; listen(); return [at(), calls.fit - fits]; };
 out.moved = [resize(true, toggle), resize(false, toggle), resize(true, $("insp-set")), resize(false, $("t-gear"))]; innerWidth = 1100; listen();
-const pinned = () => $("pins").querySelectorAll("li"), focused = () => { const e = document.activeElement; return [pinned().findIndex(li => li.contains(e)), e.classes?.[0] || e.id]; };
+const pinned = () => [...$("pins").querySelectorAll("li")], focused = () => [pinned().findIndex(li => li.contains(document.activeElement)), document.activeElement.className.split(" ")[0] || document.activeElement.id];
 out.folds = resize(true, pinned()[0].querySelector(".small"))[0] === "pinbtn"; innerWidth = 1100; listen();
 // Unpin goes on to the next pin, else the previous one, else the composer
-const pin = key => ({ key, who: "you", ts: "t", text: key }), unpin = (i, cls = ".small") => { pinned()[i].querySelector(cls).focus(); pins = pins.filter((_, j) => j !== i); drawPins(); return focused(); };
+const pin = key => ({ key, who: "you", ts: TS, text: key }), unpin = (i, cls = ".small") => { pinned()[i].querySelector(cls).focus(); pins = pins.filter((_, j) => j !== i); drawPins(); return focused(); };
 pins = ["a", "b", "c"].map(pin); drawPins(); out.unpin = [unpin(0), unpin(1), unpin(0, ".jump")];
-tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), $("inspbtn").attrs["aria-expanded"]];
+tab = "settings"; drawInsp(); out.settings = [String(where()) === String(home), $("inspbtn").getAttribute("aria-expanded")];
 tab = "chat"; innerWidth = 900; listen(); out.narrow = [docked(), $("inspbtn").hidden];
-innerWidth = 1100; zoomed = 16 / 13; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
-innerWidth = 1280; drawInsp(); out.zoomed.push(docked()); zoomed = 1;
+innerWidth = 1100; textSize.ui = 16; drawInsp(); out.zoomed = [docked(), $("inspbtn").hidden];
+innerWidth = 1280; drawInsp(); out.zoomed.push(docked()); textSize.ui = 13;
 // the spend link moves back to the team's header with the facts; where that header is hidden, the gear takes the focus
-const spend = $("t-facts").appendChild(new N("t-spend"));
-out.spend = [false, true].map(gone => { innerWidth = 1100; listen(); spend.focus(); $("thead").hidden = gone; innerWidth = 900; listen(); return document.activeElement.id; });
-$("thead").hidden = false; innerWidth = 1100; listen();
+const spend = $("t-facts").appendChild(h("a", { id: "t-spend" }));
+out.spend = [false, true].map(gone => { innerWidth = 1100; listen(); spend.focus(); $("t-head").hidden = gone; innerWidth = 900; listen(); return document.activeElement.id; });
+$("t-head").hidden = false; innerWidth = 1100; listen();
 const about = $("insp-member"), m = { cli: "claude", model: "opus", effort: null, context: { tokens: 1000, limit: 10000 }, workdir: "/w/qa", repo: "/r", branch: "b", groups: [] };
-const rows = () => about.lastElementChild.children;
-drawAbout(m, {}, "2 turns"); out.about = rows().map(r => r.text);
-const model = rows()[1], writes = model.writes;
-drawAbout(m, {}, "3 turns"); out.kept = [rows()[1] === model, model.writes === writes, rows().at(-1).text];
+const o = { model_set: "opus" }, rows = () => [...about.lastElementChild.children];
+drawAbout(m, o, "2 turns"); out.about = rows().map(r => r.textContent);
+const model = rows()[1], words = model.firstChild;
+drawAbout(m, o, "3 turns"); out.kept = [rows()[1] === model, model.firstChild === words, rows().at(-1).textContent];
 drawAbout(null, null, ""); out.none = [about.hidden, rows().length];
-console.log(JSON.stringify(out));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual((out["open"], out["stamp"]), (False, "full t"))  # folded above the chat; a pin's full date on hover
+return out;""")
+        self.assertEqual((out["open"], out["stamp"]), (False, True))  # folded above the chat; a pin's full date on hover
         self.assertEqual(out["docked"], [["conv insp", "conv-head status logbox", "log", "lead-status insp-member bg pins insp-team", "t-facts", "t-name"],
                                          [True, False, False, True, False, "true"]])  # pins listed, no pin button
         self.assertEqual(out["same"], 1)  # nothing moves again on a poll or another route
@@ -831,20 +762,16 @@ ctx.hidden = true; pop.hidden = false; on["runpop focusout"]({ relatedTarget: "e
         self.assertIn("details.tools > summary { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;", page)
 
     def test_page_log_draws_the_last_window_and_puts_older_ones_above(self):
-        # loadLog/older/draw from chat.js under node with a small fake DOM: the first load is the last 200 lines, Show older puts the
+        # loadLog/older/draw in the whole page (LOG_PAGE): the first load is the last 200 lines, Show older puts the
         # 200 before them above (in order, the message the reader had stays at the same height), the button goes at line 0, a poll appends
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
         src = page_text()
-        js = chat_log_js(src) + r"""
+        out = self.page(LOG_PAGE + r"""
 const entry = i => ({ ts: "t" + i, from: i % 3 === 0 ? "you" : "lead", kind: i % 3 === 1 ? "tool" : "msg", text: (i % 3 === 0 ? "q" : "r") + i });
 const label = b => b.cls.includes("older") ? "BTN" : b.cls.includes("tools") ? "tools" : b.kids[b.kids.length - 2];  // the entry's text, before its thumbs box
 const shown = () => boxes().map(label);
 const msgs = () => shown().filter(x => /^[qr]\d+$/.test(x)).map(x => +x.slice(1));
-const reset = n => { log.kids = []; seen = {}; since = null; next = 0; oldest = 0; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
+const reset = n => { log.replaceChildren(); seen = {}; since = null; next = 0; oldest = 0; lastIn = null; pinned = true; LOG = Array.from({ length: n }, (_, i) => entry(i)); };
 const out = {};
-(async () => {
   out.small = [];
   for (const n of [0, 5, 200]) { reset(n); await loadLog(); out.small.push([n, shown().includes("BTN"), oldest, next]); }
   reset(450); await loadLog();
@@ -860,13 +787,13 @@ const out = {};
   reset(450); await loadLog(); const p = older(); current = "other"; await p;
   out.switched = [oldest, msgs()[0]];
   current = "lead";
-  reset(450); await loadLog(); calls = 0; await jumpPin({ key: "t99" });  // a pin older than the window: one page back finds it
-  out.pinFound = [calls, pinGone, oldest, !!log.children.find(b => b._key === "t99")];
+  reset(450); await loadLog(); calls = 0; await jumpPin({ key: pinKey(entry(99)) });  // a pin older than the window: one page back finds it
+  out.pinFound = [calls, pinGone, oldest, !![...log.children].find(b => b._key === pinKey(entry(99)))];
   reset(450); await loadLog(); calls = 0; await Promise.all([older(), older()]);  // a second Show older shares the request in flight
   out.shared = [calls, oldest];
-  reset(450); await loadLog(); const o = older(); pinGone = ""; await jumpPin({ key: "t99" }); await o;  // a pin jump waits for a pending page, no "no longer in the chat"
+  reset(450); await loadLog(); const o = older(); pinGone = ""; await jumpPin({ key: pinKey(entry(99)) }); await o;  // a pin jump waits for a pending page, no "no longer in the chat"
   out.pinPending = [pinGone, oldest];
-  reset(450); await loadLog(); pinGone = "x"; const j = jumpPin({ key: "t9" }); current = "other"; await j; current = "lead";  // left mid-jump: pins untouched
+  reset(450); await loadLog(); pinGone = "x"; const j = jumpPin({ key: pinKey(entry(9)) }); current = "other"; await j; current = "lead";  // left mid-jump: pins untouched
   out.pinLeft = [pinGone, oldest];
   reset(450); await loadLog(); const q = older(); tab = "settings"; await q; tab = "chat";  // hidden chat: the page is dropped, no scroll saved
   out.hidden = [oldest, msgs()[0]];
@@ -880,7 +807,7 @@ const out = {};
   LOG.push(entry(450)); await loadLog(); out.readThenNew = lines();
   out.noMemory = await open(450, null);
   out.beyond = (await open(450, "t100")).map(l => l[0]);
-  await older(); out.beyondOlder = [lines().length, boxes()[boxes().findIndex(b => b.cls === "unread-line") + 1].kids[1]._key];
+  await older(); out.beyondOlder = [lines().length, boxes()[boxes().findIndex(b => b.cls === "unread-line") + 1].kids[1]._e.ts];
   // answered while another tab is shown: nothing is measured then, the scroll happens once the log shows
   reset(450); log.scrollTop = 0; since = "t400"; const away = loadLog(); tab = "settings"; await away;
   restoreScroll(); const still = lineWait !== null; tab = "chat"; restoreScroll();
@@ -929,14 +856,14 @@ const out = {};
   await fresh(); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i))); tab = "chat"; els["tab-chat"].hidden = true; await loadLog(); await go("#/teams/t/chat/qa");
   say("lead", "t5"); location.hash = "#/teams/t/chat/lead"; route(); const atLine = [lines()[0][1], pinned]; toBottom(); await wait();
   out.jumped = [...atLine, pinned, log.scrollTop === log.scrollHeight - 500, lines().length];
-  LOGS = {}; whoNames.lead = "Assistant"; reset(3); await loadLog();  // Reply names the sender as the log does
+  LOGS = {}; members.find(m => m.name === "lead").display = "Assistant"; reset(3); await loadLog();  // Reply names the sender as the log does
   out.replyTo = boxes().map(b => b.querySelector(".reply-btn")?.props["aria-label"]).filter(Boolean);
   // the assistant's hint (app.css shows it on #log[data-nomsg]): [while loading, loaded]
-  const hinted = async open => { open(); const before = !!log["data-nomsg"]; await wait(); return [before, !!log["data-nomsg"]]; };
+  const hinted = async open => { open(); const before = log.hasAttribute("data-nomsg"); await wait(); return [before, log.hasAttribute("data-nomsg")]; };
   saved.clear(); current = logKey = null; next = 0; log.replaceChildren();
   LOGS = { lead: [{ ts: "t1", from: "coteam", kind: "event", text: "hired by you" }], qa: [] };
   out.hint = [await hinted(() => select("lead"))];  // only the hire event
-  LOGS.lead.push({ ts: "t2", from: "you", kind: "msg", text: "q" }); await loadLog(); out.hint.push(!!log["data-nomsg"]);  // the first message
+  LOGS.lead.push({ ts: "t2", from: "you", kind: "msg", text: "q" }); await loadLog(); out.hint.push(log.hasAttribute("data-nomsg"));  // the first message
   out.hint.push(await hinted(() => select("qa")), await hinted(() => select("lead")));  // an empty log; back to the one with a message
   // topics: a tab has its own log (?topic=) and kept nodes, All draws a line where the topic changes, the tab comes back with
   // the chat, and a search hit or pin outside the open topic opens All
@@ -966,10 +893,7 @@ const out = {};
   down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
   const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
   await loadLog(); out.read_.push(seen["t/lead/d"]);
-  console.log(JSON.stringify(out));
-})();
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+  return out;""")
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
         self.assertEqual(out["reread"], [[], "t4", "t3"])
@@ -996,7 +920,7 @@ const out = {};
         self.assertEqual(out["deferred"], [True, "r401", 10, False])
         self.assertEqual(out["once"], 0)  # a later return keeps the reader's place
         self.assertEqual(out["stale"], [0, "t440", "r443"])
-        self.assertIn("openSeq++; lineWait = null;", src)
+        self.assertIn("openSeq++; lineWait = null;", page_text())
         self.assertEqual(out["unread"], [["r401", 10, False]])  # before the first unread answer (not the human's message), near the top
         self.assertEqual(out["stays"], ["r401"])  # a later answer neither moves it nor adds one
         self.assertEqual([[l[0], l[2]] for l in out["fits"]], [["r449", True]])  # all below it fits: stays at the bottom
@@ -1019,35 +943,28 @@ const out = {};
     def test_page_leave_fires_when_the_chat_is_shown_again_by_the_route(self):
         # Settings -> Chat and away again before any members poll draws: the real route() must leave the composer open for `leave`, or the
         # second trip away says nothing (a microphone plugin would go on recording)
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        chat, rail = (ROOT / "chat.js").read_text(), (ROOT / "rail.js").read_text()
-        js = chat[chat.index("let composerWas"):chat.index("// Unsent text and files stay")] + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route);')] + r"""
-let view = "dash", tab = "chat", team = "t", current = "lead", topic = "", replyTo = null, left = 0, flash = "", over = null, wantMember = null, journalTeam = "", liveWait = 0, artTeam = "";
-const members = [{ name: "lead", state: "active" }], readOnly = () => false, teamOf = () => null, topicOf = () => undefined, plugEmit = () => left++;
-const node = () => ({ hidden: false, textContent: "", classList: { toggle() {}, contains: () => false }, close() {} }), $ = () => node();
-const location = { hash: "" }, history = { replaceState() {} }, window = { scrollTo() {} };
-const setTitle = () => {}, switchTeam = () => {}, select = () => {}, drawPanel = () => {}, TEAM_PANELS = ["chat", "settings", "hire"], openAppSettings = () => {}, drawNewTeam = () => {}, poll = f => f, loadLive = () => {};
-const go = h => { location.hash = h; route(); }, out = [];
+        out = self.page("""
+let left = 0; const out = [];
+plugEmit = ev => { if (ev === "leave") left++; };
+render = () => {};  // what a members poll draws: none has answered yet
+team = "t"; current = "lead"; members = [{ name: "lead", state: "active" }];
+const go = h => { location.hash = h; route(); };
 go("#/teams/t/chat/lead"); out.push(left);          // the chat opens: nothing left yet
 go("#/teams/t/settings"); out.push(left);           // the gear: left once
 go("#/teams/t/chat/lead"); go("#/teams/t/settings"); out.push(left);  // back to the chat and away again, no draw between: left again
 go("#/teams/t/chat/lead"); go("#/settings"); out.push(left);          // and to another page
 go("#/automations"); out.push(left);                // nothing open: nothing left
-console.log(JSON.stringify(out));
-"""
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), [0, 1, 2, 3, 3])
+return out;""")
+        self.assertEqual(out, [0, 1, 2, 3, 3])
 
     def test_page_leave_fires_once_when_the_composer_closes(self):
         # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them
-        chat = (ROOT / "chat.js").read_text()
-        js = chat[chat.index("let composerWas"):chat.index("// Unsent text and files stay")] + r"""
-let current = "a", topic = "", replyTo = null, team = "t", view = "team", tab = "chat", left = 0, shut = false, state = "active";
-const members = [{ name: "a", get state() { return state; } }], readOnly = m => m.state === "fired", teamOf = () => null, topicOf = () => shut ? { closed: "x" } : undefined, plugEmit = () => left++;
-const out = [], draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
+        out = self.page("""
+let left = 0, shut = false, state = "active"; const out = [];
+plugEmit = ev => { if (ev === "leave") left++; };
+team = "t"; current = "a"; view = "team"; tab = "chat"; topic = "x";
+members = [{ name: "a", get state() { return state; }, topics: [{ id: "x", get closed() { return shut ? "x" : null; } }] }];
+const draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
 draw(2);                       // open: nothing
 shut = true; draw(3);          // a closed topic: once
 shut = false; draw(1); shut = true; draw(2);  // reopened and closed again: once more
@@ -1056,29 +973,19 @@ shut = false; draw(1); state = "fired"; draw(3);  // the member fired, composer 
 state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (swapDraft, setReply): one event
 composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(); plugLeave(); plugLeave(); out.push(left);  // the chat goes: once; polls and Settings tabs after it: none
 view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
-console.log(JSON.stringify(out));
-"""
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
+return out;""")
+        self.assertEqual(out, [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
 
     def test_page_sent_event_says_which_members_list_it_ended_after(self):
         # `sent` carries `at`: memSeq when the post ended, so a plugin tells a members list asked for before the post (chat().at) from a later one
-        chat = (ROOT / "chat.js").read_text()
-        i = chat.index("async function postSay("); fn = chat[i:chat.index("\n}\n", i) + 3]
-        js = fn + r"""
-let memSeq = 5, fail = false, events = [];
-const plugFields = () => ({}), plugEmit = (n, o) => events.push([n, o.at, o.ok]), inRunQ = f => f();
-const api = async () => { memSeq = 9; if (fail) throw new Error("no"); };  // a members list was asked for while the post was out
-(async () => {
-  await postSay("form", { name: "a", text: "x" }, "t");
-  fail = true; memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t").catch(() => {});
-  console.log(JSON.stringify(events));
-})();
-"""
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), [["sent", 9, True], ["sent", 9, False]])
+        out = self.page("""
+let fail = false; const events = [];
+plugEmit = (n, o) => events.push([n, o.at, o.ok]);
+fake.answer = () => { memSeq = 9; if (fail) throw new Error("no"); return {}; };  // a members list was asked for while the post was out
+memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t");
+fail = true; memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t").catch(() => {});
+return events;""")
+        self.assertEqual(out, [["sent", 9, True], ["sent", 9, False]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
@@ -1394,25 +1301,15 @@ console.log(JSON.stringify([permTag({}), permTag({ permanent: true })]));"""
         self.assertEqual(short.strip(), "min-width: 0;")  # flex: none would push a busy row's badge out of the tree
 
     def test_page_markdown(self):
-        # md() from index.html run under node with a tiny fake DOM: tags are serialised, text is escaped
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        start = src.index("// @name of a team member")
-        end = src.index("// The composer's tool row")  # md() and, after it, quoteParts()
-        js = """
-const document = { createElement: tag => ({ tag, kids: [], className: "", style: {}, setAttribute() {}, append(...k) { this.kids.push(...k); } }) };
-const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag + ">" + n.kids.map(ser).join("") + "</" + n.tag + ">";
-function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
-const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
-const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
-const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Pip" : s, sentName = s => s === "lead" ? "Assistant" : s;
-let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
-const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
-""" + src[src.index("const shownAs"):src.index("function render()")] + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
+        # md(), quoteParts() and a Reply's chip in the whole page: what they draw as bare tags, text escaped
+        out = self.page("""
+const up = "/t/uploads/lead/20261210-120000-0a1b2c-";
+const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : n.localName ? "<" + n.localName + ">" + [...n.childNodes].map(ser).join("") + "</" + n.localName + ">" : ser(n.data);
+// the assistant's chat, its team named Pip: its lead is drawn by that name and written as "Assistant"
+team = ASSISTANT; over = { teams: [{ id: ASSISTANT, name: "Pip", members: [] }] }; current = "lead";
+members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name, topics: name === "lead" ? [{ id: "d", name: "Design" }] : [] }));
 const t = s => md(s).map(ser).join("");
-console.log(JSON.stringify([
+return [
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
   t("```\\n| a |\\n**no** <i>\\n```"), t("<img src=x onerror=1> **open\\n| not | table"),
   t("@qa, @lead; @nobody a@qa.com @qaz `@qa` **@web-dev** x@lead"),
@@ -1424,10 +1321,8 @@ console.log(JSON.stringify([
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> - " + up + "b\\n> then this\\n\\nok",
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> -…\\n\\nok",
    "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title]),
-  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)])),
-  (setReply("Assistant", "hi"), [replyTo.who, ser(chip)])]));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser($("replyto").firstChild)])),
+  (setReply("Assistant", "hi"), [replyTo.who, ser($("replyto").firstChild)])];""")
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
         self.assertEqual(out[1], "<div><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>x|y</code></td><td><b>z</b></td></tr></tbody></table></div>end")
         self.assertEqual(out[2], "<div><b>H</b></div><ul><li>one<ul><li>two</li></ul></li></ul><ol><li>n</li></ol>")
@@ -1449,87 +1344,78 @@ console.log(JSON.stringify([
         self.assertEqual(out[11], ["Assistant", "<span>Replying to Pip: hi</span>"])
 
     def test_page_choices(self):
-        # an agent's ```choice blocks (chat.js) under node with a tiny fake DOM: parsing, answering with a click, closing once you wrote
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src, app = page_text(), (ROOT / "app.js").read_text()
-        cut = lambda a, b: src[src.index(a):src.index(b)]
-        js = """
-const document = { createElement: tag => ({ tag, kids: [], className: "", attrs: {}, on: new Set(),
-  get classList() { return { toggle: (c, v) => v ? this.on.add(c) : this.on.delete(c), remove: c => this.on.delete(c) }; },
-  setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); }, after(n) { this.next = n; } }) };
-""" + app[app.index("function h("):app.index("// Image viewer")] + """
-const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
-const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
-let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
-const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
-const ASSISTANT = "assistant", isAssistant = t => !!t?.asst, asstName = t => t.name, nameOf = s => s;
-const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
-const topicOf = id => members[0].topics?.find(x => x.id === id);
-""" + cut("const whoOf", "function render()") + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
+        # an agent's ```choice blocks in the whole page: parsing, answering with a click, closing once you wrote
+        out = self.page("""
+let sent = [], fail = false; const printed = [], print = x => printed.push(x);
+sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
+toBottom = () => {}; loadLog = () => {}; loadMembers = () => {};
+team = "t"; current = "lead"; members = [{ name: "lead", display: "lead", groups: [], state: "active" }];
+const home = over = { teams: [{ id: "t", members: [], by_member: {} }] };
+const show = (...nodes) => $("log").replaceChildren(...nodes), text = n => n.textContent;
+// an entry of the log that only is what you wrote
+const mineSays = (_mine, topic) => Object.assign(el("div", "entry"), { _mine, ...topic && { _e: { topic } } });
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
 const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
   .concat("```choice\\nOpen?\\n- a\\n- b");  // the fence never closes
 const parse = (t, on = true) => { const asks = [], out = md(t, false, on ? asks : null); return { asks, out }; };
 const seen = a => a.map(x => [x.q, x.options.map(o => [o.text, o.rec])]);
-console.log(JSON.stringify([seen(parse(one).asks), seen(parse(two).asks), parse(one).asks[0].buttons.map(text),
-  [...bad.map(b => parse(b)), parse(one, false)].map(r => [r.asks.length, r.out.map(n => n.className)])]));
-const entry = (t, name = "lead") => { const box = {}, asks = parse(t).asks; wireChoices(box, asks, name, t, "lead", "t"); return box; };
-const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "off" : "on"}${b.on.has("chosen") ? " chosen" : ""}`));
-(async () => {
-  const a = entry(one), seq = [];
-  await a._choices[0].buttons[1].onclick(); await a._choices[0].buttons[0].onclick();  // the second click sends nothing
-  seq.push(sent.map(x => x.slice(0, 3)), state(a), !!a._send);
-  sent = [];
-  const b = entry(two), [q1, q2] = b._choices;
-  seq.push(b._send.hidden, q2.node.next === b._send);
-  await q1.buttons[0].onclick(); await q2.buttons[1].onclick(); await q1.buttons[1].onclick();  // a pick can be changed
-  seq.push(sent.length, b._send.hidden, q1.buttons.map(x => x.attrs["aria-pressed"]));
-  fail = true; await b._send.onclick().catch(() => {}); seq.push(state(b), b._send.hidden);  // a failed send opens them again
-  fail = false; await b._send.onclick(); seq.push(sent[0][2].split("\\n\\n").pop(), state(b), b._send.hidden);
-  console.log(JSON.stringify(seq));
-  // your next message in the log closes the choices before it, not after it
-  const old = entry(two), typed = entry(one), late = entry(one);
-  log = [old, { _mine: "Ship?: Yes\\nTag?: No" }, typed, {}, { _mine: "Which limit? 120 a minute, or not?" }, late];
-  settleChoices();
-  console.log(JSON.stringify([state(old), state(typed), state(late)]));
-  const pick = (own, one) => pickedIn({ q: "Q", options: ["Yes", "No"].map(text => ({ text })) }, own, one);
-  console.log(JSON.stringify([pick("No", true), pick("Yes and No both have trade-offs. Can you clarify?", true), pick("yes", true),
-    pick("Q: No\\nR: Yes", false), pick("No", false)]));
-  // a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
-  const w = entry(one), other = entry(two);
-  const mine = (text, topic = "") => ({ text, topic });
-  queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; log = [w, other]; settleChoices();
-  const read = [fields[0].disabled]; ot = { archived: true }; settleChoices(); read.push(fields[0].disabled);
-  console.log(JSON.stringify([state(w), state(other), read]));
-  // an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
-  ot = {}; queuedMine = []; sent = [];
-  members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
-  const asked = entry(one), elsewhere = entry(one), shut = entry(one);
-  asked._e = { topic: "aaaaaaaa" }; elsewhere._e = {}; shut._e = { topic: "bbbbbbbb" };
-  log = [asked, elsewhere, { _mine: "no", _e: { topic: "bbbbbbbb" } }]; fields.splice(0, 1, ...[asked, shut].map(box => ({ closest: () => box })));
-  settleChoices();
-  const open = [state(asked), state(elsewhere), fields.map(f => f.disabled)];
-  await asked._choices[0].buttons[1].onclick();
-  // the same question in two topics: an answer still queued closes only its own topic's
-  const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
-  members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
-  console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
-  // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
-  team = ASSISTANT; ot = undefined; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
-  const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
-  await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
-  ot = { asst: true, name: "Pip" }; const again = entry(one, sentName("lead")); log = [again]; queuedMine = [mine(sent[0][2])]; fields.splice(0); settleChoices();
-  const [quote, rest] = quoteParts(sent[0][2]);
-  // and render() rewrites a quote already on screen
-  const shown = text(quote).split(":")[0]; ot.name = "Vimes"; quote.getAttribute = k => quote.attrs[k];
-  (($) => { """ + cut("  if (isAssistant(ot)) {  // renamed since drawn", "  const o = m && state(m.name)") + """ })(() => ({ querySelectorAll: s => s.startsWith(".quote") ? [quote] : [] }));
-  console.log(JSON.stringify([sent[0][2].split("\\n")[0], state(again), quote.className, shown, quote.textContent.split(":")[0], rest, early]));
-})();
-"""
-        out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
+print([seen(parse(one).asks), seen(parse(two).asks), parse(one).asks[0].buttons.map(text),
+  [...bad.map(b => parse(b)), parse(one, false)].map(r => [r.asks.length, r.out.map(n => n.className)])]);
+const entry = (t, name = "lead") => { const box = el("div", "entry"), { asks, out } = parse(t); box.append(...out); wireChoices(box, asks, name, t, "lead", "t"); return box; };
+const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "off" : "on"}${b.classList.contains("chosen") ? " chosen" : ""}`));
+const off = () => [...$("log").querySelectorAll("fieldset.choice")].map(f => f.disabled);
+const a = entry(one), seq = [];
+await a._choices[0].buttons[1].onclick(); await a._choices[0].buttons[0].onclick();  // the second click sends nothing
+seq.push(sent.map(x => x.slice(0, 3)), state(a), !!a._send);
+sent = [];
+const b = entry(two), [q1, q2] = b._choices;
+seq.push(b._send.hidden, q2.node.nextSibling === b._send);
+await q1.buttons[0].onclick(); await q2.buttons[1].onclick(); await q1.buttons[1].onclick();  // a pick can be changed
+seq.push(sent.length, b._send.hidden, q1.buttons.map(x => x.getAttribute("aria-pressed")));
+fail = true; await b._send.onclick(); fake.error(); seq.push(state(b), b._send.hidden);  // a failed send opens them again
+fail = false; await b._send.onclick(); seq.push(sent[0][2].split("\\n\\n").pop(), state(b), b._send.hidden);
+print(seq);
+// your next message in the log closes the choices before it, not after it
+const old = entry(two), typed = entry(one), late = entry(one);
+show(old, mineSays("Ship?: Yes\\nTag?: No"), typed, el("div", "entry"), mineSays("Which limit? 120 a minute, or not?"), late);
+settleChoices();
+print([state(old), state(typed), state(late)]);
+const pick = (own, one) => pickedIn({ q: "Q", options: ["Yes", "No"].map(text => ({ text })) }, own, one);
+print([pick("No", true), pick("Yes and No both have trade-offs. Can you clarify?", true), pick("yes", true),
+  pick("Q: No\\nR: Yes", false), pick("No", false)]);
+// a queued answer that quotes a message closes it (a reload before the log has it), and only that one; a read-only chat disables all
+const w = entry(one), other = entry(two);
+const mine = (text, topic = "") => ({ text, topic });
+queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; show(w, other); settleChoices();
+const read = [off()[0]]; home.teams[0].archived = true; settleChoices(); read.push(off()[0]);
+print([state(w), state(other), read]);
+// an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
+home.teams[0].archived = false; queuedMine = []; sent = [];
+members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
+const asked = entry(one), elsewhere = entry(one), shut = entry(one);
+asked._e = { topic: "aaaaaaaa" }; elsewhere._e = {}; shut._e = { topic: "bbbbbbbb" };
+show(asked, elsewhere, shut, mineSays("no", "bbbbbbbb"));
+settleChoices();
+const open = [state(asked), state(elsewhere), [off()[0], off()[2]]];
+await asked._choices[0].buttons[1].onclick();
+// the same question in two topics: an answer still queued closes only its own topic's
+const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
+members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; show(...two_); settleChoices();
+print([open, sent[0].slice(3), two_.map(state)]);
+// the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
+team = ASSISTANT; over = null; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
+const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
+await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
+over = { teams: [{ id: ASSISTANT, name: "Pip", members: [], by_member: {} }] };
+const again = entry(one, sentName("lead")); queuedMine = [mine(sent[0][2])]; show(again); settleChoices();
+const [quote, rest] = quoteParts(sent[0][2]);
+// and render() rewrites a quote already on screen
+const shown = text(quote).split(":")[0]; over.teams[0].name = "Vimes"; again.append(quote);
+render();
+print([sent[0][2].split("\\n")[0], state(again), quote.className, shown, text(quote).split(":")[0], rest, early]);
+return printed;""")
+        src = page_text()
         parsed, answered, settled, picked, queued, topics, renamed = out
         self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply

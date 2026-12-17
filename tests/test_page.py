@@ -1700,7 +1700,7 @@ console.log(JSON.stringify([...out, lost]));"""
         part = src[src.index("// A chat's one URL names"):src.index("// The team page shows one of these")]
         opened = re.search(r"\n(if \(!location\.hash\)[^\n]*)\n", src)[1]  # index.html, before the first route()
         named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
-        mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # chat.js
+        mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # md.js
         js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
 const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, plugLeave = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
@@ -1777,13 +1777,13 @@ const poll = f => f, loadCfg = async () => { calls.push("load"); cfg = { codex: 
     def test_page_core_knows_no_voice(self):
         # voice, Whisper, Silero and the microphone are plugins now (design/plugins/PLAN.md): nothing in the page's own files names them
         # (the localStorage keys an older page left behind are not cleaned up)
-        for f in ("index.html", "app.css", "app.js", "rail.js", "chat.js", "members.js", "settings.js"):
+        for f in ("index.html", "app.css", "app.js", "rail.js", "md.js", "chat.js", "search.js", "composer.js", "topics.js", "members.js", "settings.js"):
             hit = re.search(r"(?i)voice|whisper|silero|unmic|speech|microphone|\bmic\b|webkitSpeech", (ROOT / f).read_text())
             self.assertIsNone(hit, f"{f}: {hit and hit[0]}")
 
     def test_page_scripts_share_one_scope_without_clashes(self):
         # the page's scripts are classic ones in one global scope: a top-level name taken twice stops the second script in a browser
-        # (each test above slices chat.js alone, so it can't see it); the five concatenated parse as one script only if no name clashes
+        # (a test that slices one script can't see it); the scripts concatenated parse as one script only if no name clashes
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")

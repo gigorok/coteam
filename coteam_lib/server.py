@@ -36,7 +36,7 @@ from .views import *
 # shortcut: guards against mistakes, not a hostile script (it can still open another page); an old browser without Trusted Types skips that rule.
 PAGE_CSP = ("require-trusted-types-for 'script'; trusted-types 'none'; connect-src 'self'; default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:")
-STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "chat", "members", "settings")},
+STATIC = {"/app.css": "text/css; charset=utf-8", **{f"/{n}.js": "text/javascript; charset=utf-8" for n in ("app", "rail", "md", "chat", "search", "composer", "topics", "members", "settings")},
           "/app/icon.png": "image/png"}  # the Mac app's icon is the page's favicon too
 
 

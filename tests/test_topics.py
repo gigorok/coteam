@@ -90,41 +90,32 @@ console.log(JSON.stringify(out));
 
     def test_page_chat_topics_unread_count_on_all(self):
         # answers with no topic, seen from a topic tab; opening All reads them
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, b: src[src.index(a):src.index(b)]
-        js = r"""
+        out = self.page("""
 const T = n => `2026-12-14T10:00:${String(n).padStart(2, "0")}+00:00`;
-let team = "t", current = "lead", topic = "a", oldest = 0, seen = { "t/lead": T(9) };
 const m = { name: "lead", state: "active", topics: [{ id: "a", answers: [] }], answers: [T(10), T(5)] };
-const members = [m], teamOf = () => ({}), topicsOf = () => m.topics, topicOf = () => m.topics[0];
-const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; };
-const log = { offsetParent: true, children: [{ _answer: T(40) }] }, $ = () => log, nodeEntry = () => ({ ts: T(30) });
-""" + line_of(src, "const readOnly") + cut("// A topic's read mark", "const tpMark = x") + cut("function readLog", "const unreadLine") + r"""
-const load = () => {
-""" + line_of(src, "  const all = {") + line_of(src, "  const known = (topic ?") + r"""  readTopics(known); readLog();
-};
+team = "t"; current = "lead"; view = "team"; tab = "chat"; topic = "a"; seen = { "t/lead": T(9) }; members = [m];
+$("v-team").hidden = false; loadQueue = loadPins = showThumbs = () => {};
+// drawn: an entry from T(30) on, its answer at T(40). A poll that brings nothing new reads what is drawn
+$("log").append(Object.assign(el("div", "entry msg"), { _e: { ts: T(30) }, _answer: T(40) }));
+fake.answer = () => ({ entries: [], next: 1, start: 0 });
+const load = () => loadLog();
 const sec = v => v && v.replace(/2026-12-14T10:00:(\d\d)\+00:00/, "$1");
 const at = () => [allCount(m), sec(seen["t/lead/all"]), sec(seen["t/lead"])];
 const out = [at()];  // the first time: what the member's mark passed is read, its own result a second later too
-m.answers = [T(20), T(10), T(5)]; load(); out.push(at());  // a topic tab reads neither, nor moves the member's mark past them
+m.answers = [T(20), T(10), T(5)]; await load(); out.push(at());  // a topic tab reads neither, nor moves the member's mark past them
 seen["t/lead"] = T(25); out.push(at());  // the member's mark moving on anyway doesn't read it
-topic = ""; oldest = 1; load(); out.push(at());  // All: not while it is above the drawn window
-oldest = 0; load(); out.push(at());  // Show older got there
+topic = ""; oldest = 1; await load(); out.push(at());  // All: not while it is above the drawn window
+oldest = 0; await load(); out.push(at());  // Show older got there
 seen = {}; out.push(at()[0]);  // never read: all of them
 // first seen with two unread answers, on a topic with a newer one: opening it hides neither
-seen = { "t/lead": T(9) }; topic = "a"; m.answers = [T(21), T(20), T(5)]; m.topics[0].answers = [T(30)]; load(); out.push(at());
+seen = { "t/lead": T(9) }; topic = "a"; m.answers = [T(21), T(20), T(5)]; m.topics[0].answers = [T(30)]; await load(); out.push(at());
 seen = { "t/lead": T(9) }; m.answers = [T(11)]; out.push(at()[0]);  // two seconds after the read message: a later turn's
 seen = { "t/lead": T(9) }; m.answers = []; out.push(at()); m.answers = [T(50)]; out.push(at()[0]);
 seen = {}; m.state = "fired"; out.push(at()); m.state = "active"; m.topics = []; out.push(at());  // nothing to start a mark from
-console.log(JSON.stringify(out));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+return out;""")
         self.assertEqual(out, [[0, "10#01", "09"], [1, "10#01", "09"], [1, "10#01", "25"], [1, "10#01", "25"], [0, "20#01", "40"], 3,
                                [2, "05#01", "09"], 1, [0, "0", "09"], 1, [0, None, None], [0, None, None]])
-        self.assertIn('"All", topic ? tpBadge(allCount(m)) : null)', src)
+        self.assertIn('"All", topic ? tpBadge(allCount(m)) : null)', page_text())
 
     def test_page_chat_topics_focus_moves_to_more(self):
         # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
@@ -174,17 +165,11 @@ console.log(JSON.stringify(out));
     def test_page_chat_moved_messages(self):
         # a message filed into another topic (by the member, or moved by the human): the mark where it is now, a stub where it was sent, the
         # Move menu, `fixed` on a Reply, the log read again when /api/members' moves changes, and the voice answer of a turn that went elsewhere
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        row = src[src.index("const menuRow"):].split("\n")[0]
-        js = chat_log_js(src).replace("const api = async", "let api = async") + row + r"""
+        out = self.page(LOG_PAGE + r"""
 Object.assign($("tp-menu"), { matches: () => menuOpen, hidePopover() { menuOpen = false; } });
 let menuOpen = false, picked = false, menu = [];
-const getSelection = () => ({ isCollapsed: !picked, anchorNode: log.children[0] }), fillMenu = (b, items) => { menu = items; };
-N.prototype.closest = function (sel) { for (let n = this; n; n = n.parent) if (n.cls.split(" ").includes(sel.slice(1))) return n; return null; };
-N.prototype.getBoundingClientRect = function () { const t = boxes().indexOf(this) * 50 - log.scrollTop; return { top: t, bottom: t + 50 }; };
+window.getSelection = () => ({ isCollapsed: !picked, anchorNode: log.children[0] }), fillMenu = (b, items) => { menu = items; };
+drawTopics = () => {};
 let RAW = [], MOVES = {}, hold = null, failWhole = false; const urls_ = [], posts = [];
 const held = () => { let free; hold = new Promise(ok => free = ok); return free; };  // the next log request answers when this is called
 const mem = () => members[0];
@@ -211,15 +196,14 @@ const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind
 const tool = (n, t) => ({ ts: "t" + n + "a", from: "lead", kind: "tool", text: "Bash ls", turn: "T" + n, topic: t });
 members = [{ name: "lead", moves: 1, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
 const rows = () => boxes().map(b => b._stub ? "stub: " + b.textContent : b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
-const open = async id => { topic = id; log.kids = []; next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
+const open = async id => { topic = id; log.replaceChildren(); next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
 const out = {};
-(async () => {
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")];
   await open("a");
   const first = boxes();
   out.drawn = [rows(), first.map(b => !!b.querySelector?.(".mv-btn")), first.map(b => !!b.querySelector?.(".filed"))];  // Move: your sent messages only
   const scratch = h("div"); draw([{ ts: "x1", from: "you", kind: "msg", text: "no turn" }, { ts: "x2", from: "you", kind: "msg", text: "no incoming", turn: "Tx" }, { ts: "x3", from: "you", kind: "msg", text: "ok", turn: "Ty", incoming: true }], scratch, "lead", "t", []);
-  out.moveBtn = scratch.children.map(b => !!b.querySelector(".mv-btn"));  // an older log has no turn to move by
+  out.moveBtn = [...scratch.children].map(b => !!b.querySelector(".mv-btn"));  // an older log has no turn to move by
   // old server: no moves number, so no reread however the log changed
   mem().moves = undefined; urls_.length = 0; MOVES.T2 = { topic: "b", by: "auto" }; await loadLog(); out.old = [rereadable(), urls_.splice(0)];
   // the member filed turn 2 into Bugs; the members list brings the new number
@@ -247,7 +231,7 @@ const out = {};
   out.say = posts.splice(0).map(p => [p.text.split("\n").at(-1), p.topic, p.fixed ?? null]);
   await new Promise(r => setTimeout(r, 20));  // what sendMessage left running
   // a Reply with only a file is fixed too
-  posts.length = 0; draftKey = "t/lead/a"; pending = []; replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = ""; pending = [{ name: "f.txt", size: 1 }]; b64 = async () => "";
+  posts.length = 0; draftKey = "t/lead/a"; pending = []; replyTo = { who: "Lead", text: "on it", topic: "a" }; $("msg").value = ""; pending = [{ name: "f.txt", size: 1 }]; window.FileReader = class { readAsDataURL() { this.result = ","; Promise.resolve().then(this.onload); } };
   await sendMessage(); out.fileReply = posts.splice(0).map(p => [p.text, p.fixed ?? null]);
   // a reader scrolled up stays on the message they were reading while what is above it is redrawn
   await new Promise(r => setTimeout(r, 20));
@@ -282,14 +266,9 @@ const out = {};
   // a stub clicked, another chat opened while the topic loads: the jump is the first chat's, so it stops
   RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "a"), lead(2, "a2", "a")]; MOVES = { T2: { topic: "b", by: "auto" } }; mem().moves = 7; await open("a");
   const stub = boxes().find(b => b._stub)._stub; urls_.length = 0; free = held(); const jump = showMoved(stub);
-  current = "other"; topic = "z"; openSeq++; next = 1; free(); await jump; log.kids = [];
+  current = "other"; topic = "z"; openSeq++; next = 1; free(); await jump; log.replaceChildren();
   out.jump = [topic, urls_.filter(u => u.includes("before=")).length]; current = "lead";
-  console.log(JSON.stringify(out));
-})();
-"""
-        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
+  return out;""")
         # Move on the human's own sent messages only; no mark on a message that was not moved
         self.assertEqual(out["drawn"][1:], [[True, False, True, False, False], [False] * 5])
         self.assertEqual(out["moveBtn"], [False, False, True])

@@ -1,10 +1,13 @@
 # The chat
 
-`chat.js`, without topics (`topics.md`).
+`chat.js` (the log, the header, the inspector), `md.js` (markdown, links, choices, report cards; of the page's state it
+reads only `team` and `members`, for the @name chips, and a report card's screenshots are added to `chat.js`'s
+`thumbWait`), `composer.js` (drafts, sending, attachments, commands) and `search.js` (search and pins). Topics are in
+`topics.md`.
 
 ## Search
 
-- On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (chat.js); a hit
+- On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (search.js); a hit
   jumps to its entry (`pickHit` matches `ts`, `from` and the full text, not the hashed `pinKey` pins use; `entryOf`
   loads older pages until it is there).
 - Elsewhere ⌘F stays the browser's; in the Mac app, whose Find menu calls the page's `coteamFind()`, it does nothing
@@ -18,7 +21,7 @@
 
 - Report cards: an agent's `msg`/`reply` whose first lines are `Branch:`, `Commit:`, `Tests:`, `Screenshots:` (absolute
   paths, `, ` between) or `Not checked:`, with a Branch or Commit (hex) among them, shows those as a card (`reportOf`,
-  chat.js).
+  md.js).
 - The test badge is green or red only for one unittest run or an "X passed, Y failed" summary, and green only if it
   mentions no other failure or error; anything unsure stays the member's text. A screenshot is a thumbnail only if
   `/api/file` serves it (upload or team file).

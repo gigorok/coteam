@@ -30,4 +30,4 @@ jobs:
       - name: Tests (fake claude and codex, no tokens)
         run: python tests/par.py
       - name: Page scripts parse
-        run: for f in app rail chat members settings; do node --check "$f.js"; done; for f in plugins/*/page.mjs; do node --check "$f"; done
+        run: for f in app rail md chat search composer topics members settings; do node --check "$f.js"; done; for f in plugins/*/page.mjs; do node --check "$f"; done
