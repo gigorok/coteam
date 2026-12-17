@@ -1909,7 +1909,7 @@ exec(compile(code, "silero", "exec"), {})
             self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result" and "STREAMVOICE" in self.log("rita")[-1]["text"], "the turn's end")
         # what the draft holds back: a tag being written and the block at the end, not words about the tag
         load_coteam("coteam_voice")
-        held = lambda draft: sys.modules["coteam_lib.plugins"].hold_back(draft, ["voice"])
+        held = lambda draft: sys.modules["coteam_lib.plugin_turn"].hold_back(draft, ["voice"])
         for draft, seen in (("Hi <", "Hi "), ("Hi <voi", "Hi "), ("Hi\n\n<voice", "Hi\n\n"), ("Hi <voice>", "Hi "),
                             ("Hi <voice>All do", "Hi "), ("Hi <voice>All done.</voi", "Hi "), ("Hi <voice>All done.</voice>\n", "Hi "),
                             ("Use `<voice>` for it, then", None), ("```\n<voice>\n```\nThen", None), ("<voice>x</voice> and more", None),

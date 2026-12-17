@@ -20,6 +20,8 @@ from .core import *
 from .settings import *
 from .roster import *
 from .messages import *
+from .plugin_run import *
+from .plugin_turn import *
 from .turns import *
 from .schedules import *
 from .teams import *

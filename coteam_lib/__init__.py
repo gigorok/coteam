@@ -3,6 +3,8 @@ from .settings import *
 from .roster import *
 from .messages import *
 from .plugins import *
+from .plugin_run import *
+from .plugin_turn import *
 from .clis import *
 from .turns import *
 from .schedules import *

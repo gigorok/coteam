@@ -196,7 +196,7 @@ def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None,
             raise Err("no such topic in this chat")
         if found.get("closed"):
             raise Err("reopen the topic first")
-    from .plugins import asked_plugins, on_plugin, turn_plugins  # plugins sits above messages
+    from .plugin_turn import asked_plugins, on_plugin, turn_plugins  # plugins sit above messages
     said = said_lines(said) if core.TEAM == "assistant" and name == "lead" else []
     return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=on_plugin(via), look=look, said=said)
 
