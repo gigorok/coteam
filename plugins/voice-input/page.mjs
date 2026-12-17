@@ -24,6 +24,8 @@ const HEAR_WAIT = 2 * LONGEST;
 // record({keep}), the mic left open: cancel the page's own sound, not the person's; deaf at the start (another plugin's click as it takes a phrase);
 // and of what was heard before speech began, only the last LEAD seconds go to Whisper (the first word whole, the quiet and any echo before it not).
 const OPEN_MIC = { echoCancellation: true, noiseSuppression: true }, DEAF = 200, LEAD = 0.5;
+// onSpeech's `ago` reaches back to where the mic was last quiet: this many looks in a row at LOUD or under (one is a gap between words).
+const STILL = 2;
 const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const fault = (name, message) => Object.assign(new Error(message), { name });
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -80,7 +82,7 @@ export default function (coteam) {
     micbtn.setAttribute("aria-pressed", String(!!mic && !mic.lent)); note.textContent = mic?.lent ? "" : text;
     hold();
   }
-  function speech(me, ago = 0) {  // ago: ms since it began
+  function speech(me, ago = 0) {  // ago: it began no more than this many ms ago
     if (me.spoken) return;
     me.spoken = true; if (holds() !== holding) hold();
     me.lent?.onSpeech?.(ago);
@@ -160,6 +162,7 @@ export default function (coteam) {
       // loud: when it was last; asked: when words were last asked for (before the first time: when speech began);
       // run, first: the loud looks in a row and when they began; wanted: whether the meter stopped the recording, as any other end would send half a dictation
       let loud = 0, asked = 0, wanted = false, run = 0, first = 0;
+      let low = 0, still = -Infinity;  // the quiet looks in a row; when it was last quiet (never: speech was going as this recording began)
       const words = async () => {  // of all that is recorded so far
         const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }), lent?.keep ? Math.max(0, (first - began) / 1000 - LEAD) : 0);
         if (me.off) return "";  // cancelled: not sent
@@ -208,9 +211,11 @@ export default function (coteam) {
         const now = Date.now();
         // speech begins once the level has held for a few looks in a row (record()'s onset), and goes on at LOUD
         const need = !loud && lent?.onset?.() || { level: LOUD, ticks: 1 };
-        if (Math.hypot(...samples) / Math.sqrt(samples.length) > need.level && now - began > (lent?.keep ? DEAF : 0)) {
+        const level = Math.hypot(...samples) / Math.sqrt(samples.length);
+        if (level > LOUD) low = 0; else if (++low >= STILL) still = now;
+        if (level > need.level && now - began > (lent?.keep ? DEAF : 0)) {
           if (!run++) first = loud ? first : now;
-          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me, now - first); }
+          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me, now - still); }
         } else run = 0;
         if (lent?.aside && holds() !== holding) hold();
         if (loud ? now - loud > (lent?.ms ?? PAUSE) || now - began > LONGEST : !run && now - began > NOBODY) { clearInterval(timer); wanted = true; rec.stop(); }

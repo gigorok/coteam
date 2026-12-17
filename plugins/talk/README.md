@@ -14,8 +14,9 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
   is the same sentence: both parts are sent as one.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
-- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end (a yes said over the reading sends
-  nothing), or press **Send** or **Don't send**.
+- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+  A yes begun over the reading, or so close after it that the mic heard no quiet first, sends nothing. With the browser's recognition only
+  what is heard after the reading is there to judge by.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.

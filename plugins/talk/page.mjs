@@ -148,6 +148,8 @@ export default function (coteam) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
     // the order's id goes with a spoken yes only if this very order's read-back was spoken to its end before the speech began
+    // shortcut: the browser's recognition gives no `ago` and hears only from when it started, so speech already going then counts as new;
+    // refuse a spoken yes there if the end of something else ever sends an order
     r.order = s.order?.read < performance.now() - ago ? s.order.id : undefined;
     if (loud && s.sound) s.said = null;
     if (s.said || s.parts.length) { if (loud) v.hush(); return draw(); }  // no voice for it yet: the same sentence goes on (flush() joins it)
@@ -174,13 +176,13 @@ export default function (coteam) {
   }
   // What was taken goes as one text, once they are quiet again and all of it is written, with what was sent before it and not yet answered aloud.
   function flush(s) {
-    const got = s.rec?.spoken || s.parts.some(p => p.text === null) ? null : s.parts.splice(0).filter(p => p.text);
-    if (!got?.length) { draw(); return resume(s); }
-    const all = s.said ? [s.said, ...got] : got;
-    // an order's id goes along only if it would for every part
+    const taken = s.rec?.spoken || s.parts.some(p => p.text === null) ? [] : s.parts.splice(0), got = taken.filter(p => p.text);
+    if (!got.length) { draw(); return resume(s); }
+    // an order's id goes along only if it would for every part that had speech, those that came to no words too
+    const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, all.map(p => p.text).join(" "), order === s.order?.id ? order : undefined);
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order?.id ? order : undefined);
   }
   function click() {  // the phrase is taken
     try {
