@@ -158,7 +158,7 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
   Conversation button talks, hears the answer and talks again.
 - **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
   knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on, and your [personal assistant](#personal-assistant). It knows which chat you have
-  open, whose last messages go to Claude with what you say. An order goes to a lead, or to the member of that chat, only after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. A question that takes a look at the code goes to
+  open, whose last messages go to Claude with what you say. An order goes to a team's lead, or to the member of that chat, only after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. What is for your personal assistant goes to it at once, with no read-back: it is told the words may be misheard. A question that takes a look at the code goes to
   your personal assistant at once, to look only. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
   what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked
@@ -338,7 +338,7 @@ your teams. Its lead reads the other teams' status and logs, and can pass a task
 you, after showing you the text and getting your yes (your answer to a team's "Needs you" that reached your phone through
 [Telegram](plugins/telegram/README.md) it passes on without asking again). Ask it for a new team and it shows you the name, the folder and
 what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It is told not to
-hire or write code itself. An order you confirmed in [Talk](plugins/talk/README.md) it doesn't ask you about again. A question Talk passes
+hire or write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it with no read-back, marked as possibly misheard: it does its own work at once, and still asks before it sends a team a new order. A question Talk passes
 it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own

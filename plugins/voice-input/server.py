@@ -2,7 +2,8 @@
 """Voice input: one program per call, run by coteam as `python -I server.py <call>` (see design/plugins/PLAN.md section 2).
 stdin: one line of JSON, {"settings": {"bin", "model"}, "args": {...}}. stdout: the reply. An error is exit 1 with one readable line
 on stderr. Imports nothing from coteam. Call `transcribe`: args audio (a base64 16 kHz mono WAV), lang ("ru-RU"; whisper gets "ru")
-and prompt (optional, up to 500 characters); replies {"text": ...}, "" where nobody speaks. Runs whisper.cpp on this machine."""
+and prompt (optional, up to 500 characters); replies {"text": ...}, "" where nobody speaks
+(with "dropped": true where it was a phrase Whisper invents). Runs whisper.cpp on this machine."""
 import base64
 import binascii
 import json
@@ -20,6 +21,11 @@ PROMPT_MAX = 500
 # [BLANK_AUDIO], [ Silence ], (музыка): what whisper prints where nobody speaks. Only standing alone: not f(x) or a[0]
 # shortcut: words whisper puts in brackets of their own go too; list the markers if that loses speech
 NON_SPEECH = re.compile(r"(?<!\S)(?:\[[^\[\]]*\]|\([^()]*\))(?!\S)")
+# What whisper is known to write for noise, subtitle credits from its training: dropped only where it is the whole transcript
+# shortcut: a fixed list; add what else is seen
+INVENTED = re.compile(r"(?:(?:продолжение следует|спасибо за просмотр|thanks? (?:you )?for watching|редактор субтитров а\. ?семкин"
+                      r"|корректор а\. ?(?:семкин|егорова)|субтитры (?:сделал|создавал|делал|добавил) dimatorzok)[\s.!…]*)+", re.I)
+CAPTION = re.compile(r"(?:(?:ДИНАМИЧНАЯ|СПОКОЙНАЯ) МУЗЫКА[\s.!…]*)+")  # in capitals only: said aloud, it comes in small letters
 
 
 def fail(why):
@@ -56,7 +62,10 @@ def transcribe(settings, args):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
         except (OSError, subprocess.SubprocessError) as e:
             fail(f"whisper failed: {type(e).__name__}")
-    return {"text": " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())}
+    text = " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
+    if INVENTED.fullmatch(text) or CAPTION.fullmatch(text):
+        return {"text": "", "dropped": True}  # the mic button says nothing was heard: it may have been said
+    return {"text": text}
 
 
 def main():

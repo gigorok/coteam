@@ -487,7 +487,7 @@ def tell(token, chat, data, url):
                 sent = send(token, chat, message(item), lambda: stale(item))
                 if sent is not None:
                     if sent and item.get("team") != ASSISTANT:
-                        asked.append((sent, item.get("team"), f"team {item.get('team')} ({item.get('team_name')}) needs you: {item.get('text')}"))
+                        asked.append((sent, item.get("team"), f"team {item.get('team')} ({item.get('team_name')}) needs you: {item.get('text')}"[:600]))  # an agent's words, which go on to coteam
                     after = item["id"]
                     save()
                     continue
