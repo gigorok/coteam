@@ -11,6 +11,8 @@
   (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its
   `STATIC` route. No build step, no dependencies, no requests outside this machine (no web fonts).
 - The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+- A new API route is one line in one of server.py's tables (global: before the team switch; team: after it) plus its function.
+  Every route in `POST_TEAM` refuses an archived team; a test loops over the POST tables.
 
 ## Hash routes
 
