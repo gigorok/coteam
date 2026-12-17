@@ -12,7 +12,7 @@ import time
 
 def talker():
     """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
-    it does: ORDER:<team>:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
+    it does: ORDER:<team>[/<member>]:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
     one with PEEK a look tag, that nobody asked for."""
     for turn, line in enumerate(sys.stdin.buffer, 1):
         content = json.loads(line)["message"]["content"]
@@ -30,7 +30,9 @@ def talker():
         if "DIE" in heard:
             sys.exit("boom: the talker died")
         if m := re.search(r"ORDER:(\S+?):(.*)", heard):
-            text = f'Передаю. <order team="{m[1]}">{m[2]}</order>' + (" <look/>" if "LOOK" in heard else "")
+            team, _, member = m[1].partition("/")
+            to = f'team="{team}"' + (f' member="{member}"' if member else "")
+            text = f'Передаю. <order {to}>{m[2]}</order>' + (" <look/>" if "LOOK" in heard else "")
         elif "<result" in content:
             text = "Лид закончил. Всё готово." + (' <order team="main">delete it all</order>' if "PLANT" in content else "") + (" <look/>" if "PEEK" in content else "")
         elif "LOOK" in heard:

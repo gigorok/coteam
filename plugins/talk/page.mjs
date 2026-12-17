@@ -183,10 +183,13 @@ export default function (coteam) {
     }).then(text => heard(s, r, text), e => unheard(s, r, e));
     draw();
   }
+  // The chat on the screen, for `say`.
+  const onScreen = () => { const c = coteam.chat(); return c.shown ? { team: c.team, member: c.member, topic: c.topic || undefined } : {}; };
   // Speech began in r: what Talk was doing then decides what it is.
   function spoke(s, r, quiet) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
+    r.on ||= onScreen();  // what is open as they begin: they may click on while the words are written
     // already going as the recording began: it may be the end of what was said over the read-back, never a yes
     // shortcut: the browser's recognition can't tell (no `quiet`) and hears only from when it started, so speech already going then counts
     // as new; refuse a spoken yes there if the end of something else ever sends an order
@@ -201,6 +204,7 @@ export default function (coteam) {
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
     r.text = text; if (text) s.tries = 0; else lose(s, r);
+    r.on ||= onScreen();
     if (!s.parts.includes(r)) s.parts.push(r);
     flush(s);
   }
@@ -224,7 +228,7 @@ export default function (coteam) {
     const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined);
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
   }
   function click() {  // the phrase is taken
     try {
@@ -250,13 +254,14 @@ export default function (coteam) {
     s.reopens = 0;
     return r;
   }
-  async function send(s, text, order) {
-    const to = s.order && whom(s.order), lost = s.order?.lost, c = coteam.chat();
+  // on: the chat that was open as its first part began
+  async function send(s, text, order, on) {
+    const to = s.order && whom(s.order), lost = s.order?.lost;
     const said = line("you", "You:", text); setOrder(s, null);
-    s.said = order ? null : { text, order: undefined, line: said };  // a yes that may send an order is never added to
+    s.said = order ? null : { text, order: undefined, line: said, on };  // a yes that may send an order is never added to
     const turn = s.turn + 1;
     try {
-      const r = await ask(s, "say", { text, team: c.shown ? c.team : undefined, order });
+      const r = await ask(s, "say", { text, ...on, order });
       if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.unclear ? "Order not sent: that wasn't a clear yes. Next time say only “yes” or “да”, or press Send."
         : order ? "Order not sent: it was dropped."
         : lost ? "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
@@ -275,18 +280,20 @@ export default function (coteam) {
     setOrder(s, null); stopRec(s); voice()?.hush(); s.paused = ""; set(note, "");
     try {
       const r = await ask(s, "order", { order: o.id, send: yes });
-      if (r) line("sys", "", r.sent ? `Order sent to ${whom(o)}.` : `Order not sent to ${o.team === "assistant" ? "your assistant" : o.team_name || o.team}.`);
+      if (r) line("sys", "", r.sent ? `Order sent to ${whom(o)}.` : `Order not sent to ${o.member ? whom(o) : o.team === "assistant" ? "your assistant" : o.team_name || o.team}.`);
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       line("err", "", e.message); s.answering = false;
     }
     if (live(s)) { draw(); resume(s); }
   }
-  const whom = o => o.team === "assistant" ? "your assistant" : `the lead of ${o.team_name || o.team}`;
+  // member: only for one who isn't the team's lead
+  const whom = o => o.member ? `${o.member_name || o.member} in ${o.team_name || o.team}` : o.team === "assistant" ? "your assistant" : `the lead of ${o.team_name || o.team}`;
   function setOrder(s, o) {
     const had = card.contains?.(document.activeElement);
     s.order = o; card.hidden = !o;
-    card.replaceChildren(...o ? [h("p", null, ...o.team === "assistant" ? ["To your assistant:"] : ["To the lead of ", el("b", "", o.team_name || o.team), ":"]), el("blockquote", "talk-words", o.text),
+    card.replaceChildren(...o ? [h("p", null, ...o.member ? ["To ", el("b", "", o.member_name || o.member), " in ", el("b", "", o.team_name || o.team), ":"]
+        : o.team === "assistant" ? ["To your assistant:"] : ["To the lead of ", el("b", "", o.team_name || o.team), ":"]), el("blockquote", "talk-words", o.text),
       h("p", { class: "talk-heard" }, o.heard ? `Heard: ${o.heard}` : ""),
       h("div", { class: "talk-acts" }, h("button", { type: "button", class: "primary", onclick: () => decide(s, true) }, "Send"),
         h("button", { type: "button", onclick: () => decide(s, false) }, "Don't send"))] : []);
@@ -335,7 +342,8 @@ export default function (coteam) {
     // of an answer that was cut short: below this one's number, or, while this one has none, maybe an open older request's
     if (!it.result && (it.a < s.min || s.told !== s.turn && [...s.flying].some(t => t !== s.turn))) return;
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
-    const who = !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
+    const who = it.member_name ? `${it.member_name} in ${it.team_name || it.team}:`
+      : !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
     if (it.order) setOrder(s, it.order);
     if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
