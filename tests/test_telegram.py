@@ -236,7 +236,7 @@ class TelegramTest(CoteamTest):
         self.plugin("phone", {"api": 1, "turn": {**turn, "always": True}})
         self.plugins_on({"phone": True})
         self.coteam("new-team", "Assistant")
-        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        self.assistant_member()
 
         def said(member, text, team="main"):
             """(the prompt had the note, what the chat shows of the answer)"""

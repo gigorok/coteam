@@ -26,6 +26,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import uuid
 import http.server
 import urllib.error
 import urllib.parse
@@ -274,6 +275,15 @@ class CoteamTest(unittest.TestCase):
     def rita_replies(self):
         log = self.home / "logs" / "lead.jsonl"
         return [e["text"] for e in self.log("lead") if e["from"] == "rita" and e["kind"] == "reply"] if log.exists() else []
+
+    def assistant_member(self, name="rita"):
+        """A member the personal assistant got before it refused to hire: put into its files by hand."""
+        home = self.root / "teams" / "assistant"
+        roster = json.loads((home / "roster.json").read_text())
+        roster[name] = {**roster["lead"], "display": name, "session_id": str(uuid.uuid4()), "started": False}
+        (home / "roster.json").write_text(json.dumps(roster))
+        (home / "roles" / f"{name}.md").write_text("x\n")
+        (home / "logs" / f"{name}.jsonl").touch()
 
     def background_api(self):
         with socket.socket() as s:

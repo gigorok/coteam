@@ -79,7 +79,8 @@ the lead in its chat what you want done.
 - No team exists until you create one. Data lives in `~/coteam` (set `COTEAM_HOME` to use another folder).
 - Every team lives in `teams/<id>` there; the root keeps only what is global (templates, app settings, plan limits,
   schedules, the shutdown marker).
-- `--team` (or `$COTEAM_TEAM`; with neither, the only team there is) picks a team. Members run with `COTEAM_TEAM` set,
+- `--team` (or `$COTEAM_TEAM`; with neither, the only team there is, not counting the
+  [personal assistant](#personal-assistant) unless it is the only one) picks a team. Members run with `COTEAM_TEAM` set,
   so they stay in their team, and see only their own team's folder.
 - A member can still write to another team's member (`coteam --team B say <name> "..."`): it shows there as from
   `name@team`, and the answer goes back to the sender's team. A sandboxed team's members are blocked from this by default.
@@ -337,8 +338,8 @@ A team with the id `assistant` is your personal assistant: one chat to talk over
 your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
 you, after showing you the text and getting your yes (your answer to a team's "Needs you" that reached your phone through
 [Telegram](plugins/telegram/README.md) it passes on without asking again). Ask it for a new team and it shows you the name, the folder and
-what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It is told not to
-hire or write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it with no read-back, marked as possibly misheard: it does its own work at once, and still asks before it sends a team a new order. A question Talk passes
+what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It gets no members
+of its own (`coteam` refuses to hire in it, though ones it already had stay; no template is made of it) and is told not to write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it with no read-back, marked as possibly misheard: it does its own work at once, and still asks before it sends a team a new order. A question Talk passes
 it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
