@@ -4,6 +4,7 @@ stdin: one line of JSON, {"settings": {"bin", "model"}, "args": {...}}. stdout: 
 on stderr. Imports nothing from coteam. Call `transcribe`: args audio (a base64 16 kHz mono WAV), lang ("ru-RU"; whisper gets "ru")
 and prompt (optional, up to 500 characters); replies {"text": ...}, "" where nobody speaks
 (with "dropped": true where it was a phrase Whisper invents). Runs whisper.cpp on this machine."""
+# Before you change this, read docs/dev/plugins.md.
 import base64
 import binascii
 import json

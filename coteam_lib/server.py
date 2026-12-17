@@ -1,4 +1,5 @@
 """The HTTP server behind the page: single-threaded, localhost only, JSON POSTs."""
+# Before you change this, read docs/dev/page.md, and for a route the file of its area (the map in AGENTS.md).
 import copy
 import json
 import mimetypes

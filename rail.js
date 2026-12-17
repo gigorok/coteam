@@ -1,4 +1,5 @@
 // ---------- overview: rail, dashboard, teams list, team header ----------
+// Before you change this, read docs/dev/page.md.
 let overSeq = 0;
 async function loadOverview() {
   const n = ++overSeq, d = await api("/api/overview");

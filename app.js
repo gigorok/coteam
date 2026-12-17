@@ -1,4 +1,5 @@
 // Shared by every view: element builders, API calls, formatters, theme and fold, unread marks, the overview poll.
+// Before you change this, read docs/dev/page.md.
 const $ = id => document.getElementById(id);
 const first = s => (s || "").split("\n")[0];
 // Builds elements from text nodes only: everything agents write is untrusted, so no innerHTML anywhere.

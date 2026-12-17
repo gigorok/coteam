@@ -5,6 +5,7 @@ Members are turn-based: each message runs `claude -p --resume <session>` or
 `codex exec resume <session>` in the member's worktree. A member is just a session id in
 roster.json, so a reboot loses nothing but a turn that was running at that moment.
 """
+# Before you change this, read AGENTS.md (its map names each area's file) and docs/dev/talk.md (what a look-only turn may run).
 import argparse
 import os
 import sys

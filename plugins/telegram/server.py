@@ -5,6 +5,7 @@ it needs them. A second thread reads what is written to the bot: only the human'
 only who wrote is read, to show the human their id. stderr
 lines are what the Plugins page shows; the end of stdin means stop. Imports nothing from coteam. The token is in every Telegram
 URL: no URL or exception text is ever printed."""
+# Before you change this, read docs/dev/plugins.md.
 import collections
 import contextlib
 import http.client

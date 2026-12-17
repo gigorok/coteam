@@ -1,4 +1,5 @@
 // ---------- settings: the team's settings panel, and the same fields on the new-team page ----------
+// Before you change this, read docs/dev/page.md, docs/dev/settings.md, docs/dev/schedules.md and docs/dev/plugins.md.
 const FIELDS = [
   ["context", "Team context", "Every member reads it on every turn.", "textarea", "What the team works on, rules to follow, useful links"],
   ["lead_instructions", "Extra instructions for the lead", "", "textarea", "e.g. keep at most 3 members; ask me before firing anyone"],

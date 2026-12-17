@@ -1,0 +1,48 @@
+# Settings
+
+The app-wide settings (`views.py`, `#/settings`), the team's settings form, the Terminal button and Keep awake.
+
+## App-wide settings
+
+- App-wide settings live in `$COTEAM_HOME/config.json` (`{cli: {on, path, model, effort}, terminal, awake, models: {cli:
+  [id]}}`, only what the human set (an older file's `whisper` and `silero` are ignored, and the first save drops them);
+  the theme is in localStorage), read per use (a missing or unparsable file or a value of the wrong type reads as unset;
+  a hand-edited unknown effort string passes and makes hire fail): `cli_bin` (env `COTEAM_CLAUDE`/`COTEAM_CODEX`, else
+  the path, which must be absolute or a bare name (`good_path`: a relative one would resolve in the member's workdir),
+  else the bare name), `cli_on` (the saved choice, else installed on the turns' PATH).
+- Saves merge under a flock on `config.json.lock` (two servers can share a root). A CLI that is off (`cli_on`, saved or
+  not installed) blocks new hires (not the lead, not members already on it); `hire` fills a missing model/effort from
+  it, and `default` there means the CLI's own default, over the app's.
+- The page's Settings (`#/settings`) edits it, field by field; Hire lists only the CLIs that are on and is disabled when
+  none is. API: `GET`/`POST /api/config` (`app_config`/`save_config`), global. The file is in `sandbox_locked`: its path
+  is a binary turns run.
+
+## The team's settings form
+
+- The team Settings form saves only the fields that differ from what it last filled (`was`, settings.js; `base` goes
+  with a changed `repo`), so it doesn't undo a change made elsewhere.
+
+## Terminal button
+
+- Terminal button: `POST /api/terminal` (`views.open_terminal`) opens the user's terminal app in an active member's
+  folder; the page hides it for fired members and archived teams.
+- The folder never reaches the launcher as a document or a command a member could shape: macOS runs `osascript` with the
+  script fixed and the folder as an argv item (`cd -- <quoted form of item 1 of argv>`, so it can't inject AppleScript;
+  the app is the `terminal` setting in `config.json` (Terminal, iTerm, Ghostty, Alacritty; unset = Auto: iTerm when
+  `TERM_PROGRAM` is iTerm.app, else Terminal); Ghostty and Alacritty go through a fixed `/usr/bin/open -na <app> --args`
+  argv with the folder as an item), Linux starts the first of
+  `x-terminal-emulator`/`gnome-terminal`/`konsole`/`xfce4-terminal` with the folder as cwd (the setting is ignored
+  there), by absolute path (`which` may return a relative one, which the cwd change would re-resolve in the member's
+  folder).
+- The server is single-threaded: a launcher that fails within the wait (2 s macOS, 0.5 s Linux) is an error; a slow
+  macOS one (the first Automation permission prompt) goes on in a thread (`late_terminal`, killed after 120 s) and a
+  failure there is appended to the member's log as an error entry.
+
+## Keep awake
+
+- Keep awake: the `awake` setting (`off` unset, `agent`, `on`) is applied by `keep_awake` (views.py) from the server
+  loop every 10 s and after `POST /api/config`: at most one child (`caffeinate -i -w <server pid>`; Linux
+  `systemd-inhibit ... tail --pid=<server pid>`, in its own group), killed when not wanted and on exit. `agent` = any
+  live team's member holds its run lock.
+- `/api/overview` serves `awake: {mode, active, supported}`, shown and set by the status bar's Awake item (app.js
+  `awakeItem`/`awakePanel`). Tests set `COTEAM_CAFFEINATE` to a fake; never run the real one there.

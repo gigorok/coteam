@@ -1,0 +1,55 @@
+# The CLIs: Claude and Codex
+
+`clis.py`: command lines, event streams, session files; the models list (`views.py`), MCP servers, and switching a
+member's CLI (`roster.py`).
+
+## Their files
+
+- Spend history, the skills list and Codex's model list come from the CLIs' own output and files
+  (`~/.claude/projects/*/<id>.jsonl` with `cost-state` records, `~/.codex/sessions/**/rollout-*-<id>.jsonl` with
+  `token_count`). These formats are not public APIs: keep the readers tolerant and fall back quietly.
+- Slash-command autocomplete reads only `logs/<name>.commands.json`, which each Claude turn saves from its init event;
+  nothing is started to fetch it (a CLI run outside a turn would skip the team's sandbox), so a new member has none
+  until its first turn.
+
+## MCP servers
+
+- MCP servers: the team setting `mcp` (unset = every server, as the CLI loads them; `none`; or names one per line)
+  reaches Claude turns in the `--settings` JSON (one `--settings` with the sandbox's), names only, so no server
+  definitions (secrets) go on the command line.
+- Claude merges allowlists across settings scopes (a server the user's settings allow stays on), so an allowlist alone
+  holds nothing: a choice sends `allowedMcpServers` (the chosen), `deniedMcpServers` (every other name `mcp_known`
+  finds; a deny always wins) and `disableClaudeAiConnectors` (connectors can't be picked: names are letters, digits,
+  `-`, `_`, what an allowlist takes), and `none` adds `--strict-mcp-config` (no MCP config loads, so no discovery or
+  denylist; unless a managed `managed-mcp.json` exists, which makes Claude refuse strict: then the lists as for a
+  choice).
+- A config coteam can't read is logged in the member's log, not refused. A URL or command allow rule in the user's
+  settings makes Claude skip name rules for that server type, so a chosen server can stay blocked.
+- `mcp_known`/`GET /api/mcp` (`mcp_available`) read names and sources from the files the CLI reads (local/user scope in
+  `.claude.json`, `.mcp.json` in the team's repo, folder and workdirs, connectors the CLI has met; plain files only;
+  files under the root capped at 1 MiB, the CLI's own like `~/.claude.json` read whole), never definitions; servers from
+  plugins or managed settings aren't seen. Codex turns ignore it.
+
+## Model names and effort
+
+- Model names: `/api/models` `cli` (views.py `models()`) is built from `CLAUDE_MODELS`, a hand-kept alias table (update
+  it on a release; `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` from the shell or settings.json `env`, which wins, replaces an id),
+  Codex's `models_cache.json`, and `models` in config.json. Nothing is read from members' turns.
+- `default` is `default_model` (clis.py): what a turn without `--model` runs, so the app's new-hire default (written
+  into the member) plays no part.
+- Each entry also has `effort` (what a member with none set runs at; the app's new-hire effort plays no part either) and
+  `efforts` (the levels the model takes), null if unknown.
+- Claude (`claude_effort`): `CLAUDE_CODE_EFFORT_LEVEL` (it beats `--effort` too; `auto`/`unset` sends none, except under
+  a cap), user settings `modelSettings.<model>.effortLevel`, `effortLevel` (ignored by 5.5 models, Fable 5.2 and newer),
+  `CLAUDE_EFFORT` (hand-kept defaults), capped by `maxEffortLevel`.
+- Codex: config.toml `model_reasoning_effort`, else the cached model's `default_reasoning_level`; `ultra` is left out of
+  `efforts`.
+
+## Switching a member's CLI
+
+- Switching CLI (`set_cli` in roster.py; `coteam cli`, `POST /api/cli` with `name`, `cli`, optional `session`): a new
+  session with the app's new-hire model and effort.
+- It is saved while holding the member's run lock, so it refuses a working member and no turn starts half-switched.
+- `session` is the opaque `session_token` the page's confirmation was for (`member_view` serves it as `session`: a hash
+  of the roster's `gen`, new on each hire and switch, `hired_at` where there is none, and the session id); a stale one
+  is refused ("nothing was switched"). `coteam cli` sends none, so it isn't checked.

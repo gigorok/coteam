@@ -1,5 +1,6 @@
 """A plugin's program that stays ("run": true), for the supervisor's tests: it is copied in as the plugin's server.py.
 The `mode` setting picks what it does: "" runs until its stdin ends, "crash" exits at once, "hang" ignores being told to stop."""
+# Before you change this, read docs/dev/plugins.md.
 import json
 import os
 import signal

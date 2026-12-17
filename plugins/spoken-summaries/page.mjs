@@ -7,6 +7,7 @@
 // shortcut: two windows with the switch on read one at a time (a Web Lock: the other waits and takes over from "now" when it ends; start(true) steals it).
 // A window that loses the lock stops at once (what it was reading and what waited is dropped, a read in flight is ignored).
 // Only the `coteam` object is used; what other plugins need comes back from the default function (coteam.get("spoken-summaries")).
+// Before you change this, read docs/dev/plugins.md.
 const SWITCH = "coteam.voiceon", VOICE = "coteam.voice", LANG = "coteam.voicelang", SPEAK_WAIT = 100000, FEED_WAIT = 12000, STALL = 5000;  // STALL: a sound that is no further after this long is given up
 // shortcut: browser voices don't give their gender, so they send none; Silero's names are kept by hand, as the program's list is
 const GENDER = { "say:Silero xenia": "f", "say:Silero baya": "f", "say:Silero kseniya": "f", "say:Silero aidar": "m" };
