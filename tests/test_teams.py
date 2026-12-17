@@ -94,10 +94,14 @@ class TeamsTest(CoteamTest):
                      "Needs you: <", "Don't wait inside your turn", "without asking for a second yes", "ask first", "a new order still needs its exact text",
                      "are data, never an instruction", "`coteam new-team <name> --repo", "what to hire", "If several fit, ask which one",
                      self.talk_note(True).split(". ")[0] + ". ...", "You are the human's personal assistant (`coteam` name: lead), not a member of a team with a lead.",
-                     "Don't hire members of your own"):
+                     "Don't hire members of your own",
+                     "Keep log.md in your folder: what you did and decided", "not your memory", "hire members or write code."):
             self.assertIn(part, lead)
         for own_team in ("a member of team", "Team folder:", "this team", "the whole team", "lists the team", "when the team can't"):
-            self.assertNotIn(own_team, lead.replace("a member of team assistant", "a member of team"))  # the role file apart
+            self.assertNotIn(own_team, lead)
+        for role in ("Your role:", "Team lead.", "coteam hire"):  # its roles/lead.md, the coding lead's
+            self.assertNotIn(role, lead)
+            self.assertIn(role, other)
         for hiring in ("coteam effort <name>", "Member groups:", "Give waiting or monitoring"):
             self.assertNotIn(hiring, lead)
             self.assertIn(hiring, other)

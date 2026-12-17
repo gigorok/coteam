@@ -43,7 +43,7 @@ def system_prompt(name, m):
     parts = [
         opening,
         f"Messages starting with [from X] or [reply from X] come from {'coteam' if assistant else 'team'} members; all others come from the human.",
-        f"Your role:\n{read('roles', name + '.md')}",
+        *([] if assistant else [f"Your role:\n{read('roles', name + '.md')}"]),  # its roles/lead.md is the coding lead's
         status,
         "To message another member run `coteam say <name> \"text\"`. It returns at once; their final answer comes "
         "back to you later as a new message. Your own final answer to a member's message is delivered to them "
@@ -66,11 +66,12 @@ def system_prompt(name, m):
     if info.get("repo") and not assistant:  # it hires nobody
         parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
                      + ". Members hired without --repo get their own worktree from it.")
-    if assistant:  # these override roles/lead.md, which is the coding lead's
+    if assistant:  # these are its role
         parts.append(
             "You are the human's personal assistant across all their coteam teams, not the lead of one. Talk with the human about "
-            "ideas, plans and priorities, and help them run their teams. Where your role above says otherwise, these rules win: you don't "
-            "split goals into tasks, hire members or write code.\n"
+            "ideas, plans and priorities, and help them run their teams. You don't split goals into tasks, hire members or write code.\n"
+            "- Keep log.md in your folder: what you did and decided, one dated line each. When asked for status, read it and the teams' "
+            "status files first: they are the source of truth, not your memory.\n"
             f"- Every team lives in {core.ROOT / 'teams'}/<id>. `coteam teams` lists them, and you, marked personal assistant. A team's "
             "state is in its status/lead.md and status/<member>.md; its history is in log.md. Read these freely; never edit a team's files.\n"
             "- To pass a task or question to a team, send it to that team's lead as the human, in exactly this form, which keeps "

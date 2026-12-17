@@ -7,7 +7,7 @@
 
 - The team with id `assistant` is the human's personal assistant: its lead gets the assistant rules in `system_prompt()`
   (no hiring or code; the opening calls it the human's personal assistant, not a member of a
-  team, and `coteam` refuses to hire in it, docs/dev/teams.md) and sends to other teams with `COTEAM_MEMBER=you` (the message is the human's and the answer stays
+  team, its `roles/lead.md` is left out, and `coteam` refuses to hire in it, docs/dev/teams.md) and sends to other teams with `COTEAM_MEMBER=you` (the message is the human's and the answer stays
   in that team), which also counts as the human for starting a sandboxed target.
 - Asked for a new team it shows the name, folder and the text for the new lead, and on a yes runs `coteam new-team` and
   sends that text. It needs the team sandbox off (to create a team too).
