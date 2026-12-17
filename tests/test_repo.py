@@ -83,5 +83,19 @@ class ParTest(unittest.TestCase):
         self.assertEqual((res.returncode, res.stderr), (1, "FAILED: no test matches -k *plum*\n"))
 
 
+
+class PageHarnessTest(CoteamTest):
+    def test_the_fake_page_says_what_it_cannot_do(self):
+        self.assertEqual(self.page("""
+const box = h("div", { class: "a b", "data-x": "1" }, h("p", null, "one ", h("b", null, "<two>")), h("a", { href: "#/x" }, h("img")));
+const n = s => box.querySelectorAll(s).length;
+return [box.outerHTML, n("p > b"), n("div.a b"), n(":scope > b"), n("a:has(> img), p:not(.c)"), $("log").closest("#v-team").hidden];"""),
+                         ['<div class="a b" data-x="1"><p>one <b>&lt;two></b></p><a href="#/x"><img></a></div>', 1, 1, 0, 2, True])
+        for js, says in (("document.querySelector('p:first-child')", "doesn't know :first-child"), ("document.querySelector('p ~ b')", "can't read the selector"),
+                         ("document.body.innerHTML = 'x'", "no innerHTML"), ("await api('/api/x')", "never ended"), ("return nope", "nope is not defined")):
+            with self.assertRaisesRegex(AssertionError, says):
+                self.page(js)
+
+
 if __name__ == "__main__":
     unittest.main()
