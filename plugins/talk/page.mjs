@@ -8,6 +8,7 @@ const INTERRUPT = "coteam.talkinterrupt";  // "0": the mic doesn't listen while 
 // while a voice is coming out, speech has to be this loud (RMS of the mic, 0..1) for this many looks in a row (100 ms each) to count:
 // raise them if Talk hears itself, lower them if it misses you
 const OVER = { level: 0.025, ticks: 3 };
+const LOOK_QUIET = 300000;  // for this long from when a look began, quiet isn't held against the person
 const CALL_WAIT = 60000;  // over every call's own limits (plugin.json: 45 s and 5 s of waiting): it ends only a call that went missing
 const saved = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
 const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
@@ -198,7 +199,9 @@ export default function (coteam) {
     if (e.name === "AbortError") return chatTook(s);  // not ours (that is checked above): another recording took the mic
     if (e.name !== "NothingHeard") return pause(s, e.message);
     // one that ran while Talk thought or spoke (a cough may have cut it short) is no try of the person's
-    if (r.quiet && ++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.");
+    // nor one while the assistant looks: the person waits, to answer by voice once told
+    const waiting = Date.now() - Date.parse(s.looking) < LOOK_QUIET;
+    if (r.quiet && !waiting && ++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.");
     heard(s, r, "");
   }
   // What was taken goes as one text, once they are quiet again and all of it is written, with what was sent before it and not yet answered aloud.

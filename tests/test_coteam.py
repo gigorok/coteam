@@ -9416,6 +9416,23 @@ process.exit(0);
         self.assertEqual(out["meanwhile"], ["looking, 1:15", "Assistant: Fine."])
         self.assertEqual(out["result"], ["", "Assistant: It is done."])
 
+    def test_talk_quiet_while_the_assistant_looks_keeps_the_mic_on(self):
+        out = self.talk_page(r"""
+const out = {};
+const since = s => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z$/, "+00:00");
+const quiet = async n => { for (let i = 0; i < n; i++) { await nothing(); await fire(); } };
+button.onclick(); await settle(); await push({ looking: since(290) }); await quiet(5); out.looking = [live(), note()];
+await push({ result: true, look: true, a: 1, team: "assistant", say: "It is done." }); await sayDone(); await quiet(2); out.told = [live(), note()];  // the first ran while it was read
+await quiet(1); out.after = [live(), state()];
+btn("Listen").onclick(); await settle(); await push({ looking: since(301) }); await quiet(2); out.long = [live(), state()];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["looking"], [1, ""])
+        self.assertEqual(out["told"], [1, ""])  # the quiet before didn't count
+        self.assertEqual(out["after"], [0, "Paused"])
+        self.assertEqual(out["long"], [0, "Paused"])  # five minutes on, as always
+
     def test_talk_without_an_assistant(self):
         out = self.talk_page(r"""
 const out = {}; const title = () => all(panel).find(n => n.tag === "a" && textOf(n) === "Assistant");

@@ -30,6 +30,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
   A yes begun over the reading, even over its last word, sends nothing. Neither does one that follows something you said which came to no
   words (a cough, noise, a failed transcription): what follows may be only the end of it.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
+  Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
 
