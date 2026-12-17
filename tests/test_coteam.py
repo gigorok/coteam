@@ -677,7 +677,8 @@ class CoteamTest(unittest.TestCase):
             self.wait_for(lambda: len(self.calls_list()) == n, f"{team} {name}'s turn")
         lead, rita, other = (c["argv"][c["argv"].index("--append-system-prompt") + 1] for c in self.calls_list())
         for part in ("personal assistant", f"{self.root.resolve() / 'teams'}/<id>", "COTEAM_MEMBER=you coteam --team <id> say lead",
-                     "Needs you: <", "Don't wait inside your turn"):
+                     "Needs you: <", "Don't wait inside your turn", "`coteam new-team <name> --repo", "what to hire",
+                     json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]["note"].split(". ")[0] + ". ..."):
             self.assertIn(part, lead)
         for hiring in ("coteam effort <name>", "Member groups:", "Give waiting or monitoring"):
             self.assertNotIn(hiring, lead)
@@ -700,6 +701,13 @@ class CoteamTest(unittest.TestCase):
         self.assertEqual(len(self.calls_list()), 4)  # its answer is sent on to nobody: not to itself, not to the assistant
         self.assertEqual((assistant / "logs" / "lead.jsonl").read_text(), before)
         self.assertFalse((assistant / "queue" / "lead.jsonl").exists() and (assistant / "queue" / "lead.jsonl").read_text())
+
+        # a new team, as the prompt words it: made from the assistant lead's environment, then the same send to its lead
+        env = {**self.env, "COTEAM_TEAM": "assistant", "COTEAM_MEMBER": "lead"}
+        subprocess.run([sys.executable, str(COTEAM), "new-team", "My projects"], env=env, check=True, capture_output=True)
+        subprocess.run(["/bin/bash", "-c", script.replace("--team main ", "--team my-projects ")], env=env, check=True, capture_output=True)
+        theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
+        self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
     def test_pid_files_out_of_members_reach(self):
         victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # what a member would like coteam to kill
@@ -16832,6 +16840,36 @@ console.log(JSON.stringify(out));
         self.assertEqual(self.talk("order", order=order(), send=True)["sent"], True)  # the button
         self.wait_for(lambda: len(self.orders_in()) == 2, "the second order")
 
+    def test_talk_orders_the_assistant_and_marks_the_order_as_confirmed(self):
+        self.talk_on()
+
+        def refused(said):
+            _, items = self.heard("ORDER:assistant:make a team")
+            self.assertEqual(self.said(items)[-1], said)
+            self.assertFalse([i for i in items if "order" in i])
+
+        refused("Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.")
+        self.assertIn("\nThere is no personal assistant yet: the person can press Set up assistant", self.haiku_turns()[-1]["content"])
+        self.coteam("new-team", "assistant")
+        _, items = self.heard("ORDER:assistant:make a team with a developer and a tester")
+        back = next(i for i in items if "order" in i)
+        self.assertEqual(back["say"], "To your assistant: make a team with a developer and a tester. Send?")
+        self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.haiku_turns()[-1]["content"])
+        self.assertNotIn("no personal assistant", self.haiku_turns()[-1]["content"])
+        self.assertTrue(self.heard("yes", order=back["order"]["id"])[0]["sent"])
+        self.wait_for(lambda: self.calls_list(), "the assistant's turn")
+        note = json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]["note"]
+        self.assertEqual(self.calls_list()[0]["prompt"], "make a team with a developer and a tester\n\n" + note)
+        entry = self.orders_in("assistant")[0]
+        self.assertEqual((entry["text"], entry["via"]), ("make a team with a developer and a tester", "talk"))  # the log has the words only
+        # another team's lead asks no yes of its own, so it gets no note
+        _, items = self.heard("ORDER:main:check the tests")
+        self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
+        self.wait_for(lambda: len(self.calls_list()) == 2, "main lead's turn")
+        self.assertEqual(self.calls_list()[1]["prompt"], "check the tests")
+        self.coteam("archive", "assistant")
+        refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
+
     def test_talk_refuses_what_is_not_an_order_it_can_read_back(self):
         self.talk_on()
         for text in ("ORDER:nowhere:hi", "ORDER:main:/compact", "ORDER:main:" + "x" * 501):
@@ -17080,6 +17118,30 @@ console.log(JSON.stringify(out));
             self.assertLessEqual(len(out), m.STATUS_MAX, focus)
             if not focus:
                 self.assertIn('  tiny "tiny"', parts["late"])  # short enough for what is left
+
+    def test_talk_status_marks_the_assistant_and_always_takes_its_lead(self):
+        m = self.program_module("talk")
+        busy = {"status": "s" * 100, "answer": {"text": "a" * 400, "ts": "x"}}
+
+        def team(tid, *names, **more):
+            return {"id": tid, "name": tid, "members": [{"name": n, "display": n, "state": "idle", **busy} for n in names], **more}
+
+        big = team("big", "lead", *(f"m{i}" for i in range(40)))
+        others = [team(f"t{i}", "lead") for i in range(20)]
+        out = m.status_of({"teams": [big, *others, team("assistant", "lead")]}, "big")
+        self.assertIn('team id=assistant name="assistant" (the personal assistant)\n  lead "lead"', out)
+        self.assertNotIn("no personal assistant", out)
+        self.assertLessEqual(len(out), m.STATUS_MAX)
+        for teams, says in (([big], "no personal assistant yet"), ([big, team("assistant", "lead", archived=True)], "assistant is archived"),
+                            ([], "no personal assistant yet")):
+            out = m.status_of({"teams": teams}, "big")
+            self.assertIn(says, out.split("\n")[-1])
+            self.assertLessEqual(len(out), m.STATUS_MAX)
+        # its answer to an order, where Haiku fails to tell it
+        other, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
+        talk.haiku.start = lambda talk: (_ for _ in ()).throw(other.Failed("no"))
+        talk.turn({"talk": tid, "a": 1, "result": "assistant", "name": "assistant", "text": "done"})
+        self.assertEqual(talk.told[0]["say"], "Your assistant has answered; it is in the chat.")
 
     def test_talk_status_stays_within_its_limit_and_none_needs_nothing(self):
         m = self.program_module("talk")

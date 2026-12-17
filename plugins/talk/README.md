@@ -1,7 +1,8 @@
 # Talk
 
 You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
-team's lead as an order, after you say yes or press Send. Off until you switch it on on the Plugins page.
+team's lead as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
+[personal assistant](../../README.md#personal-assistant). Off until you switch it on on the Plugins page.
 
 ## Using it
 
@@ -11,6 +12,8 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
 - Speak. After 0.8 s of quiet what you said is taken (a short click), answered aloud, and Talk listens again. The quiet is **Pause** (0.3 to 5 s)
   in Talk's row on the Plugins page.
 - To cut an answer short, press **Stop and listen** or Escape.
+- Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
+  pass it to the assistant: "To your assistant: … Send?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
@@ -26,12 +29,15 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 
 - Claude Code runs with no tools, no MCP servers, no settings, hooks or slash commands, saves no session, and starts in an empty folder.
   Where it says it has a tool anyway, it is ended and not used.
-- Its only way out is an **order**: words for one team's lead. Only an answer to something you said can make one (never the telling of a
+- Its only way out is an **order**: words for one team's lead (the assistant is the lead of the team `assistant`). Only an answer to something you said can make one (never the telling of a
   result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
   (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
   the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
 - The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
   then (archived and restored, or made anew under the same id) is not sent.
+- An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
+  these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
+  sends its new lead the work.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
 - The talk itself is saved nowhere. Orders and answers are in the leads' chats.
 

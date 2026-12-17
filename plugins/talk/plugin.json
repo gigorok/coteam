@@ -3,6 +3,7 @@
   "name": "Talk",
   "about": "Speak, and a small fast model (Haiku, through your Claude Code) answers at once from what your teams are doing. It orders a team's lead only after you say yes to the words it reads back. What you say and what the teams are doing goes to Claude. Costs some tokens.",
   "run": true,
+  "turn": {"note": "[coteam: sent by Talk. These exact words were read back to the human, who confirmed sending them.]"},
   "events": ["answer", "needs"],
   "calls": {
     "open": {"wait": 5},
