@@ -44,7 +44,7 @@ GIT_VARS = ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_DIR"
             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
 for var in [v for v in os.environ if v in GIT_VARS or v.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]:
     del os.environ[var]
-PAGE = ("index.html", "app.css", "app.js", "rail.js", "md.js", "chat.js", "members.js", "settings.js")  # the page's files, in load order
+PAGE = ("index.html", "app.css", "app.js", "rail.js", "md.js", "chat.js", "search.js", "members.js", "settings.js")  # the page's files, in load order
 
 
 def as_main(url, body=None):
