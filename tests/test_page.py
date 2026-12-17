@@ -580,7 +580,8 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         js = """
 const els = {}, $ = id => els[id] ??= { value: "main", querySelector: () => ({}) }, guard = f => f, poll = () => () => {};
 const loadOverview = () => {}, fillSettings = () => {}, setTimeout = () => {}, team = "a", posts = [];
-const api = async (url, body) => { posts.push(body); };
+let during;  // typed while the save is on its way
+const api = async (url, body) => { posts.push(body); during?.(); };
 const filled = { cap_usd: "10", folder: "", repo: "/r", base: "main", name: "N" };
 let was, form;
 const formValues = () => ({ ...form });
@@ -590,12 +591,15 @@ const formValues = () => ({ ...form });
     was = { ...filled }; form = { ...filled, ...edit };
     await $("settings-form").onsubmit({ preventDefault() {} });
   }
-  console.log(JSON.stringify(posts));
+  was = { ...filled }; form = { ...filled, folder: "Apps" }; during = () => { form.folder = ""; };
+  await $("settings-form").onsubmit({ preventDefault() {} });
+  console.log(JSON.stringify([posts.slice(0, 3), was.folder]));
 })();
 """
-        posts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        posts, baseline = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # a stale cap isn't written back; "" still clears; a new repo takes the base along, for the server to check
         self.assertEqual(posts, [{"folder": "Apps"}, {"cap_usd": ""}, {"repo": "/s", "base": "main"}])
+        self.assertEqual(baseline, "Apps")  # so the old value typed back meanwhile is an edit, not refilled over
 
     def test_page_a_missing_team_that_appears_loads_the_open_panel(self):
         page = page_text()

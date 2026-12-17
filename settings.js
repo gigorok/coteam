@@ -206,8 +206,7 @@ $("settings-form").onsubmit = guard(async ev => {
   await api("/api/settings", sent, t);
   $("err").textContent = ""; poll(loadOverview)();
   if (t === team) {
-    const now = formValues();
-    for (const k in sent) if (now[k] === sent[k]) was[k] = sent[k];  // saved; any other difference stays as it was
+    Object.assign(was, sent);  // what the field differs from now is an edit, typed back to the old value too
     poll(fillSettings)();  // drops a load in flight, which may hold the values from before this save
   }
   const b = $("settings-form").querySelector(".primary");
