@@ -58,7 +58,9 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   them. Small talk you never followed up doesn't reach it.
 - **What the talker is told of the chat:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
-  which is cut from the chat and spoken as it is, what it needs from you too. An answer without it is retold by the talker, as other leads' are.
+  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
+  plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
+  other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
 - The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats (the phrases sent along stay in the assistant's session).
 
@@ -114,7 +116,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
   reply, so it can be up to 25 s late when `next` isn't being called.
 - Each turn of a lead is told as its own result, so two answers that are ready at once are two results. The assistant's result is its own
-  `<spoken>` sentences where it wrote them, else the talker's retelling: the items look the same.
+  spoken sentences (whichever plugin asked for them) where it wrote them, else the talker's retelling: the items look the same.
 
 - `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
   and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one

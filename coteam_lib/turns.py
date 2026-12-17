@@ -307,7 +307,8 @@ def run_turn(name, msg):
         prompt += LOOK_NOTE
     if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
             and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
-        prompt += SAID_NOTE.format(said="\n".join(f"- {unmark(s)}" for s in said))
+        # round brackets: a "]" in a phrase would end the note early
+        prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
