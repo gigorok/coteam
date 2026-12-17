@@ -93,7 +93,7 @@ your answer with
 <order team="the team's id">the work in the person's words, with every detail they gave (names, roles, project), under {ORDER_MAX} characters</order>
 The order is read on its own, so it must make sense without this talk. Never turn a question into an order, never add one nobody asked for,
 one order at most, and never with a <look/>. If something essential is missing or it isn't clear what is wanted, ask one short question, then order with what is
-known. Where the status says there is no assistant, tell the person what it says to do instead of ordering one. You do nothing yourself and
+known. Where the status says the assistant is missing, archived or unreadable, tell the person what it says to do instead of ordering from it. You do nothing yourself and
 never say it is sent or done: the person is asked first.
 
 A message with <result> holds what a lead has answered: tell it to the person in at most two sentences, with no order and no look."""
@@ -139,7 +139,7 @@ def live(overview):
 
 
 def no_assistant(overview):
-    """Where no order can go to the personal assistant, why: the key of SAY and of NO_ASSISTANT; None where it can."""
+    """Where nothing can go to the personal assistant, why: the key of SHUT, SAY and NO_ASSISTANT; None where it can."""
     if ASSISTANT not in live(overview):
         t = next((t for t in overview["teams"] if t["id"] == ASSISTANT), None)
         return "unmade" if t is None else "archived" if t.get("archived") else "unreadable"
@@ -215,6 +215,12 @@ def member_line(m, now, full):
     return line
 
 
+SHUT = {  # the panel's line where Talk doesn't start: it works through the assistant
+    "unmade": "Talk works through your assistant: press Set up assistant at the top of the Teams tree.",
+    "archived": "Your assistant is archived: press Restore on it under Archived.",
+    "unreadable": "Your assistant's files can't be read: look at it in the Teams tree.",
+}
+# for an assistant that goes away during a Talk ("unmade" then: its folder was deleted by hand)
 NO_ASSISTANT = {  # a status line: what Talk's model tells the person
     "unmade": "There is no personal assistant yet: the person can press Set up assistant at the top of the Teams tree.",
     "archived": "The personal assistant is archived: the person can press Restore on it, under Archived in the Teams tree.",
@@ -399,6 +405,8 @@ class Talk:
 
     def call(self, name, args):
         if name == "open":
+            if none := no_assistant(self.api("/api/overview")):
+                return {"no_assistant": SHUT[none]}  # the Talk before, if any, is left as it is
             with self.cv:
                 self.id = secrets.token_hex(4)
                 self.reset()
@@ -495,11 +503,12 @@ class Talk:
         with self.cv:
             self.sending += 1  # the lead's answer can be in the feed before coteam has replied, and its team not yet in `handed`
         try:
-            team = live(self.api("/api/overview")).get(order["team"])
+            overview = self.api("/api/overview")
+            team = live(overview).get(order["team"])
             # shortcut: the lead can still be a fresh one by /api/say (archived and restored in those milliseconds); the session sent
             # along to /api/say and checked there under the roster lock would close it
             if not team or lead_of(team) != order["lead"]:
-                key = "gone"
+                key = order["team"] == ASSISTANT and no_assistant(overview) or "gone"
             else:
                 self.mark_feed(talk)
                 # the assistant asks before it sends anything on, so it gets plugin.json's turn note: the person has confirmed this

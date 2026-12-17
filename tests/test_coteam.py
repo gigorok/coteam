@@ -16737,13 +16737,17 @@ console.log(JSON.stringify(out));
         turn = json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]
         return turn["note"].replace("{order}", turn["fields"]["order"]["yes"] if confirmed else "")
 
-    def talk_on(self):
-        """The shipped Talk plugin switched on in a running server, and open; the id of this Talk."""
+    def talk_on(self, assistant=True):
+        """The shipped Talk plugin switched on in a running server, and opened: `open`'s reply."""
+        if assistant:
+            self.coteam("new-team", "assistant")  # Talk doesn't start without one
         self.env["COTEAM_RUN_SECOND"] = "0.2"  # in the program: a `next` waits 5 s, Haiku's first words 4 s
         self.background_api()
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": True})[0], 200)
         self.wait_for(lambda: self.call("open", {}, "talk")[0] == 200, "Talk")
-        self.tid = self.talk("open", talk=None)["talk"]
+        opened = self.talk("open", talk=None)
+        self.tid = opened.get("talk")
+        return opened
 
     def talk(self, call, **args):
         code, _, body = self.call(call, {"talk": getattr(self, "tid", None), **args}, "talk")
@@ -16857,7 +16861,6 @@ console.log(JSON.stringify(out));
     def test_a_copy_of_talks_mark_is_not_a_note_to_the_assistant(self):
         self.talk_on()  # the note below is the plugin's
         note = self.talk_note(True)
-        self.coteam("new-team", "assistant")
         self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
 
         def say(team, text, **more):
@@ -16895,6 +16898,24 @@ console.log(JSON.stringify(out));
         self.assertNotIn("[coteam: sent by", filed)
         self.assertIn("fwd: " + note, [e["text"] for e in self.orders_in("assistant")])  # the log keeps it as typed
 
+    def test_talk_does_not_start_without_an_assistant(self):
+        def refused(opened, line):
+            self.assertEqual(opened, {"no_assistant": line})
+
+        refused(self.talk_on(assistant=False), "Talk works through your assistant: press Set up assistant at the top of the Teams tree.")
+        self.coteam("new-team", "assistant")
+        roster = self.root / "teams" / "assistant" / "roster.json"
+        good = roster.read_text()
+        roster.write_text("{")
+        refused(self.talk("open"), "Your assistant's files can't be read: look at it in the Teams tree.")
+        roster.write_text(good)
+        first = self.talk("open")["talk"]
+        self.coteam("archive", "assistant")
+        refused(self.talk("open"), "Your assistant is archived: press Restore on it under Archived.")
+        self.assertEqual(self.haiku_turns(), [])  # no model was started
+        self.tid = first
+        self.heard("still there?")  # the Talk that was open before goes on
+
     def test_talk_orders_the_assistant_and_marks_the_order_as_confirmed(self):
         self.talk_on()
 
@@ -16903,12 +16924,9 @@ console.log(JSON.stringify(out));
             self.assertEqual(self.said(items)[-1], said)
             self.assertFalse([i for i in items if "order" in i])
 
-        refused("Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.")
-        self.assertIn("\nThere is no personal assistant yet: the person can press Set up assistant", self.haiku_turns()[-1]["content"])
-        self.coteam("new-team", "assistant")
         roster = self.root / "teams" / "assistant" / "roster.json"
         good = roster.read_text()
-        roster.write_text("{")
+        roster.write_text("{")  # it goes away during a Talk
         refused("Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.")
         self.assertIn("\nThe personal assistant is there, but its files can't be read", self.haiku_turns()[-1]["content"])
         roster.write_text(good)
@@ -16928,12 +16946,16 @@ console.log(JSON.stringify(out));
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
         self.wait_for(lambda: len(self.calls_list()) == 2, "main lead's turn")
         self.assertEqual(self.calls_list()[1]["prompt"], "check the tests")
-        self.coteam("archive", "assistant")
+        _, items = self.heard("ORDER:assistant:one more team")
+        order = next(i for i in items if "order" in i)["order"]["id"]
+        self.coteam("archive", "assistant")  # between the read-back and the yes
+        reply, items = self.heard("yes", order=order)
+        self.assertEqual((reply["sent"], self.said(items)), (False, ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."]))
         refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
+        self.assertIn("\nThe personal assistant is archived", self.haiku_turns()[-1]["content"])
 
     def test_talk_speaks_the_assistants_own_sentences_as_they_are(self):
         self.talk_on()
-        self.coteam("new-team", "assistant")
         self.heard("LOOK SPOKENBLOCK where is it")
         result = self.listen(result=True)
         self.assertEqual(self.said(result), ["I made it.", "Nothing is needed."])
@@ -16949,8 +16971,7 @@ console.log(JSON.stringify(out));
     def test_talk_gets_the_assistants_chat_and_the_assistant_what_was_said(self):
         self.talk_on()
         self.heard("zero")
-        self.assertNotIn("<chat>", self.haiku_turns()[-1]["content"])  # no assistant, no chat
-        self.coteam("new-team", "assistant")
+        self.assertNotIn("<chat>", self.haiku_turns()[-1]["content"])  # nothing said or typed to the assistant yet
         self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "what is in repo one?"})[0], 200)
         self.wait_idle("lead", self.root / "teams" / "assistant")
         for phrase in ("one", "two"):
@@ -17016,9 +17037,10 @@ console.log(JSON.stringify(out));
 
     def test_talk_passes_a_question_to_the_assistant_to_be_looked_at(self):
         self.talk_on()
+        self.coteam("archive", "assistant")  # during the Talk
         _, items = self.heard("LOOK where is the config")
-        self.assertEqual(self.said(items), ["Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree."])
-        self.coteam("new-team", "assistant")
+        self.assertEqual(self.said(items), ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."])
+        self.coteam("restore", "assistant")
         _, items = self.heard("LOOK where is the config,  please")
         self.assertEqual(self.said(items), ["Let me look."])  # no read-back, and no word of the model's
         self.assertFalse([i for i in items if "order" in i])
@@ -17044,7 +17066,6 @@ console.log(JSON.stringify(out));
         hold = self.tmp / "hold"
         self.env["FAKE_HOLD"] = str(hold)
         self.talk_on()
-        self.coteam("new-team", "assistant")
         self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "HOLDTAG a long job"})[0], 200)
         self.wait_for(lambda: self.calls_list(), "the long turn")
         said, since = [], []
@@ -17068,7 +17089,6 @@ console.log(JSON.stringify(out));
 
     def test_talk_says_when_a_look_ends_with_no_answer(self):
         self.talk_on()
-        self.coteam("new-team", "assistant")
         self.heard("LOOK VOICEFAIL")
         result = self.listen(result=True)
         self.assertEqual(self.said(result), ["The assistant gave no answer to your question; see its chat."])
@@ -17077,7 +17097,6 @@ console.log(JSON.stringify(out));
 
     def test_talk_tells_a_look_that_left_only_a_needs_you_line(self):
         self.talk_on()
-        self.coteam("new-team", "assistant")
         self.heard("LOOK VOICEFAIL STATUS[Needs you: pick a colour]")  # the turn fails: no answer, a changed line
         result = self.listen(result=True)
         self.assertEqual({(i["result"], i["look"], i["team"]) for i in result}, {(True, True, "assistant")})
@@ -17090,7 +17109,6 @@ console.log(JSON.stringify(out));
 
     def test_talk_takes_no_look_with_an_order_or_from_an_answer(self):
         self.talk_on()
-        self.coteam("new-team", "assistant")
         _, items = self.heard("ORDER:main:LOOK PEEK do it")
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
         self.listen(result=True)  # the lead's echo says PEEK, so Haiku's telling ends with a look tag
@@ -17101,7 +17119,6 @@ console.log(JSON.stringify(out));
         hold = self.tmp / "hold"
         self.env["FAKE_HOLD"] = str(hold)
         self.talk_on()
-        self.coteam("new-team", "assistant")
         self.heard("LOOK HOLDTAG slow")
         self.wait_for(lambda: self.calls_list(), "the first look's turn")
         self.heard("LOOK at the queued one")
@@ -17199,12 +17216,13 @@ console.log(JSON.stringify(out));
 
     def test_talk_sends_no_look_for_a_talk_or_question_that_was_replaced(self):
         for replace in (lambda talk, tid: talk.call("open", {}), lambda talk, tid: talk.call("say", {"talk": tid, "text": "other"})):
-            posted = []
+            posted, replaced = [], []
 
             def more(path, body):
                 if body:
                     posted.append(body)
-                elif path == "/api/overview":
+                elif path == "/api/overview" and not replaced:  # `open` reads it too
+                    replaced.append(1)
                     replace(talk, tid)  # while look() waits for it
             api, overview = self.assistant_api([], more)
             _, talk, tid = self.talk_module(api)
@@ -17364,6 +17382,7 @@ console.log(JSON.stringify(out));
         self.addCleanup(env.stop)
         self.addCleanup(talk.haiku.stop)
         threading.Thread(target=talk.work, daemon=True).start()
+        overview["teams"].append({"id": "assistant", "members": [{"name": "lead", "display": "lead", "state": "idle"}]})
         tid = talk.call("open", {})["talk"]
 
         def answer(text):
@@ -17400,8 +17419,10 @@ console.log(JSON.stringify(out));
         """The program's Talk with `api` for coteam and no worker: (the module, the Talk, its id)."""
         m = self.program_module("talk")
         talk = m.Talk("", "no-such-claude")
+        talk.api = lambda path, body=None: {"teams": [{"id": "assistant", "members": [{"name": "lead"}]}]}  # for `open`
+        tid = talk.call("open", {})["talk"]
         talk.api = api
-        return m, talk, talk.call("open", {})["talk"]
+        return m, talk, tid
 
     def test_talk_keeps_a_questions_answer_when_a_result_or_a_lapse_comes_meanwhile(self):
         feed = {"next": 1, "items": [{"team": "web", "member": "lead", "kind": "answer", "text": "done"}]}
@@ -17445,7 +17466,7 @@ console.log(JSON.stringify(out));
 
     def test_talk_reads_the_feed_from_before_its_first_order(self):
         def overview():
-            return {"teams": [{"id": t, "members": [{"name": "lead"}]} for t in ("web", "api")]}
+            return {"teams": [{"id": t, "members": [{"name": "lead"}]} for t in ("web", "api", "assistant")]}
 
         def order(team):
             return {"team": team, "lead": None, "text": "go", "heard": "go", "lang": "en"}

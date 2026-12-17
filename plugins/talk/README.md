@@ -7,14 +7,15 @@ once, with no yes. Off until you switch it on on the Plugins page.
 
 ## Using it
 
-Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Then
-press **◉ Talk** in the bottom bar. The panel opens and listens.
+Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
+works through your personal assistant: with none yet, press **Set up assistant** at the top of the Teams tree (an archived one: **Restore**
+under Archived). Then press **◉ Talk** in the bottom bar. The panel opens and listens.
 
 - Speak. After 0.8 s of quiet what you said is taken (a short click), answered aloud, and Talk listens again. The quiet is **Pause** (0.3 to 5 s)
   in Talk's row on the Plugins page.
 - To cut an answer short, press **Stop and listen** or Escape.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
-  pass it to the assistant: "To your assistant: … Yes or no?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
+  pass it to the assistant: "To your assistant: … Yes or no?".
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; go on talking meanwhile. With the assistant
   in the middle of something else, Talk says your question waits. Three questions can be out at once.
@@ -66,7 +67,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 
 | Call | Args | Reply |
 |---|---|---|
-| `open` | `{}` | `{"talk": "<id>"}` |
+| `open` | `{}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -76,6 +77,9 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 (closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
 
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+  Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
+  the reply is `no_assistant`, a line for the panel saying what to press, with no `talk`. No model is started, the mic has nothing to
+  listen for, and a Talk open elsewhere is left as it is.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
   open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
   read-back was spoken to its end before the recording began**. Words only on screen don't count (a long order can be cut by its
