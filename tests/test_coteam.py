@@ -8906,6 +8906,23 @@ console.log(JSON.stringify(cuts.map(c => Math.round(c * 10) / 10)));
 """)
         self.assertEqual(out, [0.3, 0.9, 1.1])
 
+    def test_voice_input_record_takes_a_prompt_and_says_when_a_sound_is_on(self):
+        out = self.voice_page(r"""
+const out = { loud: [] };
+const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
+nav.mediaDevices = { getUserMedia: () => gum() };
+reply = async () => ({ text: "x" });
+for (const prompt of [lang => `${lang}: ABC.`, () => "x".repeat(600), () => "", undefined]) {
+  const got = api.record({ prompt, onLoud: on => out.loud.push(on ? 1 : 0) }); await settle();
+  run(0, 300); run(0.5, 300); run(0, 2000); await got;
+}
+out.prompts = calls.filter(c => c.name === "transcribe").map(c => c.args.prompt);
+out.loud = out.loud.join("").slice(0, 8);
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out["prompts"], ["uk-UA: ABC.", "x" * 500, "lead, QA Bot", "lead, QA Bot"])
+        self.assertEqual(out["loud"], "00011100")  # a sound, whether it counts as speech or not
+
     def test_voice_input_record_given_up_leaves_no_recorder(self):
         # an aborted record({keep}) stops its recorder, or they would pile up on the open stream; what it recorded is dropped
         out = self.voice_page(r"""
@@ -9023,6 +9040,7 @@ const push = async (...xs) => { for (const x of xs) takers.length ? takers.shift
 let a = 0, opens = 0, reply = {};
 const fake = {
   open: async () => ({ talk: `T${++opens}` }), say: async () => ({ a: ++a }), order: async (args) => ({ a: ++a, sent: args.send }), close: async () => ({}),
+  words: async () => ({ words: "" }),
   next: (args, signal) => items.length ? Promise.resolve(items.shift()) : Promise.race([new Promise(r => takers.push(r)), abortable(signal)]),
 };
 const coteam = { h, el, add: (place, node) => { placed.push([place, node]); return node; }, on: (e, f) => (handlers[e] ||= []).push(f),
@@ -9226,6 +9244,25 @@ process.exit(0);
         self.assertEqual(out["not"], "Order not sent to Rita in Website.")
         self.assertEqual(out["result"], "Rita in Website: Done.")
         self.assertEqual(out["hidden"], {})
+
+    def test_talk_gives_whisper_the_names_of_the_screen_as_speech_begins(self):
+        out = self.talk_page(r"""
+const out = {}; let gives;
+reply.words = () => new Promise(r => gives = r);
+button.onclick(); await settle();
+out.before = [named("words").length, rec().prompt("ru-RU")];
+onScreen = { team: "website", member: "rita", topic: "abc", shown: true };
+await speech(); out.asked = named("words"); const first = await taken(); out.records = records.length;  // nothing waits for the names
+gives({ words: "web-dev, ABC" }); await settle();
+out.prompts = ["ru-RU", "en-US", "uk-UA"].map(lang => first.prompt(lang));
+await words(first, "hi"); out.kept = rec().prompt("en-GB");  // until newer ones come, these
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual((out["before"], out["records"]), ([0, ""], 2))
+        self.assertEqual(out["asked"], [{"talk": "T1", "team": "website", "member": "rita", "topic": "abc"}])
+        self.assertEqual(out["prompts"], ["Речь о командах и задачах: web-dev, ABC.", "We talk about web-dev, ABC.", "web-dev, ABC"])
+        self.assertEqual(out["kept"], "We talk about web-dev, ABC.")
 
     def test_talk_chat_mic_before_open_answers_pauses_it(self):
         out = self.talk_page(r"""
@@ -9611,7 +9648,7 @@ process.exit(0);
         # the `next` after "Let me look" posts the look: going on before it is heard must still replace it
         out = self.talk_page(r"""
 const out = {}; let n;
-const asked = () => named("next").length - n, since = () => calls.slice(n).map(c => c[0]);
+const asked = () => named("next").length - n, since = () => calls.slice(n).map(c => c[0]).filter(x => x !== "words");
 const sentence = async (x = {}) => { n = named("next").length; await push({ a, say: "Let me look.", ...x }); await fire(); await fire(); };
 button.onclick(); await settle(); await hear("is the retry"); await sentence(); out.held = asked();
 n = calls.length; await hear("in my other project done"); await fire(); out.gap = [since(), named("say").at(-1).text];
@@ -17382,6 +17419,32 @@ console.log(JSON.stringify(out));
         while talk.order["until"] is None:
             talk.next({"talk": "t"})
         self.assertEqual(talk.order["until"], 500.0 + mod.ORDER_LIFE)
+
+    def test_talk_words_for_whisper(self):
+        mod = self.program_module("talk")
+        self.assertEqual(mod.terms("Закрой ABC-12 и XY2-7 в web-dev, файл src/app.py, коммит b513719\n```\nrm Hidden\n```\nhttps://x.io/Page"),
+                         ["ABC", "XY2", "web-dev"])
+        self.assertEqual(mod.terms("Please restart the DevTools panel on web-dev, ABC-3 is done. Then stop."), ["ABC", "DevTools", "web-dev"])
+        self.assertEqual(mod.terms("Напиши reviewer про staging"), ["reviewer", "staging"])
+        many = mod.word_list(["Web", "web", "", " two  words "] + [f"name{i:03}" for i in range(200)])
+        self.assertTrue(many.startswith("Web, two words, name000, "), many[:60])
+        self.assertLessEqual(len(many), mod.WORDS_MAX)
+        for said in ("веб дев", "эй би си", "don't guess"):
+            self.assertIn(said, mod.SYSTEM)
+
+        self.talk_on()
+        self.coteam("new-team", "web-dev")
+        self.coteam("--team", "web-dev", "hire", "rita", "--role", "x")
+        for team, name, text in (("assistant", "lead", "спроси про QRS-1"), ("web-dev", "rita", "почини ABC-7 в Gizmo")):
+            self.assertEqual(self.web("/api/say", {"team": team, "name": name, "text": text})[0], 200)
+            self.wait_idle(name, self.root / "teams" / team)
+        got = self.talk("words", team="web-dev", member="rita", topic="../x")["words"].split(", ")
+        for first, then in (("rita", "ABC"), ("ABC", "main"), ("main", "QRS")):  # the screen, the teams, the assistant's chat
+            self.assertLess(got.index(first), got.index(then), got)
+        self.assertIn("Gizmo", got)
+        got = self.talk("words", team="nobody", member=["x"])["words"].split(", ")
+        self.assertEqual(("web-dev" in got, "QRS" in got, "ABC" in got), (True, True, False), got)
+        self.assertEqual(self.talk("words", talk="x"), {"over": "taken"})
 
     def test_talk_sends_an_order_only_after_a_yes(self):
         self.talk_on()

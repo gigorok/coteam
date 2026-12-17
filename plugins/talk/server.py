@@ -50,6 +50,7 @@ CHAT_LINES = 500
 OPEN = 4  # messages of the chat open on the screen
 OPEN_LAST = 3000  # characters of the member's last one there
 OPEN_CHARS = 500  # of the others
+WORDS_MAX = 440  # characters of the names and terms for Whisper: with the page's sentence around them, under voice-input's 500
 
 # A spoken yes is a whole phrase of YES words and FILLERS with a yes word among them: one word of anything else, or a "?", and it isn't.
 YES = {"да", "ага", "угу", "конечно", "давай", "давайте", "отправляй", "отправляйте", "отправь", "отправьте", "отправить", "отправляем",
@@ -118,12 +119,18 @@ docs branch", the chosen option's text), never just "yes". An order goes to the 
 they are not the lead, add their id: <order team="..." member="...">. No other member can be named. Where the status says the assistant is missing, archived or unreadable, tell the person what it says to do instead of ordering from it. You do nothing yourself and
 never say it is sent or done: the person is asked first.
 
+<heard> often has a name or a term spelled by its sound, in the other alphabet or as another word: «веб дев» is the team web-dev,
+«эй би си» the key ABC. Match such words by sound to the names and terms in <status>, <chat> and <open>, and in an order write the
+real name. Where a word makes no sense and nothing there fits it, ask what was meant: don't guess.
+
 A message with <result> holds what a lead or a member has answered: tell it to the person in at most two sentences, with no order and no look."""
 TAG = re.compile(r'<order\s+team="([^"<>]*)"(?:\s+member="([^"<>]*)")?\s*>(.*?)</order>\s*(?:<look\s*/?>\s*)?\Z', re.S)  # a look beside an order is dropped
 LOOK = re.compile(r"<look\s*/>\s*\Z")  # the whole tag, at the end: the model may say something before it
 NEEDS_LINE = re.compile(r"\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)", re.I)
 NEEDS_NOTHING = re.compile(r"(?:(?:none|nothing)(?![A-Za-z0-9_]).*|[-—]?\.?)", re.I)
 SENTENCE = re.compile(r"\s*.*?[.!?…]+[»\")\]]*(?=\s)", re.S)
+KEY_ID = re.compile(r"\b([A-Z][A-Z0-9]{1,9})-\d+\b")  # ABC-123: ABC is what is said
+LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")
 
 
 class Failed(Exception):
@@ -163,6 +170,29 @@ def clip(v, n, end=0):
     if len(s) > n:
         s = f"{s[:n - end]} … {s[-end:]}" if end else s[:n] + "…"
     return s.replace("<", "&lt;").replace("@", "(at)")
+
+
+def terms(text):
+    """The words of a message Whisper may not know how to spell: the letters of keys, and words in Latin letters, all of them in a
+    text with Cyrillic, else those that look like names. Code blocks, paths, addresses and commit ids aren't said."""
+    s = re.sub(r"```.*?```|https?://\S+|\S*[/\\]\S*", " ", text, flags=re.S)
+    cyrillic = lang_of(s) == "ru"
+    words = [w for w in LATIN.findall(KEY_ID.sub(" ", s))
+             if 1 < len(w) <= 24 and not re.fullmatch(r"(?=.*\d)[0-9a-f]{7,}", w) and (cyrillic or re.search(r"[A-Z0-9_-]", w[1:]))]
+    return KEY_ID.findall(s) + words
+
+
+def word_list(words):
+    """"a, b, c": each word once, in order, as many as fit WORDS_MAX."""
+    got, seen, room = [], set(), WORDS_MAX
+    for w in (" ".join(str(w).split()) for w in words):
+        if w and w.lower() not in seen:
+            room -= len(w) + 2
+            if room < 0:
+                break
+            seen.add(w.lower())
+            got.append(w)
+    return ", ".join(got)
 
 
 def live(overview):
@@ -458,7 +488,7 @@ class Talk:
                 self.reset()
                 self.cv.notify_all()
                 return {"talk": self.id}
-        calls = {"say": self.say, "order": self.press, "next": self.next, "close": self.close}
+        calls = {"say": self.say, "order": self.press, "next": self.next, "close": self.close, "words": self.words}
         if name not in calls:
             raise Failed(f"no call {name[:40]!r}")
         return calls[name](args)
@@ -742,6 +772,29 @@ class Talk:
                         del self.looks[turn]
                         self.tell_look(str((assistant or {}).get("name") or ASSISTANT), "nolook")
             self.cv.notify_all()
+
+    def words(self, args):
+        """Names and terms for Whisper to spell by, best first: the chat on the screen, the teams' names, then the members' and the
+        terms of the assistant's chat."""
+        with self.cv:
+            if over := self.over(args):
+                return over
+        teams = live(self.api("/api/overview"))
+
+        def said(team, member, topic=None):  # newest first
+            return [w for _, text in reversed(self.messages(team, member, topic, "Member")) for w in terms(text)]
+
+        team, got = teams.get(args.get("team")), []
+        m = team and find(team, args.get("member"))
+        if m:
+            topic = args.get("topic")  # it goes into an address: an id's shape only
+            topic = topic if isinstance(topic, str) and re.fullmatch("[0-9a-f]{8}", topic) else None
+            got = [m.get("display"), team.get("name"), *said(team["id"], m["name"], topic)]
+        got += [t.get("name") or tid for tid, t in teams.items()]
+        got += [x.get("display") for t in ([team] if team else []) + list(teams.values()) for x in t["members"]]
+        if ASSISTANT in teams and (not m or (team["id"], m["name"]) != (ASSISTANT, "lead")):
+            got += said(ASSISTANT, "lead")
+        return {"words": word_list(w for w in got if w)}
 
     def chat(self):
         """The last messages of the assistant's chat, typed ones too, as data for the talker; of the assistant's run of texts, the last."""

@@ -17,6 +17,9 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - **Model** there chooses which model answers, Sonnet (the default) or Haiku. A change is used from the next time you open Talk.
 - The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
   is the same sentence: both parts are sent as one.
+- **Names and terms.** With Voice input's Whisper, Talk tells it how yours are spelled: the names of teams and members, and the keys and
+  words in Latin letters of the chat open on your screen and of your assistant's (`ABC` from `ABC-123`). A name heard by its sound all the
+  same is matched to them; where nothing fits, Talk asks.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
@@ -98,6 +101,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?}` | `{"a": n, "sent"?: bool, "kept"?: true}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
+| `words` | `{"talk", "team"?, "member"?, "topic"?}` | `{"words": "a, b, c"}` |
 | `next` | `{"talk"}` | one item, or `{}` |
 | `close` | `{"talk"}` | `{}` |
 
@@ -117,6 +121,10 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   scroll box): the Send button is the way then. A yes without `order` sends nothing. `read`: the id of the order on screen if its
   read-back, or the short question after it, was spoken to its end, whether or not this speech may send it. Returns at once; the answer
   comes through `next`.
+- **`words`**: names and terms for Whisper to spell by, at most 440 characters, best first: the chat on the screen (the ids `say`
+  takes), then the teams' names, the members', and the terms of the assistant's chat. Call it as speech begins and hand what it gave to
+  voice-input's `record({prompt})`, in a sentence of the speech's language (Whisper follows its prompt's style and language); don't
+  wait for it before recording.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call takes the waiting order: hide its buttons then. `sent` is there when an order was waiting. `kept`: nothing
   was sent and the order still waits, because the phrase was close to a yes (`YES` or `AGREE` words and nothing that changes it) but

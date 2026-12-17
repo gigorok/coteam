@@ -82,7 +82,7 @@ export default function (coteam) {
   // ---------- the loop ----------
   function start() {
     // rec: the recording that hears now; parts: taken ones whose words aren't sent yet; said: what was sent and has had no voice yet
-    const s = cur = { ctl: new AbortController(), id: null, talk: null, none: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
+    const s = cur = { words: "", ctl: new AbortController(), id: null, talk: null, none: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
       sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
@@ -178,6 +178,7 @@ export default function (coteam) {
     mic.record({ pause: pauseS(), signal: r.ctl.signal, keep: true,
       aside: () => s.sound > 0 && !s.parts.length,  // Talk's own voice isn't held until speech begins
       onset: () => voice()?.audible?.() ? OVER : undefined,
+      prompt: lang => prompt(s.words, lang),
       onSpeech: quiet => { if (s.rec === r) spoke(s, r, quiet); },
       onLoud: loud => { r.loud = loud; if (!loud && r.old && s.rec === r) unhear(s); },
       onTaken: () => { if (s.rec === r) { s.rec = null; s.parts.push(r); click(); draw(); resume(s); } },
@@ -186,12 +187,21 @@ export default function (coteam) {
   }
   // The chat on the screen, for `say`.
   const onScreen = () => { const c = coteam.chat(); return c.shown ? { team: c.team, member: c.member, topic: c.topic || undefined } : {}; };
+  // Names and terms for Whisper to spell by: asked as speech begins and read as its words are written, so no recording waits for
+  // them; until they come, those from before.
+  function ask_words(s, on) {
+    const talk = s.talk;
+    call("words", { talk, ...on }, s.ctl.signal).then(r => { if (typeof r.words === "string" && s.talk === talk) s.words = r.words; }, () => {});
+  }
+  // In a sentence of the speech's language: Whisper goes by its prompt's style and language. "": voice-input's own.
+  const prompt = (words, lang) => !words ? "" : /^ru/i.test(lang) ? `Речь о командах и задачах: ${words}.` : /^en/i.test(lang) ? `We talk about ${words}.` : words;
   // Speech began in r: what Talk was doing then decides what it is.
   function spoke(s, r, quiet) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
     r.cut = !!(s.sound && s.order && !s.order.read);  // over a read-back that isn't out yet
     r.on ||= onScreen();  // what is open as they begin: they may click on while the words are written
+    ask_words(s, r.on);
     // already going as the recording began: it may be the end of what was said over the read-back, never a yes
     // shortcut: the browser's recognition can't tell (no `quiet`) and hears only from when it started, so speech already going then counts
     // as new; refuse a spoken yes there if the end of something else ever sends an order
