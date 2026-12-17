@@ -31,7 +31,7 @@ const api = async (url, body, t) => {
   if (url === "/api/topic") { topics.push([body.member, body.name, t]); const id = `t${2 + topics.length}`; server[t][0].topics.push(topic(id, body.name)); return {id}; }
   calls.push([url.slice(14), t, body.to]); sent.push(body.topic); if (fail) throw new Error("no"); };
 const drawAutomations = async () => drawn++;
-""" + code + """
+""" + page_assistant(page) + code + """
 const open = x => { made = []; autoBox = null; calls = []; drawn = 0; openAutomation(teams, {id: "1", team: "a", to: "rita", at: "09:00", days: "daily", text: "go", error: null, ...x});
   const [tsel, msel, , tps] = made.filter(n => n.tag === "select"), form = made.find(n => n.tag === "form"), err = made.find(n => n.a.class === "autoerr");
   return {tsel, msel, tps, err, form, save: made.find(n => n.tag === "button" && n.a.class === "primary"), opts: () => tps.kids.map(o => o.textContent ?? o.kids[0]), pick: v => { tps.value = v; tps.onchange(); }, box: autoBox, go: t => { tsel.value = t; tsel.onchange(); }, submit: () => form.onsubmit({preventDefault() {}}), picked: () => [tsel.value, msel.value]}; };
@@ -136,7 +136,7 @@ const api = async (url, body, t) => { if (url === "/api/schedule-run") return ne
   if (url === "/api/members") { if (!inChat[t]) throw new Error("no team"); return [{ topics: [inChat[t]] }]; }
   return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
 let nxt = null, now = 0; Date.now = () => now;
-""" + code + """
+""" + page_assistant(page) + code + """
 (async () => {
   await drawAutomations(); const first_ = [asked.slice(), txt(drawn)], stale = [];
   now = Date.parse("2026-12-09T08:00"); stale.push(autoStale());  // nothing shown has a next run
@@ -553,7 +553,7 @@ const $ = id => id === "v-dash" ? dash : card && { textContent: txt(card), repla
 const api = async (url, body, t) => { asked.push(t); if (list === "boom") throw new Error("boom"); return list; };
 const over = { teams: [{ id: "a", name: "A", members: [{ name: "lead", display: "Lead" }] }, { id: "b", name: "B", members: [] }, { id: "c", name: "C", archived: 1, members: [] }] };
 const teamOf = id => over.teams.find(t => t.id === id);
-""" + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + cut("function nextRun", "async function drawAutomations") + cut("function keepFocus", "function drawRail") + cut("// Next automations:", "// What the bottom status bar shows") + """
+""" + cut("const until =", "\n") + "\n" + cut("const liveIds", "\n") + "\n" + page_assistant(page) + cut("function nextRun", "async function drawAutomations") + cut("function keepFocus", "function drawRail") + cut("// Next automations:", "// What the bottom status bar shows") + """
 const sc = (team, name, next, to = "lead") => ({ id: name, team, name, to, next });
 const rows = () => all(card, "nx").map(txt), notes = () => all(card, "muted").filter(n => n.tag === "p").map(txt);
 (async () => {

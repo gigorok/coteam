@@ -738,7 +738,7 @@ function nextRun(next) {
   return `${d.toDateString() === now.toDateString() ? "today" : d.toDateString() === tomorrow.toDateString() ? "tomorrow" : `${wd} ${+day} ${mon}`}, ${d.toTimeString().slice(0, 5)}`;
 }
 async function drawAutomations() {
-  const n = ++autoSeq, teams = over.teams.filter(t => !t.archived);
+  const n = ++autoSeq, teams = asstFirst(over.teams.filter(t => !t.archived));
   autoSig = autoKey(); autoDue = Infinity;
   const { list = [], err } = await api("/api/schedules", undefined, null).then(list => ({ list }), e => ({ err: e.message }));
   const topics = new Map((await Promise.all([...new Set(list.filter(x => x.topic).map(x => x.team))]
@@ -753,8 +753,8 @@ async function drawAutomations() {
   $("v-automations").replaceChildren(
     h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
       el("p", "lede", list.length ? `${list.length} automation${list.length > 1 ? "s" : ""}, sent while coteam runs.` : err ? "" : "Nothing scheduled.")), make),
-    err ? el("p", "muted", `Could not load: ${err}`) : groups.length ? h("div", { class: "autos" }, groups.flatMap(g => [el("h2", "folder-h", g.t.name), h("ul", { class: "tpl-members" }, g.mine.map(x => h("li", { class: x.paused ? "paused" : false },
-      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", `${g.t.name} · ${g.t.members.find(m => m.name === x.to)?.display ?? x.to} · ${x.days} · ${x.at}${inTopic(topics.get(x.topic))}`),
+    err ? el("p", "muted", `Could not load: ${err}`) : groups.length ? h("div", { class: "autos" }, groups.flatMap(g => [el("h2", "folder-h", isAssistant(g.t) ? asstName(g.t) : g.t.name), h("ul", { class: "tpl-members" }, g.mine.map(x => h("li", { class: x.paused ? "paused" : false },
+      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", [inTeam(g.t), isAssistant(g.t) && x.to === "lead" ? "" : g.t.members.find(m => m.name === x.to)?.display ?? x.to, x.days, x.at].filter(Boolean).join(" · ") + inTopic(topics.get(x.topic))),
         x.error ? el("span", "muted", x.error) : null),  // why it won't run
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
@@ -763,7 +763,8 @@ async function drawAutomations() {
         try {
           const r = await api("/api/schedule-run", { id: x.id });
           const t = teamOf(r.team) ?? (r.team ? { id: r.team, name: r.team } : g.t);  // r.team: it may have moved since the list was drawn
-          toast(t, { name: r.to, answer: { text: r.started ? `Sent to ${r.to}` : `Queued for ${r.to}; couldn't start them` } });
+          const to = isAssistant(t) ? asstName(t) : r.to;
+          toast(t, { name: r.to, answer: { text: r.started ? `Sent to ${to}` : `Queued for ${to}; couldn't start them` } });
         } finally { running.delete(x.id); b.disabled = false; await drawAutomations(); }  // what ran, or why not, may differ from the row
       }) }, "Run now"),
       h("button", { type: "button", class: "small", disabled: !teams.length, onclick: () => openAutomation(teams, x) }, "Edit"),
@@ -787,7 +788,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   const text = h("textarea", { id: "auto-text", required: true, placeholder: "What the member should do" }), err = h("p", { class: "autoerr", role: "alert" });
   let typed = false;  // the human wrote a name: the prompt stops filling it
   const name = h("input", { class: "autoname", placeholder: "Automation name", "aria-label": "Automation name", oninput: () => { typed = true; relabel(); } });
-  const tsel = h("select", { required: true }, teams.map(t => h("option", { value: t.id }, t.name))), msel = h("select", { required: true }), at = h("input", { type: "time", value: "09:00", required: true });
+  const tsel = h("select", { required: true }, teams.map(t => h("option", { value: t.id }, isAssistant(t) ? asstName(t) : t.name))), msel = h("select", { required: true }), at = h("input", { type: "time", value: "09:00", required: true });
   const kind = h("select", null, [["daily", "Daily"], ["mon-fri", "Weekdays (mon-fri)"], ["sat-sun", "Weekends (sat-sun)"], ["", "Custom"]].map(([v, l]) => h("option", { value: v }, l)));
   const days = h("input", { placeholder: "mon,wed or mon-fri", "aria-label": "Custom days", hidden: true });
   // Topic: none, one of the member's open ones (or the kept one, closed, missing or not), or a new one named after the automation.
@@ -823,9 +824,11 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
     const list = teamOf(tsel.value)?.members ?? [];
     msel.replaceChildren(...list.map(m => h("option", { value: m.name }, m.display)));
     if (list.some(m => m.name === who)) msel.value = who;
+    mlab.hidden = isAssistant(teamOf(tsel.value)) && list.length < 2;  // "To" already says who
   };
   tsel.onchange = () => { err.textContent = ""; fillMembers(); dropTopic(); loadTopics(); };  // the error was about the other team
-  msel.onchange = () => { who = msel.value; dropTopic(); fillTopics(); }; fillMembers();
+  msel.onchange = () => { who = msel.value; dropTopic(); fillTopics(); };
+  const lab = (t, c) => h("label", null, t, c), mlab = lab("Member", msel); fillMembers();
   if (edit) {
     text.value = edit.text; name.value = edit.name ?? ""; typed = name.value !== autoName(edit.text); at.value = edit.at; msel.value = edit.to;
     const known = ["daily", "mon-fri", "sat-sun"].includes(edit.days);
@@ -833,12 +836,12 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   }
   relabel(); loadTopics();
   kind.onchange = () => { days.hidden = kind.value !== ""; if (!days.hidden) days.focus(); };
-  const lab = (t, c) => h("label", null, t, c), save = h("button", { class: "primary" }, edit ? "Save" : "Create");
+  const save = h("button", { class: "primary" }, edit ? "Save" : "Create");
   const form = h("form", { method: "dialog" },
     h("header", null, h("h2", { id: "auto-h" }, edit ? "Edit automation" : "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
     h("div", { class: "autobody" },
       h("div", null, name, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
-      h("div", { class: "autoside" }, lab("Team", tsel), lab("Member", msel), lab("Topic", tps), lab("Schedule", [kind, days]), lab("Time", at))),
+      h("div", { class: "autoside" }, lab("To", tsel), mlab, lab("Topic", tps), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
     h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
       h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), save)));

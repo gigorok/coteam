@@ -49,11 +49,12 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
   <a href="#/settings" data-view="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg><span>Settings</span></a>
 </nav>
 <aside id="tree" aria-label="Teams">
-  <div id="rail-group"><b>Teams</b><a href="#/new" class="btn small" data-view="new">+ New team</a></div>
   <div id="navrow">
     <button id="hist-back" class="hist" type="button" aria-label="Back">‹</button><button id="hist-fwd" class="hist" type="button" aria-label="Forward">›</button>
     <button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>
   </div>
+  <div id="rail-asst"></div>
+  <div id="rail-group"><b>Teams</b><a href="#/new" class="btn small" data-view="new">+ New team</a></div>
   <div id="rail-teams"></div>
   <div id="ver" title="coteam version"></div>
 </aside>
@@ -69,8 +70,8 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
   <section id="v-automations" hidden></section>
   <section id="v-plugins" hidden></section>
   <section id="v-activity" hidden>
-    <div class="head"><div><h1>Activity</h1><p class="lede">Each lead's journal (log.md in the team folder), newest first.</p></div></div>
-    <label>Team <select id="a-team"></select></label>
+    <div class="head"><div><h1>Activity</h1><p class="lede">What each lead and your assistant wrote down (log.md), newest first.</p></div></div>
+    <label>From <select id="a-team"></select></label>
     <label>Member <select id="a-who"></select></label>
     <label>Lines <select id="a-mode"><option value="by">by this member</option><option value="named">mentioning this member</option></select></label>
     <p class="muted" id="a-note" role="status"></p>
@@ -78,7 +79,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
   </section>
   <section id="v-live" hidden>
     <div id="lv-pin" class="lv-pin">
-      <div class="head"><div><h1>Live</h1><p class="lede">Every team's turns and messages in the last hour.</p><span id="lv-stale" class="lv-stale" role="status"></span></div><div><label>Team <select id="lv-team" autocomplete="off"><option value="">All teams</option></select></label><label><input type="checkbox" id="lv-all" autocomplete="off"> All members</label></div></div>
+      <div class="head"><div><h1>Live</h1><p class="lede">Turns and messages in the last hour.</p><span id="lv-stale" class="lv-stale" role="status"></span></div><div><label>Show <select id="lv-team" autocomplete="off"><option value="">Everyone</option></select></label><label><input type="checkbox" id="lv-all" autocomplete="off"> All members</label></div></div>
       <div id="lv-stuck" class="lv-stuck"></div>
     </div>
     <div id="lv-tl" class="lv"></div>
@@ -86,9 +87,9 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
     <dialog id="lv-card" class="modal" aria-labelledby="lv-h"></dialog>
   </section>
   <section id="v-artifacts" hidden>
-    <div class="head"><div><h1>Artifacts</h1><p class="lede">Files the teams made and links from their chats, newest first.</p></div><span class="muted" id="f-count"></span></div>
+    <div class="head"><div><h1>Artifacts</h1><p class="lede">Files made for you and links from the chats, newest first.</p></div><span class="muted" id="f-count"></span></div>
     <div class="filters">
-      <label>Team <select id="f-team"></select></label>
+      <label>From <select id="f-team"></select></label>
       <div class="segs" id="f-kind" role="group" aria-label="Show"><button type="button" data-kind="" aria-pressed="true">All</button><button type="button" data-kind="files" aria-pressed="false">Files</button><button type="button" data-kind="links" aria-pressed="false">Links</button></div>
     </div>
     <p class="muted" id="f-note" role="status"></p>

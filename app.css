@@ -46,7 +46,7 @@
   #tree { background: var(--panel); font-size: 13px; line-height: 1.45; }
   #rail-group { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; color: var(--muted); }
   #ver { margin-top: auto; padding: 8px 12px; font: 11px var(--mono); color: var(--muted); }
-  #navrow { flex: none; display: flex; align-items: center; margin: 0 12px 8px; }
+  #navrow { flex: none; display: flex; align-items: center; margin: 10px 12px 2px; }
   .hist { all: unset; box-sizing: border-box; flex: none; width: 22px; align-self: stretch; margin-right: 4px; text-align: center; font-size: 17px; line-height: 22px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: var(--bg); cursor: pointer; }
   .hist:hover { color: var(--text); } .hist:focus-visible { outline: 2px solid var(--focus); }
   #kbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -97,11 +97,11 @@
     .pet .wave { transform-box: view-box; transform-origin: 24.3px 17.5px; animation: petwave 6s ease-in-out infinite; }
     @keyframes petwave { 0%, 80%, 100% { rotate: 0deg; } 85%, 95% { rotate: -9deg; } 90% { rotate: 5deg; } }
   }
-  #tree a.m.asst { padding-left: 9px; gap: 8px; margin-top: 4px; }
+  #tree a.m.asst { padding-left: 9px; gap: 8px; }
   #tree a.m.asst .nm { font-weight: 600; color: var(--text); }
   #tree a.m.asst .attn { margin-left: 0; }
-  #tree .asst-setup { flex: none; align-self: flex-start; margin: 8px 14px 0; }
-  #tree .asst-sep { flex: none; margin: 6px 14px 4px; border-top: 1px solid var(--line); }
+  #tree .asst-setup { flex: none; align-self: flex-start; margin: 2px 14px 0; }
+  #rail-asst:not(:empty) { flex: none; display: flex; flex-direction: column; padding: 6px 0; border-bottom: 1px solid var(--line); }  /* above the "Teams" heading */
   #tree .dragging { opacity: .45; }
   #tree .drop-before { box-shadow: 0 -2px var(--focus) !important; } #tree .drop-after { box-shadow: 0 2px var(--focus) !important; } #tree .drop-in { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
   /* a folder: chevron, icon, name, count; its teams are indented under it */

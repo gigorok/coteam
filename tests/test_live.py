@@ -125,7 +125,7 @@ const mem = (name, state, more) => ({ name, display: name, state, queued: 0, sta
 const over = { teams: [
   { id: "web", name: "Web", folder: "Shop", members: [mem("lead", "done", { status_text: "Needs you: pick" }), mem("Integration tests 2", "blocked"), mem("docs", "done"), mem("ux", "idle")] },
   { id: "api", name: "API", members: [mem("lead", "idle"), mem("server", "working"), mem("qa", "failed"), mem("db", "queued", { queued: 1 })] }] };
-""" + line_of(page, "const ordAt =") + cut("function byFolder", "// Drag and drop") + cut("let liveData", "async function loadLive") + cut("function lvScale", "// The card of a bar") + """
+""" + line_of(page, "const ordAt =") + cut("function byFolder", "// Drag and drop") + page_assistant(page) + cut("let liveData", "async function loadLive") + cut("function lvScale", "// The card of a bar") + """
 liveData = { since: "2026-12-13T13:00:00+00:00", now: "2026-12-13T14:00:00+00:00", messages: [],
   teams: over.teams.map(t => ({ id: t.id, name: t.name, members: t.members.map(m => ({ name: m.name, display: m.display, turns: [] })) })) };
 const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
@@ -252,7 +252,7 @@ const api = async url => { if (url === "/api/members") { members++; return [{ na
   const d = { teams: [{ id: "web", members: [{ name: "bob", turns }] }] };
   if (held) { held = false; return new Promise(r => free = () => r(d)); }  // an answer that comes late, with what was so then
   return asked++ || release === null ? d : new Promise(r => release = r); };
-""" + line_of(page, "const tok =") + line_of(page, "const outTok") + cut("let liveData", "// where a time is") + cut("const lvWhen", "  box.showModal();") + """  box.showModal();
+""" + line_of(page, "const tok =") + line_of(page, "const outTok") + page_assistant(page) + cut("let liveData", "// where a time is") + cut("const lvWhen", "  box.showModal();") + """  box.showModal();
 }
 """ + cut("function keepFocus", "\n}\n") + """
 }

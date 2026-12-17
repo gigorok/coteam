@@ -113,7 +113,7 @@ const logs = {a: "# Team log\n- 2026-01-01 lead: a1\n- 2026-01-03 qa: a3\ncontin
 let calls = 0;
 const poll = fn => () => fn();
 const api = async (url, body, t) => { calls++; if (t === "c") throw new Error("boom"); return url === "/api/journal" ? {text: logs[t]} : [{name: "lead", display: "lead", state: "fired"}, ...t === "a" ? [{name: "qa", display: "qa", state: "active"}] : []]; };
-""" + src[src.index("// ---------- activity page"):src.index("// ---------- live page")] + r"""
+""" + page_assistant(page_text()) + src[src.index("// ---------- activity page"):src.index("// ---------- live page")] + r"""
 const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const shown = () => $("journal").kids.flat().map(li => li.props.class === "day" ? "--" : text(li));
 const options = id => $(id).kids.map(text);
@@ -138,10 +138,10 @@ const options = id => $(id).kids.map(text);
         a3, b2, a1 = "A<a/qa>: a3\ncontinued\n  - more", "B (archived)<b/lead>: b2, ask @qa", "A<a/lead>: a1"  # an entry keeps its lines
         every = ["--", a3, "--", b2, "--", a1]  # by day
         self.assertEqual(out, [
-            ["All teams", "A", "B (archived)", "C"], every,
-            ["Everyone", "qa", "lead (fired)"], "Not loaded: C (boom)",
+            ["Everyone", "A", "B (archived)", "C"], every,
+            ["All members", "qa", "lead (fired)"], "Not loaded: C (boom)",
             ["--", b2, "--", a1],  # one "lead" for all teams
-            ["--", b2], ["Everyone", "lead (fired)"],
+            ["--", b2], ["All members", "lead (fired)"],
             ["--", a3],  # by an author: the whole entry
             ["--", a3, "--", b2],  # mentioning: also in a team that has no such member
             'No team "nope": showing all teams. Not loaded: C (boom)', 6,
@@ -170,7 +170,7 @@ const member = i => ({ name: "m" + i, display: "m" + i, state: i === 9 ? "workin
 const team = (id, week_usd, more) => ({ id, name: id, week_usd, members: [], cap_usd: null, cap_tokens: null, total: { cost_usd: 100, tokens_in: 1, tokens_out: 2 }, ...more });
 const over = { now: "2026-01-10T00:00:00Z", feed: [], week: [{ day: "2026-01-10", cost_usd: 1, tokens: 1 }], today: {}, teams: [
   team("quiet", null), team("old", 9, { archived: "x" }), team("a", 1, { members: [...Array(10).keys()].map(member) }), team("b", 2), team("c", 3), team("d", 4), team("e", 5, { cap_usd: 200 }), team("f", 6), team("broken", undefined, { unreadable: true })] };
-""" + page[page.index("let allTapes = false;"):page.index("function drawTeams() {")] + """
+""" + page_assistant(page) + page[page.index("let allTapes = false;"):page.index("function drawTeams() {")] + """
 const all = (n, f) => (typeof n === "string" ? [] : [...(f(n) ? [n] : []), ...n.kids.flatMap(k => all(k, f))]);
 const cls = c => all(box, n => n.props.class === c), text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const read = () => ({ tapes: cls("tape-row").map(r => r.props["data-k"].split("/")[1]), more: cls("allrow").map(text),
@@ -678,7 +678,7 @@ console.log(JSON.stringify([needsYou([need]).map(i => [i.st, i.what, i.quote, i.
         cut = lambda s, a, b: s[s.index(a):s.index(b, s.index(a)) + len(b)]  # noqa: E731
         js = """const unread = (t, m) => !!m.answer, first = s => s;
 let over = null, view = "dash", team = null;
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const unreadForYou", "\n") + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "const PAGES", "\n") + cut(app, "function switchItems", "\n}\n") + """
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const unreadForYou", "\n") + page_assistant(app) + "let order = {folders: [], teams: []};" + cut(src, "const ordAt", "\n") + cut(src, "const ARCH", "\n") + cut(src, "function byFolder", "\n}\n") + cut(src, "function needsYou", "\n}\n") + cut(app, "const PAGES", "\n") + cut(app, "function switchItems", "\n}\n") + """
 const m = (name, o) => ({name, display: name, queued: 0, state: "idle", ...o});
 const pages = switchItems("").map(i => i.name);
 over = {teams: [
@@ -722,7 +722,7 @@ const document = {body: {append() {}}}, view = "dash", team = null, sent = [];
 let release;
 const sendTo = (t, name, text) => (sent.push([t, name, text]), new Promise(ok => release = ok));
 const over = {teams: ["demo", "other"].map(id => ({id, name: id, members: ["lead", "rita"].map(name => ({name, display: name}))}))};
-""" + cut("const PAGES", "// Mac: Cmd only") + """
+""" + page_assistant(app) + cut("const PAGES", "// Mac: Cmd only") + """
 openSwitcher();
 let [input, list] = switcher.children;
 const type = v => { input.value = v; input.oninput(); };
@@ -860,6 +860,95 @@ console.log(JSON.stringify(out));"""
             self.assertRegex(css, rf"\n  \.st\.{state} \{{")
         self.assertRegex(css, r"\.st\.blocked \{ border: solid")  # borders survive forced colors, a gradient doesn't
 
+    # The assistant is stored as a team and shown as one member: its `lead` goes by its name, and no list of teams has it.
+    # A real team's members named "lead" and "assistant" are left alone.
+    ASST_PAGE = r"""
+const TS = n => `2026-12-14T10:00:0${n}+00:00`;
+const M = (name, o) => ({ name, display: name, state: "idle", queued: 0, status_text: "", status: "", cli: "claude", tape: Array(48).fill(""), last: TS(1), topics: [], ...o });
+const T = (id, name, members, o) => ({ id, name, members, fired: [], folder: "", home: "/h/" + id, total: { tokens_in: 0, tokens_out: 0, cost_usd: 0 }, by_member: {}, week_usd: 1, context: "", last: TS(1), ...o });
+const sams = () => M("lead", { state: "working", since: { ts: TS(1) }, answer: { ts: TS(5), text: "done" }, tape: Array(48).fill("done") });
+let old = false;  // the assistant archived
+const overview = () => ({ now: TS(9), limits: {}, version: "v1", today: { turns: 1, cost_usd: 0, from_you: 0, failed: 0 },
+  week: [1, 2, 3, 4, 5, 6, 7].map(d => ({ day: `2026-12-0${d}`, cost_usd: 0, tokens: 0 })),
+  teams: [T("web", "Web", [M("lead", { tape: Array(48).fill("done"), answer: { ts: TS(4), text: "yo" } }), M("assistant")]), T("assistant", "Sam", old ? [] : [sams()], old ? { archived: TS(2) } : {})],
+  feed: [{ team: "assistant", team_name: "Sam", member: "lead", who: "lead", kind: "answer", text: "hi", ts: TS(5), n: 1 }, { team: "web", team_name: "Web", member: "lead", who: "lead", kind: "answer", text: "yo", ts: TS(4), n: 1 }] });
+const schedules = [{ id: "1", team: "web", to: "lead", name: "Evening", text: "e", days: "daily", at: "17:00", next: "2026-12-15T17:00+00:00" },
+  { id: "2", team: "assistant", to: "lead", name: "Morning", text: "m", days: "mon-fri", at: "08:30", next: "2026-12-15T08:30+00:00" }];
+const files = t => [{ path: `/h/${t}/drafts/a.md`, exists: true, size: 1, by: "lead", ts: TS(1) }];
+const live = () => ({ since: TS(0), now: TS(9), messages: [], teams: [T("web", "Web", [M("lead", { turns: [] })]), T("assistant", "Sam", [M("lead", { turns: [] })])] });
+fake.answer = url => {
+  const [path, q] = url.split("?"), t = new URLSearchParams(q).get("team");
+  return path === "/api/overview" ? overview() : path === "/api/members" ? (t === "assistant" ? [sams()] : [M("lead"), M("assistant")])
+    : path === "/api/schedules" ? schedules : path === "/api/journal" ? { text: `2026-12-14 lead: note from ${t}` }
+    : path === "/api/files" ? files(t) : path === "/api/links" ? [] : path === "/api/live" ? live() : {};
+};
+const texts = (box, sel) => [...$(box).querySelectorAll(sel)].map(e => e.textContent);
+"""
+
+    def test_page_assistant_is_one_member_in_the_tree_dashboard_teams_and_palette(self):
+        out = self.page(self.ASST_PAGE + r"""
+seen = {}; view = "dash"; await loadOverview(); await fake.settle(); await loadNext(); await fake.settle();
+const tree = () => [texts("rail-asst", ".nm"), texts("rail-teams", ".th .nm")];
+const out = { tree: tree(), tab: $("kbar").parentNode.nextElementSibling.id };
+out.needs = [...$("v-dash").querySelectorAll(".need")].map(n => n.firstElementChild.nextElementSibling.textContent.trim());
+out.tapes = texts("v-dash", ".tape-who"); out.feed = texts("v-dash", ".feed a"); out.next = texts("v-dash", "#next-card small");
+view = "teams"; drawTeams(); out.teams = [texts("v-teams", ".lede"), texts("v-teams", ".trow h3")];
+limOpen = "working"; drawLimits(); out.working = texts("lims", ".limpanel a");
+out.palette = switchItems("").filter(i => i.sub !== "page").map(i => [i.name, i.sub]);
+out.typed = switchItems("sam").map(i => [i.name, i.sub]);
+// its chat lights nothing on the rail; a team's lights Teams
+const lit = () => [...document.querySelectorAll("a[data-view]")].filter(a => a.getAttribute("aria-current")).map(a => a.dataset.view);
+view = "team"; team = "assistant"; drawRail(); out.lit = [lit()]; team = "web"; drawRail(); out.lit.push(lit());
+old = true; await loadOverview(); out.archived = [tree(), over.teams[1].members];
+return out;""")
+        self.assertEqual(out["tree"], [["Sam"], ["Web"]])
+        self.assertEqual(out["tab"], "rail-asst")  # in the keyboard's order: after the palette's button, before the teams
+        self.assertEqual(out["needs"], ["Sam answered", "lead answered in Web"])
+        self.assertEqual(out["tapes"], ["Sam", "leadWeb"])
+        self.assertEqual(out["feed"], ["Sam ", "lead Web"])
+        self.assertEqual(out["next"], ["to Sam", "to lead, Web"])
+        self.assertEqual(out["teams"], [["1 team, 2 members."], ["Web"]])
+        self.assertEqual(out["working"], ["Sam"])
+        self.assertEqual(out["palette"][:3], [["Sam", ""], ["Web", "team"], ["lead", "Web"]])
+        self.assertEqual(out["typed"], [["Sam", ""]])  # once: no team of that name beside it
+        self.assertEqual(out["lit"], [[], ["teams"]])
+        self.assertEqual(out["archived"], [[[], ["Web"]], []])  # archived: a team under Archived (folded), no row, no rename
+
+    def test_page_assistant_is_one_member_in_chat_activity_artifacts_live_and_automations(self):
+        out = self.page(self.ASST_PAGE + r"""
+await loadOverview(); const out = {};
+view = "team"; tab = "chat"; team = "assistant"; render = loadTails = () => {}; await loadMembers(); out.members = members.map(m => m.display);
+// an old quote of "[lead]" still reads as one
+out.quote = [quoteParts("> [lead] hi\nok").length, quoteParts("> [Sam] hi\nok").length];
+view = "activity"; await loadJournal(); await fake.settle();
+const lines = () => [...$("journal").querySelectorAll("li")].filter(li => li.className !== "day").map(li => li.textContent);
+out.journal = [texts("a-team", "option"), texts("a-who", "option"), lines()];
+$("a-who").value = "lead"; drawJournal(); out.leads = lines(); $("a-who").value = "";
+journalTeam = "assistant"; drawJournal(); out.own = [texts("a-who", "option"), lines()]; journalTeam = "";
+view = "artifacts"; await loadArtifacts(); await fake.settle();
+out.arts = [texts("f-team", "option"), [...$("f-list").children].map(tr => [...tr.children].slice(1, 3).map(td => td.textContent))];
+view = "live"; await loadLive(); await fake.settle();
+out.live = [texts("lv-team", "option"), texts("lv-tl", ".lv-grp .lv-name"), [...$("lv-tl").querySelectorAll("[data-lane]")].map(r => r.dataset.lane), texts("lv-tl", "a.lv-name")];
+view = "automations"; team = null; await drawAutomations();
+out.autos = [texts("v-automations", ".folder-h"), texts("v-automations", "li .muted").filter(t => !t.startsWith("next"))];
+openAutomation(asstFirst(over.teams));
+const form = document.querySelector(".autodlg"), field = () => [...form.querySelectorAll(".autoside label")].map(l => [l.firstChild.textContent, l.hidden]).slice(0, 2);
+const to = form.querySelector(".autoside select");
+out.form = [[...to.options].map(o => o.textContent), field()];
+to.value = "web"; to.onchange(); out.form.push(field());
+return out;""")
+        self.assertEqual(out["members"], ["Sam"])
+        self.assertEqual(out["quote"], [2, 2])
+        self.assertEqual(out["journal"], [["Everyone", "Sam", "Web"], ["All members", "lead", "assistant"],
+                                          ["Sam: note from assistant", "Weblead: note from web"]])  # its name once
+        self.assertEqual(out["leads"], ["Weblead: note from web"])  # a filter by "lead" is about leads
+        self.assertEqual(out["own"], [["All members", "Sam"], ["Sam: note from assistant"]])
+        self.assertEqual(out["arts"][0], ["Everyone", "Sam", "Web"])
+        self.assertEqual(sorted(out["arts"][1]), [["", "Sam"], ["Web", "lead"]])
+        self.assertEqual(out["live"], [["Everyone", "Sam", "Web"], ["Web"], ["assistant/lead"], ["Sam"]])  # its lane first, no heading, never folded
+        self.assertEqual(out["autos"], [["Sam", "Web"], ["mon-fri · 08:30", "Web · lead · daily · 17:00"]])
+        self.assertEqual(out["form"], [["Sam", "Web"], [["To", False], ["Member", True]], [["To", False], ["Member", False]]])
+
     def test_page_assistant_has_its_own_row_and_pip_says_what_all_teams_do(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -867,9 +956,9 @@ console.log(JSON.stringify(out));"""
         cut = lambda src, a, b: src[src.index(a):src.index(b, src.index(a)) + len(b)]  # noqa: E731
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
-const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
+const boxes = {}, $ = id => ({replaceChildren: (...k) => { boxes[id] = k; tree = [...boxes["rail-asst"] || [], ...boxes["rail-teams"] || []]; }}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const asstName", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + page_assistant(app) + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
 const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, location = {hash: ""}, poll = f => async () => { try { await f(); } catch (e) {} };
@@ -910,11 +999,11 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
         self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
-        self.assertEqual(shown, ["asst", "asst-sep", "favs", "a"])  # pinned above everything, and nowhere else though starred
+        self.assertEqual(shown, ["asst", "favs", "a"])  # pinned above everything, and nowhere else though starred
         self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
         self.assertEqual(awake, [False, "av", ["4 min"]])
         # no assistant: the slot offers to make one; an archived one is left alone; two presses make one team and open its chat
-        self.assertEqual((loading, without, archived), ([], ["asst-setup", "asst-sep", "a"], ["archived"]))
+        self.assertEqual((loading, without, archived), ([], ["asst-setup", "a"], ["archived"]))
         self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead", True])  # same focus key as the row
         self.assertEqual(offline, "#/teams/assistant/chat/lead")
         # a drawing for every state and both faces, in the page's template
@@ -945,7 +1034,7 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 let order = {folders: [], teams: []}, folded = {}, treeShut = {}, view = "dash", team = null, tab = "chat", drag = null, dragLate = false, drawn = [], saving = false, heldPtr = false, heldKey = false, dropMark = null, over, tree = [], starred = [], calls = [];
 const rt = {contains: () => false, replaceChildren: (...k) => tree = k, addEventListener: (t, f) => on["tree " + t] = f}, $ = () => rt, document = {querySelectorAll: () => [], querySelector: () => null}, localStorage = {setItem() {}};
-const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a), asstSlot = () => [], isAssistant = () => false;
+const attn = ts => ts.map(t => t.alarm || "").join("") || null, bdot = () => null, openBlocks = () => [], setTitle = () => {}, teamRows = () => null, setFav = (...a) => starred.push(a), asstSlot = () => [], isAssistant = () => false, teamsOnly = l => l, teamOf = () => null;
 const on = {}, later = [], window = {addEventListener: (t, f) => on[t] = f}, setTimeout = f => later.push(f);
 const guard = f => f, lastDraw = {}, loadOverview = async () => {}, api = async (...a) => calls.push(a), placeOrder = (dr, d) => { calls.push(["order", dr.id, d.id]); return order; }, FOLDED = "f", ORDER = "o";
 """ + cut("const saveTree", "\n") + cut("const ordAt", "\n") + cut("const ARCH", "\n") + cut("function byFolder", "\n}\n") + cut("function dropAt", "\n}\n") + cut("const dropTeam", "\n});\n") + cut("const favLabel", "\n") + \
@@ -1139,7 +1228,7 @@ const byFolder = ts => [["", ts]], PAGE = 50, paged = (id, key, items, draw, red
 const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = ago, stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
-""" + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
+""" + page_assistant(page_text()) + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
 let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, plugLeave = noop, composerCheck = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
@@ -1187,13 +1276,13 @@ const api = async (url, body, t) => {
         link, file = "↗ PR 1 b/pr/1 B (archived) gone  ago 02", "PNG a.png w/x/ A Dev 3 B ago 01"
         self.assertEqual(out, [
             "b", "artifacts",
-            [link], ["All teams", "A", "B (archived)", "C"], "#/artifacts",
+            [link], ["Everyone", "A", "B (archived)", "C"], "#/artifacts",
             [link, file], "Not loaded: C (boom)",  # newest first; a javascript: URL is dropped
             [file], "#/artifacts/a",
             'No team "nope": showing all teams', 2,
             "#/artifacts/a",
             [file], ["Loading…"],
-            ["All teams", "A", "C"], [file]])
+            ["Everyone", "A", "C"], [file]])
 
     def test_page_artifacts_sorts_by_when_and_previews_the_picked_row(self):
         out = self.artifacts_js(r"""
@@ -1600,7 +1689,7 @@ $("h-cli").value = "claude";
 
     def test_page_teams_tree_has_a_trigger_for_the_palette(self):
         page = page_text()
-        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>\s*</div>\s*<div id="rail-teams">')
+        self.assertRegex(page, r'<button id="kbar" type="button" aria-haspopup="dialog"><span>Go to or message…</span></button>\s*</div>\s*<div id="rail-asst">')
         self.assertIn('$("kbar").onclick = openSwitcher;', page)
 
     def test_page_tree_width_is_dragged_or_keyed_and_restored(self):
@@ -1954,7 +2043,7 @@ const el = (tag, cls, text) => h(tag, cls ? {class: cls} : null, text);
 const first = s => (s || "").split("\\n")[0], st = s => el("span", "st " + s), spin = () => false;
 const calls = [], guard = fn => fn; let api = async (...a) => { calls.push(a); }; const loadOverview = async () => { calls.push("overview"); };
 let dialog = null; const document = {activeElement: null, body: {}, querySelector: () => dialog}, plug = {bar: {parentNode: null, before(...k) { this.pre = k; }, after(...k) { this.post = k; }}}, lims = {children: [], append(n) { n.parentNode = this; }, get kids() { return [...plug.bar.pre, ...plug.bar.post]; }, querySelectorAll: () => [], querySelector: () => null}, $ = id => lims;
-""" + src[start:src.index("// the bar covers the bottom", start)] + """
+""" + page_assistant(src) + src[start:src.index("// the bar covers the bottom", start)] + """
 const now = Date.now() / 1000;
 const out = [[19, 20, 39, 40, 100].map(limLvl), limitWins()];
 over = {limits: {}}; out.push(limitWins());

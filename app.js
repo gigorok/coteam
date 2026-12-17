@@ -91,7 +91,7 @@ async function api(url, body, t = team, signal) {  // t: a request that must sta
   const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team: t, ...body }), signal } : { signal });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || r.statusText);
-  return data;
+  return nameAssistant(url, t, data);
 }
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; $("err").scrollIntoView({ block: "nearest" }); } };
 // A background refresh shows its error, and clears it on its next success, but only while #err still holds that very text:
@@ -221,7 +221,7 @@ function workingPanel(who) {
   return h("div", { class: "limnote limpanel", id: "limpanel", role: "region", "aria-label": "Who is working" }, who.length ? who.map(w => h("a", { href: `#/teams/${w.team}/chat/${w.name}`, "data-lim": `working ${w.team}/${w.name}`,
     // closed after the click: a link taken off the page during it isn't followed
     onclick: () => setTimeout(() => { limOpen = null; drawLimits(); }) },
-    st("working"), el("b", "", w.display), el("span", "", `· ${w.teamName}`), w.step && h("span", { class: "step", title: w.step }, w.step))) : h("span", { role: "status" }, "Nobody is working."));
+    st("working"), el("b", "", w.display), w.teamName && el("span", "", `· ${w.teamName}`), w.step && h("span", { class: "step", title: w.step }, w.step))) : h("span", { role: "status" }, "Nobody is working."));
 }
 // "Keep computer awake" (the app setting `awake`, over.awake from /api/overview), right of the working count.
 const AWAKE_OPTS = [["on", "On", "Keep this computer awake while coteam runs"], ["agent", "Agent", "Stay awake while a member is working"], ["off", "Off", "Allow normal system sleep"]];
@@ -262,7 +262,7 @@ function drawLimits() {
   const who = (over?.teams || []).filter(t => !t.archived && !t.unreadable)
     .flatMap(t => t.members.filter(m => m.state === "working")
       // steps only while they show: closed, a new step must not rebuild the bar
-      .map(m => ({ team: t.id, teamName: t.name, name: m.name, display: m.display || m.name, step: limOpen === "working" ? first(m.step) : "" })));
+      .map(m => ({ team: t.id, teamName: inTeam(t), name: m.name, display: m.display || m.name, step: limOpen === "working" ? first(m.step) : "" })));
   const row = h("div", { class: "limrow" }, ws.length ? el("span", "limhead", "Plan left") : null,
     tools.map(t => h("span", { class: "limtool" }, el("b", "", t), ws.filter(w => w.tool === t).map(limItem))));
   $("lims").hidden = !over;
@@ -443,8 +443,8 @@ const PAGES = [["Dashboard", "#/"], ["Teams", "#/teams"], ["Activity", "#/activi
 function switchItems(q, to) {
   const teams = (over?.teams || []).filter(t => !t.archived), urgent = needsYou(teams).filter(n => ["needs", "failed", "blocked"].includes(n.st));
   const items = [...PAGES.map(([name, href]) => ({ href, name, sub: "page", texts: [name] })),
-    ...byFolder(teams).flatMap(([, list]) => list).flatMap(t => [{ href: `#/teams/${t.id}`, name: t.name, sub: "team", texts: [t.name] },
-      ...t.members.map(m => ({ m, t, href: `#/teams/${t.id}/chat/${m.name}`, name: m.display, sub: t.name, mark: urgent.find(n => n.m === m)?.st, texts: [t.name, m.name, m.display] }))])];
+    ...asstFirst(byFolder(teams).flatMap(([, list]) => list)).flatMap(t => [...isAssistant(t) ? [] : [{ href: `#/teams/${t.id}`, name: t.name, sub: "team", texts: [t.name] }],
+      ...t.members.map(m => ({ m, t, href: `#/teams/${t.id}/chat/${m.name}`, name: m.display, sub: inTeam(t), mark: urgent.find(n => n.m === m)?.st, texts: [t.name, m.name, m.display] }))])];
   const [, at, body] = /^\s*@(\S*)(\s[\s\S]*)?$/.exec(q) || [];
   const s = (at ?? q).trim().toLowerCase(), has = (i, texts) => texts.some(x => x.toLowerCase().includes(s));
   if (body !== undefined) {  // "@name " and on: that member only, the open team's first
@@ -571,12 +571,26 @@ document.addEventListener("keydown", e => {
   chooseTextSize("ui", d ? TEXT_SIZES.ui[Math.max(0, Math.min(TEXT_SIZES.ui.indexOf(textSize.ui) + d, TEXT_SIZES.ui.length - 1))] : TEXT_SIZES.ui[0]);
 });
 
-// The personal assistant: the one team that works across the others. Its row tops the tree and its lead's chat has Pip for a face.
+// The personal assistant: stored as a team, shown as one member. Its row is above the teams and its lead's chat has Pip for a face.
 // shortcut: the team id is hardcoded; make it a setting if another team should be the assistant.
 const ASSISTANT = "assistant";
 const isAssistant = t => t?.id === ASSISTANT && !t.archived;
 // What it is called: its team's name. One made by `coteam new-team assistant` has only its id for a name.
 const asstName = (t = teamOf(ASSISTANT)) => t && t.name !== t.id ? t.name : "Assistant";
+// Two rules show it as one member. Its `lead` goes by the assistant's name: set here, as members are loaded (the overview
+// with its feed, a team's members, Live). And "in which team" is empty for it, lists of teams leave it out: the three below.
+function nameAssistant(url, t, data) {
+  const path = url.split("?")[0], one = path === "/api/members";
+  const a = one ? t === ASSISTANT && teamOf(t) : (path === "/api/overview" || path === "/api/live") && data.teams?.find(isAssistant);
+  if (!isAssistant(a)) return data;
+  const name = asstName(a);
+  for (const m of one ? data : a.members) if (m.name === "lead") m.display = name;
+  for (const e of data.feed || []) if (e.team === a.id && e.member === "lead") e.who = name;
+  return data;
+}
+const inTeam = t => isAssistant(t) ? "" : t.name;
+const teamsOnly = list => list.filter(t => !isAssistant(t));
+const asstFirst = list => [...list.filter(isAssistant), ...teamsOnly(list)];
 // What all the teams are doing, by what the human should hear of first: a lead asks, a cap holds messages back, then the busy states.
 const pipState = teams => {
   const live = teams.filter(t => !t.archived), any = f => live.some(t => t.members.some(f));
