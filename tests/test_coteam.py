@@ -17281,7 +17281,7 @@ console.log(JSON.stringify(out));
         self.assertEqual([(i["a"], i.get("end")) for i in items], [(reply["a"], None), (reply["a"], None), (reply["a"], True)])
         first = self.talker_turns()[0]
         argv = first["argv"]
-        for flag, value in (("--model", self.program_module("talk").MODEL), ("--tools", ""), ("--setting-sources", "")):
+        for flag, value in (("--model", self.program_module("talk").MODELS[0]), ("--tools", ""), ("--setting-sources", "")):
             self.assertEqual(argv[argv.index(flag) + 1], value, flag)
         self.assertTrue({"-p", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"} <= set(argv), argv)
         self.assertEqual(first["files"], [])
@@ -17774,7 +17774,7 @@ console.log(JSON.stringify(out));
         _, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
         looked = []
         talk.look = lambda job, overview: looked.append(job["heard"])
-        talk.talker.start = lambda talk: None
+        talk.talker.start = lambda talk, model: None
         for said, looks in (("<look/>", True), ("Let me see. <look />\n", True), ("Type <lookup> there.", False), ("<lookup/>", False),
                             ("<look>", False), ("The tag is <look/> in the file.", False)):
             talk.talker.ask = lambda content, on_text: said
@@ -17886,6 +17886,30 @@ console.log(JSON.stringify(out));
                 self.assertEqual(self.said(items)[0], "Ответ на: still there?.")  # a new one
         self.assertEqual(len({t["pid"] for t in self.talker_turns()}), 4)
 
+    def test_talk_runs_on_the_model_open_names(self):
+        self.talk_on()
+
+        def model():
+            """(the model, the process) that answered one more phrase."""
+            self.heard("hi")
+            t = self.talker_turns()[-1]
+            return t["argv"][t["argv"].index("--model") + 1], t["pid"]
+        first = model()
+        self.assertEqual(first[0], "sonnet")
+        for bad in ("opus", "", None, ["haiku"]):
+            self.assertEqual(self.call("open", {"model": bad}, "talk")[0], 400, bad)
+        self.assertEqual(model(), first)  # a refused open leaves the Talk as it was
+        self.tid = self.talk("open", talk=None, model="haiku")["talk"]
+        second = model()
+        self.assertEqual(second[0], "haiku")
+        self.assertNotEqual(second[1], first[1])
+        self.heard("DIE now")  # started anew during the Talk
+        third = model()
+        self.assertEqual(third[0], "haiku")
+        self.assertNotEqual(third[1], second[1])
+        self.tid = self.talk("open", talk=None)["talk"]
+        self.assertEqual(model()[0], "sonnet")
+
     def test_talk_has_one_page_at_a_time(self):
         self.talk_on()
         first = self.tid
@@ -17974,7 +17998,7 @@ console.log(JSON.stringify(out));
             talk.order = {"id": "o", "team": "web", "lang": "en", "until": -1}
             talk.next({"talk": tid})  # and an order lapses
             return "Yes."
-        talk.talker.start, talk.talker.ask = lambda talk: None, ask
+        talk.talker.start, talk.talker.ask = lambda talk, model: None, ask
         a = talk.call("say", {"talk": tid, "text": "hello"})["a"]
         talk.turn(talk.question)
         self.assertEqual([(i.get("say"), i.get("end")) for i in talk.out if i["a"] == a], [("Yes.", None), (None, True)])
@@ -18100,7 +18124,7 @@ console.log(JSON.stringify(out));
             self.assertLessEqual(len(out), m.STATUS_MAX)
         # its answer to an order, where the talker fails to tell it
         other, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
-        talk.talker.start = lambda talk: (_ for _ in ()).throw(other.Failed("no"))
+        talk.talker.start = lambda talk, model: (_ for _ in ()).throw(other.Failed("no"))
         talk.turn({"talk": tid, "a": 1, "result": "assistant", "name": "assistant", "text": "done"})
         self.assertEqual(talk.told[0]["say"], "Your assistant has answered; it is in the chat.")
 
@@ -18133,7 +18157,7 @@ console.log(JSON.stringify(out));
         scratch.mkdir()
         talker = m.Talker(str(program))
         with unittest.mock.patch.object(m.tempfile, "tempdir", str(scratch)), self.assertRaises(OSError):
-            talker.start("t")
+            talker.start("t", "sonnet")
         self.assertEqual(list(scratch.iterdir()), [])
         self.assertTrue(talker.err.closed)
 

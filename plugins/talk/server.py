@@ -38,7 +38,7 @@ EVERY = 20  # turns before Claude Code starts anew, with the last KEEP exchanges
 KEEP = 3
 TEXT_MAX = 4000  # characters of one heard phrase
 ORDER_MAX = 500  # of an order's words: they are all read aloud
-MODEL = "sonnet"  # Talk's model
+MODELS = ("sonnet", "haiku")  # what `open` takes for Talk's model; the first is the default
 ASSISTANT = "assistant"  # the personal assistant's team id, as coteam has it
 FEED_PAGE = 50  # items coteam gives at once
 STATUS_MAX = 8000  # of the teams' data. shortcut: about 2,000-3,000 tokens when full; cut answers shorter first if that costs too much
@@ -287,7 +287,7 @@ class Talker:
     def __init__(self, program):
         self.program = program
 
-    def start(self, talk):
+    def start(self, talk, model):
         exe = shutil.which(self.program)
         if not exe:
             raise Failed("Claude Code isn't installed")
@@ -295,7 +295,7 @@ class Talker:
         self.err = tempfile.TemporaryFile()
         self.buf, self.turns, self.talk = b"", 0, talk
         try:
-            self.p = subprocess.Popen([exe, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+            self.p = subprocess.Popen([exe, "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                                        "--disable-slash-commands", "--no-session-persistence", "--system-prompt", SYSTEM, "--input-format",
                                        "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"],
                                       cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
@@ -409,10 +409,14 @@ class Talk:
 
     def call(self, name, args):
         if name == "open":
+            model = args.get("model", MODELS[0])
+            if model not in MODELS:
+                raise Failed(f"no model {str(model)[:40]!r}")
             if none := no_assistant(self.api("/api/overview")):
                 return {"no_assistant": SHUT[none]}  # the Talk before, if any, is left as it is
             with self.cv:
                 self.id = secrets.token_hex(4)
+                self.model = model
                 self.reset()
                 self.cv.notify_all()
                 return {"talk": self.id}
@@ -744,7 +748,7 @@ class Talk:
             with self.cv:
                 if not current():
                     return
-                history, notes, lang = list(self.history), list(self.notes), self.lang
+                history, notes, lang, model = list(self.history), list(self.notes), self.lang, self.model
             if words := job.get("words"):  # spoken as they are: no turn of the talker's, which only hears of it with the next question
                 speak(words, True)
                 put({"end": True})
@@ -757,7 +761,7 @@ class Talk:
                 self.talker.stop()
             content = []
             if not self.talker.p:
-                self.talker.start(talk)
+                self.talker.start(talk, model)
                 if history:
                     content.append("<earlier>\n" + "\n".join(f"Person: {clip(q, 300)}\nYou: {clip(s, 300)}" for q, s in history) + "\n</earlier>")
             if result:

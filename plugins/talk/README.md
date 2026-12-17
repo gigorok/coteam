@@ -38,7 +38,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. A phrase costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
+errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. The model is Sonnet by default, Haiku in Talk's settings: Sonnet was about twice as quick and more exact in our check, Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
@@ -80,7 +80,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 
 | Call | Args | Reply |
 |---|---|---|
-| `open` | `{}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
+| `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -90,6 +90,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 (closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
 
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+  `model`: `"sonnet"` (also when left out) or `"haiku"`, what this Talk's talker runs on to its end; anything else is an error.
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
   the reply is `no_assistant`, a line for the panel saying what to press, with no `talk`. No model is started, the mic has nothing to
   listen for, and a Talk open elsewhere is left as it is.
