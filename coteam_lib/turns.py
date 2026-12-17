@@ -112,123 +112,394 @@ def unmark(text):
     return TALK_MARK.sub("(quoted ", text) if core.TEAM == "assistant" else text
 
 
-def run_turn(name, msg):
-    m = member(name)
-    cli = m.get("cli", "claude")
-    topic = topic_id(msg.get("topic"))
-    tlog = functools.partial(log, name, **topic_tag(topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
-    tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
+def plugin_asks(name, msg, prompt, to):
+    """{id: (its turn part, the fields' words)} of the plugins whose note this turn's prompt gets. `to`: who the answer is for."""
+    if SLASH.match(prompt):  # a slash command: anything added would become its arguments
+        return {}
+    try:
+        parts, asked = turn_plugins(), {}
+        # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
+        # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
+        if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
+            asked = asked_plugins(msg.get("plugins"), parts)
+        if to == "you":
+            asked = with_always(asked, parts, name == "lead" and core.TEAM == "assistant")
+        return {pid: (parts[pid], given) for pid, given in asked.items()}
+    except Exception:  # nothing in a plugin may fail a turn
+        return {}
+
+
+def build_prompt(name, msg, topic, to):
+    """What the member is told, the message and coteam's notes after it, and what the answer is then read for:
+    (prompt, {plugin id: the tag whose block its feed gets, or None}, the tags cut from every answer, whether the member was
+    asked to file the message). The roster gets the tags too, and loses the last suggestion."""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
-    # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
-    # from itself (after a `coteam say` to itself) is the member's own business
-    to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
     # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
     # turn that answers the human has the `always` ones too (`"assistant"`: the assistant lead's only); each adds its note, and the tags the member was ever asked for
     # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
     # turned off or gone).
-    parts, asked = {}, {}
-    if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
-        try:
-            parts = turn_plugins()
-            # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
-            # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
-            if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
-                asked = asked_plugins(msg.get("plugins"), parts)
-            if to == "you":
-                asked = with_always(asked, parts, name == "lead" and core.TEAM == "assistant")
-        except Exception:  # nothing in a plugin may fail a turn
-            parts, asked = {}, {}
-    new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
+    asked = plugin_asks(name, msg, prompt, to)
+    feeds = {pid: part.get("cut") for pid, (part, _) in asked.items()}
+    new = [cut for cut in feeds.values() if cut]
     with edit_roster() as r:  # a stopped or failed turn leaves no stale suggestion behind
         r[name]["suggestion"] = ""
+        cuts = cut_tags(r[name].get("cuts"))
         if new:
-            r[name]["cuts"] = cuts = list(dict.fromkeys([*cut_tags(r[name].get("cuts")), *new]))
-        else:
-            cuts = cut_tags(r[name].get("cuts"))
+            r[name]["cuts"] = cuts = list(dict.fromkeys([*cuts, *new]))
     # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
     offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
-    picked = False  # the filing is settled
     if offered:
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
-    for pid, given in asked.items():
-        prompt += turn_note(parts[pid], given)
-    look = msg.get("look") is True
-    if look:
+    for part, given in asked.values():
+        prompt += turn_note(part, given)
+    if msg.get("look") is True:
         prompt += LOOK_NOTE
     if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
             and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
         # round brackets: a "]" in a phrase would end the note early
         prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
-    cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
-    events = codex_events if cli == "codex" else claude_events
-    # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
-    # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
-    # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
-    # shortcut: a project's settings.json "env" isn't read for it; read it too if anyone sets the list id there
-    todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
-    env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
-           **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
-           "COTEAM_LOOK": "1" if look else "",
-           "PATH": turn_path()}
-    needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
+    return prompt, feeds, cuts, offered
 
-    def tell_needs():
-        """The lead's `Needs you:` line to the feeds, when this turn changed it: after each result, and at the turn's end."""
-        nonlocal needed
-        if name == "lead":
-            line = needs_line(read("status", f"{name}.md"))
-            if line != needed:
-                needed = line
-                if line:
-                    feed_event("needs", name, m, msg, line)
-    pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
-    unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
 
-    def stopped():  # Stop sets the mark under the queue lock right after its TERM: a result read after the TERM waits and sees it
-        with locked(f"{name}.queue"):
-            return stopmark.exists()
-    bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only run_turn writes it
-    unlink_safe(bgfile)
-    draftfile = path("logs", f"{name}.draft.json")  # the answer being written: the page polls it; gone with the full message and at the turn's end
-    draft, drafted = "", None  # drafted: when it was last written (None: never)
+class Turn:
+    """A running turn: what its CLI's events have added up to so far, and the live files the page polls. Each kind of event that
+    claude_events and codex_events (clis.py) give has its method, on_<kind>(value)."""
 
-    def drop_draft():  # a draft is never worth a failed turn: a folder or symlink planted at its path is no reason to stop
+    def __init__(self, name, msg):
+        self.name, self.msg, self.m = name, msg, member(name)
+        self.cli = self.m.get("cli", "claude")
+        self.topic = topic_id(msg.get("topic"))
+        self.log = functools.partial(log, name, **topic_tag(self.topic), **turn_tag(msg))  # every line of this turn carries its topic, and its id when the human sent it
+        # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
+        # from itself (after a `coteam say` to itself) is the member's own business
+        self.to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
+        self.feeds, self.cuts, self.offered = {}, [], False  # build_prompt's
+        self.picked = False  # the filing is settled
+        self.draft, self.drafted = "", None  # the answer being written; when its file was last written (None: never)
+        self.tok_past = self.tok_out = 0  # output tokens: of the earlier messages, and of the latest one
+        self.tok_open, self.tok_at = None, None  # the streaming message's parts (None between messages); when the file was last written
+        self.since, self.tasks = {}, []  # the CLI's background tasks, and when each began
+        self.fg, self.bash = {}, {}  # running foreground subagents by tool_use id; background Bash output files by task id
+        self.tool, self.cmds, self.steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
+        # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
+        self.usages, self.window = 0, None
+        self.answer, self.results, self.done, self.error, self.suggestion, self.written = "", [], False, None, "", []
+        self.pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
+        self.last = {}  # the last text event's blocks: the summary of an empty result (Codex's) is its, never an earlier message's
+        self.hit, self.last_tool = set(), ""  # blocked domains already told; the tool call they are told with
+
+    def begin(self):
+        """Before the CLI starts: nothing an earlier turn left is taken for this one's."""
+        name = self.name
+        self.needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
+        self.pidfile, self.stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
+        unlink_safe(self.stopmark)  # set only by a Stop whose TERM reached this turn's CLI
+        self.bgfile = path("logs", f"{name}.background.json")  # this turn's running background tasks; only a Turn writes it
+        unlink_safe(self.bgfile)
+        self.draftfile = path("logs", f"{name}.draft.json")  # the answer being written: the page polls it; gone with the full message and at the turn's end
+        self.planfile = path("logs", f"{name}.plan.json")  # this turn's checklist, replaced whole; the page polls it
+        self.tokensfile = path("logs", f"{name}.tokens.json")  # output tokens generated so far this turn; the page polls it
+        self.compactfile = path("logs", f"{name}.compacting.json")  # when this turn's compaction began (a JSON string); the page polls it
+        self.drop_live()
+
+    def drop_live(self):
+        self.drop_draft()
+        for f in (self.planfile, self.tokensfile, self.compactfile):
+            with contextlib.suppress(Err, OSError):
+                unlink_safe(f)
+
+    def drop_draft(self):  # a draft is never worth a failed turn: a folder or symlink planted at its path is no reason to stop
+        self.draft = ""
         with contextlib.suppress(Err, OSError):
-            unlink_safe(draftfile)
-    drop_draft()
-    planfile = path("logs", f"{name}.plan.json")  # this turn's checklist, replaced whole; the page polls it
-    with contextlib.suppress(Err, OSError):
-        unlink_safe(planfile)
-    tokensfile = path("logs", f"{name}.tokens.json")  # output tokens generated so far this turn; the page polls it
-    with contextlib.suppress(Err, OSError):
-        unlink_safe(tokensfile)
-    compactfile = path("logs", f"{name}.compacting.json")  # when this turn's compaction began (a JSON string); the page polls it
-    with contextlib.suppress(Err, OSError):
-        unlink_safe(compactfile)
-    tok_past = tok_out = 0  # output tokens: of the earlier messages, and of the latest one
-    tok_open, tok_at = None, None  # the streaming message's parts (None between messages); when the file was last written
-    since, tasks, fg, bash = {}, [], {}, {}  # fg: running foreground subagents by tool_use id; bash: background Bash output files by task id
-    tool, cmds, steps = {}, {}, {}  # task id -> its tool_use id; Bash commands and subagents' latest tool calls by tool_use id
-    # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
+            unlink_safe(self.draftfile)
 
-    def write_bg():
-        shown = [{"description": str(t.get("description") or t.get("task_type") or "task")[:300], "since": since[t["task_id"]],
+    def stopped(self):  # Stop sets the mark under the queue lock right after its TERM: a result read after the TERM waits and sees it
+        with locked(f"{self.name}.queue"):
+            return self.stopmark.exists()
+
+    def reply(self, text):
+        tell_sender(self.name, self.msg, text)
+
+    def tell_needs(self):
+        """The lead's `Needs you:` line to the feeds, when this turn changed it: after each result, and at the turn's end."""
+        if self.name == "lead":
+            line = needs_line(read("status", f"{self.name}.md"))
+            if line != self.needed:
+                self.needed = line
+                if line:
+                    feed_event("needs", self.name, self.m, self.msg, line)
+
+    def file_turn(self, text):
+        """The leading tag of an answer, if the turn is being filed: its text without it. The first valid one moves the turn."""
+        text, pick = split_topic(text)
+        if pick and not self.picked:
+            try:
+                if pick != self.topic:
+                    move(self.name, self.msg["id"], pick, "auto")  # False: the human moved it already, which is final
+                self.picked = True
+            except (Err, OSError):  # no such open topic: it stays where it was sent
+                pass
+        return text
+
+    def on_started(self, sid):
+        m = self.m
+        if not m["started"] or (sid and sid != m["session_id"]):
+            with edit_roster() as r:
+                r[self.name]["started"] = m["started"] = True
+                if sid:
+                    r[self.name]["session_id"] = m["session_id"] = sid
+
+    # ---------- what it says
+
+    def on_draft(self, more):
+        if more is None:  # a new message: the last one's draft is over
+            self.drop_draft()
+            return
+        self.draft += more
+        if self.offered and not self.picked:  # the tag is whole: file the turn now, so the draft shows in its topic
+            self.file_turn(self.draft)
+        shown = hold_back(self.draft, self.cuts)  # the block being written isn't shown
+        if self.offered:  # nor is the tag
+            shown = "" if tag_pending(shown) else split_topic(shown)[0]
+        # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
+        if more and shown and (self.drafted is None or time.monotonic() - self.drafted >= DRAFT_EVERY):
+            self.drafted = time.monotonic()
+            with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
+                replace_safe(self.draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(self.topic), **turn_tag(self.msg)}))
+
+    def on_text(self, text):
+        if not text.strip():
+            return
+        self.drop_draft()
+        if self.offered:
+            text = self.file_turn(text)
+            if not text.strip():  # only the tag
+                return
+        text, said = split_cuts(text, self.cuts)
+        self.log(self.name, text)
+        self.answer = text
+        self.last = {t: v for t, v in said.items() if v}
+        self.pending.update(self.last)
+
+    def on_done(self, value):
+        """A result. Each goes out at once: the CLI stays alive until its background commands end, then answers again."""
+        # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
+        self.drop_draft()
+        self.done = True
+        if self.offered:
+            value = self.file_turn(value)
+        value, said = split_cuts(value, self.cuts)
+        text = value or self.answer
+        said = {t: v for t, v in said.items() if v}
+        own = said if value.strip() else self.last  # the answer's summary: the blocks of its own text
+        feed, self.pending, self.last = {**self.pending, **said}, {}, {}  # whatever becomes of this result, its blocks are not the next one's
+        if text in self.results or self.stopped():  # a result still in the pipe after a Stop stays undelivered
+            return
+        self.results.append(text)
+        if value.strip() and value.strip() != self.answer.strip():  # the text events logged the rest
+            self.log(self.name, value)
+        # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
+        # before one says nothing, and a block said on the way and repeated by the result isn't twice
+        until = time.monotonic() + FEED_WAIT  # one wait for all of this result's writes
+        for pid, cut in self.feeds.items():
+            if feed.get(cut):
+                feed_cut(pid, self.name, self.m, self.msg, feed[cut], until)
+        record_files(self.name, self.m["workdir"], self.written, text)
+        self.reply(text or "(no answer)")
+        if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
+            try:
+                self.log(self.name, first_line(text.strip())[:200], "result", to=self.to)
+            except (Err, OSError):
+                pass  # a lost feed row must not fail a turn whose answer is already out
+            if self.to == "you":
+                # the blocks were found from the end, so the last is the first in the answer
+                feed_event("answer", self.name, self.m, self.msg, text, until, next(reversed(list(own.values())), ""))
+        self.tell_needs()
+
+    def on_error(self, text):
+        self.drop_draft()
+        self.pending, self.last = {}, {}
+        if self.done:  # a later result failing must not lose the report already written
+            self.log("coteam", f"a later result failed: {text}", "error")
+        else:
+            self.error = text
+
+    def on_suggestion(self, text):
+        self.suggestion = text
+
+    # ---------- what it does
+
+    def on_tool(self, call):
+        self.log(self.name, call, "tool")
+        self.last_tool = call
+
+    def on_ran(self, call):  # a Codex command ended, maybe after a later one started
+        self.last_tool = call
+
+    def on_blocked(self, host):
+        if host not in self.hit:  # once per domain and turn; the page shows Allow
+            self.hit.add(host)
+            self.log("coteam", f"{host}\n{self.last_tool}", "block")
+
+    def on_file(self, p):
+        self.written.append(p)
+
+    def on_plan(self, steps):
+        with contextlib.suppress(Err, OSError):
+            replace_safe(self.planfile, json.dumps(steps))
+
+    def on_commands(self, names):
+        write_safe(path("logs", f"{self.name}.commands.json"), json.dumps(names))
+
+    # ---------- its background tasks and subagents
+
+    def write_bg(self):
+        bash, cmds, steps, tool = self.bash, self.cmds, self.steps, self.tool
+        shown = [{"description": str(t.get("description") or t.get("task_type") or "task")[:300], "since": self.since[t["task_id"]],
                   "agent": t.get("task_type") == "local_agent", **({"id": t["task_id"], "out": bash[t["task_id"]]} if t["task_id"] in bash else {}),
                   **({"command": cmds[tool[t["task_id"]]]} if t["task_id"] in bash and cmds.get(tool.get(t["task_id"])) else {}),
-                  **({"step": steps[tool[t["task_id"]]]} if t.get("task_type") == "local_agent" and tool.get(t["task_id"]) in steps else {})} for t in tasks]
-        shown += [{"description": d[:300], "since": s, "agent": True, **({"step": steps[k]} if k in steps else {})} for k, (d, s) in fg.items()]
-        write_safe(bgfile, json.dumps(shown))
+                  **({"step": steps[tool[t["task_id"]]]} if t.get("task_type") == "local_agent" and tool.get(t["task_id"]) in steps else {})} for t in self.tasks]
+        shown += [{"description": d[:300], "since": s, "agent": True, **({"step": steps[k]} if k in steps else {})} for k, (d, s) in self.fg.items()]
+        write_safe(self.bgfile, json.dumps(shown))
+
+    def on_background(self, tasks):
+        self.tasks = tasks
+        self.since = {t["task_id"]: self.since.get(t["task_id"]) or now() for t in tasks}
+        self.write_bg()
+
+    def on_bash_bg(self, value):
+        task, out, use = value
+        self.bash[task] = out
+        if use:
+            self.tool[task] = use
+        self.write_bg()
+
+    def on_task_tool(self, value):
+        task, use = value
+        self.tool[task] = use
+
+    def on_bash_cmd(self, value):
+        use, command = value
+        self.cmds[use] = command
+
+    def on_agent_step(self, value):
+        use, step = value
+        self.steps[use] = step
+        if use in self.fg or use in self.tool.values():  # only a listed subagent's row changes
+            self.write_bg()
+
+    def on_agent(self, value):
+        use, description = value
+        self.fg[use] = (description, now())
+        self.write_bg()
+
+    def on_agent_done(self, use):
+        if self.fg.pop(use, None):
+            self.write_bg()
+
+    # ---------- what it takes
+
+    def on_tokens(self, value):
+        what, n = value
+        if what == "start":
+            self.tok_past, self.tok_out, self.tok_open = self.tok_past + self.tok_out, 0, {"think_tokens": 0, "think_chars": 0, "chars": 0}
+        elif self.tok_open is None:  # between messages the member generates nothing: a subagent's thinking estimate, say
+            return
+        elif what == "stop":
+            self.tok_open = None
+            return
+        elif what == "exact":
+            self.tok_out = n
+        else:
+            self.tok_open[what] += n
+            # thinking counts once: the CLI's estimate where it sends one, else the streamed text
+            # shortcut: about 4 characters a token, until the message's exact count
+            self.tok_out = (self.tok_open["think_tokens"] or self.tok_open["think_chars"] // 4) + self.tok_open["chars"] // 4
+        if what == "exact" or self.tok_at is None or time.monotonic() - self.tok_at >= DRAFT_EVERY:
+            self.tok_at = time.monotonic()
+            with contextlib.suppress(Err, OSError):
+                replace_safe(self.tokensfile, str(self.tok_past + self.tok_out))
+
+    def on_compacting(self, began):
+        with contextlib.suppress(Err, OSError):
+            replace_safe(self.compactfile, json.dumps(now())) if began else unlink_safe(self.compactfile)
+
+    def on_compacted(self, text):
+        self.log("coteam", text, "event")  # /compact's own result is empty: this is its answer
+        with contextlib.suppress(Err, OSError):
+            unlink_safe(self.compactfile)
+
+    def on_limits(self, value):
+        with contextlib.suppress(Err, OSError):  # the page's plan limits are never worth a failed turn
+            save_limits(*value)
+
+    def on_usage(self, value):
+        m = self.m
+        self.window = value.get("window")
+        model, guess = m.get("model"), False
+        if self.cli == "codex":  # priced by model: the one this turn's rollout shows (a profile or project can override the config)
+            model = transcript_model(m) or model
+            guess = not model  # truly unknown: the previous turn's or the config default, and the row is an estimate
+            model = model or m.get("last_model") or default_model("codex")
+        with open_safe(path("usage.jsonl"), "a") as f:  # turns 0 after the first: one message is one turn
+            f.write(json.dumps({"ts": now(), "member": self.name, "cli": self.cli, "model": model, **({"model_guess": True} if guess else {}), "session": m.get("session_id"), **value,
+                                "turns": int(not self.usages)}) + "\n")
+        self.usages += 1
+
+    # ---------- its end
+
+    def finish(self, proc, digest):
+        """The CLI's output has ended. digest: of the instructions a Codex session was given, else None."""
+        record_files(self.name, self.m["workdir"], self.written, self.answer)
+        rc = proc.wait()
+        self.tell_needs()  # stopped or failed too: the line is in the status file, and the next turn won't see it change
+        unlink_safe(self.bgfile)
+        self.drop_live()
+        unlink_safe(self.pidfile)
+        if self.stopped():
+            return
+        if self.error or not self.done:
+            detail = self.error or f"see {path('logs', self.name + '.stderr')}"
+            self.log("coteam", f"turn failed (exit {rc}): {detail}", "error")
+            self.reply(f"(turn failed: {detail})")
+            return
+        if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
+            note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
+            self.log("coteam", note, "error")
+            self.reply(f"({note})")
+        self.remember(digest)
+
+    def remember(self, digest):
+        """What the next turn and the page need of this one, when it wasn't stopped and didn't fail."""
+        seen = transcript_model(self.m)
+        with contextlib.suppress(Err, OSError):  # as in on_limits
+            wins = codex_limits(self.m) if self.cli == "codex" else {}
+            if wins:
+                save_limits("codex", wins)
+        with edit_roster() as r:
+            if r[self.name].get("model") == self.m.get("model"):  # changed during the turn: `seen` is the old one's, and set_model cleared it
+                r[self.name]["last_model"] = seen
+            if self.window:
+                r[self.name]["window"] = self.window
+            if self.msg["from"] == "you" or self.name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
+                r[self.name]["suggestion"] = self.suggestion
+            if digest:
+                r[self.name]["context_hash"] = digest
+
+
+def start_cli(turn, cmd, env):
+    """Start a turn's CLI and put it on record; it waits for its prompt."""
     # a worktree swapped for a symlink would move the sandbox's writable folder: open it once, without following
     # symlinks, and start the CLI in that very folder
-    wd = dir_fd(m["workdir"]) if Path(m["workdir"]).is_relative_to(core.ROOT) else None
+    wd = dir_fd(turn.m["workdir"]) if Path(turn.m["workdir"]).is_relative_to(core.ROOT) else None
     # shortcut: codex still gets cwd= (a swap right after the check would win; its profile names the worktree by path, and
     # codex refuses a symlinked writable root), so only Claude starts from the fd; do codex too if it ever follows one
-    at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and m["cli"] == "claude" else {"cwd": m["workdir"]}
+    at = {"preexec_fn": lambda: os.fchdir(wd)} if wd is not None and turn.m["cli"] == "claude" else {"cwd": turn.m["workdir"]}
     try:
         # a UTF-8 prompt whatever the locale (read() gives any character, the CLIs read UTF-8); argv stays str, encoded with
         # os.fsencode, so a non-UTF-8 path still launches on Linux. Claude's role and shared context ride in argv
@@ -242,232 +513,44 @@ def run_turn(name, msg):
     except Err as e:  # a busy machine: Stop couldn't tell this CLI from a later process on its pid, so end it before it reads the prompt
         signal_group(proc.pid, signal.SIGKILL)
         proc.communicate()
-        with locked(f"{name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
-            rewrite(name, json.dumps(msg) + "\n" + read("queue", f"{name}.jsonl", strip=False, strict=True))
+        with locked(f"{turn.name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
+            rewrite(turn.name, json.dumps(turn.msg) + "\n" + read("queue", f"{turn.name}.jsonl", strip=False, strict=True))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
-        log_quietly(name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(topic), **turn_tag(msg))
+        log_quietly(turn.name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(turn.topic), **turn_tag(turn.msg))
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
-    with locked(f"{name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
-        write_safe(run_file(f"{name}.topic"), f"{topic or ''}\n{turn_tag(msg).get('turn', '')}")  # turn_state(): what Stop drops and the page marks
-        write_safe(pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
+    with locked(f"{turn.name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
+        write_safe(run_file(f"{turn.name}.topic"), f"{turn.topic or ''}\n{turn_tag(turn.msg).get('turn', '')}")  # turn_state(): what Stop drops and the page marks
+        write_safe(turn.pidfile, f"{proc.pid}\n{start}")  # the start time tells this CLI from a later process on its pid; none: no Stop
+    return proc
+
+
+def run_turn(name, msg):
+    turn = Turn(name, msg)
+    turn.log(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
+    prompt, turn.feeds, turn.cuts, turn.offered = build_prompt(name, msg, turn.topic, turn.to)
+    cmd, prompt, digest = (codex_cmd if turn.cli == "codex" else claude_cmd)(name, turn.m, prompt)
+    # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
+    # one whose call carries the whole list (the member's "plan"). A value already in the environment stays. Not with a
+    # shared task list (CLAUDE_CODE_TASK_LIST_ID): only the Task* tools update it.
+    # shortcut: a project's settings.json "env" isn't read for it; read it too if anyone sets the list id there
+    todo = turn.cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
+    env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
+           **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": turn.topic or "",  # always set: this drainer may have inherited a sender's
+           "COTEAM_LOOK": "1" if msg.get("look") is True else "",
+           "PATH": turn_path()}
+    turn.begin()
+    proc = start_cli(turn, cmd, env)
     proc.stdin.write(prompt)  # via stdin, so a message starting with '-' isn't read as a flag
     proc.stdin.close()
-
-    def file_turn(text):
-        """The leading tag of an answer, if the turn is being filed: its text without it. The first valid one moves the turn."""
-        nonlocal picked
-        text, pick = split_topic(text)
-        if pick and not picked:
-            try:
-                if pick != topic:
-                    move(name, msg["id"], pick, "auto")  # False: the human moved it already, which is final
-                picked = True
-            except (Err, OSError):  # no such open topic: it stays where it was sent
-                pass
-        return text
-
-    reply = lambda text: tell_sender(name, msg, text)  # noqa: E731
-
-    usages = 0
-    answer, results, done, error, suggestion, written, window = "", [], False, None, "", [], None
-    pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
-    last = {}  # the last text event's blocks: the summary of an empty result (Codex's) is its, never an earlier message's
-    hit, last_tool = set(), ""
+    events = codex_events if turn.cli == "codex" else claude_events
     for line in proc.stdout:
         try:
             e = json.loads(line)
         except ValueError:
             continue
         for kind, value in events(e):
-            if kind == "started" and (not m["started"] or (value and value != m["session_id"])):
-                with edit_roster() as r:
-                    r[name]["started"] = m["started"] = True
-                    if value:
-                        r[name]["session_id"] = m["session_id"] = value
-            elif kind == "draft":
-                if value is None:  # a new message: the last one's draft is over
-                    draft = ""
-                    drop_draft()
-                else:
-                    draft += value
-                    if offered and not picked:  # the tag is whole: file the turn now, so the draft shows in its topic
-                        file_turn(draft)
-                    shown = hold_back(draft, cuts)  # the block being written isn't shown
-                    if offered:  # nor is the tag
-                        shown = "" if tag_pending(shown) else split_topic(shown)[0]
-                    # shortcut: throttled, so the last 0.3 s of a pause isn't on the page until the next delta or the full message
-                    if value and shown and (drafted is None or time.monotonic() - drafted >= DRAFT_EVERY):
-                        drafted = time.monotonic()
-                        with contextlib.suppress(Err, OSError):  # whole or not at all, so a poll never sees it half written
-                            replace_safe(draftfile, json.dumps({"text": shown[-20000:], "ts": now(), **topic_tag(topic), **turn_tag(msg)}))
-            elif kind == "tokens":
-                what, n = value
-                if what == "start":
-                    tok_past, tok_out, tok_open = tok_past + tok_out, 0, {"think_tokens": 0, "think_chars": 0, "chars": 0}
-                elif tok_open is None:  # between messages the member generates nothing: a subagent's thinking estimate, say
-                    continue
-                elif what == "stop":
-                    tok_open = None
-                    continue
-                elif what == "exact":
-                    tok_out = n
-                else:
-                    tok_open[what] += n
-                    # thinking counts once: the CLI's estimate where it sends one, else the streamed text
-                    # shortcut: about 4 characters a token, until the message's exact count
-                    tok_out = (tok_open["think_tokens"] or tok_open["think_chars"] // 4) + tok_open["chars"] // 4
-                if what == "exact" or tok_at is None or time.monotonic() - tok_at >= DRAFT_EVERY:
-                    tok_at = time.monotonic()
-                    with contextlib.suppress(Err, OSError):
-                        replace_safe(tokensfile, str(tok_past + tok_out))
-            elif kind == "text" and value.strip():
-                draft = ""
-                drop_draft()
-                if offered:
-                    value = file_turn(value)
-                    if not value.strip():  # only the tag
-                        continue
-                value, said = split_cuts(value, cuts)
-                tlog(name, value)
-                answer = value
-                last = {t: v for t, v in said.items() if v}
-                pending.update(last)
-            elif kind == "tool":
-                tlog(name, value, "tool")
-                last_tool = value
-            elif kind == "plan":
-                with contextlib.suppress(Err, OSError):
-                    replace_safe(planfile, json.dumps(value))
-            elif kind == "ran":  # a Codex command ended, maybe after a later one started
-                last_tool = value
-            elif kind == "blocked" and value not in hit:  # once per domain and turn; the page shows Allow
-                hit.add(value)
-                tlog("coteam", f"{value}\n{last_tool}", "block")
-            elif kind == "done":
-                draft = ""
-                drop_draft()  # the answer is out; the CLI may stay alive for background commands
-                # Each result goes out at once: the CLI stays alive until its background commands end, then answers again.
-                # shortcut: the member stays busy meanwhile, so new messages wait and a command that never ends holds them until Stop; upgrade to stream-json input if that bites
-                done = True
-                if offered:
-                    value = file_turn(value)
-                value, said = split_cuts(value, cuts)
-                text = value or answer
-                said = {t: v for t, v in said.items() if v}
-                own = said if value.strip() else last  # the answer's summary: the blocks of its own text
-                feed, pending, last = {**pending, **said}, {}, {}  # whatever becomes of this result, its blocks are not the next one's
-                if text not in results and not stopped():  # a result still in the pipe after a Stop stays undelivered
-                    results.append(text)
-                    if value.strip() and value.strip() != answer.strip():  # the text events logged the rest
-                        tlog(name, value)
-                    # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
-                    # before one says nothing, and a block said on the way and repeated by the result isn't twice
-                    until = time.monotonic() + FEED_WAIT  # one wait for all of this result's writes
-                    for pid in asked:
-                        if feed.get(parts[pid].get("cut")):
-                            feed_cut(pid, name, m, msg, feed[parts[pid]["cut"]], until)
-                    record_files(name, m["workdir"], written, text)
-                    reply(text or "(no answer)")
-                    if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
-                        try:
-                            tlog(name, first_line(text.strip())[:200], "result", to=to)
-                        except (Err, OSError):
-                            pass  # a lost feed row must not fail a turn whose answer is already out
-                        if to == "you":
-                            # the blocks were found from the end, so the last is the first in the answer
-                            feed_event("answer", name, m, msg, text, until, next(reversed(list(own.values())), ""))
-                    tell_needs()
-            elif kind == "error":
-                draft = ""
-                drop_draft()
-                pending, last = {}, {}
-                if done:  # a later result failing must not lose the report already written
-                    tlog("coteam", f"a later result failed: {value}", "error")
-                else:
-                    error = value
-            elif kind == "compacting":
-                with contextlib.suppress(Err, OSError):
-                    replace_safe(compactfile, json.dumps(now())) if value else unlink_safe(compactfile)
-            elif kind == "compacted":
-                tlog("coteam", value, "event")  # /compact's own result is empty: this is its answer
-                with contextlib.suppress(Err, OSError):
-                    unlink_safe(compactfile)
-            elif kind == "file":
-                written.append(value)
-            elif kind == "suggestion":
-                suggestion = value
-            elif kind == "limits":
-                with contextlib.suppress(Err, OSError):  # the page's plan limits are never worth a failed turn
-                    save_limits(*value)
-            elif kind == "background":
-                tasks = value
-                since = {t["task_id"]: since.get(t["task_id"]) or now() for t in value}
-                write_bg()
-            elif kind == "bash_bg":
-                bash[value[0]] = value[1]
-                if value[2]:
-                    tool[value[0]] = value[2]
-                write_bg()
-            elif kind == "task_tool":
-                tool[value[0]] = value[1]
-            elif kind == "bash_cmd":
-                cmds[value[0]] = value[1]
-            elif kind == "agent_step":
-                steps[value[0]] = value[1]
-                if value[0] in fg or value[0] in tool.values():  # only a listed subagent's row changes
-                    write_bg()
-            elif kind == "agent":
-                fg[value[0]] = (value[1], now())
-                write_bg()
-            elif kind == "agent_done" and fg.pop(value, None):
-                write_bg()
-            elif kind == "commands":
-                write_safe(path("logs", f"{name}.commands.json"), json.dumps(value))
-            elif kind == "usage":
-                window = value.get("window")
-                model, guess = m.get("model"), False
-                if cli == "codex":  # priced by model: the one this turn's rollout shows (a profile or project can override the config)
-                    model = transcript_model(m) or model
-                    guess = not model  # truly unknown: the previous turn's or the config default, and the row is an estimate
-                    model = model or m.get("last_model") or default_model("codex")
-                with open_safe(path("usage.jsonl"), "a") as f:  # turns 0 after the first: one message is one turn
-                    f.write(json.dumps({"ts": now(), "member": name, "cli": cli, "model": model, **({"model_guess": True} if guess else {}), "session": m.get("session_id"), **value,
-                                        "turns": int(not usages)}) + "\n")
-                usages += 1
-    record_files(name, m["workdir"], written, answer)
-    rc = proc.wait()
-    tell_needs()  # stopped or failed too: the line is in the status file, and the next turn won't see it change
-    unlink_safe(bgfile)
-    drop_draft()
-    for f in (planfile, tokensfile, compactfile):
-        with contextlib.suppress(Err, OSError):
-            unlink_safe(f)
-    unlink_safe(pidfile)
-    if stopped():
-        return
-    if error or not done:
-        detail = error or f"see {path('logs', name + '.stderr')}"
-        tlog("coteam", f"turn failed (exit {rc}): {detail}", "error")
-        reply(f"(turn failed: {detail})")
-        return
-    if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
-        note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
-        tlog("coteam", note, "error")
-        reply(f"({note})")
-    seen = transcript_model(m)
-    with contextlib.suppress(Err, OSError):  # as above
-        wins = codex_limits(m) if cli == "codex" else {}
-        if wins:
-            save_limits("codex", wins)
-    with edit_roster() as r:
-        if r[name].get("model") == m.get("model"):  # changed during the turn: `seen` is the old one's, and set_model cleared it
-            r[name]["last_model"] = seen
-        if window:
-            r[name]["window"] = window
-        if msg["from"] == "you" or name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
-            r[name]["suggestion"] = suggestion
-        if digest:
-            r[name]["context_hash"] = digest
+            getattr(turn, f"on_{kind}")(value)
+    turn.finish(proc, digest)
 
 
 def drain(name, kicked=None):

@@ -1,5 +1,7 @@
 """Turns, queues, Stop, shutdown, background tasks, drafts: python3 tests/par.py -k test_turns."""
 # Before you change this, read docs/dev/tests.md and docs/dev/turns.md.
+import ast
+
 from base import *
 
 
@@ -1051,6 +1053,17 @@ class TurnsTest(CoteamTest):
         mod.run_file("lead.drain").write_text(str(drain.pid))
         mod.halt("lead")  # shutdown still ends it
         self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)
+
+    def test_every_event_of_a_cli_has_its_method(self):
+        kinds = set()
+        for n in ast.walk(ast.parse((ROOT / "coteam_lib" / "clis.py").read_text())):  # yield "kind", value; also "a" if x else "b", and a generator's
+            pair = n.value if isinstance(n, ast.Yield) else n.value.elt if isinstance(n, ast.YieldFrom) else None
+            if pair:
+                kind = pair.elts[0]
+                kinds |= {k.value for k in ([kind.body, kind.orelse] if isinstance(kind, ast.IfExp) else [kind])}
+        turn = self.in_process()[1].Turn
+        self.assertTrue({"text", "done", "error", "tool", "ran", "blocked"} <= kinds)
+        self.assertEqual(kinds, {a[3:] for a in vars(turn) if a.startswith("on_")})
 
     def test_a_ps_timeout_puts_the_message_back(self):
         mod, turns = self.in_process()

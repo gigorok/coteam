@@ -3,6 +3,11 @@
 `messages.py` (the queue, who gets an answer), `turns.py` (a turn and its live files), `stop.py` (Stop and shutdown) and
 `artifacts.py` (files and links). Topics have a file of their own, `topics.md`.
 
+`run_turn` is one turn: `build_prompt` (the message and coteam's notes), `Turn.begin` (the last turn's live files go),
+`start_cli` (the CLI, put on record before it gets the prompt), a method of `Turn` for each event, and `Turn.finish`.
+`claude_events` and `codex_events` (clis.py) give an event as a kind and a value; `Turn.on_<kind>` takes it, so a new kind
+needs its method. Stop, shutdown and the page count on the order of these steps and of the writes in them.
+
 ## Turns and answers
 
 - A `claude -p` process stays alive after its first `result` while a background command runs, then answers again.
@@ -57,7 +62,7 @@
   damaged one, as for `pop`; an unreadable queue never blocks Stop: it is left alone and the error reported after) and
   drops, under the queue lock and only if the TERM reached the CLI (so a failed Stop drops nothing), the queued messages
   of the running turn's topic (no topic is one of its own; the others keep waiting and run next; the topic is the one
-  `turn_topic` works out from `teams/.run-<team>/<name>.topic`, written by run_turn with the pid file, and the member's
+  `turn_topic` works out from `teams/.run-<team>/<name>.topic`, written by `start_cli` with the pid file, and the member's
   moves: where a pick or the human's move has put the turn); then it sets `<name>.stopped` (run_file), which the drainer
   reads under the same lock before delivering a result or reporting the turn, so a CLI that finished before a missed
   TERM still gets its reply out; the page sends back the CLI pid it saw (`turn` in `/api/members`; `/api/stop` refuses
@@ -91,7 +96,7 @@
 ## Drafts
 
 - Drafts: Claude turns run with `--include-partial-messages`; a top-level `text_delta` (not a subagent's) is added to a
-  draft that `run_turn` writes to `logs/<name>.draft.json` (`{text, ts}`, plus the turn's `topic` and `turn`, which the
+  draft that the turn (`on_draft`) writes to `logs/<name>.draft.json` (`{text, ts}`, plus the turn's `topic` and `turn`, which the
   API doesn't serve (the draft is shown in the topic its turn is in now); written whole through a tmp file and
   `replace_safe`, the first delta at once, then at most every `DRAFT_EVERY` (0.3 s)), and removes at the full
   `assistant` text, `message_start`/`message_stop`, a result and the turn's end; every draft write and unlink is
@@ -115,7 +120,7 @@
   or the user's settings set `CLAUDE_CODE_TASK_LIST_ID`, since only the Task tools update that shared list), because
   Claude Code leaves the todo tools off on 5.5 models and newer and defaults to `TaskCreate`/`TaskUpdate`, which coteam
   doesn't read.
-- Codex: the `todo_list` item (its `update_plan`), which carries only `completed`, so no step is `in_progress`. run_turn
+- Codex: the `todo_list` item (its `update_plan`), which carries only `completed`, so no step is `in_progress`. The turn
   writes each list whole to `logs/<name>.plan.json` and removes it at the turn's start and end; it is served only while
   the member is busy with a CLI on record, read like the draft (capped, shape-checked).
 - A file, not a log entry: only the latest list counts, and a long turn pushes older entries out of the overview's log
@@ -132,7 +137,7 @@
   which streams no text; claude 2.1.153+).
 - The open message is an estimate (that, or the thinking text's length where no such frame comes, plus about 4
   characters a token for the rest) until its `message_delta`, so the number can step back a little.
-- Thinking estimates between messages are ignored, and subagents' tokens aren't counted. run_turn writes
+- Thinking estimates between messages are ignored, and subagents' tokens aren't counted. The turn writes
   `logs/<name>.tokens.json` (a bare int, throttled like the draft; `message_delta`'s at once) and removes it at the
   turn's start and end; served like the plan. Sonnet and opus can send a reply in one burst after a tool result (see
   Drafts), so the count may jump.
@@ -146,7 +151,7 @@
   `{"subtype":"status","status":null,"compact_result":"success"}` when it ends, then `compact_boundary`; it gives no
   progress.
 - `claude_events` yields `compacting` for every status event (True for "compacting", False for any other, a bare
-  `{status: null}` too), `run_turn` writes `logs/<name>.compacting.json` (a JSON time string) at the start, removes it
+  `{status: null}` too), the turn writes `logs/<name>.compacting.json` (a JSON time string) at the start, removes it
   at the end event, at `compact_boundary`, and at the turn's start and end; `compacting()` (views.py) shape-checks it
   like `out_tokens`, and only a time as `now()` writes it (a real date) counts.
 
