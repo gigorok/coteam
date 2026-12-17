@@ -76,7 +76,8 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   them. Small talk you never followed up doesn't reach it.
 - **What the talker is told of the chats:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
   The same of the chat open on your screen (only the open topic's, if one is), with up to 3000 characters of the member's last message, its
-  beginning and its end, where the question or the choices are. An order to the assistant and a look say which chat that was.
+  beginning and its end, where the question or the choices are. With the assistant's own chat open, that is sent instead of its last
+  messages, not both. An order to the assistant and a look say which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
   which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
   plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
