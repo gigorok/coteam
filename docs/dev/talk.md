@@ -23,12 +23,15 @@
   allow-list, so a new command is refused until added there.
 - A turn takes one queued message, so the limit never falls on another. It stops mistakes, not a member that means to
   get around it.
+- Its name and character are its team's `name` and `character` settings. The character goes last in its lead's
+  `system_prompt()` only and sets only the tone. Talk's panel and page lines show the name (`coteam.assistant()`); the
+  talker's prompts don't use it yet.
 
 ## Talk: the page
 
 - Talk: `plugins/talk/` (`plugin.json`, `server.py`; its README.md is the page's contract for the calls,
   design/plugins/TALK.md the why; `page.mjs` and `page.css` are a ◉ Talk button in the status bar, its panel (titled
-  Assistant, a link to the assistant lead's chat; the time since `looking` is counted there) and the loop, which records
+  with the assistant's name, a link to the assistant lead's chat; the time since `looking` is counted there) and the loop, which records
   nothing before `open` has replied a `talk` (a `{no_assistant: line}` reply shows the line, and only opening the panel
   again asks again): it listens with voice-input's `record()` and speaks with spoken-summaries' `say()`, both reached
   through `coteam.get`, keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
