@@ -362,7 +362,8 @@ class Talk:
     id = None
     a = 0  # numbers the answers
     asked = 0  # the `a` of the latest say or order: results and lapsed orders take numbers of their own, past it
-    sending = 0  # orders posted and not yet replied to
+    sending = 0  # orders and looks posted and not yet replied to
+    posting = 0  # the looks among them
 
     def __init__(self, url, program):
         self.url, self.haiku = url, Haiku(program)
@@ -374,6 +375,8 @@ class Talk:
         self.question, self.results = None, deque()  # jobs for the worker
         self.answering = False  # the worker is on a question
         self.order = None  # the one waiting for its yes
+        self.pending = None  # a look's job, not posted until the `next` after the one that gave its "Let me look" (given)
+        self.news = False  # a look has been posted: `next` says so at once
         self.handed, self.cursor, self.polled = set(), None, 0  # teams given an order, and where the feed is read from (None: nothing sent)
         self.looks = {}  # {turn id: since when} of the questions the assistant has not answered yet
         self.looked = set()  # the turn ids of all looks, answered ones too: what the feed has of them is a look's result
@@ -447,7 +450,7 @@ class Talk:
         self.a += 1
         self.asked = self.a
         self.out.clear()
-        self.question = None
+        self.question = self.pending = None
         return order, self.a
 
     def say(self, args):
@@ -537,21 +540,25 @@ class Talk:
                     self.cursor = start
 
     def look(self, job, overview):
-        """The phrase as heard to the assistant's lead, to be looked at: no read-back and no yes, so not a word of the model's goes."""
-        talk, a, why, turn = job["talk"], job["a"], "", None
+        """The phrase as heard to the assistant's lead, to be looked at: no read-back and no yes, so not a word of the model's goes.
+        Not posted yet: with an open mic the person may still go on, and the whole sentence is then said anew."""
+        talk, a = job["talk"], job["a"]
         none = no_assistant(overview)
         with self.cv:
             if talk != self.id or a != self.asked:
                 return
-            if none or len(self.looks) >= LOOKS:
+            if none or len(self.looks) + self.posting >= LOOKS:
                 return self.answer(a, talk, none or "looks", end=False)
-            self.sending += 1  # as for an order: the answer can be in the feed before its turn id is here
+            assistant = live(overview).get(ASSISTANT)
+            self.answer(a, talk, "waits" if is_busy(assistant) else "look", end=False)
+            self.pending = {**job, "item": self.out[-1], "given": False, "name": str(assistant.get("name") or ASSISTANT)}
+
+    def post_look(self, job):
+        """On a thread of its own, so `next` doesn't wait for coteam."""
+        talk, why, turn = job["talk"], "", None
         try:
             self.mark_feed(talk)
-            busy = is_busy(live(self.api("/api/overview")).get(ASSISTANT))
-            with self.cv:
-                newer = talk != self.id or a != self.asked  # while that was read: nobody would follow the look, so it isn't sent
-            if not newer:  # shortcut: it can still come during the post itself, as for an order
+            if talk == self.id:  # closed or opened anew meanwhile: nobody would follow the look, so it isn't sent
                 # plugin.json's turn note asks for the answer's spoken sentences; with no "order" in it, it says nothing of a yes
                 turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk", "look": True,
                                              "plugins": {"talk": {}}, "said": job["before"]})["turn"]
@@ -559,18 +566,37 @@ class Talk:
             why = str(e)
         with self.cv:
             self.sending -= 1
-            if turn and talk == self.id:
-                self.looked.add(turn)
-                self.looks[turn] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                self.notes.append("The person's question went to the assistant; its answer comes later.")
-            self.answer(a, talk, ("waits" if busy else "look") if turn else "fail", end=False, why=why)
+            self.posting -= 1
+            if talk == self.id:
+                if turn:
+                    self.looked.add(turn)
+                    self.looks[turn] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    self.notes.append("The person's question went to the assistant; its answer comes later.")
+                    self.news = True
+                else:
+                    self.tell_look(job["name"], "fail", why=why)
+            self.cv.notify_all()
+
+    def tell_look(self, name, key, **words):
+        """What is to be said of a look after its answer was given: a result of its own, so no newer question drops it. Under cv."""
+        self.a += 1
+        tag = {"a": self.a, "result": True, "look": True, "team": ASSISTANT, "team_name": name}
+        self.told.extend([{**tag, "say": SAY[self.lang][key].format(**words)}, {**tag, "end": True}])
 
     def looking(self):
         """For the page, on every `next`: since when the assistant has been looking. Under cv."""
+        self.news = False
         return {"looking": min(self.looks.values())} if self.looks else {}
 
     def next(self, args):
         end = time.monotonic() + WAIT
+        with self.cv:
+            job = self.pending
+            if not self.over(args) and job and job["given"]:  # the page asks again: nothing more was added to the phrase
+                self.pending = None
+                self.sending += 1  # as for an order: the answer can be in the feed before its turn id is here
+                self.posting += 1
+                threading.Thread(target=self.post_look, args=(job,), daemon=True).start()
         while True:
             with self.cv:
                 if over := self.over(args):
@@ -584,12 +610,16 @@ class Talk:
                     self.out.append({"a": self.a, "end": True})
                 if self.out:
                     item = self.out.popleft()
+                    if self.pending and item is self.pending["item"]:
+                        self.pending["given"] = True
                     if "order" in item and self.order and item["order"]["id"] == self.order["id"]:
                         self.order["until"] = now + ORDER_LIFE  # the page has the words: the wait for the yes starts
                     return {**item, **self.looking()}
                 quiet = not self.order and not self.question and not self.answering  # results wait for what the human is at
                 if self.told and quiet:
                     return {**self.told.popleft(), **self.looking()}
+                if self.news:
+                    return self.looking()
                 if now >= end:  # before another poll: slow ones would keep this `next` past its time
                     return self.looking()
                 if not ((self.handed or self.looked) and quiet and not self.results and now - self.polled >= POLL):
@@ -642,10 +672,7 @@ class Talk:
                 for turn in out:
                     if turn in self.looks and over(assistant, turn, waiting):
                         del self.looks[turn]
-                        self.a += 1
-                        tag = {"a": self.a, "result": True, "look": True, "team": ASSISTANT,
-                               "team_name": str((assistant or {}).get("name") or ASSISTANT)}
-                        self.told.extend([{**tag, "say": SAY[self.lang]["nolook"]}, {**tag, "end": True}])
+                        self.tell_look(str((assistant or {}).get("name") or ASSISTANT), "nolook")
             self.cv.notify_all()
 
     def chat(self):

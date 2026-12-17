@@ -43,6 +43,8 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
   heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
   order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
+- A look goes **once the phrase has settled**: "Let me look" (or that your question waits) is said first, and the look is posted when the
+  page's following `next` comes. Go on speaking before that, and the whole sentence takes its place: the assistant gets one question.
 - A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
   in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
   team (the assistant's sandbox is off).
@@ -89,6 +91,10 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   waiting.
 - **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
+  **The `next` after the one that gave a look's sentence posts the look**, so don't call it while the person goes on with what they just
+  said: a newer `say` then drops the unposted look. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
+  for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
+  result with `"look": true`.
 - **`close`**: when the panel closes. Haiku ends; what a lead answers later waits in its chat.
 
 ### Items from `next`
@@ -103,7 +109,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
-| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) |
+| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted |
 
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
   reply, so it can be up to 25 s late when `next` isn't being called.

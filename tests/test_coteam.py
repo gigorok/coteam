@@ -16759,7 +16759,7 @@ console.log(JSON.stringify(out));
         items, deadline = [], time.monotonic() + 20
         while time.monotonic() < deadline:
             item = self.talk("next")
-            if item:
+            if item and list(item) != ["looking"]:
                 items.append(item)
                 if "over" in item or item.get("end") and bool(item.get("result")) == result:
                     return items
@@ -16769,6 +16769,16 @@ console.log(JSON.stringify(out));
         """One phrase said to Talk: (the reply to `say`, the items of its answer)."""
         reply = self.talk("say", text=text, **args)
         return reply, self.listen()
+
+    def since(self, items):
+        """Since when the assistant has been looking. A look is posted at the `next` after "Let me look", so a later reply can say it."""
+        return (items[-1] if "looking" in items[-1] else self.talk("next"))["looking"]
+
+    def settle(self, talk, tid):
+        """talk_module: the page takes "Let me look" and asks again, and the look is posted."""
+        talk.next({"talk": tid})
+        talk.next({"talk": tid})
+        self.wait_for(lambda: not talk.sending, "the post")
 
     def said(self, items):
         return [i["say"] for i in items if "say" in i]
@@ -17036,30 +17046,46 @@ console.log(JSON.stringify(out));
         return [self.listen(result=True) for _ in range(n)]
 
     def test_talk_passes_a_question_to_the_assistant_to_be_looked_at(self):
+        hold = self.tmp / "hold"
+        self.env["FAKE_HOLD"] = str(hold)
         self.talk_on()
         self.coteam("archive", "assistant")  # during the Talk
         _, items = self.heard("LOOK where is the config")
         self.assertEqual(self.said(items), ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."])
         self.coteam("restore", "assistant")
-        _, items = self.heard("LOOK where is the config,  please")
+        _, items = self.heard("LOOK where is the config,  please HOLDTAG")
         self.assertEqual(self.said(items), ["Let me look."])  # no read-back, and no word of the model's
         self.assertFalse([i for i in items if "order" in i])
-        since = items[0]["looking"]
+        self.assertNotIn("looking", items[0])  # not posted yet
+        since = self.since(items)
         self.assertLess(abs((datetime.now(timezone.utc) - datetime.fromisoformat(since)).total_seconds()), 60)
+        hold.touch()
         result = self.listen(result=True)
         self.assertEqual({(i["result"], i["look"], i["team"]) for i in result}, {(True, True, "assistant")})
         self.assertNotIn("looking", result[-1])
         self.assertNotIn("looking", self.talk("next"))
         call = self.calls_list()[0]
         heard, note = call["prompt"].split("\n\n", 1)
-        self.assertEqual(heard, "LOOK where is the config, please")  # as heard
+        self.assertEqual(heard, "LOOK where is the config, please HOLDTAG")  # as heard
         # asked for the spoken sentences, told it changes nothing, and what was said before: and no note of a yes
         self.assertTrue(note.startswith(self.talk_note(False) + "\n\n[coteam: look only."), note)
         self.assertTrue(note.endswith("its team.\n- heard: LOOK where is the config]"), note)
         self.assertNotIn("sent by Talk", note)
         self.assertEqual((call["look"], call["member"]), ("1", "lead"))
         entry = self.orders_in("assistant")[0]
-        self.assertEqual((entry["text"], entry["via"]), ("LOOK where is the config, please", "talk"))
+        self.assertEqual((entry["text"], entry["via"]), ("LOOK where is the config, please HOLDTAG", "talk"))
+        self.assertEqual(len(self.calls_list()), 1)
+
+    def test_talk_posts_a_look_only_once_the_phrase_has_settled(self):
+        self.talk_on()
+        self.talk("say", text="LOOK where is the retry")
+        self.wait_for(lambda: self.talk("next").get("say") == "Let me look.", "the first answer")  # and no `next` after it
+        time.sleep(0.5)
+        self.assertEqual(self.orders_in("assistant"), [])
+        _, items = self.heard("LOOK where is the retry in the web workspace")  # the person went on
+        self.assertEqual(self.said(items), ["Let me look."])
+        self.listen(result=True)
+        self.assertEqual([e["text"] for e in self.orders_in("assistant")], ["LOOK where is the retry in the web workspace"])
         self.assertEqual(len(self.calls_list()), 1)
 
     def test_talk_looks_wait_for_a_busy_assistant_and_each_answer_is_told_once(self):
@@ -17072,7 +17098,7 @@ console.log(JSON.stringify(out));
         for n in ("one", "two", "three", "four"):
             _, items = self.heard(f"LOOK at {n}")
             said += self.said(items)
-            since.append(items[0]["looking"])
+            since.append(self.since(items))
         self.assertEqual(said, ["The assistant is busy: your question waits."] * 3
                          + ["Three questions are being looked at: ask again once one is answered."])
         self.assertEqual(len(set(since[:1] + since[-1:])), 1)  # since the oldest one still out
@@ -17160,6 +17186,7 @@ console.log(JSON.stringify(out));
         talk.call("say", {"talk": tid, "text": "where is it"})
         talk.look(talk.question, overview)
         talk.question = None  # no worker here
+        self.settle(talk, tid)
         lead = overview["teams"][0]["members"][0]
         for state in ("working", "queued"):  # it may be the look's: still out
             lead["state"] = state
@@ -17175,11 +17202,11 @@ console.log(JSON.stringify(out));
         pages = [[answer("bbbb", "typed in its chat"), answer("aaaa", "found it")], [answer("aaaa", "and one thing more")]]
         api, overview = self.assistant_api(pages)
         m, talk, tid = self.talk_module(api)
-        m.WAIT, m.POLL = 0.1, 0.01
         talk.call("say", {"talk": tid, "text": "where is it"})
         talk.look(talk.question, overview)
         talk.question = None  # no worker here
-        talk.out.clear()
+        self.settle(talk, tid)
+        m.WAIT, m.POLL = 0.1, 0.01
         for text in ("found it", "and one thing more"):  # the second on the feed's next page, after the look is closed
             talk.next({"talk": tid})
             job = talk.results.popleft()
@@ -17215,20 +17242,40 @@ console.log(JSON.stringify(out));
         self.assertEqual((len(talk.results), talk.cursor), (1, 1))
 
     def test_talk_sends_no_look_for_a_talk_or_question_that_was_replaced(self):
-        for replace in (lambda talk, tid: talk.call("open", {}), lambda talk, tid: talk.call("say", {"talk": tid, "text": "other"})):
-            posted, replaced = [], []
+        posted, meanwhile = [], []
 
-            def more(path, body):
-                if body:
-                    posted.append(body)
-                elif path == "/api/overview" and not replaced:  # `open` reads it too
-                    replaced.append(1)
-                    replace(talk, tid)  # while look() waits for it
-            api, overview = self.assistant_api([], more)
-            _, talk, tid = self.talk_module(api)
-            talk.call("say", {"talk": tid, "text": "where is it"})
-            talk.look(talk.question, overview)
-            self.assertEqual((posted, talk.looks, talk.sending), ([], {}, 0))
+        def more(path, body):
+            if body:
+                posted.append(body)
+            elif "plugin-feed" in path and meanwhile:
+                meanwhile.pop()()
+        api, overview = self.assistant_api([], more)
+        _, talk, tid = self.talk_module(api)
+        talk.call("say", {"talk": tid, "text": "where is it"})
+        job = talk.question
+        talk.call("say", {"talk": tid, "text": "other"})  # while Haiku answered the first
+        talk.look(job, overview)
+        self.assertEqual((talk.pending, list(talk.out)), (None, []))
+        talk.look(talk.question, overview)
+        meanwhile.append(lambda: talk.call("open", {}))  # while the post is being made ready
+        self.settle(talk, tid)
+        self.assertEqual((posted, talk.looks, talk.posting), ([], {}, 0))
+
+    def test_talk_says_a_look_could_not_be_posted_after_saying_it_would_look(self):
+        def refused(path, body):
+            if body:
+                raise m.Failed("no such member")
+        api, overview = self.assistant_api([], refused)
+        m, talk, tid = self.talk_module(api)
+        talk.call("say", {"talk": tid, "text": "where is it"})
+        talk.look(talk.question, overview)
+        self.assertEqual([i["say"] for i in talk.out], ["Let me look."])
+        talk.question = None  # no worker here
+        talk.next({"talk": tid})
+        told = talk.next({"talk": tid})
+        self.assertEqual((told["say"], told["result"], told["look"]), (m.SAY["en"]["fail"].format(why="no such member"), True, True))
+        self.assertTrue(talk.next({"talk": tid})["end"])
+        self.assertEqual((talk.looks, talk.sending, talk.posting), ({}, 0, 0))
 
     def test_talk_takes_only_the_whole_look_tag_at_the_end(self):
         _, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
