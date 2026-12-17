@@ -221,9 +221,11 @@ LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and 
              "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
              "Answer within about a minute, or say what you have and offer to give the rest to a lead. Begin with a sentence or two "
              "for the ear: the person is listening.]")
-# Coteam's notes to a member start "[coteam:". In a message's own text (pasted, quoted, forwarded) that start is defanged, so
-# only coteam writes one. shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
-COTEAM_MARK = re.compile(r"\[(?=\s*coteam\s*:)", re.I)
+# Talk's turn note (plugins/talk/plugin.json) is the one a member acts on: the personal assistant takes it as the human's yes. So
+# in the assistant's team its start is defanged wherever someone else's words go into a prompt (a message of any kind, a topic's
+# name), and only coteam writes it. Any other text, and every other team's, goes through as it is.
+# shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
+TALK_MARK = re.compile(r"\[(?=\s*coteam\s*:\s*sent\s*by\s*talk)", re.I)
 TOPIC_TAG = re.compile(r"\s*<topic>\s*([0-9a-f]{8})\s*</topic>\s*")  # only at the start of an answer
 
 
@@ -246,6 +248,11 @@ def tag_pending(draft):
     return bool(TAG_START.match(draft)) and not TOPIC_TAG.match(draft)  # a whole tag is cut by split_topic
 
 
+def unmark(text):
+    """Someone's words for a prompt, without a copy of Talk's mark where one would be believed (see TALK_MARK)."""
+    return TALK_MARK.sub("(quoted ", text) if core.TEAM == "assistant" else text
+
+
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
@@ -254,7 +261,7 @@ def run_turn(name, msg):
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
-    prompt = COTEAM_MARK.sub("(quoted ", prompt)  # before any note is added; the log keeps the text as typed
+    prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
     to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
@@ -287,8 +294,8 @@ def run_turn(name, msg):
     picked = False  # the filing is settled
     if offered:
         here = next((t for t in topics if t["id"] == topic), None)
-        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
-                                   where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
+        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
+                                   where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
     for pid, given in asked.items():
         prompt += turn_note(parts[pid], given)
     look = msg.get("look") is True
