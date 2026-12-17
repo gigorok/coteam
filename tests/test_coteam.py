@@ -16969,12 +16969,12 @@ console.log(JSON.stringify(out));
                          + ["Three questions are being looked at: ask again once one is answered."])
         self.assertEqual(len(set(since[:1] + since[-1:])), 1)  # since the oldest one still out
         hold.touch()
-        results = self.looks_in(4)
-        self.assertEqual([bool(r[-1].get("look")) for r in results], [False, True, True, True])
-        self.assertEqual(self.talk("next"), {})
+        results = self.looks_in(3)
+        self.assertEqual([bool(r[-1].get("look")) for r in results], [True, True, True])
+        self.assertEqual(self.talk("next"), {})  # the long job typed in its chat is not Talk's to tell
         told = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
         self.assertEqual([re.findall(r"echo: (HOLDTAG a long job|LOOK at \w+)", t) for t in told],
-                         [["HOLDTAG a long job"], ["LOOK at one"], ["LOOK at two"], ["LOOK at three"]])
+                         [["LOOK at one"], ["LOOK at two"], ["LOOK at three"]])
         # a turn takes one message: the limit is on the looks and on nothing else
         self.assertEqual([c["look"] for c in self.calls_list()], ["", "1", "1", "1"])
         self.assertEqual(self.calls_list()[0]["prompt"], "HOLDTAG a long job")
@@ -16996,6 +16996,115 @@ console.log(JSON.stringify(out));
         self.listen(result=True)  # the lead's echo says PEEK, so Haiku's telling ends with a look tag
         self.assertEqual(self.orders_in("assistant"), [])
         self.assertEqual(len(self.orders_in()), 1)
+
+    def test_talk_says_a_removed_look_got_no_answer_while_the_assistant_still_works(self):
+        hold = self.tmp / "hold"
+        self.env["FAKE_HOLD"] = str(hold)
+        self.talk_on()
+        self.coteam("new-team", "assistant")
+        self.heard("LOOK HOLDTAG slow")
+        self.wait_for(lambda: self.calls_list(), "the first look's turn")
+        self.heard("LOOK at the queued one")
+        item = self.talk("next")  # one look running, one waiting: neither is over
+        self.assertEqual(list(item), ["looking"], item)
+        [queued] = json.loads(self.web("/api/queue/lead?team=assistant")[2])
+        self.assertEqual(self.web("/api/queue-drop", {"team": "assistant", "name": "lead", "id": queued["id"]})[0], 200)
+        result = self.listen(result=True)  # while the first one is still held
+        self.assertEqual(self.said(result), ["The assistant gave no answer to your question; see its chat."])
+        self.assertIn("looking", self.talk("next"))  # the first is still out
+        hold.touch()
+        result = self.listen(result=True)
+        self.assertEqual({(i["look"], "looking" in i) for i in result[-1:]}, {(True, False)})
+        self.assertEqual(len(self.calls_list()), 1)
+
+    def assistant_api(self, pages, more=lambda path, body: None):
+        """A coteam for talk_module: an idle assistant, a look's turn "aaaa", and the feed's `pages` in turn."""
+        overview = {"teams": [{"id": "assistant", "members": [{"name": "lead", "state": "idle", "running": None}]}]}
+
+        def api(path, body=None):
+            more(path, body)
+            if body:
+                return {"turn": "aaaa"}
+            if path.startswith("/api/queue/"):
+                return []
+            if path == "/api/overview":
+                return overview
+            if "after=" in path:
+                return {"next": int(path.rsplit("=", 1)[1]) + 1, "items": pages.pop(0) if pages else []}
+            return {"next": 0}
+        return api, overview
+
+    def test_talk_follows_a_look_by_its_turn_and_not_the_assistant(self):
+        def answer(turn, text):
+            return {"team": "assistant", "member": "lead", "kind": "answer", "turn": turn, "text": text}
+        pages = [[answer("bbbb", "typed in its chat"), answer("aaaa", "found it")], [answer("aaaa", "and one thing more")]]
+        api, overview = self.assistant_api(pages)
+        m, talk, tid = self.talk_module(api)
+        m.WAIT, m.POLL = 0.1, 0.01
+        talk.call("say", {"talk": tid, "text": "where is it"})
+        talk.look(talk.question, overview)
+        talk.question = None  # no worker here
+        talk.out.clear()
+        for text in ("found it", "and one thing more"):  # the second on the feed's next page, after the look is closed
+            talk.next({"talk": tid})
+            job = talk.results.popleft()
+            self.assertEqual((job["text"], job.get("look"), list(talk.results)), (text, True, []))
+        self.assertEqual((talk.looks, talk.handed), ({}, set()))
+
+    def test_talk_next_keeps_its_time_and_a_page_of_the_feed_is_taken_once(self):
+        polls, done = [], {"team": "web", "member": "lead", "kind": "answer", "text": "done"}
+
+        def slow(path, body=None):
+            polls.append(path)
+            time.sleep(0.03)  # longer than a POLL
+            return {"next": 0, "items": []}
+        m, talk, tid = self.talk_module(slow)
+        m.WAIT, m.POLL = 0.1, 0.01
+        talk.handed, talk.cursor = {"web"}, 0
+        waiting = threading.Thread(target=talk.next, args=({"talk": tid},), daemon=True)
+        waiting.start()
+        waiting.join(5)
+        late = waiting.is_alive()
+        talk.call("close", {"talk": tid})
+        self.assertFalse(late, f"{len(polls)} polls, and `next` still waits")
+
+        def overlapped(path, body=None):
+            if not polls:
+                polls.append(path)
+                talk.poll(tid, 0)  # another `next` polls from the same cursor, and is first
+            return {"next": 1, "items": [done]}
+        _, talk, tid = self.talk_module(overlapped)
+        polls.clear()
+        talk.handed, talk.cursor = {"web"}, 0
+        talk.poll(tid, 0)
+        self.assertEqual((len(talk.results), talk.cursor), (1, 1))
+
+    def test_talk_sends_no_look_for_a_talk_or_question_that_was_replaced(self):
+        for replace in (lambda talk, tid: talk.call("open", {}), lambda talk, tid: talk.call("say", {"talk": tid, "text": "other"})):
+            posted = []
+
+            def more(path, body):
+                if body:
+                    posted.append(body)
+                elif path == "/api/overview":
+                    replace(talk, tid)  # while look() waits for it
+            api, overview = self.assistant_api([], more)
+            _, talk, tid = self.talk_module(api)
+            talk.call("say", {"talk": tid, "text": "where is it"})
+            talk.look(talk.question, overview)
+            self.assertEqual((posted, talk.looks, talk.sending), ([], {}, 0))
+
+    def test_talk_takes_only_the_whole_look_tag_at_the_end(self):
+        _, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
+        looked = []
+        talk.look = lambda job, overview: looked.append(job["heard"])
+        talk.haiku.start = lambda talk: None
+        for said, looks in (("<look/>", True), ("Let me see. <look />\n", True), ("Type <lookup> there.", False), ("<lookup/>", False),
+                            ("<look>", False), ("The tag is <look/> in the file.", False)):
+            talk.haiku.ask = lambda content, on_text: said
+            talk.call("say", {"talk": tid, "text": said})
+            talk.turn(talk.question)
+            self.assertEqual(looked[-1:] == [" ".join(said.split())], looks, said)
 
     def test_coteam_refuses_every_change_in_a_turn_that_only_looks(self):
         self.coteam("new-team", "web")
@@ -17181,7 +17290,7 @@ console.log(JSON.stringify(out));
         _, talk, tid = self.talk_module(lambda path, body=None: feed if "plugin-feed" in path else {"teams": []})
 
         def ask(content, on_text):
-            talk.handed.add("web")
+            talk.handed, talk.cursor = {"web"}, 0
             talk.poll(tid, 0)  # a poll comes back while Haiku answers
             talk.order = {"id": "o", "team": "web", "lang": "en", "until": -1}
             talk.next({"talk": tid})  # and an order lapses

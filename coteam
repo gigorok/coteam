@@ -117,6 +117,7 @@ def main():
     sub.choices["_drain"].add_argument("kicked", nargs="?")
     a = ap.parse_args()
     # a turn that only looks (see LOOK_NOTE): what reads is listed, so a new command is refused until it is added here
+    # A first use may still write defaults or migrate (templates, schedule ls, ls): coteam's upkeep, not the agent's choice.
     # shortcut: stops mistakes, not an agent that means to get around it (it has a shell)
     if os.environ.get("COTEAM_LOOK") and not (a.cmd in ("ls", "teams", "usage", "templates") or a.cmd == "schedule" and a.sub == "ls"
                                               or a.cmd == "settings" and all(getattr(a, k, None) is None for k in SETTINGS)):

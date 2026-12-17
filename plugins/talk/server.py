@@ -91,6 +91,7 @@ never say it is sent or done: the person is asked first.
 
 A message with <result> holds what a lead has answered: tell it to the person in at most two sentences, with no order and no look."""
 TAG = re.compile(r'<order\s+team="([^"<>]*)"\s*>(.*?)</order>\s*(?:<look\s*/?>\s*)?\Z', re.S)  # a look beside an order is dropped
+LOOK = re.compile(r"<look\s*/>\s*\Z")  # the whole tag, at the end: a small model may say something before it
 NEEDS_LINE = re.compile(r"\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)", re.I)
 NEEDS_NOTHING = re.compile(r"(?:(?:none|nothing)(?![A-Za-z0-9_]).*|[-—]?\.?)", re.I)
 SENTENCE = re.compile(r"\s*.*?[.!?…]+[»\")\]]*(?=\s)", re.S)
@@ -146,6 +147,19 @@ def is_busy(team):
     """Whether that team's lead has a turn on or waiting."""
     lead = next((m for m in team["members"] if m["name"] == "lead"), {}) if team else {}
     return lead.get("state") in ("working", "queued") or bool(lead.get("queued"))
+
+
+def over(team, turn, waiting):
+    """Whether the lead's turn `turn` has ended or will never run. team: it in the overview, None: gone. waiting: the ids in the
+    lead's queue, read before the overview; None: not read."""
+    if not team:
+        return True
+    if waiting is None or turn in waiting:
+        return False
+    lead = next(m for m in team["members"] if m["name"] == "lead")
+    # working with no `running`: the turn is just starting or ending. shortcut: one put back in the queue between these two reads,
+    # ps having timed out, is taken for over
+    return lead.get("state") != "working" or lead.get("running") not in (None, turn)
 
 
 def ago(ts, now):
@@ -344,8 +358,9 @@ class Talk:
         self.question, self.results = None, deque()  # jobs for the worker
         self.answering = False  # the worker is on a question
         self.order = None  # the one waiting for its yes
-        self.handed, self.cursor, self.polled = set(), None, 0  # teams given work, and where their feed is read from (None: nothing sent)
+        self.handed, self.cursor, self.polled = set(), None, 0  # teams given an order, and where the feed is read from (None: nothing sent)
         self.looks = {}  # {turn id: since when} of the questions the assistant has not answered yet
+        self.looked = set()  # the turn ids of all looks, answered ones too: what the feed has of them is a look's result
         self.history, self.notes = deque(maxlen=KEEP), []
         self.lang = "en"
 
@@ -504,13 +519,16 @@ class Talk:
         try:
             self.mark_feed(talk)
             busy = is_busy(live(self.api("/api/overview")).get(ASSISTANT))
-            turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk", "look": True})["turn"]
+            with self.cv:
+                newer = talk != self.id or a != self.asked  # while that was read: nobody would follow the look, so it isn't sent
+            if not newer:  # shortcut: it can still come during the post itself, as for an order
+                turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk", "look": True})["turn"]
         except Exception as e:  # as in send(): `sending` must come down
             why = str(e)
         with self.cv:
             self.sending -= 1
             if turn and talk == self.id:
-                self.handed.add(ASSISTANT)
+                self.looked.add(turn)
                 self.looks[turn] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 self.notes.append("The person's question went to the assistant; its answer comes later.")
             self.answer(a, talk, ("waits" if busy else "look") if turn else "fail", end=False, why=why)
@@ -540,49 +558,54 @@ class Talk:
                 quiet = not self.order and not self.question and not self.answering  # results wait for what the human is at
                 if self.told and quiet:
                     return {**self.told.popleft(), **self.looking()}
-                poll = bool(self.handed) and quiet and not self.results and now - self.polled >= POLL
-                if not poll:
-                    if now >= end:
-                        return self.looking()
+                if now >= end:  # before another poll: slow ones would keep this `next` past its time
+                    return self.looking()
+                if not ((self.handed or self.looked) and quiet and not self.results and now - self.polled >= POLL):
                     self.cv.wait(min(POLL, end - now))
                     continue
                 self.polled, cursor = now, self.cursor
             self.poll(talk, cursor)
 
     def poll(self, talk, cursor):
-        """New answers and needs of the leads that were given work, as jobs: one for each turn, so none is cut short by another."""
+        """New answers and needs of the leads that were given an order, and of the looks' turns, as jobs: one for each turn, so none
+        is cut short by another."""
         with self.cv:
             out = list(self.looks)
         try:
-            # before the feed: what a turn that has ended by now wrote is in it
-            overview = self.api("/api/overview") if out else None
+            # the queue, the overview, then the feed: a turn that neither of the first two has any more has written what it will
+            waiting = overview = None
+            if out:
+                with contextlib.suppress(Failed, KeyError, TypeError):  # no assistant left: the overview says so
+                    waiting = {m["id"] for m in self.api(f"/api/queue/lead?team={ASSISTANT}")}
+                overview = self.api("/api/overview")
             got = self.api(f"/api/plugin-feed?id=talk&after={int(cursor)}")
             after, items = got["next"], got["items"]
         except (Failed, KeyError, TypeError, ValueError):
             return  # the cursor stays: asked again
         with self.cv:
-            if talk != self.id or self.sending:
-                return  # the cursor stays: asked again
+            if talk != self.id or self.sending or cursor != self.cursor:
+                return  # the cursor stays: asked again, or another poll has taken these
             self.cursor = after
             by = {}
             for i in items:
-                if i.get("team") in self.handed and i.get("member") == "lead" and i.get("kind") in ("answer", "needs"):
+                ours = i.get("team") in self.handed or i.get("team") == ASSISTANT and i.get("turn") in self.looked
+                if ours and i.get("member") == "lead" and i.get("kind") in ("answer", "needs"):
                     t = by.setdefault((i["team"], i.get("turn")), {"name": str(i.get("team_name") or i["team"]), "texts": [], "kinds": set()})
                     t["texts"].append(("Needs you: " if i["kind"] == "needs" else "") + str(i.get("text") or ""))
                     t["kinds"].add(i["kind"])
             for (tid, turn), t in by.items():
                 self.a += 1
                 job = {"talk": talk, "a": self.a, "result": tid, "name": t["name"], "text": "\n".join(t["texts"])[:4000]}
-                if tid == ASSISTANT and turn in self.looks:
+                if tid == ASSISTANT and turn in self.looked:
                     job["look"] = True
                     if "answer" in t["kinds"]:
-                        del self.looks[turn]
+                        self.looks.pop(turn, None)
                 self.results.append(job)
             # a look that ended with no answer in the feed (stopped, failed, removed from the queue) is said, not waited for
             if overview and len(items) < FEED_PAGE:
                 assistant = live(overview).get(ASSISTANT)
                 for turn in out:
-                    if turn in self.looks and not is_busy(assistant):
+                    if turn in self.looks and over(assistant, turn, waiting):
                         del self.looks[turn]
                         self.a += 1
                         tag = {"a": self.a, "result": True, "look": True, "team": ASSISTANT,
@@ -669,7 +692,7 @@ class Talk:
                         if "<order" in text:
                             self.order_from(job, text, overview)
                         else:  # never together with an order
-                            look = "<look" in text
+                            look = bool(LOOK.search(text))
             if look:
                 self.look(job, overview)
         except (Failed, OSError, KeyError, TypeError, ValueError) as e:
