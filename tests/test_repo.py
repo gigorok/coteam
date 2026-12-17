@@ -102,7 +102,9 @@ const opts = (...v) => v.map(x => h("option", { value: x }, x)), s = h("select",
 for (const v of ["b", "nope"]) { s.value = v; out.push(s.value); }
 s.replaceChildren(...opts("c", "d")); out.push(s.value);
 return out;"""), ["a", "b", "", "c"])
-        self.assertIn("null", self.page("await guard(() => null.x)(); return $('err').textContent;"))
+        self.assertIn("null", self.page("await guard(() => null.x)(); return fake.error();"))
+        # options is live: a saved list sees what is added later
+        self.assertEqual(self.page("const s = h('select'), all = s.options; s.append(h('option')); return all.length;"), 1)
         # focus: not for what is disabled, inert, hidden or inside such an element
         self.assertEqual(self.page("""
 const b = h("button"), box = h("div", null, b), out = [], got = () => { document.activeElement?.blur?.(); b.focus(); out.push(document.activeElement === b); };
@@ -113,7 +115,11 @@ return out;"""), [True, False, False, False, False, False, True])
         for js, says in (("document.querySelector('p:first-child')", "doesn't know :first-child"), ("document.querySelector('p ~ b')", "can't read the selector"),
                          ("document.querySelector('p >')", "can't read the selector"), ("document.querySelector('p,')", "can't read the selector"),
                          ("document.body.innerHTML = 'x'", "no innerHTML"), ("await api('/api/x')", "never ended"),
-                         ("await guard(() => null.x)()", "showed an error the test didn't read"), ("return nope", "nope is not defined")):
+                         ("await guard(() => null.x)()", "showed an error the test didn't take"),
+                         # reading the line, as the page's poll() does, doesn't take it; one shown after the code returned counts too
+                         ("await guard(() => null.x)(); return $('err').textContent;", "showed an error the test didn't take"),
+                         ("fake.settle().then(guard(() => null.x)); return 1;", "showed an error the test didn't take"),
+                         ("h('div').querySelector('p:first-child')", "doesn't know :first-child"), ("return nope", "nope is not defined")):
             with self.assertRaisesRegex(AssertionError, says):
                 self.page(js)
 

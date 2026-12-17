@@ -67,6 +67,7 @@ class Node extends Target {
   get textContent() { return this._nodes.map(n => n.textContent).join(""); }
   set textContent(v) { this.replaceChildren(...v == null || v === "" ? [] : [String(v)]); }
   querySelectorAll(sel) {
+    selector(sel);  // a bad one throws even where there is nothing to match
     const all = n => n._elements.flatMap(k => [k, ...all(k)]), found = all(this).filter(n => matches(n, sel, this));
     return collection(() => found, true);
   }
@@ -103,7 +104,7 @@ class Element extends Node {
   set href(v) { this.attrs.href = String(v); }
   get tabIndex() { return +(this.attrs.tabindex ?? (/^(a|button|input|select|textarea|summary)$/.test(this.localName) ? 0 : -1)); }
   set tabIndex(v) { this.attrs.tabindex = String(v); }
-  get options() { const all = this.querySelectorAll("option"); return collection(() => [...all]); }
+  get options() { return collection(() => [...this.querySelectorAll("option")]); }
   get value() {
     if (this.localName === "select") {  // what was set, while it is (still) one of the options; none that has it: ""
       const all = [...this.options], set = this._set;
@@ -176,12 +177,15 @@ function compile(sel) {  // [[combinator, [test, ...]], ...], the last compound 
   return steps;
 }
 const compiled = new Map();
-function matches(n, sel, scope) {
+function selector(sel) {
   if (!compiled.has(sel)) {
     const list = sel.match(/(?:[^,("[]|\([^()]*(?:\([^()]*\)[^()]*)*\)|"[^"]*"|\[[^\]]*\])+/g) || [];
     if (list.join() !== sel) throw new Error(`tests/page.js can't read the selector ${sel}`);  // "a," or a bracket left open
     compiled.set(sel, list.map(compile));
   }
+  return compiled.get(sel);
+}
+function matches(n, sel, scope) {
   const fits = (n, steps, i) => {
     if (!steps[i][1].every(t => t(n, scope))) return false;
     if (i === steps.length - 1) return true;
@@ -191,7 +195,7 @@ function matches(n, sel, scope) {
     }
     return false;
   };
-  return compiled.get(sel).some(steps => fits(n, steps, 0));
+  return selector(sel).some(steps => fits(n, steps, 0));
 }
 
 const ENTITY = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
@@ -224,7 +228,7 @@ const timer = again => (f, ms = 0) => { timers.push({ f, ms, again, id: ++timer.
 timer.id = 0;
 const clear = id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); };
 // What a test steers. fake.answer(url, body): the server; what it returns is the JSON answer, a thrown error a 400 with its message. fake.run(): the waiting
-// timeouts (not the intervals), once. fake.asked: the requests made by the test, [url] or [url, body]. fake.settle(): lets promises that can go on do so.
+// timeouts (not the intervals), once. fake.error(): the error line's text, taken as expected. fake.asked: the requests made by the test, [url] or [url, body]. fake.settle(): lets promises that can go on do so.
 const fake = {
   timers, store, asked: [], answer: () => new Promise(() => {}),
   run() { for (const t of timers.filter(t => !t.again)) { clear(t.id); t.f(); } },
@@ -249,17 +253,20 @@ scripts.pop();  // the last one starts the page: the first route and the polls. 
 for (const s of scripts) vm.runInContext(s.src ? fs.readFileSync(path.join(ROOT, s.src), "utf8") : s, win, { filename: s.src || "index.html" });
 fake.asked.length = 0;  // not what the scripts ask for as they load
 
-// What the page caught and only showed on its error line (guard, poll) fails the test too, unless the test read that line.
+// What the page caught and only showed on its error line (guard, poll) fails the test too, unless the test took it with fake.error().
+// Only that: the page reads the line itself.
 let shown = "";
-const line = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
-Object.defineProperty(document.getElementById("err"), "textContent", { get() { shown = ""; return line.get.call(this); }, set(v) { shown ||= v; line.set.call(this, v); } });
+const err = document.getElementById("err"), line = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+Object.defineProperty(err, "textContent", { get: line.get, set(v) { shown ||= v; line.set.call(this, v); } });
+fake.error = () => { shown = ""; return err.textContent; };
 
 let done = false;
-process.on("exit", code => { if (!done && !code) { console.error("the test's code never ended: it waits for an answer fake.answer doesn't give, or a timer fake.run() didn't run"); process.exitCode = 1; } });
+process.on("exit", code => {  // here, so an error shown after the test's code returned counts too
+  if (!done && !code) console.error("the test's code never ended: it waits for an answer fake.answer doesn't give, or a timer fake.run() didn't run");
+  else if (shown) console.error(`the page showed an error the test didn't take with fake.error(): ${shown}`);
+  else return;
+  process.exitCode = 1;
+});
 vm.runInContext(`(async () => {${fs.readFileSync(0, "utf8")}\n})()`, win, { filename: "the test's code" }).then(
-  out => {
-    done = true;
-    if (shown) { console.error(`the page showed an error the test didn't read ($("err").textContent): ${shown}`); process.exitCode = 1; }
-    else fs.writeSync(1, JSON.stringify(out) ?? "null");
-  },
+  out => { done = true; fs.writeSync(1, JSON.stringify(out) ?? "null"); },
   e => { done = true; console.error(e); process.exitCode = 1; });

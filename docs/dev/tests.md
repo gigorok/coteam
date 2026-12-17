@@ -15,7 +15,8 @@ How to run the tests is in AGENTS.md.
   - `fake` steers the rest: `fake.answer = (url, body) => ...` is the server, `fake.asked` the requests, `fake.run()` runs the waiting
     timeouts, `await fake.settle()` lets promises go on. A `function` of the page can be replaced (`older = async () => ...`), a `const` can't.
     `console.log` in `js` goes to stderr: you see it when the test fails. An error the page catches and shows on its error line
-    fails the test, unless the test reads that line (`$("err").textContent`).
+    fails the test (also one shown after `js` returned),
+    unless the test takes it with `fake.error()`, which gives the line's text; reading `$("err")` doesn't count.
   - The route and the polls don't start by themselves. There is no layout or CSS: a test sets the sizes it needs, and looks are
     checked in a browser (AGENTS.md). What the DOM lacks throws: add it to `page.js`.
   - Many tests still cut functions out of the source. When one breaks and you are there anyway, move it to `self.page`.
