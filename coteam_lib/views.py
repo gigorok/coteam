@@ -21,7 +21,7 @@ from .messages import *
 from .clis import *
 from .plugins import *
 from .teams import *
-from .turns import bg_tasks, read_pid, run_file, turn_topic
+from .turns import bg_tasks, read_pid, run_file, turn_state, turn_topic
 
 
 # Claude Code can't list its models: update this table when one is released (https://code.claude.com/docs/en/model-config)
@@ -778,6 +778,8 @@ def member_view(name, m, now):
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
             "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
             "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg), "bg": sum(not t.get("agent") for t in bg),
+            # the id of the turn whose CLI is on record ("": not one the human started), null with none: Talk's looks
+            "running": turn_state(name)[1] or "" if working and read_pid(run_file(f"{name}.pid")) else None,
             "step": last_step(name, entries) if working else None,
             "plan": plan(name), "out_tokens": out_tokens(name, m), "compacting": compacting(name, m),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,

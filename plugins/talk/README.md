@@ -1,39 +1,78 @@
 # Talk
 
-You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
-team's lead as an order, after you say yes or press Send. Off until you switch it on on the Plugins page.
+You speak, a fast model (through your Claude Code) answers at once from what coteam already knows, and real work goes to a
+team's lead as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
+[personal assistant](../../README.md#personal-assistant). A question that takes a look at the code or files goes to the assistant at
+once, with no yes. Off until you switch it on on the Plugins page.
 
 ## Using it
 
-Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Then
-press **◉ Talk** in the bottom bar. The panel opens and listens.
+Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
+works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** at the top of the Teams
+tree (an archived one: **Restore** under Archived). Then press **◉ Talk** in the bottom bar. The panel, titled **Assistant** (a link to the
+assistant's chat), opens and listens. Without an assistant it shows one line saying what to press, with the mic off; open Talk again after that.
 
-- Speak. After 0.8 s of quiet what you said is taken (a short click), answered aloud, and Talk listens again. The quiet is **Pause** (0.3 to 5 s)
-  in Talk's row on the Plugins page.
-- To cut an answer short, press **Stop and listen** or Escape.
+- Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
+  the Plugins page.
+- **Model** there chooses which model answers, Sonnet (the default) or Haiku. A change is used from the next time you open Talk.
+- The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
+  is the same sentence: both parts are sent as one.
+- To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
+  hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
+- Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
+  pass it to the assistant: "To your assistant: … Yes or no?".
+- Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
+  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the panel shows "looking, 0:34" meanwhile,
+  and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
+  at once.
+- It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
+  it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+  A yes begun over the reading, even over its last word, sends nothing, and so does one so close after it that the mic heard no quiet
+  first (the browser's recognition can't tell: it judges only by what it hears after the reading). Neither does one that follows something you said which came to no
+  words (a cough, noise, a failed transcription): what follows may be only the end of it.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
+  Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
+errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. In our check Sonnet was about twice as quick as Haiku and more exact; Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
 
 - Claude Code runs with no tools, no MCP servers, no settings, hooks or slash commands, saves no session, and starts in an empty folder.
   Where it says it has a tool anyway, it is ended and not used.
-- Its only way out is an **order**: words for one team's lead. Only an answer to something you said can make one (never the telling of a
+- It has two ways out, an order and a look. An **order** is words for one team's lead (the assistant is the lead of the team `assistant`). Only an answer to something you said can make one (never the telling of a
   result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
   (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
   the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+- A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
+  heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
+  order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
+- A look goes **once the phrase has settled**: "Let me look" (or that your question waits) is said first, and the look is posted when the
+  page's following `next` comes, once it can be heard (15 s at most for a slow voice). Go on speaking before that, and the whole sentence takes its place: the assistant gets one question.
+- A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
+  in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
+  team (the assistant's sandbox is off).
 - The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
   then (archived and restored, or made anew under the same id) is not sent.
+- An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
+  these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
+  sends its new lead the work.
+- **What the assistant is told of the talk:** with an order or a look, your last three phrases before it and the orders sent meanwhile (not
+  what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
+  them. Small talk you never followed up doesn't reach it.
+- **What the talker is told of the chat:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
+- **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
+  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
+  plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
+  other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
-- The talk itself is saved nowhere. Orders and answers are in the leads' chats.
+- The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
 
@@ -42,7 +81,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 
 | Call | Args | Reply |
 |---|---|---|
-| `open` | `{}` | `{"talk": "<id>"}` |
+| `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -52,32 +91,52 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 (closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
 
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+  `model`: `"sonnet"` (also when left out) or `"haiku"`, what this Talk's talker runs on to its end; anything else is an error.
+  Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
+  the reply is `no_assistant`, a line for the panel saying what to press, with no `talk`. No model is started, the mic has nothing to
+  listen for, and a Talk open elsewhere is left as it is.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
   open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
-  read-back was spoken to its end before the recording began**. Words only on screen don't count (a long order can be cut by its
+  read-back was spoken to its end before the recording of that speech began**, that recording heard quiet before the speech (Whisper's;
+  the browser's recognition can't tell), and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
   waiting.
 - **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
-- **`close`**: when the panel closes. Haiku ends; what a lead answers later waits in its chat.
+  **The `next` after the one that gave a look's sentence posts the look**, so don't call it while the person goes on with what they just
+  said: a newer `say` then drops the unposted look. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
+  for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
+  result with `"look": true`.
+- **`close`**: when the panel closes. The talker ends; what a lead answers later waits in its chat.
 
 ### Items from `next`
 
 | Item | What to do |
 |---|---|
 | `{}` | nothing yet, call again |
+| `{"looking": "<ISO time, UTC>"}` | nothing yet, and a look is out: since then (the oldest one, if several) |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
 | `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
-| `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
+| `{"a", "error": "…"}` | Talk's model failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
+| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted |
+
+- Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
+  reply, so it can be up to 25 s late when `next` isn't being called.
+- Each turn of a lead is told as its own result, so two answers that are ready at once are two results. The assistant's result is its own
+  spoken sentences (whichever plugin asked for them) where it wrote them, else the talker's retelling: the items look the same.
 
 - `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
   and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one
   already on its way.
-- **Interrupting** (button or Escape) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
+- **Interrupting** (button, Escape or speech) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
   No call is needed. A waiting order stays.
-- While you record, play nothing; you may also stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
+- The page records all the while, with echo cancelling. Speech before the answer's voice has begun is more of the same sentence: the answer is
+  dropped and one `say` carries both parts (its `order` only if it would go with each part). The page holds `next` items meanwhile; you may also
+  stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
+- To change what counts as speech: `OVER` in `page.mjs` (the level and the number of 100 ms looks in a row, while a voice is coming out),
+  `PAUSE` there, and `LOUD`, `DEAF`, `LEAD` in voice-input's `page.mjs`.

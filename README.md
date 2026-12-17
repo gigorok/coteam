@@ -156,9 +156,10 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
-- **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude Haiku, on the same login) that
-  knows what the teams are doing and answers aloud in a few seconds. It needs Voice input and Spoken summaries on. An order goes to a lead only
-  after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. The talk itself isn't saved.
+- **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
+  knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on. An order goes to a lead only
+  after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. A question that takes a look at the code goes to
+  your personal assistant at once, to look only. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has
   answered, with a short summary of the answer: while it is on, every answer to you is asked to end with one, which costs some tokens. Each team gets a topic of its own in your chat with the bot, and what you write there goes to that team's lead. **So whoever holds your unlocked phone or Telegram account can give your leads orders, and leads run commands on this computer.** Telegram can read what is sent and what you write.
 
@@ -332,7 +333,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 A team with the id `assistant` is your personal assistant: one chat to talk over ideas, plans and priorities across all
 your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
-you, after showing you the text and getting your yes. It is told not to hire or write code.
+you, after showing you the text and getting your yes. Ask it for a new team and it shows you the name, the folder and
+what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It is told not to
+hire or write code itself. An order you confirmed in [Talk](plugins/talk/README.md) it doesn't ask you about again. A question Talk passes
+it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
   row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.

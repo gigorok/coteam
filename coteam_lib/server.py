@@ -311,7 +311,7 @@ def serve(port):
                     return self.reply(200, {"ok": True, "notes": archive()})
                 if self.path == "/api/say":  # the reply carries the turn's id: the page follows it if it is filed elsewhere
                     turn = uuid.uuid4().hex[:12]
-                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("plugins"), b.get("via")), "turn": turn})
+                    return self.reply(200, {"ok": True, "note": page_say(to_id(s("name")), s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("plugins"), b.get("via"), bool(b.get("look")), b.get("said")), "turn": turn})
                 actions = {
                     "/api/move": lambda: move(to_id(s("name")), s("turn"), b.get("topic") or None, "you"),
                     "/api/hire": lambda: hire(s("name"), s("role"), s("repo").strip() or None,

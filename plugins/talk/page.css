@@ -2,7 +2,10 @@
 .talk-panel { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: calc(70 * var(--vh)); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
 .talk-panel[hidden], .talk-order[hidden] { display: none; }
 .talk-head { display: flex; align-items: center; gap: 10px; }
-.talk-state { flex: 1; color: var(--muted); }
+.talk-head a { text-decoration: underline; }
+.talk-head a:not([href]) { text-decoration: none; }
+.talk-now { flex: 1; display: flex; flex-wrap: wrap; column-gap: 8px; color: var(--muted); }
+.talk-looking { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .talk-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 .talk-log:empty { display: none; }
 .talk-log p { margin: 0 0 6px; }
@@ -18,5 +21,6 @@
 .talk-note:empty { margin-top: -8px; }  /* no gap; not display:none, or its first text isn't read out */
 .talk-note a { text-decoration: underline; }
 .talk-foot { display: flex; align-items: center; gap: 10px; }
-.talk-foot button[hidden] { display: none; }
+.talk-foot[hidden], .talk-foot button[hidden] { display: none; }
 .talk-hint { flex: 1; color: var(--muted); font-size: 11.5px; }
+.talk-interrupt, .talk-model { margin-top: 12px; }  /* a plugin's settings have no gap between them */

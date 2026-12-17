@@ -1,11 +1,21 @@
-// Talk (README.md here), the page part: a button in the status bar opens a panel and a loop. Listen (voice-input's record()), `say` to the
-// program, speak what `next` gives (spoken-summaries' say()), listen again. Nothing of it is kept: closing drops it.
+// Talk (README.md here), the page part: a button in the status bar opens the assistant's panel and a loop. Listen (voice-input's record()), `say` to the
+// program, speak what `next` gives (spoken-summaries' say()). The mic stays open meanwhile: speech before its voice has begun goes on with what
+// was said, speech while it speaks cuts it short. Nothing of it is kept: closing drops it.
 // Only the `coteam` object is used; the other two plugins are reached through coteam.get(), each time anew.
 // shortcut: a page reloaded or closed doesn't send `close`: the program ends that Talk at the next `open`.
-const KEY = "coteam.talkpause", PAUSE = 0.8, TRIES = 2, LINES = 30;
+const KEY = "coteam.talkpause", PAUSE = 1.5, TRIES = 2, LINES = 30;
+const INTERRUPT = "coteam.talkinterrupt";  // "0": the mic doesn't listen while Talk speaks
+const MODEL = "coteam.talkmodel";  // the model that answers, sent with each `open`
+// while a voice is coming out, speech has to be this loud (RMS of the mic, 0..1) for this many looks in a row (100 ms each) to count:
+// raise them if Talk hears itself, lower them if it misses you
+const OVER = { level: 0.025, ticks: 3 };
+const LOOK_QUIET = 300000;  // for this long from when a look began, quiet isn't held against the person
+const VOICE_WAIT = 15000;  // shortcut: a voice slower than this to start (Silero loading) lets a look go before it is heard
 const CALL_WAIT = 60000;  // over every call's own limits (plugin.json: 45 s and 5 s of waiting): it ends only a call that went missing
-const saved = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
-const pauseS = () => { const v = Number(saved()); return v >= 0.3 && v <= 5 ? v : PAUSE; };
+const saved = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
+const pauseS = () => { const v = Number(saved(KEY)); return v >= 0.3 && v <= 5 ? v : PAUSE; };
+const model = () => saved(MODEL) === "haiku" ? "haiku" : "sonnet";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export default function (coteam) {
@@ -23,43 +33,60 @@ export default function (coteam) {
   });
 
   // ---------- the panel ----------
+  const CHAT = "#/teams/assistant/chat/lead";
+  const title = h("a", { href: CHAT, title: "Open the assistant's chat" }, "Assistant");
+  const looking = h("span", { class: "talk-looking" });  // not in the status: a clock would be read out each second
   const state = h("span", { class: "talk-state", role: "status" }), note = h("p", { class: "talk-note", role: "status" });
   const log = h("div", { class: "talk-log", tabindex: "0", "aria-label": "This talk" });
   const card = h("div", { class: "talk-order", role: "group", "aria-label": "An order waiting for your yes", "aria-live": "polite", hidden: true });
   const main = h("button", { type: "button", onclick: () => { if (cur) { cur.reopens = 0; interrupt(cur); } } });
   const end = h("button", { type: "button", onclick: () => close(true) }, "End Talk");
-  const panel = h("div", { id: "talk-panel", class: "talk-panel", role: "region", "aria-label": "Talk", hidden: true },
-    h("div", { class: "talk-head" }, el("b", "", "Talk"), state, end), log, card, note,
-    h("div", { class: "talk-foot" }, main, el("small", "talk-hint", "Escape stops the voice and listens. End Talk closes and forgets this talk.")));
+  const foot = h("div", { class: "talk-foot" }, main, el("small", "talk-hint", "Escape stops the voice and listens. End Talk closes and forgets this talk."));
+  const panel = h("div", { id: "talk-panel", class: "talk-panel", role: "region", "aria-label": "Assistant", hidden: true },
+    h("div", { class: "talk-head" }, el("b", "", title), h("span", { class: "talk-now" }, state, looking), end), log, card, note, foot);
   const button = h("button", { type: "button", class: "limawake", "aria-expanded": "false", "aria-controls": "talk-panel", title: "Talk with your teams",
     onclick: () => cur ? close(true) : start() }, h("span", { "aria-hidden": "true" }, "◉"), el("span", "", "Talk"));
   coteam.add("status", button); coteam.add("status", panel);
   const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };  // a status line is read out when it changes
-  const listening = s => !!s.rec && !s.taken;
-  // something to cut short: the voice, an answer on its way, or the words being written
-  const busy = s => !listening(s) && (s.sound > 0 || !s.paused && (s.answering || s.again || !!s.rec));
+  // whether the mic also listens while something is said: the human's setting, and only where record() can
+  const beside = () => saved(INTERRUPT) !== "0" && !!ears()?.beside?.();
+  // the person has the floor: the mic is on and nothing of Talk's is under way, or they are speaking
+  const listening = s => !!s.rec && (s.rec.spoken || !s.sound && !s.answering && !s.parts.length);
+  const busy = s => !listening(s) && (s.sound > 0 || !s.paused);  // something to cut short
   function draw() {
     button.setAttribute("aria-expanded", String(!!cur)); panel.hidden = !cur;
     const s = cur;
     if (!s) return;
-    set(state, listening(s) ? "Listening…" : s.sound || s.again && voice()?.busy() ? "Speaking…" : s.paused ? "Paused" : s.answering || s.rec ? "Thinking…" : "Listening…");
+    if (s.rec && (s.sound || s.answering || s.parts.length)) s.rec.quiet = false;
+    set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
+      : s.none ? "" : s.paused ? "Paused" : !s.talk ? "Starting…" : s.sound || s.answering || s.parts.length ? "Thinking…" : !s.rec && voice()?.busy() ? "Speaking…" : "Listening…");
     main.hidden = listening(s);
+    foot.hidden = s.none;  // no assistant: nothing to listen with, and no chat of one to open
+    if (s.none) title.removeAttribute("href"); else title.setAttribute("href", CHAT);
+    clock(s);
     set(main, busy(s) ? "Stop and listen" : "Listen");
   }
+  // since when the assistant has been looking, as the last `next` said it
+  function clock(s) {
+    const t = Math.floor((Date.now() - Date.parse(s.looking)) / 1000);
+    set(looking, t >= -60 ? `looking, ${Math.floor(Math.max(t, 0) / 60)}:${String(Math.max(t, 0) % 60).padStart(2, "0")}` : "");
+  }
   function line(kind, who, text) {
-    log.append(h("p", { class: `talk-${kind}` }, who && el("b", "", `${who} `), text));
+    const p = h("p", { class: `talk-${kind}` }, who && el("b", "", `${who} `), text);
+    log.append(p);
     while (log.children.length > LINES) log.firstChild.remove();
     log.scrollTop = log.scrollHeight;
+    return p;
   }
 
   // ---------- the loop ----------
   function start() {
-    const s = cur = { ctl: new AbortController(), id: null, talk: null, rec: null, taken: false, answering: false, again: false, paused: "", chat: false,
+    // rec: the recording that hears now; parts: taken ones whose words aren't sent yet; said: what was sent and has had no voice yet
+    const s = cur = { ctl: new AbortController(), id: null, talk: null, none: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
       sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
-    // again: listen once nothing is being read, Talk's own or a summary
-    s.timer = setInterval(() => resume(s), 200);
+    s.timer = setInterval(() => { if (live(s)) clock(s); resume(s); }, 200);
     listen(s);  // still in the click: WebKit wants the first recording there
     follow(s);
     draw(); end.focus();
@@ -67,54 +94,137 @@ export default function (coteam) {
   function close(focus) {
     const s = cur;
     if (!s) return;
-    cur = null; clearInterval(s.timer); stopRec(s); if (s.sound) voice()?.hush(); s.ctl.abort(); if (s.talk) shut(s.talk);
+    cur = null; clearInterval(s.timer); stopRec(s); ears()?.release?.(); if (s.sound) voice()?.hush(); s.ctl.abort(); if (s.talk) shut(s.talk);
     log.replaceChildren(); card.replaceChildren(); card.hidden = true; set(note, ""); draw();
     if (focus) button.focus();
   }
   const shut = talk => coteam.call("close", { talk }).catch(() => {});
-  function resume(s) { if (live(s) && s.again && !s.rec && !s.sound && !voice()?.busy()) listen(s); }
-  function stopRec(s) { const c = s.rec; s.rec = null; c?.abort(); }
+  // Has the mic on whenever it should be: not paused, and not where it would only hear Talk (unless it may be interrupted).
+  function resume(s) {
+    if (!live(s) || s.paused || s.chat) return;
+    const v = voice(), open = beside();
+    if (s.sound && s.said && v?.audible?.()) { s.said = null; draw(); }  // its voice has begun: what was said is answered
+    // what was said and has no voice yet may go on; else a summary being read is waited for.
+    // A mic that can't listen over the voice stays off while anything is to be read: it would hold it
+    const more = s.said || s.parts.length;
+    if (!s.rec && (open ? more || s.sound || !v?.busy() : !s.sound && (more || !s.answering && !v?.busy()))) record(s);
+  }
+  // A recording in which nobody has spoken is let go.
+  function unhear(s) {
+    const r = s.rec;
+    if (r && !r.spoken) { s.rec = null; r.ctl.abort(); }
+  }
+  // Words of speech that were lost: what comes after may be a fragment of it, so no spoken yes for the order on screen.
+  const lose = (s, r) => { if (r?.spoken && s.order) s.order.lost = true; };
+  // Every recording, and what was sent that may still be added to, is given up.
+  function stopRec(s) {
+    const all = [s.rec, ...s.parts];
+    s.rec = null; s.parts = []; s.said = null;
+    for (const r of all) { lose(s, r); r?.ctl.abort(); }
+  }
   // the mic stays off until Listen is pressed (answers from leads are still told); the line says why
   function pause(s, why, link) {
-    stopRec(s); s.paused = why; s.answering = s.again = false;
+    stopRec(s); ears()?.release?.(); s.paused = why; s.answering = false;
     note.replaceChildren(why, ...link ? [" ", h("a", { href: "#/plugins" }, "Open Plugins")] : []);
     draw();
   }
   const needs = (s, what) => pause(s, `Talk needs the ${what} plugin: switch it on on the Plugins page.`, true);
   function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk."); s.chat = true; }
+  // never beside the chat's mic or Conversation
+  function watch(mic) {
+    if (mic && mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }
+  }
 
-  function openTalk(s) {
+  function openTalk(s, again) {
     const p = s.id = (async () => {
-      for (let i = 0; ; i++) try { return (await call("open", {})).talk; } catch (e) {
+      for (let i = 0; ; i++) try {
+        const r = await call("open", { model: model() });
+        // no assistant to talk to: no Talk, and the mic stays shut; only opening the panel again asks again
+        if (r.no_assistant && live(s) && s.id === p) { s.id = null; s.none = true; pause(s, r.no_assistant); }
+        return r.talk;
+      } catch (e) {
         if (i >= 5 || !live(s) || !/isn't running yet|^busy:/.test(e.message)) throw e;  // just switched on: its program is starting
         await sleep(1000);
       }
     })();
-    p.then(talk => { if (!live(s)) shut(talk); else if (s.id === p) s.talk = talk; },
-      e => { if (live(s) && s.id === p) { s.id = null; pause(s, `Talk didn't start: ${e.message}`); } });
+    p.then(talk => {
+      if (!talk) return;
+      if (!live(s)) shut(talk);
+      else if (s.id === p) {
+        s.talk = talk; if (again) line("sys", "", "Talk's program started again: say that again.");
+        draw(); resume(s);  // now it listens
+      }
+    }, e => { if (live(s) && s.id === p) { s.id = null; pause(s, `Talk didn't start: ${e.message}`); } });
   }
+  // Listen at the human's word (Talk was opened, the button, Escape): nothing goes on being read.
   function listen(s) {
+    Object.assign(s, { paused: "", chat: false, answering: false }); set(note, "");
+    voice()?.hush();
+    ears()?.wake?.();  // still in the click, though the first recording waits for `open`
+    watch(ears());  // the chat's mic may start before `open` answers: it pauses Talk then too
+    if (!s.id) openTalk(s);
+    record(s);
+  }
+  function record(s) {
     if (s.rec) return;
     const gone = missing();
     if (gone) return needs(s, gone);
+    if (!s.talk) return;  // not before there is an assistant to talk to
     const mic = ears();
-    if (mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur) chatTook(cur); }); }  // never beside the chat's mic or Conversation
-    Object.assign(s, { paused: "", chat: false, again: false, answering: false, taken: false }); set(note, "");
-    if (!s.id) openTalk(s);
-    // the order's id goes with a spoken yes only if this very order's read-back was spoken to its end before the recording began
-    const o = s.order, read = o?.read, ctl = s.rec = new AbortController();
-    mic.record({ pause: pauseS(), signal: ctl.signal, onTaken: () => { if (s.rec === ctl) { s.taken = true; click(); draw(); } } }).then(
-      text => { if (s.rec !== ctl) return; s.rec = null; s.tries = 0; send(s, text, read && s.order === o ? o.id : undefined); },
-      e => { if (s.rec !== ctl) return; s.rec = null; unheard(s, e); });
+    watch(mic);
+    // spoken: speech has begun; order: the one a spoken yes may send; quiet: nothing of Talk's went on all along; text: its words, once written
+    // a spoken yes sends an order only from a recording that began after its read-back was played to the end
+    const r = s.rec = { ctl: new AbortController(), spoken: false, order: s.order?.read ? s.order : undefined, quiet: true, text: null };
+    mic.record({ pause: pauseS(), signal: r.ctl.signal, keep: true,
+      aside: () => s.sound > 0 && !s.parts.length,  // Talk's own voice isn't held until speech begins
+      onset: () => voice()?.audible?.() ? OVER : undefined,
+      onSpeech: quiet => { if (s.rec === r) spoke(s, r, quiet); },
+      onTaken: () => { if (s.rec === r) { s.rec = null; s.parts.push(r); click(); draw(); resume(s); } },
+    }).then(text => heard(s, r, text), e => unheard(s, r, e));
     draw();
   }
-  function unheard(s, e) {
+  // Speech began in r: what Talk was doing then decides what it is.
+  function spoke(s, r, quiet) {
+    const v = voice(), loud = !!v?.audible?.();
+    r.spoken = true;
+    // already going as the recording began: it may be the end of what was said over the read-back, never a yes
+    // shortcut: the browser's recognition can't tell (no `quiet`) and hears only from when it started, so speech already going then counts
+    // as new; refuse a spoken yes there if the end of something else ever sends an order
+    if (quiet === false) r.order = undefined;
+    if (loud && s.sound) s.said = null;
+    if (s.said || s.parts.length) { if (loud) v.hush(); return draw(); }  // no voice for it yet: the same sentence goes on (flush() joins it)
+    // interrupting: the rest of the answer is dropped; a card stays, its read-back not heard
+    if (loud || s.sound || s.answering) { v?.hush(); newTurn(s); s.answering = false; }
+    draw();
+  }
+  function heard(s, r, text) {
+    if (r.ctl.signal.aborted) return;
+    if (s.rec === r) s.rec = null;
+    r.text = text; if (text) s.tries = 0; else lose(s, r);
+    if (!s.parts.includes(r)) s.parts.push(r);
+    flush(s);
+  }
+  function unheard(s, r, e) {
+    if (r.ctl.signal.aborted) return;
     const gone = missing();
     if (gone) return needs(s, gone);
     if (e.name === "AbortError") return chatTook(s);  // not ours (that is checked above): another recording took the mic
     if (e.name !== "NothingHeard") return pause(s, e.message);
-    if (++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.");
-    s.again = true; draw(); resume(s);
+    // one that ran while Talk thought or spoke (a cough may have cut it short) is no try of the person's
+    // nor one while the assistant looks: the person waits, to answer by voice once told
+    const waiting = Date.now() - Date.parse(s.looking) < LOOK_QUIET;
+    if (r.quiet && !waiting && ++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.");
+    heard(s, r, "");
+  }
+  // What was taken goes as one text, once they are quiet again and all of it is written, with what was sent before it and not yet answered aloud.
+  function flush(s) {
+    const taken = s.rec?.spoken || s.parts.some(p => p.text === null) ? [] : s.parts.splice(0), got = taken.filter(p => p.text);
+    if (!got.length) { draw(); return resume(s); }
+    // an order's id goes along only if it would for every part that had speech, those that came to no words too
+    const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
+    const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
+    if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined);
   }
   function click() {  // the phrase is taken
     try {
@@ -123,7 +233,7 @@ export default function (coteam) {
       o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.1);
     } catch (e) {}
   }
-  function interrupt(s) { voice()?.hush(); stopRec(s); newTurn(s); listen(s); }
+  function interrupt(s) { stopRec(s); newTurn(s); listen(s); }
   // What was on its way for an earlier answer is dropped from now on.
   function newTurn(s) { s.min = s.max + 1; return ++s.turn; }
   // `say` or `order`: the reply's `a` is the new answer's. null: it isn't this Talk's any more.
@@ -141,37 +251,41 @@ export default function (coteam) {
     return r;
   }
   async function send(s, text, order) {
-    const to = s.order?.team_name || s.order?.team, c = coteam.chat();
-    line("you", "You:", text); setOrder(s, null);
+    const to = s.order && whom(s.order), lost = s.order?.lost, c = coteam.chat();
+    const said = line("you", "You:", text); setOrder(s, null);
+    s.said = order ? null : { text, order: undefined, line: said };  // a yes that may send an order is never added to
     const turn = s.turn + 1;
     try {
       const r = await ask(s, "say", { text, team: c.shown ? c.team : undefined, order });
-      if (r && (r.sent !== undefined || to)) line("sys", "", r.sent ? `Order sent${to ? ` to the lead of ${to}` : ""}.` : order ? "Order not sent: it was dropped." : "Order not sent: a spoken yes counts only after it is read to its end.");
+      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : order ? "Order not sent: it was dropped."
+        : lost ? "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
+        : "Order not sent: a spoken yes counts only after it is read to its end.");
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       if (to) line("sys", "", "The order's answer didn't come: look in the lead's chat.");
       if (!s.paused) pause(s, `That didn't reach Talk: ${e.message}`);
     }
-    if (live(s)) draw();
+    if (live(s)) { draw(); resume(s); }
   }
   async function decide(s, yes) {
     const o = s.order;
     if (!o || !live(s)) return;
-    const to = o.team_name || o.team, turn = s.turn + 1;
+    const turn = s.turn + 1;
     setOrder(s, null); stopRec(s); voice()?.hush(); s.paused = ""; set(note, "");
     try {
       const r = await ask(s, "order", { order: o.id, send: yes });
-      if (r) line("sys", "", r.sent ? `Order sent to the lead of ${to}.` : `Order not sent to ${to}.`);
+      if (r) line("sys", "", r.sent ? `Order sent to ${whom(o)}.` : `Order not sent to ${o.team === "assistant" ? "your assistant" : o.team_name || o.team}.`);
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
-      line("err", "", e.message); s.answering = false; s.again = true;
+      line("err", "", e.message); s.answering = false;
     }
     if (live(s)) { draw(); resume(s); }
   }
+  const whom = o => o.team === "assistant" ? "your assistant" : `the lead of ${o.team_name || o.team}`;
   function setOrder(s, o) {
     const had = card.contains?.(document.activeElement);
     s.order = o; card.hidden = !o;
-    card.replaceChildren(...o ? [h("p", null, "To the lead of ", el("b", "", o.team_name || o.team), ":"), el("blockquote", "talk-words", o.text),
+    card.replaceChildren(...o ? [h("p", null, ...o.team === "assistant" ? ["To your assistant:"] : ["To the lead of ", el("b", "", o.team_name || o.team), ":"]), el("blockquote", "talk-words", o.text),
       h("p", { class: "talk-heard" }, o.heard ? `Heard: ${o.heard}` : ""),
       h("div", { class: "talk-acts" }, h("button", { type: "button", class: "primary", onclick: () => decide(s, true) }, "Send"),
         h("button", { type: "button", onclick: () => decide(s, false) }, "Don't send"))] : []);
@@ -179,14 +293,12 @@ export default function (coteam) {
   }
   // The program has another Talk, or none: nothing of this one's answers or orders is left.
   function over(s, why) {
-    stopRec(s); if (s.sound) voice()?.hush(); setOrder(s, null);
-    Object.assign(s, { id: null, talk: null, min: 0, max: 0, answering: false });
+    stopRec(s); ears()?.release?.(); if (s.sound) voice()?.hush(); setOrder(s, null);  // the mic isn't live while Talk reconnects
+    Object.assign(s, { id: null, talk: null, looking: null, min: 0, max: 0, answering: false });
     if (why !== "closed") return pause(s, "Talk was opened in another window. Press Listen to take it back.");
     if (++s.reopens > 3) return pause(s, "Talk's program keeps restarting. Press Listen to try again.");
-    line("sys", "", "Talk's program started again: say that again.");
-    openTalk(s);
-    if (!s.paused) s.again = true;
-    draw();
+    openTalk(s, true);
+    draw(); resume(s);
   }
   // `next`, one at a time, all the while the panel is open.
   async function follow(s) {
@@ -197,14 +309,20 @@ export default function (coteam) {
         const talk = await id;
         if (!talk || s.chat) { await sleep(300); continue; }
         const item = await call("next", { talk }, s.ctl.signal);
+        if (live(s) && s.id === id) { s.looking = item.looking; draw(); }  // at once, though the item may wait
         // not over the chat's conversation, and not before its number says whether it is cut short
-        while (live(s) && s.id === id && (s.chat || unnumbered(s, item))) await sleep(300);
+        // nor while the person goes on speaking: what they add may replace the answer
+        while (live(s) && s.id === id && (s.chat || s.said && (s.rec?.spoken || s.parts.length) || unnumbered(s, item))) await sleep(300);
         bad = 0;
         if (!live(s) || s.id !== id) continue;
         if (item.over) over(s, item.over); else take(s, item);
+        // The next `next` posts a look: after an answer's sentence it waits for the voice, so that going on until then replaces the look
+        const till = Date.now() + VOICE_WAIT;
+        while (item.say && !item.result && live(s) && s.id === id && s.said
+          && (s.rec?.spoken || s.parts.length || s.flying.has(s.turn) || s.sound && Date.now() < till)) await sleep(100);
       } catch (e) {
         if (!live(s)) return;
-        if (s.id === id && !/^busy:/.test(e.message) && ++bad === 3) pause(s, `Talk's program doesn't answer: ${e.message}`);
+        if (s.id === id && !/^busy:/.test(e.message) && ++bad === 3) { s.looking = null; pause(s, `Talk's program doesn't answer: ${e.message}`); }
         await sleep(Math.min(bad || 1, 5) * 1000);
       }
     }
@@ -216,22 +334,30 @@ export default function (coteam) {
     // of an answer that was cut short: below this one's number, or, while this one has none, maybe an open older request's
     if (!it.result && (it.a < s.min || s.told !== s.turn && [...s.flying].some(t => t !== s.turn))) return;
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
-    const who = it.result ? `${it.team_name || it.team}:` : "Talk:";
+    const who = !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
     if (it.order) setOrder(s, it.order);
-    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order); }
+    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
     if (it.error) {
       line("err", who, it.error);
       if (!it.result) return pause(s, "Talk couldn't answer. Press Listen to try again.");
     }
-    if (it.end && !it.result && s.answering) { s.answering = false; s.again = true; }
+    if (it.end && !it.result && s.answering) { s.answering = false; if (!s.sound) s.said = null; }  // an answer with nothing to say
     draw(); resume(s);
   }
-  function speak(s, text, order) {
+  function speak(s, text, order, result) {
     const v = voice();
     if (!v?.say) return needs(s, "Spoken summaries");
+    const said = s.said;
     s.sound++;
-    v.say(text).catch(() => false).then(ok => { if (ok && order) order.read = true; s.sound--; if (live(s)) { draw(); resume(s); } });
+    if (!beside()) unhear(s);  // it would hold the reading
+    v.say(text).catch(() => false).then(ok => {
+      if (ok && order) { order.read = true; unhear(s); }  // what hears from before the end may hold the voice: a new one begins
+      s.sound--;
+      // the answer has had its voice, or can't have one (unless the person holds it back by going on)
+      if (!result && s.said === said && !s.parts.length && !s.rec?.spoken) s.said = null;
+      if (live(s)) { draw(); resume(s); }
+    });
   }
 
   // ---------- keys, the card's setting, what the page tells ----------
@@ -240,11 +366,18 @@ export default function (coteam) {
     e.preventDefault(); interrupt(cur);
   };
   addEventListener("keydown", onKey);
-  const onLeave = () => { if (cur) pause(cur, "The page was left, so the mic is off. Press Listen to go on."); };
+  const onLeave = () => { if (cur && !cur.none) pause(cur, "The page was left, so the mic is off. Press Listen to go on."); };
   addEventListener("pagehide", onLeave);
   coteam.add("settings", h("label", null, "Pause", el("small", "", "Seconds of quiet after which Talk takes what you said."),
     h("input", { type: "number", min: "0.3", max: "5", step: "0.1", value: String(pauseS()),
-      onchange: e => { try { localStorage.setItem(KEY, e.target.value); } catch (x) {} e.target.value = String(pauseS()); } })));
+      onchange: e => { save(KEY, e.target.value); e.target.value = String(pauseS()); } })));
+  coteam.add("settings", h("label", { class: "check hint talk-interrupt" },
+    h("input", { type: "checkbox", checked: saved(INTERRUPT) !== "0", onchange: e => save(INTERRUPT, e.target.checked ? "1" : "0") }),
+    h("span", null, "Interrupt by voice", el("small", "", "Speak while it talks and it stops to listen. Turn it off if it hears itself."))));
+  coteam.add("settings", h("label", { class: "talk-model" }, "Model",
+    el("small", "", "Sonnet is quicker and more exact; Haiku uses less of your limit. Used from the next time you open Talk."),
+    h("select", { onchange: e => save(MODEL, e.target.value) },
+      [["sonnet", "Sonnet (default)"], ["haiku", "Haiku"]].map(([v, name]) => h("option", { value: v, selected: v === model() }, name)))));
   coteam.on("plugins", () => { const gone = missing(); if (cur && gone) needs(cur, gone); });
   coteam.on("off", () => { close(); removeEventListener("keydown", onKey); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
 }
