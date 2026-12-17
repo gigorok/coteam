@@ -58,25 +58,25 @@ NO = {"нет", "отмена", "отмени", "no", "cancel"}
 FILLERS = {"ну", "пожалуйста", "it", "please"}
 NOT = re.compile(r"\b(?:не (?:надо|отправляй(?:те)?|отправляем|отправь(?:те)?|отправить)|don't send)\b")  # each is a no word
 SAY = {
-    "ru": {"read": "Лиду команды «{team}»: {words} Да или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
+    "ru": {"read": "Лиду команды «{team}»{topic}: {words} Да или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
            "late": "Не отправил: не дождался ответа.", "gone": "Не отправил: такой команды больше нет.", "fail": "Не отправил: {why}",
            "one": "По одному поручению за раз: ничего не отправлено.", "bad": "Ничего не отправлено: повторите поручение.",
-           "back": "Лид команды «{team}» ответил, ответ в чате.",
-           "read_member": "{member}, команда «{team}»: {words} Да или нет?", "back_member": "{member}, команда «{team}»: ответ в чате.",
+           "back": "Лид команды «{team}» ответил, ответ в чате.", "topic": ", тема «{}»",
+           "read_member": "{member}, команда «{team}»{topic}: {words} Да или нет?", "back_member": "{member}, команда «{team}»: ответ в чате.",
            "gone_member": "Не отправил: этого участника больше нет.",
-           "read_assistant": "Ассистенту: {words} Да или нет?", "back_assistant": "Ассистент ответил, ответ в чате.",
+           "read_assistant": "Ассистенту{topic}: {words} Да или нет?", "back_assistant": "Ассистент ответил, ответ в чате.",
            "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant вверху списка команд.",
            "archived": "Ничего не отправлено: ассистент в архиве. Нажмите Restore на нём в разделе Archived.",
            "unreadable": "Ничего не отправлено: ассистент есть, но его файлы не читаются. Посмотрите на него в списке команд.",
            "look": "Сейчас посмотрю.", "waits": "Ассистент занят: вопрос подождёт.",
            "looks": "Уже смотрю три вопроса: спросите, когда отвечу.", "nolook": "Ассистент не ответил на вопрос, посмотрите в его чате."},
-    "en": {"read": "To the lead of {team}: {words} Yes or no?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
+    "en": {"read": "To the lead of {team}{topic}: {words} Yes or no?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
            "late": "Not sent: no answer in time.", "gone": "Not sent: that team is gone.", "fail": "Not sent: {why}",
            "one": "One order at a time: nothing is sent.", "bad": "Nothing is sent: say the order again.",
-           "back": "The lead of {team} has answered; it is in the chat.",
-           "read_member": "{member} in {team}: {words} Yes or no?", "back_member": "{member} in {team} has answered; it is in the chat.",
+           "back": "The lead of {team} has answered; it is in the chat.", "topic": ", topic {}",
+           "read_member": "{member} in {team}{topic}: {words} Yes or no?", "back_member": "{member} in {team} has answered; it is in the chat.",
            "gone_member": "Not sent: that member is gone.",
-           "read_assistant": "To your assistant: {words} Yes or no?", "back_assistant": "Your assistant has answered; it is in the chat.",
+           "read_assistant": "To your assistant{topic}: {words} Yes or no?", "back_assistant": "Your assistant has answered; it is in the chat.",
            "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.",
            "archived": "Nothing is sent: the assistant is archived. Press Restore on it under Archived.",
            "unreadable": "Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.",
@@ -412,7 +412,8 @@ class Talk:
         self.order = None  # the one waiting for its yes
         self.pending = None  # a look's job, not posted until the `next` after the one that gave its "Let me look" (given)
         self.news = False  # a look has been posted: `next` says so at once
-        self.handed, self.cursor, self.polled = set(), None, 0  # (team, member) given an order, and where the feed is read from (None: nothing sent)
+        self.handed, self.cursor, self.polled = set(), None, 0  # teams whose lead was given an order, and where the feed is read from (None: nothing sent)
+        self.ordered = set()  # (team, member, turn id) of orders to other members: only that turn is told
         self.looks = {}  # {turn id: since when} of the questions the assistant has not answered yet
         self.looked = set()  # the turn ids of all looks, answered ones too: what the feed has of them is a look's result
         self.history, self.notes = deque(maxlen=KEEP), []
@@ -543,7 +544,7 @@ class Talk:
 
     def send(self, order, a, talk):
         """The order, which the human has said yes to, to its receiver. True once coteam has taken it."""
-        key, why = "sent", ""
+        key, why, turn = "sent", "", None
         with self.cv:
             self.sending += 1  # the lead's answer can be in the feed before coteam has replied, and its team not yet in `handed`
         try:
@@ -559,15 +560,18 @@ class Talk:
                 self.mark_feed(talk)
                 # the assistant asks before it sends anything on, so it gets plugin.json's turn note: the person has confirmed this
                 mark = {"plugins": {"talk": {"order": "yes"}}, "said": order["said"]} if (order["team"], order["member"]) == (ASSISTANT, "lead") else {}
-                topic = {"topic": order["topic"]} if order["topic"] else {}
-                self.api("/api/say", {"team": order["team"], "name": order["member"], "text": order["text"], "via": "talk", **topic, **mark})  # no word more than read back
+                topic = {"topic": order["topic"], "fixed": True} if order["topic"] else {}  # fixed: the member doesn't file it elsewhere
+                turn = self.api("/api/say", {"team": order["team"], "name": order["member"], "text": order["text"], "via": "talk", **topic, **mark}).get("turn")  # no word more than read back
         except Exception as e:  # whatever it was: `sending` must come down, or no result is ever told
             key, why = "fail", str(e)
         with self.cv:
             self.sending -= 1
             if talk == self.id:
                 if key == "sent":
-                    self.handed.add((order["team"], order["member"]))
+                    if order["member"] == "lead":  # a lead often answers later, after their members: all of theirs is told
+                        self.handed.add(order["team"])
+                    elif turn:
+                        self.ordered.add((order["team"], order["member"], turn))
                     self.notes.append(f"The order to {'team ' * (order['member'] == 'lead')}{to_whom(order)} was sent.")
                     self.remember(False, f"order sent to {to_whom(order)}: {clip(order['text'], ORDER_MAX)}")
                 else:
@@ -666,7 +670,7 @@ class Talk:
                     return self.looking()
                 if now >= end:  # before another poll: slow ones would keep this `next` past its time
                     return self.looking()
-                if not ((self.handed or self.looked) and quiet and not self.results and now - self.polled >= POLL):
+                if not ((self.handed or self.ordered or self.looked) and quiet and not self.results and now - self.polled >= POLL):
                     self.cv.wait(min(POLL, end - now))
                     continue
                 self.polled, cursor = now, self.cursor
@@ -695,8 +699,8 @@ class Talk:
             by = {}
             for i in items:
                 tid, member = i.get("team"), i.get("member")
-                ours = (tid, member) in self.handed or tid == ASSISTANT and member == "lead" and i.get("turn") in self.looked
-                if ours and i.get("kind") in ("answer", "needs"):
+                ours = member == "lead" and (tid in self.handed or tid == ASSISTANT and i.get("turn") in self.looked)
+                if (ours or (tid, member, i.get("turn")) in self.ordered) and i.get("kind") in ("answer", "needs"):
                     t = by.setdefault((tid, member, i.get("turn")), {"name": str(i.get("team_name") or tid), "texts": [], "spoken": [],
                                                                      "who": {} if member == "lead" else {"member": str(i.get("display") or member)}})
                     if i["kind"] == "answer":
@@ -764,7 +768,7 @@ class Talk:
         lines = [f'{who}: {clip(text, n, n * 2 // 3)}' for i, (who, text) in enumerate(got) for n in [OPEN_LAST if i == last else OPEN_CHARS]]
         head = (f'team id={team["id"]} name="{clip(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{clip(m.get("display", m["name"]), 40)}"'
                 + (f', topic "{clip(name, 60)}"' if topic else ""))
-        return {"team": team["id"], "member": m["name"], "topic": topic or None, "label": label, "data": "\n".join([head, *lines]),
+        return {"team": team["id"], "member": m["name"], "topic": topic or None, "topic_name": name, "label": label, "data": "\n".join([head, *lines]),
                 "line": f'open on the screen: team {team["id"]}, member {m["name"]}' + (f", topic {clip(name, 60)}" if topic else "")}
 
     # the worker
@@ -895,12 +899,16 @@ class Talk:
             self.order = {"id": secrets.token_hex(4), "team": team_id, "team_name": str(team.get("name") or team_id), "member": member,
                           "text": words, "heard": job["heard"], "lang": self.lang, "until": None, "session": who.get("session"),
                           "topic": opened["topic"] if here else None, "said": job["before"]}
+            topic = " ".join(str(opened["topic_name"]).split()) if here and opened["topic"] else ""
             end = "" if words[-1] in ".!?…" else "."
             shown = {k: self.order[k] for k in ("id", "team", "team_name", "text", "heard")}
             if member != "lead":
                 shown.update(member=member, member_name=name)
+            if topic:
+                shown["topic_name"] = topic
             key = "read_member" if member != "lead" else "read_assistant" if team_id == ASSISTANT else "read"
-            self.out.append({"a": job["a"], "say": SAY[self.lang][key].format(team=self.order["team_name"], member=name, words=words + end), "order": shown})
+            self.out.append({"a": job["a"], "say": SAY[self.lang][key].format(team=self.order["team_name"], member=name, words=words + end,
+                                                                      topic=SAY[self.lang]["topic"].format(topic) if topic else ""), "order": shown})
             self.cv.notify_all()
             return
         self.answer(job["a"], job["talk"], key, end=False)

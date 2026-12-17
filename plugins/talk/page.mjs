@@ -280,7 +280,7 @@ export default function (coteam) {
     setOrder(s, null); stopRec(s); voice()?.hush(); s.paused = ""; set(note, "");
     try {
       const r = await ask(s, "order", { order: o.id, send: yes });
-      if (r) line("sys", "", r.sent ? `Order sent to ${whom(o)}.` : `Order not sent to ${o.member ? whom(o) : o.team === "assistant" ? "your assistant" : o.team_name || o.team}.`);
+      if (r) line("sys", "", r.sent ? `Order sent to ${whom(o)}.` : `Order not sent to ${o.member ? whom(o) : (o.team === "assistant" ? "your assistant" : o.team_name || o.team) + inTopic(o)}.`);
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       line("err", "", e.message); s.answering = false;
@@ -288,12 +288,14 @@ export default function (coteam) {
     if (live(s)) { draw(); resume(s); }
   }
   // member: only for one who isn't the team's lead
-  const whom = o => o.member ? `${o.member_name || o.member} in ${o.team_name || o.team}` : o.team === "assistant" ? "your assistant" : `the lead of ${o.team_name || o.team}`;
+  const inTopic = o => o.topic_name ? `, topic ${o.topic_name}` : "";
+  const whom = o => (o.member ? `${o.member_name || o.member} in ${o.team_name || o.team}` : o.team === "assistant" ? "your assistant" : `the lead of ${o.team_name || o.team}`) + inTopic(o);
   function setOrder(s, o) {
     const had = card.contains?.(document.activeElement);
     s.order = o; card.hidden = !o;
-    card.replaceChildren(...o ? [h("p", null, ...o.member ? ["To ", el("b", "", o.member_name || o.member), " in ", el("b", "", o.team_name || o.team), ":"]
-        : o.team === "assistant" ? ["To your assistant:"] : ["To the lead of ", el("b", "", o.team_name || o.team), ":"]), el("blockquote", "talk-words", o.text),
+    card.replaceChildren(...o ? [h("p", null, ...o.member ? ["To ", el("b", "", o.member_name || o.member), " in ", el("b", "", o.team_name || o.team)]
+        : o.team === "assistant" ? ["To your assistant"] : ["To the lead of ", el("b", "", o.team_name || o.team)],
+        ...o.topic_name ? [", topic ", el("b", "", o.topic_name)] : [], ":"), el("blockquote", "talk-words", o.text),
       h("p", { class: "talk-heard" }, o.heard ? `Heard: ${o.heard}` : ""),
       h("div", { class: "talk-acts" }, h("button", { type: "button", class: "primary", onclick: () => decide(s, true) }, "Send"),
         h("button", { type: "button", onclick: () => decide(s, false) }, "Don't send"))] : []);

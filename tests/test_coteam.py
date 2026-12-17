@@ -9208,12 +9208,14 @@ on("rita", "abc"); await speech(); const first = await taken(); on("bob"); await
 out.clicked = said();
 // more of the same sentence: the first part's chat
 await speech(); await words(await taken(), "and the docs"); out.more = said();
-await push({ a: 2, say: "To rita in Website: Yes. Yes or no?", order: { ...order, member: "rita", member_name: "Rita" } }, { a: 2, end: true }); await sayDone();
+await push({ a: 2, say: "To rita in Website: Yes. Yes or no?", order: { ...order, member: "rita", member_name: "Rita", topic_name: "Release" } }, { a: 2, end: true }); await sayDone();
 out.card = textOf(card()).split("Heard")[0];
 btn("Send").onclick(); await settle(); out.sent = log().at(-1);
 await push({ a: 3, end: true }); await fire(); await push({ a: 3, say: "Yes or no?", order: { ...order, member: "rita", member_name: "Rita" } });
 btn("Don't send").onclick(); await settle(); out.not = log().at(-1);
-await push({ a: 4, end: true }); await fire(); await push({ a: 9, say: "Done.", result: true, team: "website", team_name: "Website", member_name: "Rita" });
+await push({ a: 4, end: true }); await fire(); await push({ a: 4, say: "Yes or no?", order: { ...order, topic_name: "Release" } });
+out.lead = textOf(card()).split("Heard")[0]; btn("Don't send").onclick(); await settle(); out.lead_not = log().at(-1);
+await push({ a: 5, end: true }); await fire(); await push({ a: 9, say: "Done.", result: true, team: "website", team_name: "Website", member_name: "Rita" });
 out.result = log().at(-1);
 on("rita", null, false); await hear("hello"); out.hidden = said()[1];
 console.log(JSON.stringify(out));
@@ -9222,8 +9224,10 @@ process.exit(0);
         rita = {"team": "website", "member": "rita", "topic": "abc"}
         self.assertEqual(out["clicked"], ["yes", rita])
         self.assertEqual(out["more"], ["yes and the docs", rita])
-        self.assertEqual(out["card"], "To Rita in Website:Fix the footer.")
-        self.assertEqual(out["sent"], "Order sent to Rita in Website.")
+        self.assertEqual(out["card"], "To Rita in Website, topic Release:Fix the footer.")
+        self.assertEqual(out["sent"], "Order sent to Rita in Website, topic Release.")
+        self.assertEqual(out["lead"], "To the lead of Website, topic Release:Fix the footer.")
+        self.assertEqual(out["lead_not"], "Order not sent to Website, topic Release.")
         self.assertEqual(out["not"], "Order not sent to Rita in Website.")
         self.assertEqual(out["result"], "Rita in Website: Done.")
         self.assertEqual(out["hidden"], {})
@@ -17588,7 +17592,7 @@ console.log(JSON.stringify(out));
         pages.append([item("answer", "a", summary="One."), item("needs", "a"),  # its sentences say what it needs
                       item("answer", "b", summary="Two."), item("answer", "b"),  # one without: retold, both
                       item("needs", "c"), item("answer", "d", team="web", summary="Not the assistant's.")])
-        talk.handed, talk.cursor = {("assistant", "lead"), ("web", "lead")}, 0
+        talk.handed, talk.cursor = {"assistant", "web"}, 0
         talk.poll(tid, 0)
         self.assertEqual([j.get("words") for j in talk.results], ["One.", None, None, None])
 
@@ -17653,8 +17657,8 @@ console.log(JSON.stringify(out));
         self.assertIn('<open>\nteam id=main name="main", member id=rita name="rita", topic "Release"\nPerson: Merge the docs branch?\nMember: echo: Merge the docs branch?', content)
         self.assertLess(content.index("</open>"), content.index("<heard>"))
         back = next(i for i in items if "order" in i)
-        self.assertEqual(back["say"], "rita in main: Yes, merge the docs branch. Yes or no?")
-        self.assertEqual((back["order"]["member"], back["order"]["member_name"]), ("rita", "rita"))
+        self.assertEqual(back["say"], "rita in main, topic Release: Yes, merge the docs branch. Yes or no?")
+        self.assertEqual([back["order"][k] for k in ("member", "member_name", "topic_name")], ["rita", "rita", "Release"])
         self.assertTrue(self.heard("yes", order=back["order"]["id"])[0]["sent"])
         result = self.listen(result=True)
         self.assertEqual({(i["result"], i["team"], i["member_name"]) for i in result}, {(True, "main", "rita")})
@@ -17663,6 +17667,17 @@ console.log(JSON.stringify(out));
         entry = [e for e in map(json.loads, p.read_text().splitlines()) if e.get("incoming") and e["from"] == "you"][-1]
         self.assertEqual((entry["text"], entry["topic"], entry["via"]), ("Yes, merge the docs branch", topic, "talk"))
         self.assertEqual(self.orders_in(), [])  # not the lead
+        # the lead's chat open in a topic of its own: named too, in the language spoken
+        topic = json.loads(self.web("/api/topic", {"team": "main", "member": "lead", "name": "Docs"})[2])["id"]
+        _, items = self.heard("ORDER:main:ship it", team="main", member="lead", topic=topic)
+        back = next(i for i in items if "order" in i)
+        self.assertEqual((back["say"], back["order"]["topic_name"]), ("To the lead of main, topic Docs: ship it. Yes or no?", "Docs"))
+        _, items = self.heard("ORDER:main:выкатывай", team="main", member="lead", topic=topic)
+        self.assertIn("Лиду команды «main», тема «Docs»: выкатывай. Да или нет?", self.said(items))
+        _, items = self.heard("ORDER:main:ship it", team="main", member="lead")
+        back = next(i for i in items if "order" in i)
+        self.assertNotIn("topic_name", back["order"])
+        self.assertEqual(back["say"], "To the lead of main: ship it. Yes or no?")
 
     def test_talk_tells_the_assistant_which_chat_was_open(self):
         self.talk_on()
@@ -17873,7 +17888,7 @@ console.log(JSON.stringify(out));
             return {"next": 0, "items": []}
         m, talk, tid = self.talk_module(slow)
         m.WAIT, m.POLL = 0.1, 0.01
-        talk.handed, talk.cursor = {("web", "lead")}, 0
+        talk.handed, talk.cursor = {"web"}, 0
         waiting = threading.Thread(target=talk.next, args=({"talk": tid},), daemon=True)
         waiting.start()
         waiting.join(5)
@@ -17888,7 +17903,7 @@ console.log(JSON.stringify(out));
             return {"next": 1, "items": [done]}
         _, talk, tid = self.talk_module(overlapped)
         polls.clear()
-        talk.handed, talk.cursor = {("web", "lead")}, 0
+        talk.handed, talk.cursor = {"web"}, 0
         talk.poll(tid, 0)
         self.assertEqual((len(talk.results), talk.cursor), (1, 1))
 
@@ -18151,7 +18166,7 @@ console.log(JSON.stringify(out));
         _, talk, tid = self.talk_module(lambda path, body=None: feed if "plugin-feed" in path else {"teams": []})
 
         def ask(content, on_text):
-            talk.handed, talk.cursor = {("web", "lead")}, 0
+            talk.handed, talk.cursor = {"web"}, 0
             talk.poll(tid, 0)  # a poll comes back while the talker answers
             talk.order = {"id": "o", "team": "web", "member": "lead", "lang": "en", "until": -1}
             talk.next({"talk": tid})  # and an order lapses
@@ -18175,16 +18190,41 @@ console.log(JSON.stringify(out));
                 return {}
             return {"next": 7, "items": [{"team": "api", "member": "lead", "kind": "answer", "text": "done"}]}
         m, talk, tid = self.talk_module(api)
-        talk.handed, talk.cursor = {("web", "lead")}, 3  # another team was given work before
+        talk.handed, talk.cursor = {"web"}, 3  # another team was given work before
         order = {"team": "api", "member": "lead", "session": None, "topic": None, "text": "go", "heard": "go", "lang": "en"}
         fail.append(True)
         self.assertFalse(talk.send(order, 1, tid))
-        self.assertEqual((talk.handed, talk.cursor), ({("web", "lead")}, 3))
+        self.assertEqual((talk.handed, talk.cursor), ({"web"}, 3))
         fail.clear()
         self.assertTrue(talk.send(order, 2, tid))
         self.assertEqual((talk.cursor, list(talk.results)), (3, []))  # not read past while unresolved
         talk.poll(tid, talk.cursor)
         self.assertEqual([j["result"] for j in talk.results], ["api"])
+
+    def test_talk_tells_of_a_member_only_the_turn_it_ordered(self):
+        sent = []
+        item = lambda member, turn, text: {"team": "web", "member": member, "turn": turn, "kind": "answer", "text": text}
+
+        def api(path, body=None):
+            if path == "/api/overview":
+                return {"teams": [{"id": "web", "members": [{"name": "lead"}, {"name": "rita"}]}]}
+            if body:
+                sent.append(body)
+                talk.poll(tid, talk.cursor)  # answered before coteam's reply to the order is here
+                return {"turn": "t1"}
+            return {"next": 9, "items": [item("rita", "t0", "typed before"), item("rita", "t1", "the order's"),
+                                         item("rita", None, "nobody's"), item("lead", "t2", "not ordered")]}
+        _, talk, tid = self.talk_module(api)
+        talk.cursor = 3
+        order = {"team": "web", "member": "rita", "session": None, "topic": "abc", "text": "go", "heard": "go", "lang": "en"}
+        self.assertTrue(talk.send(order, 1, tid))
+        self.assertEqual((sent[0]["topic"], sent[0]["fixed"]), ("abc", True))  # the member doesn't file it elsewhere
+        self.assertEqual((talk.handed, talk.cursor, list(talk.results)), (set(), 3, []))
+        talk.poll(tid, talk.cursor)
+        self.assertEqual([j["text"] for j in talk.results], ["the order's"])
+        talk.send({**order, "member": "lead", "topic": None}, 2, tid)
+        self.assertNotIn("fixed", sent[1])
+        self.assertEqual(talk.handed, {"web"})
 
     def test_talk_reads_the_feed_from_before_its_first_order(self):
         def overview():
@@ -18210,7 +18250,7 @@ console.log(JSON.stringify(out));
                 return {"next": end[0]}
             _, talk, tid = self.talk_module(api)
             self.assertTrue(talk.send(order("web"), 1, tid))
-            self.assertEqual((talk.handed, talk.cursor), ({("web", "lead"), ("api", "lead")}, 3), when)
+            self.assertEqual((talk.handed, talk.cursor), ({"web", "api"}, 3), when)
 
         def reopened(path, body=None):
             if path == "/api/overview" or body:

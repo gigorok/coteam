@@ -28,6 +28,8 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - **Talk knows which chat you have open** as you begin to speak (team, member, topic): "yes, agreed" or "the second one" is about it, and
   an answer to its question goes to that member, into that topic, not only to a lead: "rita in Website: … Yes or no?". Name another team,
   person or matter and the open chat doesn't count; where it could be either, Talk asks. Other pages than a chat tell it nothing.
+  An order into a topic names it ("rita in Website, topic Release: … Yes or no?") and stays there. Of a member who isn't a lead, only the
+  answer to the order is told; of a lead, what it answers from then on.
 - It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
@@ -126,11 +128,11 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{}` | nothing yet, call again |
 | `{"looking": "<ISO time, UTC>"}` | nothing yet, and a look is out: since then (the oldest one, if several) |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
-| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard", "member"?, "member_name"?}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. `member`, `member_name`: only where it goes to a member who isn't the lead. Keep `id` for `say`/`order` |
+| `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard", "member"?, "member_name"?, "topic_name"?}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. `member`, `member_name`: only where it goes to a member who isn't the lead. `topic_name`: only where it goes into a topic; show it with whom. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Talk's model failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
-| any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you; with `"member_name"`, a member's |
+| any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you; with `"member_name"`, a member's to the order it was given |
 | a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted |
 
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
