@@ -111,6 +111,7 @@ export default function (coteam) {
   function heard(me, text) {
     if (mic === me) { mic = null; drawMic(); }
     if (me.lent) return text ? me.lent.resolve(text) : me.lent.reject(fault("NothingHeard", MIC_ERRORS["no-speech"]));
+    if (text === null) fail(MIC_ERRORS["no-speech"]);
     if (!text) return unmic();  // nothing said ends a conversation; what was heard stays in the box, unsent
     showHeard(me, text);
     coteam.submit();
@@ -173,7 +174,8 @@ export default function (coteam) {
         const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }), lent?.keep ? Math.max(0, (first - began) / 1000 - LEAD, (still - began) / 1000) : 0);
         if (me.off) return "";  // cancelled: not sent
         const lang = micLang(), prompt = (lent?.prompt?.(lang) || coteam.members().join(", ")).slice(0, 500);  // so it spells names right
-        return (await coteam.call("transcribe", { audio, lang, prompt })).text.trim();
+        const r = await coteam.call("transcribe", { audio, lang, prompt });
+        return r.dropped ? null : r.text.trim();  // null: the program threw it away, which the button says
       };
       rec.onerror = lost;
       stream.getTracks().forEach(t => { t.onended = lost; });  // unplugged, or taken away

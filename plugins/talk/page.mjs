@@ -222,7 +222,7 @@ export default function (coteam) {
     // a sound with no words cut the read-back short: it is read once more, so that a yes can count
     const o = s.order;
     // read again from the start, it is asked anew: a yes after that is to it
-    if (!text && r.cut && o && !o.read && !o.again && !s.paused && !s.answering && !s.parts.length) { o.again = true; o.lost = false; speak(s, o.say, o); draw(); }
+    if (!text && r.cut && o && !o.read && !o.again && !s.paused && !s.answering && !s.parts.length) { o.again = true; o.lost = false; voice()?.hush(); speak(s, o.say, o); draw(); }
   }
   function unheard(s, r, e) {
     if (r.ctl.signal.aborted) return;

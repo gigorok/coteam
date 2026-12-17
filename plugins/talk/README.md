@@ -88,7 +88,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   then (archived and restored, or made anew under the same id) is not sent.
 - An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): passed on by voice
   without a read-back, so it may be misheard; the whole phrase as heard goes with it, as data, and wins over the message's wording. So it
-  does its own work at once and takes it as your answer where it or a team had asked, but asks first where the two differ, what was heard
+  does its own work at once and takes it as your answer where it or a team had asked, but asks first where the two differ in meaning (not just in wording or a name's spelling), what was heard
   looks cut off, or the words don't fit.
 - **What the assistant is told of the talk:** with an order to it or a look, your last three phrases before it and the orders sent meanwhile (not
   what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show

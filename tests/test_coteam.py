@@ -8725,6 +8725,7 @@ await start(); run(0, 8000); out.silence = [!!tick]; run(0, 100); await done(); 
 await start(); run(0.2, 60000); out.longest = [!!tick]; run(0.2, 100); await done(); out.longest.push(counts()[0]); cleanup();
 const failing = async answer => { await start(); reply = answer; box = "kept"; run(0.2, 100); run(0, 2000); await done(); return counts(); };
 out.empty = await failing(async () => ({ text: " " }));
+out.invented = [errNode.textContent, await failing(async () => ({ text: "", dropped: true })), errNode.textContent];
 out.broken = [await failing(async () => { throw new Error("whisper failed: OSError"); }), errNode.textContent];
 let free; await start(); reply = () => new Promise(ok => free = ok); box = "kept"; run(0.2, 100); run(0, 2000); await settle();
 out.late = [noteText()]; leave(); free({ text: "late" }); await done(); out.late.push(counts());
@@ -8783,6 +8784,7 @@ console.log(JSON.stringify(out));
          'silence': [True, [0, [], '', '', False, True]],
          'longest': [True, 1],
          'empty': [1, [], 'kept', '', False, True],
+         'invented': ['', [1, [], 'kept', '', False, True], "Didn't hear anything."],
          'broken': [[1, [], 'kept', '', False, True], 'whisper failed: OSError'],
          'late': ['Transcribing…', [1, [], 'kept', '', False, True]],
          'asked': [0, [0, [], 'kept', '', False, True]],
@@ -9390,6 +9392,9 @@ await sayDone(); says.length = 0; await hear("yes"); out.yes = named("say").at(-
 // cut a second time, it stays cut: the yes goes without the order, and the program asks again
 await push({ a: 4, end: true }); await fire(); await sayDone(); says.length = 0;
 await offer(4); await noise(); await noise(); out.once = says.length; await hear("yes"); out.cutYes = [named("say").at(-1).order ?? null, named("say").at(-1).read ?? null];
+// a voice that takes over 15 s to start, and a wordless sound before it does: the read-back waiting is dropped, so it isn't queued twice
+await push({ a: 5, end: true }); await fire(); await sayDone(); await hear("and them"); says.length = 0;
+await offer(6); const clock = Date.now; Date.now = () => clock() + 20000; await fire(); await fire(); Date.now = clock; hushed = sound.hushed; await speech(); await nothing(); out.slow = [says.map(x => x.text), sound.hushed - hushed];
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -9397,6 +9402,7 @@ process.exit(0);
         self.assertEqual(out["over"], {"level": 0.025, "ticks": 3})  # louder and longer over its own voice
         self.assertTrue(out["aside"])  # and the recording doesn't hold that voice back
         self.assertEqual(out["cut"], [1, "Listening…"])
+        self.assertEqual(out["slow"], [["Yes or no?", "Yes or no?"], 1])
         self.assertEqual(out["rest"], 1)
         self.assertEqual(out["said"], ["tell me everything", "shorter"])
         self.assertEqual((out["again"], out["nothing"]), (["Yes or no?", "Yes or no?"], ["Speaking", "", 1]))
@@ -10262,7 +10268,8 @@ sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Пр�
                               ("Субтитры сделал DimaTorzok", ""), ("ДИНАМИЧНАЯ МУЗЫКА", ""), ("Продолжение следует... Спасибо за просмотр!", ""),
                               ("Продолжение следует в пятницу.", "Продолжение следует в пятницу."), ("Напиши: продолжение следует", "Напиши: продолжение следует"),
                               ("Динамичная музыка", "Динамичная музыка"), ("Субтитры сделал я", "Субтитры сделал я")):
-            self.assertEqual(ask(prompt="SAY:" + printed), (200, {"text": text}), printed)
+            made_up = not text and "[" not in printed  # not the markers: an invented phrase, which the page is told of
+            self.assertEqual(ask(prompt="SAY:" + printed), (200, {"text": text, **({"dropped": True} if made_up else {})}), printed)
         before = len(ran())
         for kw, why in [({"audio": "not base64!"}, "base64"), ({"audio": None}, "base64"), ({"audio": 7}, "base64"), ({"audio": "ёё"}, "base64"),
                         ({"audio": ""}, "WAV"), ({"audio": b64(b"OggS" + wav[4:])}, "WAV"), ({"audio": b64(b"RIFF\x04\0\0\0AVI data")}, "WAV"),
@@ -11454,12 +11461,13 @@ exec(compile(code, "silero", "exec"), {})
         self.coteam("new-team", "Assistant")
         del tg.sent[:]
         # other teams work and need the human: that they are needed goes to the phone, their answers don't
-        self.coteam("--team", "main", "say", "lead", "STATUS[Needs you: merge it]")
+        need = "merge it" + " x" * 400
+        self.coteam("--team", "main", "say", "lead", f"STATUS[Needs you: {need}]")
         self.coteam("--team", "main", "say", "rita", "work")
         self.wait_for(lambda: len(self.get_api("/api/plugin-feed?id=telegram&after=0")["items"]) == 3, "their news")
         self.wait_for(lambda: tg.sent, "the other team's need")
         name = next(i for i in self.get_api("/api/plugin-feed?id=telegram&after=0")["items"] if i["kind"] == "needs")["team_name"]
-        self.assertEqual([x["text"] for x in tg.sent], [f"{name} needs you: merge it"])
+        self.assertEqual([x["text"] for x in tg.sent], [f"{name} needs you: {need}"])
         del tg.sent[:]
         # written on the phone, in a topic of an earlier version or in none: the assistant's lead has it as the human's
         written = [write("from the phone"), write("from an old topic", thread=7)]
@@ -11471,7 +11479,8 @@ exec(compile(code, "silero", "exec"), {})
         self.assertEqual([c[1]["message_id"] for c in tg.method("setMessageReaction")], written)
         # what the first one answers went along with it, as data beside the words; the second had nothing to take
         first, second = (next(c["prompt"] for c in self.calls_list() if c["prompt"].startswith(t)) for t in ("from the phone", "from an old topic"))
-        self.assertTrue(first.endswith(f"with its team.\n- team main ({name}) needs you: merge it]"), first)
+        line = f"team main ({name}) needs you: {need}"
+        self.assertTrue(first.endswith(f"with its team.\n- {line[:600]}]"), first)  # an agent's need goes on clipped
         self.assertIn("[coteam: said in Talk or sent to their phone before the message above", first)
         self.assertNotIn("merge it", second)
         got = [e for e in self.get_api("/api/log/lead?team=assistant")["entries"] if e.get("via")]

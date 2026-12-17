@@ -2,7 +2,8 @@
 """Voice input: one program per call, run by coteam as `python -I server.py <call>` (see design/plugins/PLAN.md section 2).
 stdin: one line of JSON, {"settings": {"bin", "model"}, "args": {...}}. stdout: the reply. An error is exit 1 with one readable line
 on stderr. Imports nothing from coteam. Call `transcribe`: args audio (a base64 16 kHz mono WAV), lang ("ru-RU"; whisper gets "ru")
-and prompt (optional, up to 500 characters); replies {"text": ...}, "" where nobody speaks. Runs whisper.cpp on this machine."""
+and prompt (optional, up to 500 characters); replies {"text": ...}, "" where nobody speaks
+(with "dropped": true where it was a phrase Whisper invents). Runs whisper.cpp on this machine."""
 import base64
 import binascii
 import json
@@ -62,7 +63,9 @@ def transcribe(settings, args):
         except (OSError, subprocess.SubprocessError) as e:
             fail(f"whisper failed: {type(e).__name__}")
     text = " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
-    return {"text": "" if INVENTED.fullmatch(text) or CAPTION.fullmatch(text) else text}
+    if INVENTED.fullmatch(text) or CAPTION.fullmatch(text):
+        return {"text": "", "dropped": True}  # the mic button says nothing was heard: it may have been said
+    return {"text": text}
 
 
 def main():
