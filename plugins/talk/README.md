@@ -33,9 +33,12 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
-  A yes begun over the reading, even over its last word, sends nothing, and so does one so close after it that the mic heard no quiet
-  first (the browser's recognition can't tell: it judges only by what it hears after the reading). Neither does one that follows something you said which came to no
-  words (a cough, noise, a failed transcription): what follows may be only the end of it.
+  A yes is “да”, “да, отправляй”, “согласен”, “подтверждаю”, “yes”, “send it” and the like, with nothing else in it.
+- A yes that comes at the wrong moment or isn't clear loses nothing: one begun over the reading, even over its last word, or so close
+  after it that the mic heard no quiet first, or “да, согласен, отправь это уже”, “хорошо”, “да?”. Nothing is sent, the order stays, and
+  Talk asks again (“Отправить или нет?”; the whole order where you haven't heard it to its end yet). Then say yes. A **no** drops it, and
+  so does anything about something else or a change to it, which is answered as usual. A cough or noise costs nothing; one that cut the
+  reading short has it read once more.
 - After hearing nothing twice the mic goes off; the answer to an order is still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
@@ -93,7 +96,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | Call | Args | Reply |
 |---|---|---|
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
-| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?}` | `{"a": n, "sent"?: bool, "unclear"?: true}` |
+| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?}` | `{"a": n, "sent"?: bool, "kept"?: true}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
 | `close` | `{"talk"}` | `{}` |
@@ -109,11 +112,17 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic`: the chat on
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. `order`: the id of the order on screen, **only if, for this very order, the
   read-back was spoken to its end before the recording of that speech began**, that recording heard quiet before the speech (Whisper's;
-  the browser's recognition can't tell), and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
-  scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
+  the browser's recognition can't tell), and no speech has been given up unwritten since (**Listen**, Escape or a pause dropped it, or it
+  couldn't be written; a sound with no words is not speech). Words only on screen don't count (a long order can be cut by its
+  scroll box): the Send button is the way then. A yes without `order` sends nothing. `read`: the id of the order on screen if its
+  read-back, or the short question after it, was spoken to its end, whether or not this speech may send it. Returns at once; the answer
+  comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
-- A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `unclear` says that `order` named it and the phrase was neither a yes nor a no. `sent` is there when an order was
-  waiting.
+- A `say` or `order` call takes the waiting order: hide its buttons then. `sent` is there when an order was waiting. `kept`: nothing
+  was sent and the order still waits, because the phrase was close to a yes (`YES` or `AGREE` words and nothing that changes it) but
+  can't count: no `order` with it, or not a clean yes. The next items are its question again, with the same `order` (show the card anew):
+  `"Отправить или нет?"` / `"Send it or not?"` once any `say` has carried `read` for it, else the whole read-back. Its two minutes start
+  anew with that question. Every other phrase that isn't the yes ends the order.
 - **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
   **The `next` after the one that gave a look's sentence posts the look**, so don't call it while the person goes on with what they just

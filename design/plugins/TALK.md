@@ -68,8 +68,8 @@ as a staying program's has; the two then talk over a private socket there (0.025
 3. **It answers** in one to three short sentences, spoken as each is finished, or says that it doesn't know.
 4. **An order** is a tag at the end of its answer, with the team and the words. The program takes it only from a turn that your voice started, one at a time, for a live team's lead.
    It reads **the words it will send** aloud: "To the lead of Website: check why the tests fail. Yes or no?"
-   - Code, not the model, looks for the yes: the whole next phrase must be one of a short list ("да", "отправляй", "yes", "send"), or you press Send. Anything else, also Whisper's inventions out of
-     noise, drops the order, and it says so.
+   - Code, not the model, looks for the yes: the whole next phrase must be one of a short list ("да", "отправляй", "yes", "send"), or you press Send. A phrase that is near a yes but can't count (too early, "да, согласен, отправь это уже") sends nothing and Talk asks again;
+     anything else, also Whisper's inventions out of noise, drops the order, and it says so.
    - It goes through `/api/say` with `via: "talk"`, so the lead's chat marks it, with what Whisper heard below it. Then: "Passed on, I'll tell you."
 5. **The result.** The plugin asks core for `answer` and `needs` events, as Telegram does. While Talk is open, each answer to you from a lead it handed work to goes to Haiku ("tell this in two
    sentences") and is spoken once nobody speaks; also the later ones, after the lead's members have reported. An order tag in such a turn is ignored. With Talk closed the answer waits in the chat, as always.

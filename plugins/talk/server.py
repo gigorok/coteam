@@ -53,12 +53,15 @@ OPEN_CHARS = 500  # of the others
 
 # A spoken yes is a whole phrase of YES words and FILLERS with a yes word among them: one word of anything else, or a "?", and it isn't.
 YES = {"да", "ага", "угу", "конечно", "давай", "давайте", "отправляй", "отправляйте", "отправь", "отправьте", "отправить", "отправляем",
-       "подтверждаю", "yes", "yeah", "yep", "sure", "ok", "okay", "ок", "окей", "send", "confirm"}
+       "подтверждаю", "согласен", "согласна", "yes", "yeah", "yep", "sure", "ok", "okay", "ок", "окей", "send", "confirm"}
 NO = {"нет", "отмена", "отмени", "no", "cancel"}
-FILLERS = {"ну", "пожалуйста", "it", "please"}
+FILLERS = {"ну", "уже", "пожалуйста", "it", "please"}
+# A phrase of these and FILLERS only, with one of AGREE among them, sends nothing but keeps the order, and it is asked about again
+AGREE = YES | {"верно", "хорошо", "ладно", "правильно", "точно", "right", "correct", "fine", "good"}
+ALSO = {"это", "так", "все", "именно", "go", "ahead", "do", "that", "now"}
 NOT = re.compile(r"\b(?:не (?:надо|отправляй(?:те)?|отправляем|отправь(?:те)?|отправить)|don't send)\b")  # each is a no word
 SAY = {
-    "ru": {"read": "Лиду команды «{team}»{topic}: {words} Да или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
+    "ru": {"read": "Лиду команды «{team}»{topic}: {words} Да или нет?", "again": "Отправить или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
            "late": "Не отправил: не дождался ответа.", "gone": "Не отправил: такой команды больше нет.", "fail": "Не отправил: {why}",
            "one": "По одному поручению за раз: ничего не отправлено.", "bad": "Ничего не отправлено: повторите поручение.",
            "back": "Лид команды «{team}» ответил, ответ в чате.", "topic": ", тема «{}»",
@@ -70,7 +73,7 @@ SAY = {
            "unreadable": "Ничего не отправлено: ассистент есть, но его файлы не читаются. Посмотрите на него в списке команд.",
            "look": "Сейчас посмотрю.", "waits": "Ассистент занят: вопрос подождёт.",
            "looks": "Уже смотрю три вопроса: спросите, когда отвечу.", "nolook": "Ассистент не ответил на вопрос, посмотрите в его чате."},
-    "en": {"read": "To the lead of {team}{topic}: {words} Yes or no?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
+    "en": {"read": "To the lead of {team}{topic}: {words} Yes or no?", "again": "Send it or not?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
            "late": "Not sent: no answer in time.", "gone": "Not sent: that team is gone.", "fail": "Not sent: {why}",
            "one": "One order at a time: nothing is sent.", "bad": "Nothing is sent: say the order again.",
            "back": "The lead of {team} has answered; it is in the chat.", "topic": ", topic {}",
@@ -493,6 +496,14 @@ class Talk:
         self.question = self.pending = None
         return order, self.a
 
+    def ask_again(self, order, a):
+        """The order stays and is asked about anew: briefly, where its read-back has been heard to the end once. Under cv."""
+        order["until"] = None  # the two minutes start anew once the page has the question
+        self.order = order
+        said = SAY[order["lang"]]["again"] if order.get("read_out") else order["read_say"]
+        self.out.extend([{"a": a, "say": said, "order": order["shown"]}, {"a": a, "end": True}])
+        self.cv.notify_all()
+
     def say(self, args):
         text = args.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
@@ -507,7 +518,14 @@ class Talk:
             named = bool(order) and args.get("order") == order["id"]
             agreed, refused = says(YES, said), says(NO, NOT.sub("нет", said))
             yes = named and agreed and bool(order["until"]) and time.monotonic() <= order["until"]
+            if order and args.get("read") == order["id"]:  # heard to its end, though these words may not count
+                order["read_out"] = True
             if not yes:
+                words = set(said.replace("?", " ").replace("—", " ").split())
+                almost = bool(words & AGREE) and words <= AGREE | FILLERS | ALSO
+                if order and almost and not refused and (order["until"] is None or time.monotonic() <= order["until"]):
+                    self.ask_again(order, a)
+                    return {"a": a, "sent": False, "kept": True}
                 if order:
                     self.not_sent(order)
                 if order and (agreed or refused):
@@ -520,7 +538,7 @@ class Talk:
                                      "before": [x for _, x in self.talked]}
                     self.remember(True, f"heard: {clip(text, 300)}")
                     self.cv.notify_all()
-                return {"a": a, **({"sent": False} if order else {}), **({"unclear": True} if named and not (agreed or refused) else {})}
+                return {"a": a, **({"sent": False} if order else {})}
         return {"a": a, "sent": self.send(order, a, talk)}
 
     def press(self, args):
@@ -907,8 +925,10 @@ class Talk:
             if topic:
                 shown["topic_name"] = topic
             key = "read_member" if member != "lead" else "read_assistant" if team_id == ASSISTANT else "read"
-            self.out.append({"a": job["a"], "say": SAY[self.lang][key].format(team=self.order["team_name"], member=name, words=words + end,
-                                                                      topic=SAY[self.lang]["topic"].format(topic) if topic else ""), "order": shown})
+            read = SAY[self.lang][key].format(team=self.order["team_name"], member=name, words=words + end,
+                                              topic=SAY[self.lang]["topic"].format(topic) if topic else "")
+            self.order.update(shown=shown, read_say=read)
+            self.out.append({"a": job["a"], "say": read, "order": shown})
             self.cv.notify_all()
             return
         self.answer(job["a"], job["talk"], key, end=False)

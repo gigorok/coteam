@@ -114,7 +114,7 @@ export default function (coteam) {
     const r = s.rec;
     if (r && !r.spoken) { s.rec = null; r.ctl.abort(); }
   }
-  // Words of speech that were lost: what comes after may be a fragment of it, so no spoken yes for the order on screen.
+  // Speech given up unwritten: what comes after may be a fragment of it, so no spoken yes for the order on screen.
   const lose = (s, r) => { if (r?.spoken && s.order) s.order.lost = true; };
   // Every recording, and what was sent that may still be added to, is given up.
   function stopRec(s) {
@@ -179,6 +179,7 @@ export default function (coteam) {
       aside: () => s.sound > 0 && !s.parts.length,  // Talk's own voice isn't held until speech begins
       onset: () => voice()?.audible?.() ? OVER : undefined,
       onSpeech: quiet => { if (s.rec === r) spoke(s, r, quiet); },
+      onLoud: loud => { r.loud = loud; if (!loud && r.old && s.rec === r) unhear(s); },
       onTaken: () => { if (s.rec === r) { s.rec = null; s.parts.push(r); click(); draw(); resume(s); } },
     }).then(text => heard(s, r, text), e => unheard(s, r, e));
     draw();
@@ -189,6 +190,7 @@ export default function (coteam) {
   function spoke(s, r, quiet) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
+    r.cut = !!(s.sound && s.order && !s.order.read);  // over a read-back that isn't out yet
     r.on ||= onScreen();  // what is open as they begin: they may click on while the words are written
     // already going as the recording began: it may be the end of what was said over the read-back, never a yes
     // shortcut: the browser's recognition can't tell (no `quiet`) and hears only from when it started, so speech already going then counts
@@ -203,10 +205,13 @@ export default function (coteam) {
   function heard(s, r, text) {
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
-    r.text = text; if (text) s.tries = 0; else lose(s, r);
+    r.text = text; if (text) s.tries = 0;
     r.on ||= onScreen();
     if (!s.parts.includes(r)) s.parts.push(r);
     flush(s);
+    // a sound with no words cut the read-back short: it is read once more, so that a yes can count
+    const o = s.order;
+    if (!text && r.cut && o && !o.read && !o.again && !s.paused && !s.answering && !s.parts.length) { o.again = true; speak(s, o.say, o); draw(); }
   }
   function unheard(s, r, e) {
     if (r.ctl.signal.aborted) return;
@@ -224,11 +229,11 @@ export default function (coteam) {
   function flush(s) {
     const taken = s.rec?.spoken || s.parts.some(p => p.text === null) ? [] : s.parts.splice(0), got = taken.filter(p => p.text);
     if (!got.length) { draw(); return resume(s); }
-    // an order's id goes along only if it would for every part that had speech, those that came to no words too
-    const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
+    // an order's id goes along only if it would for every part with words
+    const said = s.said ? [s.said] : [], all = [...said, ...got];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
+    send(s, all.map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
   }
   function click() {  // the phrase is taken
     try {
@@ -256,16 +261,15 @@ export default function (coteam) {
   }
   // on: the chat that was open as its first part began
   async function send(s, text, order, on) {
-    const to = s.order && whom(s.order), lost = s.order?.lost;
+    const to = s.order && whom(s.order), read = s.order?.read ? s.order.id : undefined;
     const said = line("you", "You:", text); setOrder(s, null);
     s.said = order ? null : { text, order: undefined, line: said, on };  // a yes that may send an order is never added to
     const turn = s.turn + 1;
     try {
-      const r = await ask(s, "say", { text, ...on, order });
-      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.unclear ? "Order not sent: that wasn't a clear yes. Next time say only “yes” or “да”, or press Send."
-        : order ? "Order not sent: it was dropped."
-        : lost ? "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
-        : "Order not sent: a spoken yes counts only after it is read to its end.");
+      const r = await ask(s, "say", { text, ...on, order, read });
+      if (r?.kept && s.said?.line === said) s.said = null;  // it was about the order: what comes next isn't more of it
+      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.kept ? "Not sent yet: Talk asks again. Say “yes” or “да” after it, or press Send."
+        : "Order not sent: it was dropped.");
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       if (to) line("sys", "", "The order's answer didn't come: look in the lead's chat.");
@@ -346,7 +350,7 @@ export default function (coteam) {
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
     const who = it.member_name ? `${it.member_name} in ${it.team_name || it.team}:`
       : !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
-    if (it.order) setOrder(s, it.order);
+    if (it.order) { it.order.say = it.say; setOrder(s, it.order); }
     if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
     if (it.error) {
@@ -363,7 +367,8 @@ export default function (coteam) {
     s.sound++;
     if (!beside()) unhear(s);  // it would hold the reading
     v.say(text).catch(() => false).then(ok => {
-      if (ok && order) { order.read = true; unhear(s); }  // what hears from before the end may hold the voice: a new one begins
+      // what hears from before the end may hold the voice: a new one begins, though not in the middle of a sound, which it would cut
+      if (ok && order) { order.read = true; if (s.rec) s.rec.old = true; if (!s.rec?.loud) unhear(s); }
       s.sound--;
       // the answer has had its voice, or can't have one (unless the person holds it back by going on)
       if (!result && s.said === said && !s.parts.length && !s.rec?.spoken) s.said = null;
