@@ -21,6 +21,7 @@ from .roster import *
 MAX_UPLOAD = 25 * 2**20  # bytes of files per message
 MAX_SERVE = 50 * 2**20  # shortcut: whole file is read into memory to serve it; stream if members make bigger ones
 SAID_MAX = 8  # lines of `said`: three phrases heard and the orders sent between them
+SAID_LINE = 5000  # characters of one: all Talk heard for an order (its TEXT_MAX) and the words around it
 TOPIC_ID = re.compile(r"[0-9a-f]{8}")
 TOPIC_NAME_MAX = 80
 
@@ -108,7 +109,7 @@ def via_tag(msg):
 def said_lines(v):
     """A queue line's or page's `said` (what was said or sent to the phone before the message, see SAID_NOTE) -> one-line strings, the last
     SAID_MAX; anything else is none."""
-    return [" ".join(s.split())[:600] for s in v[-SAID_MAX:] if isinstance(s, str) and s.strip()] if isinstance(v, list) else []
+    return [" ".join(s.split())[:SAID_LINE] for s in v[-SAID_MAX:] if isinstance(s, str) and s.strip()] if isinstance(v, list) else []
 
 
 def read_moves(name, strict=False):

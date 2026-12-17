@@ -215,13 +215,14 @@ export default function (coteam) {
   function heard(s, r, text) {
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
-    r.text = text; if (text) s.tries = 0;
+    r.text = text; if (text) s.tries = 0; else lose(s, r);
     r.on ||= onScreen();
     if (!s.parts.includes(r)) s.parts.push(r);
     flush(s);
     // a sound with no words cut the read-back short: it is read once more, so that a yes can count
     const o = s.order;
-    if (!text && r.cut && o && !o.read && !o.again && !s.paused && !s.answering && !s.parts.length) { o.again = true; speak(s, o.say, o); draw(); }
+    // read again from the start, it is asked anew: a yes after that is to it
+    if (!text && r.cut && o && !o.read && !o.again && !s.paused && !s.answering && !s.parts.length) { o.again = true; o.lost = false; speak(s, o.say, o); draw(); }
   }
   function unheard(s, r, e) {
     if (r.ctl.signal.aborted) return;
@@ -239,11 +240,11 @@ export default function (coteam) {
   function flush(s) {
     const taken = s.rec?.spoken || s.parts.some(p => p.text === null) ? [] : s.parts.splice(0), got = taken.filter(p => p.text);
     if (!got.length) { draw(); return resume(s); }
-    // an order's id goes along only if it would for every part with words
-    const said = s.said ? [s.said] : [], all = [...said, ...got];
+    // an order's id goes along only if it would for every part that had speech, those that came to no words too
+    const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, all.map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
   }
   function click() {  // the phrase is taken
     try {

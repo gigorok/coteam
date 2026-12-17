@@ -37,6 +37,7 @@ LOOKS = 3  # questions out with the assistant at once: each is a turn of its own
 EVERY = 20  # turns before Claude Code starts anew, with the last KEEP exchanges
 KEEP = 3
 TEXT_MAX = 4000  # characters of one heard phrase
+TERMS_MAX = 8000  # characters of one message read for Whisper's terms
 ORDER_MAX = 500  # of an order's words: they are all read aloud
 MODELS = ("sonnet", "haiku")  # what `open` takes for Talk's model; the first is the default
 ASSISTANT = "assistant"  # the personal assistant's team id, as coteam has it
@@ -179,7 +180,8 @@ def clip(v, n, end=0):
 def terms(text):
     """The words of a message Whisper may not know how to spell: the letters of keys, and words in Latin letters, all of them in a
     text with Cyrillic, else those that look like names. Code blocks, paths, addresses and commit ids aren't said."""
-    s = re.sub(r"```.*?```|https?://\S+|\S*[/\\]\S*", " ", text, flags=re.S)
+    s = re.sub(r"```.*?```|https?://\S+", " ", text[:TERMS_MAX], flags=re.S)
+    s = " ".join(w for w in s.split() if "/" not in w and "\\" not in w)  # by words: a pattern for this is quadratic
     cyrillic = lang_of(s) == "ru"
     words = [w for w in LATIN.findall(KEY_ID.sub(" ", s))
              if 1 < len(w) <= 24 and not re.fullmatch(r"(?=.*\d)[0-9a-f]{7,}", w) and (cyrillic or re.search(r"[A-Z0-9_-]", w[1:]))]
@@ -614,7 +616,7 @@ class Talk:
                 self.mark_feed(talk)
                 # plugin.json's turn note tells the assistant this wasn't read back; what was heard goes with it, as data
                 mark = {"plugins": {"talk": {"order": "unread"}},
-                        "said": [*order["said"], f"the message above was worded from these words, as heard: {clip(order['heard'], 500)}"]} if passed else {}
+                        "said": [*order["said"], f"the message above was worded from these words, as heard: {clip(order['heard'], TEXT_MAX)}"]} if passed else {}
                 topic = {"topic": order["topic"], "fixed": True} if order["topic"] else {}  # fixed: the member doesn't file it elsewhere
                 if passed and talk != self.id:  # closed or opened anew meanwhile: as a look, it isn't sent
                     key = "not"

@@ -44,7 +44,8 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   second call is refused with `busy:` at once). No `turn` part.
 - `server.py` (a program per call, see design/plugins/PLAN.md): `transcribe {audio, lang, prompt?}` -> `{text}`; `audio` is base64 of a 16 kHz mono
   16-bit WAV, `lang` a tag (`ru-RU`; whisper gets `ru`), `prompt` up to 500 characters. Bracketed markers standing alone (`[BLANK_AUDIO]`,
-  `(музыка)`) are dropped, so silence is `""`. Not set up is the call's 400, `whisper is not set up: see the Plugins page`. Whisper runs as a child in
+  `(музыка)`) are dropped, so silence is `""`; so is a whole transcript that is only what Whisper is known to invent for noise (subtitle
+  credits like «Продолжение следует...», `INVENTED` and `CAPTION` in `server.py`), never a part of a longer one. Not set up is the call's 400, `whisper is not set up: see the Plugins page`. Whisper runs as a child in
   the program's own process group, so core's timeout takes a wrapper's workers too; the recording is in the call's temp folder, which core
   removes. Tests put a fake in the `bin` setting; never run the real one or a model there.
 - The default export returns what other plugins get from `coteam.get("voice-input")`: `record({pause, signal, onTaken, onSpeech, onLoud, keep, aside, onset, prompt})`, a promise of the words heard

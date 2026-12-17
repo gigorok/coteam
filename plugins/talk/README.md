@@ -24,7 +24,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
   same is matched to them; where nothing fits, Talk asks.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
-- Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
+- Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk
   passes it to the assistant at once: "Passing to your assistant: …". There is no yes to say; the assistant still shows you a new team,
   and a new order to a team, and waits for your yes in its chat.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
@@ -45,8 +45,9 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - A yes that comes at the wrong moment or isn't clear loses nothing: one begun over the reading, even over its last word, or so close
   after it that the mic heard no quiet first, or “да, согласен, отправь это уже”, “хорошо”, “да?”. Nothing is sent, the order stays, and
   Talk asks again (“Отправить или нет?”; the whole order where you haven't heard it to its end yet). Then say yes. A **no** drops it, and
-  so does anything about something else or a change to it, which is answered as usual. A cough or noise costs nothing; one that cut the
-  reading short has it read once more.
+  so does anything about something else or a change to it, which is answered as usual. A sound that was taken for speech and came to
+  no words may have been some of yours, so the yes after it is asked about again; one that cut the reading short has it read once more,
+  and a yes after that counts.
 - After hearing nothing twice the mic goes off; the answer to an order is still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
@@ -86,8 +87,9 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - A team's lead or member gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose lead or member is a new one by
   then (archived and restored, or made anew under the same id) is not sent.
 - An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): passed on by voice
-  without a read-back, so it may be misheard; the phrase as heard goes with it, as data. So it does its own work at once, takes it as your
-  answer where it or a team had asked, and asks where the words don't fit.
+  without a read-back, so it may be misheard; the whole phrase as heard goes with it, as data, and wins over the message's wording. So it
+  does its own work at once and takes it as your answer where it or a team had asked, but asks first where the two differ, what was heard
+  looks cut off, or the words don't fit.
 - **What the assistant is told of the talk:** with an order to it or a look, your last three phrases before it and the orders sent meanwhile (not
   what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
   them. Small talk you never followed up doesn't reach it.
@@ -129,7 +131,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. `order`: the id of the order on screen, **only if, for this very order, the
   read-back was spoken to its end before the recording of that speech began**, that recording heard quiet before the speech (Whisper's;
   the browser's recognition can't tell), and no speech has been given up unwritten since (**Listen**, Escape or a pause dropped it, or it
-  couldn't be written; a sound with no words is not speech). Words only on screen don't count (a long order can be cut by its
+  couldn't be written; speech that came to no words counts too, a sound never taken for speech doesn't). Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. `read`: the id of the order on screen if its
   read-back, or the short question after it, was spoken to its end, whether or not this speech may send it. Returns at once; the answer
   comes through `next`.

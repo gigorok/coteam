@@ -20,6 +20,11 @@ PROMPT_MAX = 500
 # [BLANK_AUDIO], [ Silence ], (музыка): what whisper prints where nobody speaks. Only standing alone: not f(x) or a[0]
 # shortcut: words whisper puts in brackets of their own go too; list the markers if that loses speech
 NON_SPEECH = re.compile(r"(?<!\S)(?:\[[^\[\]]*\]|\([^()]*\))(?!\S)")
+# What whisper is known to write for noise, subtitle credits from its training: dropped only where it is the whole transcript
+# shortcut: a fixed list; add what else is seen
+INVENTED = re.compile(r"(?:(?:продолжение следует|спасибо за просмотр|thanks? (?:you )?for watching|редактор субтитров а\. ?семкин"
+                      r"|корректор а\. ?(?:семкин|егорова)|субтитры (?:сделал|создавал|делал|добавил) dimatorzok)[\s.!…]*)+", re.I)
+CAPTION = re.compile(r"(?:(?:ДИНАМИЧНАЯ|СПОКОЙНАЯ) МУЗЫКА[\s.!…]*)+")  # in capitals only: said aloud, it comes in small letters
 
 
 def fail(why):
@@ -56,7 +61,8 @@ def transcribe(settings, args):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
         except (OSError, subprocess.SubprocessError) as e:
             fail(f"whisper failed: {type(e).__name__}")
-    return {"text": " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())}
+    text = " ".join(NON_SPEECH.sub("", out.decode("utf-8", "replace")).split())
+    return {"text": "" if INVENTED.fullmatch(text) or CAPTION.fullmatch(text) else text}
 
 
 def main():

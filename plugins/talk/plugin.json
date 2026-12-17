@@ -5,7 +5,7 @@
   "run": true,
   "turn": {
     "note": "{order}[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
-    "fields": {"order": {"unread": "[coteam: sent by Talk. Passed on by voice without a read-back, so it may be misheard; what was heard is in the note of what was said, below.]\n\n"}},
+    "fields": {"order": {"unread": "[coteam: sent by Talk. Passed on by voice without a read-back, so it may be misheard. What was heard is in the note of what was said, below, and wins over this wording: if they differ, or it looks cut off, ask before acting or sending anything on.]\n\n"}},
     "cut": "spoken"
   },
   "events": ["answer", "needs"],
