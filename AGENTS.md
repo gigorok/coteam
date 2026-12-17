@@ -9,7 +9,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | Before you touch | Read `docs/dev/` |
 |---|---|
 | `messages.py`, `turns.py`: queues, a turn, Stop, shutdown, background tasks, drafts, plan, tokens | `turns.md` |
-| Topics, filing, moves (`messages.py`, `turns.py`, `chat.js`) | `topics.md` |
+| Topics, filing, moves (`messages.py`, `turns.py`, `views.py`'s `read_log`, `chat.js`) | `topics.md` |
 | `clis.py`, MCP servers, the models list, switching a member's CLI | `clis.md` |
 | Spend, the cap, plan limits | `spend.md` |
 | The sandbox; reading or writing a file members can write | `sandbox.md` |
@@ -20,7 +20,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
 | `chat.js`: search, report cards, choices | `chat.md` |
 | The Live page | `live.md` |
 | `plugins.py`, `watch.py`, `plugins/`, the page's `coteam` object, `via` | `plugins.md`, then the plugin's README.md |
-| `plugins/talk/`, the team `assistant`, look-only turns | `talk.md` |
+| `plugins/talk/`, the team `assistant`, `/api/say`, the notes a turn's prompt gets, look-only turns and the commands they may run (`coteam`) | `talk.md` |
 | `app/` (the Mac app) | `mac-app.md` |
 | `tests/`, the fake CLIs | `tests.md` |
 
@@ -65,12 +65,15 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
   `roster.json`, so nothing needs restoring after a reboot.
 - State is files, one writer each: `roster.json` under an flock (`edit_roster`), one queue and log
   per member, members write only their own `status/<name>.md`. No database.
-- Locks are taken in one order, never the other way: the automations store, topics, a member's queue, its moves. No `team.json`
-  lock is taken with the store's. The run lock (`locks/<name>.run`) is what keeps one session from having two processes.
-- Before a signal, the pid's start time is checked against the one on record (`stop_turn`; the rare exceptions are in `turns.md`).
+- Locks are taken in one order, never the other way: the automations store, topics, a member's queue, its moves. A
+  `team.json` lock is taken with the store's only by the store's first use (`drop_legacy`), store first. The run lock
+  (`locks/<name>.run`) is what keeps one session from having two processes.
+- Before a running turn is signalled, its recorded pid's start time is checked (`stop_turn`; the rare exceptions are in `turns.md`). A child
+  its own parent still holds (a plugin's program) is ended by its group, without that check.
 - What agents write and the page reads (report lines, `choice` blocks, `Attached files:`, `Needs you:`) is a contract: the prompt,
   the server and the page change together.
-- Extras (plugins, feeds, drafts, limits) never fail or delay a turn, and secrets never go on a command line or into an error text.
+- Extras (plugins, feeds, drafts, limits) are best effort, with bounded waits (a feed's lock: 1 s): they never fail a turn. Secrets never
+  go on a command line or into an error text.
 - Teams: every team lives in `teams/<id>`, the same way; the root holds only what is global. No default team. Never move a
   team folder or worktree (claude finds sessions by cwd).
 - Every process gets `COTEAM_HOME` (the root) and `COTEAM_TEAM`; members stay in their team.
@@ -98,7 +101,8 @@ python3 -m unittest discover tests      # the same in one process, about 9 min o
   logs and files kept.
 - The sandbox: think like a member that wants out: anything that runs outside the sandbox (excluded coteam commands, the
   server, hooks) must never read config or run git a sandboxed member could have written; git dirs come from the
-  roster's repo (`git_dirs`), never from the worktree's `.git` file.
+  roster's repo (`git_dirs`), never from the worktree's `.git` file. No localhost inside it, for either CLI: the server's API
+  could switch the sandbox off.
 - A member can plant symlinks, hard links or fifos in its team folder, so coteam's writes under the root go through
   `write_safe`/`open_safe`/`unlink_safe`/`dir_fd` (no symlink below the root, plain files only), never `write_text` or `open`.
   Reads of files members can write (roles, shared.md, logs, queues, pins, the JSON files in `logs/`) go through `read()` or

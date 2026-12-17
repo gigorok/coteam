@@ -1,5 +1,5 @@
 """Messages: attachments, chat topics, queues, kicking a drainer and the drain loop that runs turns one by one."""
-# Before you change this, read docs/dev/turns.md and docs/dev/topics.md.
+# Before you change this, read docs/dev/turns.md, docs/dev/topics.md and docs/dev/talk.md (/api/say's look and said).
 import base64
 import json
 import os

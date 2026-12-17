@@ -1,5 +1,5 @@
 """What the CLI and the page show: models, commands, members, logs, pins, usage and the overview."""
-# Before you change this, read docs/dev/settings.md, docs/dev/live.md and docs/dev/spend.md.
+# Before you change this, read docs/dev/settings.md, docs/dev/live.md, docs/dev/spend.md and docs/dev/topics.md (read_log).
 import json
 import os
 import re

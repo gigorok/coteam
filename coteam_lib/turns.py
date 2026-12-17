@@ -1,5 +1,5 @@
 """A member's turn: files and links it names, run_turn, stop/halt, shutdown and resume."""
-# Before you change this, read docs/dev/turns.md and docs/dev/topics.md.
+# Before you change this, read docs/dev/turns.md, docs/dev/topics.md and docs/dev/talk.md (turn notes, look-only turns).
 import contextlib
 import functools
 import json

@@ -4,9 +4,9 @@
 
 - Schedules (automations) live in one store, `automations.json` in the root, a list of `{id, team, to, at, days, text,
   name?, topic?, paused?, last,
-  kick?}` (ids unique across teams), every read-modify-write under `automations.json.lock` (`edit_schedules`); no
-  team.json lock is taken with it, and the runner posts under it (store lock, then the member's queue lock; nothing
-  takes them the other way).
+  kick?}` (ids unique across teams), every read-modify-write under `automations.json.lock` (`edit_schedules`); a
+  team.json lock is taken with it only by the first use (below; store lock first, then each team's), and the runner posts
+  under it (store lock, then topics, then the member's queue lock; nothing takes them the other way).
 - The first use migrates every team's old team.json `schedules` into it under that lock with one atomic write (ids,
   paused, last kept; an id clash gets a new id), so a crash migrates nothing and a second process finds the store; then
   each team.json's list is removed under its team lock, best effort (so a still-running old coteam stops sending;

@@ -113,7 +113,7 @@ class DevDocsTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"`([\w-]+\.md)`", "\n".join(table))) - {"README.md"}, {f.name for f in ROOT.glob("docs/dev/*.md")})
 
     def test_every_module_names_its_area_file(self):
-        mods = [f for g in ("coteam_lib/*.py", "*.js", "app/*.swift", "plugins/*/*.py", "plugins/*/*.mjs") for f in ROOT.glob(g) if f.name != "__init__.py"]
+        mods = [f for g in ("coteam", "coteam_lib/*.py", "*.js", "app/*.swift", "plugins/*/*.py", "plugins/*/*.mjs") for f in ROOT.glob(g) if f.name != "__init__.py"]
         self.assertGreater(len(mods), 20)
         for f in mods:
             named = re.findall(r"docs/dev/[\w-]+\.md", "\n".join(f.read_text().split("\n")[:15]))
