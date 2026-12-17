@@ -8996,6 +8996,7 @@ const words = async (r, text) => { r.resolve(text); await settle(); };
 const hear = async text => { await speech(); await words(await taken(), text); };
 const nothing = async (name = "NothingHeard", message = "no") => { rec().done = true; rec().reject(Object.assign(new Error(message), { name })); await settle(); };
 const lapse = async () => { for (const [id, f] of [...late]) { late.delete(id); f(); } await settle(); await fire(); };
+const voiced = async () => { sound.audible = true; await fire(); sound.audible = false; };  // its voice is heard: `next` goes on
 const sayDone = async i => { for (const s of i === undefined ? says : [says[i]]) s.done(true); await fire(); };  // no i: all that is being read
 const esc = () => { const e = { key: "Escape", prevented: false, preventDefault() { this.prevented = true; } }; keydown?.(e); return e.prevented; };
 const named = n => calls.filter(c => c[0] === n).map(c => c[1]);
@@ -9028,7 +9029,7 @@ await speech(); const first = await taken(); out.taken = [state(), clicks, recor
 await words(first, "how is it going");
 out.said = [named("say")[0], log()];
 await push({ a: 1, say: "All is well." }, { a: 1, say: "Two are working." });
-out.speaking = [state(), says.map(s => s.text), records.length];
+const early = state(); await voiced(); out.speaking = [early, says.map(s => s.text), records.length];
 sound.audible = true; await fire(); out.speaking.push(state());
 await push({ a: 1, end: true }); await sayDone(0); out.still = records.length;
 await sayDone(1); out.again = [records.length, live(), state(), log().slice(1)];
@@ -9058,7 +9059,7 @@ openDialog = {}; out.dialog = [esc(), sound.hushed]; openDialog = null;
 out.esc = [esc(), sound.hushed, records.length]; await settle(); out.esc.push(state());
 await push({ a: 1, say: "The rest of it." }, { a: 1, end: true });  // of the answer that was cut short
 out.dropped = [says.length, log().length, records.length];
-await hear("shorter"); await push({ a: 1, say: "Late." }, { a: 2, say: "Short." }); out.next = says.slice(1).map(s => s.text);
+await hear("shorter"); await push({ a: 1, say: "Late." }, { a: 2, say: "Short." }); await voiced(); out.next = says.slice(1).map(s => s.text);
 btn("Stop and listen").onclick(); await settle(); out.button = [records.length, live()];
 out.listening_esc = esc();  // nothing to stop while it listens
 // cut short while `say` is on its way: what that answer was going to be is dropped too
@@ -9144,7 +9145,7 @@ process.exit(0);
         out = self.talk_page(r"""
 const out = {};
 const offer = () => push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
-const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await fire(); };
+const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await settle(); await fire(); };
 const yes = async () => { reply.say = async () => ({ a: ++a, sent: false }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
 button.onclick(); await settle(); await hear("tell them");
 await told(false); out.card = card().hidden; out.unheard = await yes();
@@ -9358,9 +9359,9 @@ process.exit(0);
         out = self.talk_page(r"""
 const out = {};
 button.onclick(); await settle(); await hear("remind me");
-await push({ a: 1, say: "Yes or no?", order: { ...order, team: "assistant", team_name: "Assistant" } }, { a: 1, end: true });
+await push({ a: 1, say: "Yes or no?", order: { ...order, team: "assistant", team_name: "Assistant" } }, { a: 1, end: true }); await voiced();
 out.card = textOf(card()); reply.order = async () => ({ a: 2, sent: true }); btn("Send").onclick(); await settle(); out.log = [log().at(-1)];
-await push({ a: 3, say: "Yes or no?", order: { ...order, id: "o2", team: "assistant" } }, { a: 3, end: true }); reply.order = async () => ({ a: 4, sent: false }); btn("Don't send").onclick(); await settle(); out.log.push(log().at(-1));
+await push({ a: 3, say: "Yes or no?", order: { ...order, id: "o2", team: "assistant" } }, { a: 3, end: true }); await voiced(); reply.order = async () => ({ a: 4, sent: false }); btn("Don't send").onclick(); await settle(); out.log.push(log().at(-1));
 await push({ result: true, a: 5, team: "assistant", team_name: "Pip", say: "Done." }); out.log.push(log().at(-1));
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -9377,7 +9378,7 @@ await hear("tell me everything"); esc(); await settle(); await hear("shorter");
 await push({ a: 1, say: "Old." }, { a: 2, say: "Short." }, { a: 2, end: true });
 out.unnumbered = says.length;
 backs[1]({ a: 2 }); await settle(); await fire(); out.told = says.map(s => s.text);
-backs[0]({ a: 1 }); await sayDone(); await fire(); out.after = [state(), log()];
+backs[0]({ a: 1 }); await voiced(); await sayDone(); await fire(); out.after = [state(), log()];
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -9404,7 +9405,7 @@ const since = s => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d+Z
 button.onclick(); await settle(); out.head = [title().attrs.href, panel.attrs["aria-label"], textOf(button)];
 out.none = looking();
 await push({ looking: since(34) }); out.one = [looking(), state()];
-await hear("and you?"); await push({ a: 1, say: "Fine.", looking: since(75) }, { a: 1, end: true, looking: since(75) }); out.meanwhile = [looking(), log().at(-1)];
+await hear("and you?"); await push({ a: 1, say: "Fine.", looking: since(75) }, { a: 1, end: true, looking: since(75) }); out.meanwhile = [looking(), log().at(-1)]; await voiced();
 await sayDone();
 await push({ result: true, look: true, a: 2, team: "assistant", team_name: "Pip", say: "It is done." }); out.result = [looking(), log().at(-1)];
 console.log(JSON.stringify(out));
@@ -9432,6 +9433,27 @@ process.exit(0);
         self.assertEqual(out["told"], [1, ""])  # the quiet before didn't count
         self.assertEqual(out["after"], [0, "Paused"])
         self.assertEqual(out["long"], [0, "Paused"])  # five minutes on, as always
+
+    def test_talk_holds_next_until_the_voice_is_heard(self):
+        # the `next` after "Let me look" posts the look: going on before it is heard must still replace it
+        out = self.talk_page(r"""
+const out = {}; let n;
+const asked = () => named("next").length - n, since = () => calls.slice(n).map(c => c[0]);
+const sentence = async (x = {}) => { n = named("next").length; await push({ a, say: "Let me look.", ...x }); await fire(); await fire(); };
+button.onclick(); await settle(); await hear("is the retry"); await sentence(); out.held = asked();
+n = calls.length; await hear("in my other project done"); await fire(); out.gap = [since(), named("say").at(-1).text];
+await sentence(); out.again = asked(); sound.audible = true; await fire(); await fire(); out.audible = [asked(), says.length];
+sound.audible = false; await sayDone(); await hear("two"); await sentence(); says.at(-1).done(false); await fire(); await fire(); out.failed = asked();
+await hear("three"); await sentence(); const now = Date.now; Date.now = () => now() + 16000; await fire(); await fire(); out.never = asked(); Date.now = now;
+await sayDone(); await hear("four"); await sentence({ result: true, a: a + 1 }); out.result = asked();
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["held"], 0)
+        self.assertEqual(out["gap"], [["say", "next"], "is the retry in my other project done"])  # no `next` before the whole sentence
+        self.assertEqual(out["again"], 0)
+        self.assertEqual(out["audible"], [1, 2])  # the sentence is still being said
+        self.assertEqual([out["failed"], out["never"], out["result"]], [1, 1, 1])
 
     def test_talk_without_an_assistant(self):
         out = self.talk_page(r"""

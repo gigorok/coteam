@@ -9,6 +9,7 @@ const INTERRUPT = "coteam.talkinterrupt";  // "0": the mic doesn't listen while 
 // raise them if Talk hears itself, lower them if it misses you
 const OVER = { level: 0.025, ticks: 3 };
 const LOOK_QUIET = 300000;  // for this long from when a look began, quiet isn't held against the person
+const VOICE_WAIT = 15000;  // shortcut: a voice slower than this to start (Silero loading) lets a look go before it is heard
 const CALL_WAIT = 60000;  // over every call's own limits (plugin.json: 45 s and 5 s of waiting): it ends only a call that went missing
 const saved = key => { try { return localStorage.getItem(key); } catch (e) { return null; } };
 const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
@@ -302,6 +303,10 @@ export default function (coteam) {
         bad = 0;
         if (!live(s) || s.id !== id) continue;
         if (item.over) over(s, item.over); else take(s, item);
+        // The next `next` posts a look: after an answer's sentence it waits for the voice, so that going on until then replaces the look
+        const till = Date.now() + VOICE_WAIT;
+        while (item.say && !item.result && live(s) && s.id === id && s.said
+          && (s.rec?.spoken || s.parts.length || s.flying.has(s.turn) || s.sound && Date.now() < till)) await sleep(100);
       } catch (e) {
         if (!live(s)) return;
         if (s.id === id && !/^busy:/.test(e.message) && ++bad === 3) { s.looking = null; pause(s, `Talk's program doesn't answer: ${e.message}`); }

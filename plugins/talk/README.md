@@ -52,7 +52,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
   order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
 - A look goes **once the phrase has settled**: "Let me look" (or that your question waits) is said first, and the look is posted when the
-  page's following `next` comes. Go on speaking before that, and the whole sentence takes its place: the assistant gets one question.
+  page's following `next` comes, once it can be heard (15 s at most for a slow voice). Go on speaking before that, and the whole sentence takes its place: the assistant gets one question.
 - A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
   in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
   team (the assistant's sandbox is off).
