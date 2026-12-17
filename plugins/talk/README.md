@@ -1,6 +1,6 @@
 # Talk
 
-You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
+You speak, a fast model (through your Claude Code) answers at once from what coteam already knows, and real work goes to a
 team's lead as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
 [personal assistant](../../README.md#personal-assistant). A question that takes a look at the code or files goes to the assistant at
 once, with no yes. Off until you switch it on on the Plugins page.
@@ -14,8 +14,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.
-- **Model** there chooses which model answers: Sonnet (the default) is quicker and more exact, Haiku uses less of your limit. A change is used
-  from the next time you open Talk.
+- **Model** there chooses which model answers, Sonnet (the default) or Haiku. A change is used from the next time you open Talk.
 - The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
   is the same sentence: both parts are sent as one.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
@@ -40,7 +39,7 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. It counts towards the plan's limits. Speech is recognised by **Voice input**: with its
+errors, the start of each member's last answer) and of the last four messages of your assistant's chat goes to Claude, on the same login your members use. In our check Sonnet was about twice as quick as Haiku and more exact; Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
@@ -82,7 +81,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 
 | Call | Args | Reply |
 |---|---|---|
-| `open` | `{}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
+| `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -92,6 +91,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 (closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
 
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+  `model`: `"sonnet"` (also when left out) or `"haiku"`, what this Talk's talker runs on to its end; anything else is an error.
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
   the reply is `no_assistant`, a line for the panel saying what to press, with no `talk`. No model is started, the mic has nothing to
   listen for, and a Talk open elsewhere is left as it is.
@@ -109,7 +109,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   said: a newer `say` then drops the unposted look. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
   for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
   result with `"look": true`.
-- **`close`**: when the panel closes. Haiku ends; what a lead answers later waits in its chat.
+- **`close`**: when the panel closes. The talker ends; what a lead answers later waits in its chat.
 
 ### Items from `next`
 
@@ -120,7 +120,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
 | `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
-| `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
+| `{"a", "error": "…"}` | Talk's model failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
 | a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted |

@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "Talk",
-  "about": "Speak, and a small fast model (Haiku, through your Claude Code) answers at once from what your teams are doing. It orders a team's lead only after you say yes to the words it reads back. What you say, your teams' doings and your assistant's last messages go to Claude. Costs some tokens.",
+  "about": "Speak, and a fast model (through your Claude Code) answers at once from what your teams are doing. It orders a team's lead only after you say yes to the words it reads back. What you say, your teams' doings and your assistant's last messages go to Claude. Costs some tokens.",
   "run": true,
   "turn": {
     "note": "{order}[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
