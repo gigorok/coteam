@@ -99,18 +99,24 @@ export default function (coteam) {
   function resume(s) {
     if (!live(s) || s.paused || s.chat) return;
     const v = voice(), open = beside();
-    if (s.sound && v?.audible?.()) {
-      if (s.said) { s.said = null; draw(); }  // its voice has begun: what was said is answered
-      if (!open && s.rec && !s.rec.spoken) { const r = s.rec; s.rec = null; r.ctl.abort(); draw(); }
-    }
-    // what was said and has no voice yet may go on; else a summary being read is waited for
-    if (!s.rec && (s.said || s.parts.length || (open ? s.sound || !v?.busy() : !s.sound && !s.answering && !v?.busy()))) record(s);
+    if (s.sound && s.said && v?.audible?.()) { s.said = null; draw(); }  // its voice has begun: what was said is answered
+    // what was said and has no voice yet may go on; else a summary being read is waited for.
+    // A mic that can't listen over the voice stays off while anything is to be read: it would hold it
+    const more = s.said || s.parts.length;
+    if (!s.rec && (open ? more || s.sound || !v?.busy() : !s.sound && (more || !s.answering && !v?.busy()))) record(s);
   }
+  // A recording in which nobody has spoken is let go.
+  function unhear(s) {
+    const r = s.rec;
+    if (r && !r.spoken) { s.rec = null; r.ctl.abort(); }
+  }
+  // Words of speech that were lost: what comes after may be a fragment of it, so no spoken yes for the order on screen.
+  const lose = (s, r) => { if (r?.spoken && s.order) s.order.lost = true; };
   // Every recording, and what was sent that may still be added to, is given up.
   function stopRec(s) {
     const all = [s.rec, ...s.parts];
     s.rec = null; s.parts = []; s.said = null;
-    for (const r of all) r?.ctl.abort();
+    for (const r of all) { lose(s, r); r?.ctl.abort(); }
   }
   // the mic stays off until Listen is pressed (answers from leads are still told); the line says why
   function pause(s, why, link) {
@@ -153,22 +159,21 @@ export default function (coteam) {
     if (!s.talk) return;  // not before there is an assistant to talk to
     const mic = ears();
     if (mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }  // never beside the chat's mic or Conversation
-    // spoken: speech has begun; order: the id a spoken yes may send; quiet: nothing of Talk's went on all along; text: its words, once written
-    const r = s.rec = { ctl: new AbortController(), spoken: false, order: undefined, quiet: true, text: null };
+    // spoken: speech has begun; order: the one a spoken yes may send; quiet: nothing of Talk's went on all along; text: its words, once written
+    // a spoken yes sends an order only from a recording that began after its read-back was played to the end
+    const r = s.rec = { ctl: new AbortController(), spoken: false, order: s.order?.read ? s.order : undefined, quiet: true, text: null };
     mic.record({ pause: pauseS(), signal: r.ctl.signal, keep: true,
       aside: () => s.sound > 0 && !s.parts.length,  // Talk's own voice isn't held until speech begins
       onset: () => voice()?.audible?.() ? OVER : undefined,
-      onSpeech: ago => { if (s.rec === r) spoke(s, r, ago); },
+      onSpeech: () => { if (s.rec === r) spoke(s, r); },
       onTaken: () => { if (s.rec === r) { s.rec = null; s.parts.push(r); click(); draw(); resume(s); } },
     }).then(text => heard(s, r, text), e => unheard(s, r, e));
     draw();
   }
-  // Speech began in r, `ago` ms before this was noticed: what Talk was doing then decides what it is.
-  function spoke(s, r, ago = 0) {
+  // Speech began in r: what Talk was doing then decides what it is.
+  function spoke(s, r) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
-    // the order's id goes with a spoken yes only if this very order's read-back was spoken to its end before the speech began
-    r.order = s.order?.read < performance.now() - ago ? s.order.id : undefined;
     if (loud && s.sound) s.said = null;
     if (s.said || s.parts.length) { if (loud) v.hush(); return draw(); }  // no voice for it yet: the same sentence goes on (flush() joins it)
     // interrupting: the rest of the answer is dropped; a card stays, its read-back not heard
@@ -178,7 +183,7 @@ export default function (coteam) {
   function heard(s, r, text) {
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
-    r.text = text; if (text) s.tries = 0;
+    r.text = text; if (text) s.tries = 0; else lose(s, r);
     if (!s.parts.includes(r)) s.parts.push(r);
     flush(s);
   }
@@ -194,13 +199,13 @@ export default function (coteam) {
   }
   // What was taken goes as one text, once they are quiet again and all of it is written, with what was sent before it and not yet answered aloud.
   function flush(s) {
-    const got = s.rec?.spoken || s.parts.some(p => p.text === null) ? null : s.parts.splice(0).filter(p => p.text);
-    if (!got?.length) { draw(); return resume(s); }
-    const all = s.said ? [s.said, ...got] : got;
-    // an order's id goes along only if it would for every part
+    const taken = s.rec?.spoken || s.parts.some(p => p.text === null) ? [] : s.parts.splice(0), got = taken.filter(p => p.text);
+    if (!got.length) { draw(); return resume(s); }
+    // an order's id goes along only if it would for every part that had speech, those that came to no words too
+    const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, all.map(p => p.text).join(" "), order === s.order?.id ? order : undefined);
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined);
   }
   function click() {  // the phrase is taken
     try {
@@ -321,8 +326,9 @@ export default function (coteam) {
     if (!v?.say) return needs(s, "Spoken summaries");
     const said = s.said;
     s.sound++;
+    if (!beside()) unhear(s);  // it would hold the reading
     v.say(text).catch(() => false).then(ok => {
-      if (ok && order) order.read = performance.now();
+      if (ok && order) { order.read = true; unhear(s); }  // what hears from before the end may hold the voice: a new one begins
       s.sound--;
       // the answer has had its voice, or can't have one (unless the person holds it back by going on)
       if (!result && s.said === said && !s.parts.length && !s.rec?.spoken) s.said = null;

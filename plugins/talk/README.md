@@ -24,8 +24,9 @@ press; open Talk again after that.
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the panel shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
   at once.
-- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end (a yes said over the reading sends
-  nothing), or press **Send** or **Don't send**.
+- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+  A yes begun over the reading, even over its last word, sends nothing. Neither does one that follows something you said which came to no
+  words (a cough, noise, a failed transcription): what follows may be only the end of it.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
@@ -77,7 +78,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
   open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
-  read-back was spoken to its end before that speech began**. Words only on screen don't count (a long order can be cut by its
+  read-back was spoken to its end before the recording of that speech began**, and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
