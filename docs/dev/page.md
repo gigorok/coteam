@@ -1,0 +1,84 @@
+# The page
+
+`index.html`, `app.css` and the five scripts: routes, the window, history, sizes. The chat is in `chat.md`, topics in
+`topics.md`, Live in `live.md`, the Plugins page and `coteam` object in `plugins.md`.
+
+## Files
+
+- `index.html`: the page. Plain HTML with `app.css` and five classic scripts sharing one global scope, in load order:
+  `app.js` (helpers, API, overview poll), `rail.js` (dashboard, teams list, the Teams tree, team header, routing),
+  `chat.js`, `members.js` (the hire form and the CLI switch, the Activity, Artifacts and Live pages), `settings.js`
+  (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its
+  `STATIC` route. No build step, no dependencies, no requests outside this machine (no web fonts).
+- The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+
+## Hash routes
+
+- `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General).
+- `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one).
+- `#/plugins`: see `plugins.md`. `#/automations`: see `schedules.md`. `#/live`: see `live.md`.
+- `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled).
+- `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel
+  that reads a text file's first lines from `/api/file`).
+- `#/teams/<id>/<chat|settings|hire>[/<member>]` (the team view is the chat; the header's gear shows the settings and
+  the tree's + Hire the hire form in its place).
+
+## The window
+
+- The window is an icon rail (`nav`), the Teams tree (`#tree`: folders, teams, each team's members, the quiet done and
+  idle ones under Idle (N) (`teamRows`); folded teams in localStorage `coteam.treefold`, only the open team expanded by
+  default; a Favorites group on top holds the starred live teams, which show only there, as ordinary rows (a folder they
+  leave empty keeps its heading, as a drop target; a starred team is reordered there only among those of its folder; the
+  current team's row is marked `aria-current` on settings, the hire form, or a chat with its members folded away, and
+  shows even in a folded folder; its right edge `#treesize` resizes it, width in localStorage `coteam.treew`; app.css's
+  `--tree` shows less where the page would get under 700px) and the view, which uses the whole width.
+- On a chat, `drawInsp()` (chat.js) moves the lead's status, background tasks, pins and team facts into the inspector
+  `#insp` on the right (fold in localStorage `coteam.insp`; a member's `plan`, from `/api/members`, is drawn by
+  `drawPlan`, as a section there or, shut, a line above the composer; the tree row's count is from the overview's
+  `plan`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
+
+## The assistant's row
+
+- A live team with id `assistant` (hardcoded) is the personal assistant: the tree shows it only as its own row on top
+  (`asstRow`, rail.js: no members under it; Pip's face, awake while its lead works), and in its lead's chat the header
+  is Pip and "Assistant", which the log's who column says too (`whoOf`).
+- Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);
+  the drawings are the `#pip-art` template in index.html.
+- With no such team, archived or not, the row's place holds Set up assistant (`asstSlot`), which creates it through
+  `POST /api/teams`; until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
+  `#log[data-nomsg]`, which loadLog sets only for a loaded log with no message; select() clears it).
+
+## The polls and the header
+
+- A chat has one header line: the team header is hidden there (it shows for a missing or unreadable team, or, with
+  Details shut, a spend warning, which it shows alone) and `drawPanel` moves its gear, Restore and archived note into
+  `#conv-head`.
+- The dashboard, teams list, tree and team header all draw from one poll of `/api/overview` (the dashboard's Next
+  automations card also reads `/api/schedules`, when the dashboard opens and then once a minute); the chat keeps its own
+  `/api/members` and `/api/log` polls (the first load is `?limit=200`, the last 200 log lines; a Show older button loads
+  `?limit=200&before=<start>`; polls use `?after=<next>`, all by line number).
+- Unread answers are remembered in the browser's localStorage.
+
+## History
+
+- The tree's ‹ › and ⌘[ ⌘] are the browser's history, so only real navigation may add an entry: a rewrite or redirect
+  uses `replaceState`/`location.replace`, and a chat has one URL, with its member. Anything that navigates (an @name
+  chip too) sets the hash.
+- Each entry's `history.state.from` is the page it was opened from (rail.js), so a `replaceState` on a page that reads
+  it passes `history.state` on.
+
+## Sizes and zoom
+
+- Settings > General also has two text sizes (localStorage `coteam.uisize`, `coteam.chatsize`; the head script sets them
+  before paint): the interface size zooms `html` (`--z`; ⌘+ ⌘− ⌘0), chat text is `--chatfs`.
+- The chat background there is one `.bg-*` class on `#log` (localStorage `coteam.chatbg`, set by chat.js as it loads).
+- Zoom doesn't scale viewport units or media queries, so app.css uses `var(--vh)`/`var(--vw)` (not in grid tracks, where
+  WebKit gets them wrong under zoom: use %), index.html scales the px widths of app.css's top-level @media rules, and JS
+  divides screen px (`clientX`, rects, `innerHeight`) by `uiZoom()` before using them as CSS px.
+
+## What the page may load
+
+- The page (`/`, index.html only) is served with `PAGE_CSP` (server.py): in browsers with Trusted Types it refuses
+  `innerHTML`, and every browser refuses requests to other origins and scripts, styles, fonts or media from elsewhere
+  (inline script and style, `blob:` audio and images, `data:` images stay allowed). `/api/file` keeps its own `sandbox`
+  policy. A new outside resource needs the narrowest added source.

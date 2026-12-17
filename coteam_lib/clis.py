@@ -1,4 +1,5 @@
 """The two CLIs: system prompt, claude/codex command lines, their event streams, plan limits and session files."""
+# Before you change this, read docs/dev/clis.md, docs/dev/sandbox.md and docs/dev/talk.md (the assistant's rules).
 import hashlib
 import json
 import os

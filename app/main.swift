@@ -1,4 +1,5 @@
 // The coteam Mac app: starts `coteam ui`, shows the page in its own window, stops everything on quit.
+// Before you change this, read docs/dev/mac-app.md.
 import AppKit
 import UserNotifications
 import WebKit

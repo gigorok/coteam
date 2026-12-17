@@ -1,4 +1,5 @@
 // ---------- chat tab ----------
+// Before you change this, read docs/dev/chat.md and docs/dev/topics.md.
 let memSeq = 0, memAt = 0;  // memAt: the request the list in members came from
 async function loadMembers() {
   if (view !== "team" || !team) return;

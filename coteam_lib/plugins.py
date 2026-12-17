@@ -1,5 +1,6 @@
 """Plugins: folders with a plugin.json (and page.mjs, page.css, server.py), found and checked here, switched on in plugins.json,
 their programs run one call at a time. See design/plugins/PLAN.md."""
+# Before you change this, read docs/dev/plugins.md.
 import collections
 import contextlib
 import fcntl

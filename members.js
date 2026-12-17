@@ -1,6 +1,7 @@
 // ---------- members: the CLI switch (the composer's menu) and hiring ----------
 // Moving a member between claude and codex starts a new session, so a pick is only armed, and Switch (within 8 s) does it.
 // The composer's menu offers it, only to a CLI that is on and installed.
+// Before you change this, read docs/dev/page.md and docs/dev/live.md.
 const CLI_NAMES = { claude: "Claude", codex: "Codex" };
 // The CLIs a member's switch shows, their own included; none when there is nowhere to go (or no config yet).
 const cliChoices = cur => { const to = Object.keys(CLI_NAMES).filter(k => k === cur || cliOn(k)); return to.length > 1 ? to : []; };

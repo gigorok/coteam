@@ -3,6 +3,7 @@
 // was said, speech while it speaks cuts it short. Nothing of it is kept: closing drops it.
 // Only the `coteam` object is used; the other two plugins are reached through coteam.get(), each time anew.
 // shortcut: a page reloaded or closed doesn't send `close`: the program ends that Talk at the next `open`.
+// Before you change this, read docs/dev/talk.md.
 const KEY = "coteam.talkpause", PAUSE = 1.5, TRIES = 2, LINES = 30;
 const INTERRUPT = "coteam.talkinterrupt";  // "0": the mic doesn't listen while Talk speaks
 const MODEL = "coteam.talkmodel";  // the model that answers, sent with each `open`

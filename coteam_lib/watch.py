@@ -2,6 +2,7 @@
 end of that pipe, so the program ends with the server however the server ends, SIGKILL too.
 Run as a file: python -I watch.py <grace seconds> <lock fd> <program's argv...>
 The first line of stdin goes on to the program; its end closes the program's stdin ("stop"), then TERM after `grace`, then KILL."""
+# Before you change this, read docs/dev/plugins.md.
 import os
 import signal
 import subprocess

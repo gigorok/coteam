@@ -1,4 +1,5 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+# Before you change this, read docs/dev/tests.md.
 import base64
 import contextlib
 import http.client
@@ -101,6 +102,24 @@ class SyntaxTest(unittest.TestCase):
         for f in (COTEAM, *sorted(ROOT.glob("coteam_lib/*.py")), *sorted(ROOT.glob("tests/*.py"))):
             r = subprocess.run([old, "-c", "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')", str(f)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class DevDocsTest(unittest.TestCase):
+    def test_agents_md_stays_small_and_maps_every_area_file(self):
+        # It goes into every session's context: details belong in docs/dev, read when needed.
+        core = (ROOT / "AGENTS.md").read_bytes()
+        self.assertLessEqual(len(core), 12 * 1024)
+        table = re.findall(r"^\|.*\|$", core.decode(), re.M)
+        self.assertEqual(set(re.findall(r"`([\w-]+\.md)`", "\n".join(table))) - {"README.md"}, {f.name for f in ROOT.glob("docs/dev/*.md")})
+
+    def test_every_module_names_its_area_file(self):
+        mods = [f for g in ("coteam", "coteam_lib/*.py", "*.js", "app/*.swift", "plugins/*/*.py", "plugins/*/*.mjs") for f in ROOT.glob(g) if f.name != "__init__.py"]
+        self.assertGreater(len(mods), 20)
+        for f in mods:
+            named = re.findall(r"docs/dev/[\w-]+\.md", "\n".join(f.read_text().split("\n")[:15]))
+            self.assertTrue(named, f"{f}: no docs/dev pointer near the top")
+            for n in named:
+                self.assertTrue((ROOT / n).is_file(), f"{f} names {n}")
 
 
 class MacAppTest(unittest.TestCase):
@@ -13923,7 +13942,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         folder = folder or self.tmp / "folder"
         folder.mkdir(exist_ok=True)
-        old = g["member"], g["sys"], dict(os.environ)
+        old = {k: g[k] for k in ("member", "sys", "OPEN", "TERMINAL_WAIT")}, dict(os.environ)
         g["member"], g["sys"] = (lambda n: {"workdir": str(folder)}), types.SimpleNamespace(platform=platform)
         g["OPEN"] = opener or g["OPEN"]
         g["TERMINAL_WAIT"] = {"darwin": wait, "linux": wait}  # a python stand-in can take over 2 s to start on a loaded machine: that was the flake
@@ -13931,9 +13950,9 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         try:
             mod.open_terminal("rita")
         finally:
-            g["member"], g["sys"] = old[0], old[1]
+            g.update(old[0])
             os.environ.clear()
-            os.environ.update(old[2])
+            os.environ.update(old[1])
 
     def test_terminal_on_macos_runs_a_cd_in_a_new_window(self):
         bindir = self.tmp / "mbin"
@@ -16038,12 +16057,12 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
         # servers the user's settings know: an allowlist alone wouldn't hold (Claude merges them), so the unchosen are denied
         (self.tmp / "claude").mkdir(exist_ok=True)
-        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"mattermost": {}, "zeplin": {}, " pad": {}},
+        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"chat": {}, "design": {}, " pad": {}},
                                                                       "claudeAiMcpEverConnected": ["claude.ai Docs"]}))
-        self.coteam("settings", "--mcp", "didww-errtrack, mattermost\ndidww-errtrack")
-        self.assertIn("mcp: didww-errtrack, mattermost", self.coteam("settings").stdout)
-        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}],
-                                       "deniedMcpServers": [{"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}],
+        self.coteam("settings", "--mcp", "acme-errtrack, chat\nacme-errtrack")
+        self.assertIn("mcp: acme-errtrack, chat", self.coteam("settings").stdout)
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "acme-errtrack"}, {"serverName": "chat"}],
+                                       "deniedMcpServers": [{"serverName": "design"}, {"serverName": "claude.ai Docs"}],
                                        "disableClaudeAiConnectors": True})
         self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
         self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off: nothing to deny
@@ -16066,8 +16085,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual(code, 400, bad)
             self.assertIn("mcp", res["error"].lower())
         self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
-        self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
-        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
+        self.assertEqual(self.post("/api/settings", {"mcp": "design"})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "design")
 
     def test_mcp_config_files_and_managed(self):
         mod, _ = self.in_process()
@@ -16121,7 +16140,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         cfg.mkdir(exist_ok=True)
         (cfg / ".claude.json").write_text(json.dumps({
             "mcpServers": {"errtrack": {"command": "x", "env": {"TOKEN": "sekret1"}}},
-            "projects": {str(self.home.resolve()): {"mcpServers": {"zeplin": {"headers": {"Authorization": "sekret2"}}}},
+            "projects": {str(self.home.resolve()): {"mcpServers": {"design": {"headers": {"Authorization": "sekret2"}}}},
                          str(self.home.resolve() / "worktrees" / "ann"): {"mcpServers": {"errtrack": {}, "wt": {}}},
                          str(self.home.resolve()) + "-other": {"mcpServers": {"nope": {}}}, "/elsewhere": {"mcpServers": {"nope": {}}}},
             "claudeAiMcpEverConnected": ["claude.ai Docs", "plain"]}))
@@ -16136,7 +16155,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             raw = r.read().decode()
         self.assertNotIn("sekret", raw)
         # local wins over user for errtrack, as in the CLI; a member's own worktree .mcp.json counts
-        self.assertEqual(json.loads(raw), [{"name": "zeplin", "source": "local"}, {"name": "errtrack", "source": "local"},
+        self.assertEqual(json.loads(raw), [{"name": "design", "source": "local"}, {"name": "errtrack", "source": "local"},
                                            {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
                                            {"name": "mine", "source": "project"},
                                            {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
@@ -17456,7 +17475,9 @@ console.log(JSON.stringify(out));
     def test_talk_the_two_minutes_count_from_the_question_asked_again(self):
         mod = self.program_module("talk")
         clock = [100.0]
-        mod.time.monotonic = lambda: clock[0]
+        patch = unittest.mock.patch.object(mod.time, "monotonic", lambda: clock[0])  # the whole process's time module: put back
+        patch.start()
+        self.addCleanup(patch.stop)
         talk = mod.Talk("", "")
         talk.id = "t"
         talk.order = {"id": "o1", "team": "website", "lang": "en", "read_say": "All of it?", "shown": {"id": "o1"}, "until": 101.0}

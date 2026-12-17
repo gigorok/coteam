@@ -1,4 +1,5 @@
 """Team lifecycle: switching, creating from a template, saving templates, archive and restore."""
+# Before you change this, read docs/dev/teams.md.
 import json
 import os
 

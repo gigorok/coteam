@@ -7,6 +7,7 @@
 // it may be off, not loaded yet, or broken, and then the mic works alone and a conversation ends.
 // shortcut: a Whisper set up or turned off in another window is seen after a reload (the settings event comes from this window's own list).
 // shortcut: a send that never reaches the server (no `sent` event) holds the mic for SEND_WAIT, then a conversation may go on.
+// Before you change this, read docs/dev/plugins.md.
 const LANG = "coteam.miclang", MIC_ERRORS = {
   "not-allowed": "The microphone isn't allowed: allow it for this page, or in System Settings > Privacy & Security.",
   "service-not-allowed": "Speech recognition isn't available: on a Mac, turn on Dictation or Siri and allow Speech Recognition in System Settings > Privacy & Security.",
