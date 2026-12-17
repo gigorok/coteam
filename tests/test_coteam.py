@@ -8829,7 +8829,7 @@ const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries
 nav.mediaDevices = { getUserMedia: c => (asked.push(c), gum()) };
 const replies = []; reply = () => new Promise(ok => replies.push(ok));
 let need, aside = true, second, two;
-const one = api.record({ keep: true, pause: 1, aside: () => aside, onset: () => need, onSpeech: ago => spoke.push(ago),
+const one = api.record({ keep: true, pause: 1, aside: () => aside, onset: () => need, onSpeech: () => spoke.push(1),
   onTaken: () => { second = api.record({ keep: true, pause: 1, onTaken: () => {} }); two = second.then(t => t, e => e.name); } });
 await settle(); out.beside = api.beside();
 run(0.5, 200); run(0, 200); out.deaf = [spoke.length, holds.at(-1)];
@@ -8856,7 +8856,7 @@ console.log(JSON.stringify(out));
         self.assertTrue(out["beside"])
         self.assertEqual(out["deaf"], [0, False])  # nothing held: what is read goes on
         self.assertEqual(out["short"], 0)
-        self.assertEqual(out["begun"], [[1100], True])  # from where it was last quiet (not the one quiet look since)
+        self.assertEqual(out["begun"], [[1], True])
         self.assertEqual(out["next"], [2, [{"audio": {"echoCancellation": True, "noiseSuppression": True}}], 0, True])
         self.assertEqual(out["silent"], ["NothingHeard", 1])
         self.assertEqual(out["one"], "one")
@@ -8864,24 +8864,21 @@ console.log(JSON.stringify(out));
         self.assertEqual((out["cancelled"], out["turns"], out["four"]), ("AbortError", 2, ["four", 1]))
         self.assertEqual((out["released"], out["again"], out["off"]), (1, 2, ["AbortError", 2]))
 
-    def test_voice_input_record_says_how_far_back_speech_may_reach(self):
-        # onSpeech(ago) goes back to where the mic was last quiet (two looks; one is a gap between words): speech already going as a recording
-        # starts, or going on from under onset()'s level, is never dated later than it began
+    def test_voice_input_record_turned_off_while_writing(self):
+        # the plugin turned off: words still being written are not delivered, with the mic kept open or not
         out = self.voice_page(r"""
 const out = [];
-const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
-nav.mediaDevices = { getUserMedia: () => gum() };
-const one = async (...steps) => { const stop = new AbortController();
-  api.record({ keep: true, signal: stop.signal, onset: () => ({ level: 0.025, ticks: 3 }), onSpeech: ago => out.push(ago === Infinity ? "never quiet" : ago) }).catch(() => {});
-  await settle(); for (const [level, ms] of steps) run(level, ms); stop.abort(); };
-await one([0.5, 1000]);                                // going from the start
-await one([0.02, 400], [0.5, 300]);                    // the same, under the level first
-await one([0.02, 300], [0, 100], [0.02, 300], [0.5, 300]);  // one quiet look
-await one([0, 400], [0.5, 300]);                       // begun in quiet
-await one([0, 200], [0.02, 600], [0, 100], [0.5, 300]);  // under the level since it was quiet, a gap between
+for (const keep of [true, false]) {
+  const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
+  nav.mediaDevices = { getUserMedia: () => gum() };
+  let words; reply = () => new Promise(ok => words = ok); track.stopped = 0;
+  const got = api.record({ keep, onTaken: () => {} }).then(t => t, e => e.name);
+  await settle(); run(0.5, 500); run(0, 2000); await settle(); await settle(); const writing = !!words;
+  emit("off"); words({ text: "late" }); out.push([writing, await got, track.stopped > 0]);
+}
 console.log(JSON.stringify(out));
 """)
-        self.assertEqual(out, ["never quiet", "never quiet", "never quiet", 300, 1000])
+        self.assertEqual(out, [[True, "AbortError", True]] * 2)
 
     def test_voice_input_record_beside_the_browser(self):
         # the browser's recognition can't hear over what is read; its words say speech has begun; dictation asks for the mic as before
@@ -8982,8 +8979,8 @@ const part = cls => all(panel).find(n => n.attrs.class === cls);
 const state = () => part("talk-state").textContent, note = () => textOf(part("talk-note")), log = () => part("talk-log").kids.map(textOf);
 const card = () => part("talk-order"), btn = text => all(panel).find(n => n.tag === "button" && textOf(n) === text);
 const rec = () => records.at(-1), live = () => records.filter(r => !r.signal.aborted && !r.done).length;
-// speech begins in the recording that hears (`ago` ms before it was noticed); the pause takes it; Whisper's words come
-const speech = async ago => { const r = rec(); if (!r.spoke) { r.spoke = true; r.onSpeech(ago); } await settle(); return r; };
+// speech begins in the recording that hears; the pause takes it; Whisper's words come
+const speech = async () => { const r = rec(); if (!r.spoke) { r.spoke = true; r.onSpeech(); } await settle(); return r; };
 const taken = async () => { const r = rec(); r.done = true; r.onTaken(); await settle(); return r; };
 const words = async (r, text) => { r.resolve(text); await settle(); };
 const hear = async text => { await speech(); await words(await taken(), text); };
@@ -9123,7 +9120,7 @@ btn("Send").onclick(); await settle(); out.gone = [card().hidden, log().at(-1)];
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out["card"], [False, "To the lead of Website:Fix the footer.Heard: tell website to fix the footerSendDon't send", 2])
+        self.assertEqual(out["card"], [False, "To the lead of Website:Fix the footer.Heard: tell website to fix the footerSendDon't send", 3])
         self.assertEqual(out["yes"], ["o1", True, "Order sent to the lead of Website."])
         self.assertEqual(out["early"], [None, "Order not sent: a spoken yes counts only after it is read to its end."])
         self.assertEqual(out["hiddenPage"], ["o1", True])  # hidden, but the read-back was spoken to its end
@@ -9250,10 +9247,10 @@ const out = {};
 const offer = async () => { await push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true }); };
 const last = () => named("say").at(-1).order ?? null;
 button.onclick(); await settle(); await hear("tell them");
-// noticed after the read-back ended, but begun 500 ms before that
-await offer(); await sayDone(); await speech(500); await words(await taken(), "yes"); out.early = last(); await push({ a, end: true }); await fire();
+// begun over the read-back's last word
+await offer(); await speech(); await sayDone(); await words(await taken(), "yes"); out.early = last(); await push({ a, end: true }); await fire();
 // a yes over the read-back cuts it and sends nothing
-await offer(); sound.audible = true; await speech(200); await words(await taken(), "yes"); out.over = last(); sound.audible = false; await push({ a, end: true }); await fire();
+await offer(); sound.audible = true; await speech(); await words(await taken(), "yes"); out.over = last(); sound.audible = false; await push({ a, end: true }); await fire();
 // two parts of one phrase: the id goes along when both were begun after the read-back, and not when one was before it
 await offer(); await sayDone(); await speech(); const one = await taken(); await speech(); await words(await taken(), "please"); await words(one, "yes"); out.both = [last(), named("say").at(-1).text];
 await push({ a, end: true }); await fire(); await hear("tell them"); await push({ a, end: true }); await fire();
@@ -9273,6 +9270,78 @@ process.exit(0);
         self.assertEqual(out["one"], [None, "um yes"])
         self.assertEqual(out["noise"], [None, "yes"])
         self.assertEqual(out["silent"], ["o1", "yes"])
+
+    def test_talk_no_yes_after_words_that_were_lost(self):
+        # speech with no words to show for it (nothing heard, or the writing failed): what comes after may be the end of it, never a yes
+        out = self.talk_page(r"""
+const out = {};
+const offer = async () => { await push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true }); await sayDone(); says.length = 0; };
+const last = () => named("say").at(-1).order ?? null;
+const next = async () => { await push({ a, end: true }); await fire(); await hear("tell them"); await offer(); };
+button.onclick(); await settle(); await hear("tell them"); await offer();
+// the first piece comes to nothing before the second is spoken
+await speech(); const one = await taken(); one.reject(Object.assign(new Error("no"), { name: "NothingHeard" })); await settle();
+await hear("yes"); out.alone = [last(), named("say").at(-1).text]; await next();
+// and after it
+await speech(); const two = await taken(); await speech(); const yes = await taken(); two.reject(Object.assign(new Error("no"), { name: "NothingHeard" })); await settle();
+await words(yes, "yes"); out.together = last(); await next();
+// the writing failed: Talk pauses; Listen, then yes
+await speech(); const bad = await taken(); bad.reject(new Error("whisper died")); await settle(); out.paused = [state(), card().hidden];
+btn("Listen").onclick(); await settle(); await fire(); await hear("yes"); out.failed = last(); await next();
+// the next order is confirmed as usual
+await hear("yes"); out.fresh = last();
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"alone": [None, "yes"], "together": None, "paused": ["Paused", False], "failed": None, "fresh": "o1"})
+
+    def test_talk_yes_only_from_a_recording_begun_after_the_read_back(self):
+        # one that heard from before may hold the voice itself, under the level that counts as speech over it
+        out = self.talk_page(r"""
+const out = {};
+button.onclick(); await settle(); await hear("tell them");
+await push({ a: 1, say: "Yes or no?", order: { ...order } }, { a: 1, end: true }); sound.audible = true; await fire();
+const during = rec(); sound.audible = false; await sayDone(); out.dropped = [during.signal.aborted, rec() !== during, live()];
+during.onSpeech(); during.onTaken(); during.resolve("yes"); await settle(); out.old = named("say").length;
+await hear("yes"); out.fresh = named("say").at(-1).order ?? null;
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"dropped": [True, True, 1], "old": 1, "fresh": "o1"})
+
+    def test_talk_browser_recognition_lets_go_for_the_answer(self):
+        # it can't listen over the voice, and one already open would hold the reading: let go as the answer is handed to say()
+        out = self.talk_page(r"""
+const out = {};
+mic.beside = false;
+button.onclick(); await settle(); const open = rec(); let at;
+const say = mods["spoken-summaries"].say; mods["spoken-summaries"].say = text => { at = [rec().signal.aborted, live()]; return say(text); };
+await push({ a: 1, say: "Website has finished.", result: true, team: "website" }); out.idle = [open.signal.aborted, at];
+await fire(); out.queued = live(); await sayDone(); says.length = 0; out.after = [live(), state()];
+// the person is speaking: it stays
+const speaking = await speech(); await push({ a: 2, say: "Ops has finished.", result: true, team: "ops" }); out.kept = [speaking.signal.aborted, at];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {"idle": [True, [True, 0]], "queued": 0, "after": [1, "Listening…"], "kept": [False, [False, 1]]})
+
+    def test_talk_every_way_out_releases_the_mic(self):
+        # an aborted record({keep}) leaves the stream open, so Talk has to close it (voice-input turned off closes its own)
+        out = self.talk_page(r"""
+const out = {};
+const on = async () => { button.onclick(); await settle(); await fire(); };
+const way = async (name, f) => { await on(); const n = mic.released; await f(); await settle(); out[name] = [mic.released > n, live()]; if (!panel.hidden) btn("End Talk").onclick(); };
+await way("end", () => btn("End Talk").onclick());
+await way("button", () => button.onclick());
+await way("left", () => winOn.pagehide());
+await way("chat", () => uses[0]());
+await way("silence", async () => { await nothing(); await nothing(); });
+await way("spoken", async () => { const v = mods["spoken-summaries"]; delete mods["spoken-summaries"]; emit("plugins"); mods["spoken-summaries"] = v; });
+await way("off", () => emit("off"));
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out, {k: [True, 0] for k in ("end", "button", "left", "chat", "silence", "spoken", "off")})
 
     def test_talk_card_for_the_assistant(self):
         out = self.talk_page(r"""
