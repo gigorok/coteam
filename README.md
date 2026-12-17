@@ -157,7 +157,7 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
 - **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
-  knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on. An order goes to a lead only
+  knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on, and your [personal assistant](#personal-assistant). An order goes to a lead only
   after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. A question that takes a look at the code goes to
   your personal assistant at once, to look only. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has
@@ -344,7 +344,7 @@ it with no yes is a look only: `coteam` then refuses to send or change anything.
   `./coteam restore assistant`) brings it back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
   team's status files and log.md, which may not have the exact answer.
-- Keep this team's sandbox off (the default): a sandboxed turn can't send to another team.
+- Keep this team's sandbox off (the default): a sandboxed turn can't send to another team or create one.
 
 ### Templates
 
