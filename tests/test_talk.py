@@ -26,7 +26,7 @@ const store = {}, timers = new Map(), intervals = new Map(), placed = [], handle
 const sound = { hushed: 0, busy: false, audible: false }, mic = { beside: true, released: 0, woken: 0 };
 globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
 const winOn = {}, late = new Map(), lateMs = new Set();  // late: the calls' deadlines, which fire() doesn't run
-globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog };
+globalThis.document = { hidden: false, activeElement: null, querySelector: () => openDialog, createElementNS: (_, tag) => new N(tag) };
 const hide = v => document.hidden = v;
 globalThis.addEventListener = (t, f) => { if (t === "keydown") keydown = f; else winOn[t] = f; }; globalThis.removeEventListener = (t, f) => { if (keydown === f) keydown = null; if (winOn[t] === f) delete winOn[t]; };
 globalThis.setInterval = f => (intervals.set(++timerId, f), timerId); globalThis.clearInterval = id => intervals.delete(id);
@@ -59,7 +59,7 @@ mods["spoken-summaries"] = { busy: () => sound.busy, audible: () => sound.audibl
   say: text => new Promise(done => says.push({ text, done })) };
 const { default: boot } = await import(process.env.PAGE);
 boot(coteam);
-const [button, panel] = placed.filter(p => p[0] === "status").map(p => p[1]);
+const button = placed.find(p => p[0] === "rail")[1], panel = placed.find(p => p[0] === "status")[1];
 const part = cls => all(panel).find(n => n.attrs.class === cls);
 const state = () => part("talk-state").textContent, note = () => textOf(part("talk-note")), log = () => part("talk-log").kids.map(textOf);
 const card = () => part("talk-order"), btn = text => all(panel).find(n => n.tag === "button" && textOf(n) === text);
@@ -92,6 +92,108 @@ const order = { id: "o1", team: "website", team_name: "Website", text: "Fix the 
         right, width = re.search(r"\.talk-panel \{[^}]*?right: (\d+)px;[^}]*? width: (\d+)px", (ROOT / "plugins" / "talk" / "page.css").read_text()).groups()
         details = re.search(r"#insp \{[^}]*? width: (\d+)px", (ROOT / "app.css").read_text()).group(1)
         self.assertLess(int(right) + int(width), int(details))
+
+    def test_talk_button_says_the_state_by_word_shape_and_ring(self):
+        out = self.talk_page(r"""
+const out = {}; const face = () => [button.attrs.class.replace("talk-btn ", ""), textOf(button), all(button).find(n => n.tag === "path").attrs.d];
+const note_ = n => { out[n] = face(); };
+note_("off");
+button.onclick(); note_("starting"); await settle(); note_("listening");
+await speech(); note_("hearing"); await words(await taken(), "how is it going"); note_("thinking");
+await push({ a: 1, say: "Well." }, { a: 1, end: true }); await voiced(); note_("speaking"); await sayDone();
+await push({ looking: new Date().toISOString() }); note_("looking");
+await push({ a: 2, say: "Yes or no?", order }, { a: 2, end: true }); note_("order"); await sayDone();
+btn("Don't send").onclick(); await settle(); await push({ a: 3, end: true }); await voiced();  // the last item said no look is out
+await nothing(); await nothing(); await nothing(); note_("micoff"); out.micoff.push(state());
+btn("Listen").onclick(); await settle(); reply.say = async () => { throw new Error("boom"); }; await hear("x"); note_("error"); out.error.push(state());
+btn("Listen").onclick(); await settle(); winOn.pagehide(); note_("left");
+btn("Listen").onclick(); await settle(); uses[0](); note_("chat");
+btn("End Talk").onclick(); note_("ended");
+reply.open = async () => ({ no_assistant: "none" }); button.onclick(); await settle(); note_("noassistant");
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        states = {"off": "Talk", "listening": "Listening", "thinking": "Thinking", "speaking": "Speaking", "looking": "Looking", "order": "Yes or no?",
+                  "micoff": "Mic off", "error": "Stopped", "noassistant": "Talk"}
+        for name, word in states.items():
+            self.assertEqual(out[name][:2], [name, word], name)
+        self.assertEqual([out[n][0] for n in ("starting", "hearing", "left", "chat", "ended")], ["thinking", "listening", "micoff", "micoff", "off"])
+        self.assertEqual((out["micoff"][3], out["error"][3]), ("Paused", "Paused"))  # the window says the same for both; the button doesn't
+        # each state has a shape of its own, so colour is not what says it; listening keeps Talk's bars, told apart by the ring
+        self.assertEqual(len({out[n][2] for n in states if n != "listening"}), len(set(states.values())) - 1)
+        self.assertEqual(out["listening"][2], out["off"][2])
+        css = (ROOT / "plugins" / "talk" / "page.css").read_text()
+        self.assertIn(".talk-btn:not(.off, .noassistant) .disc { box-shadow:", css)  # the ring: Talk is on, its window open or not
+        self.assertEqual(css.count("box-shadow: 0 0 0"), 1)
+
+    def test_talk_minimised_goes_on_and_shows_only_a_waiting_order(self):
+        out = self.talk_page(r"""
+const out = {}; const less = () => all(panel).find(n => n.attrs["aria-label"] === "Minimise").onclick();
+const seen = () => [panel.hidden, panel.attrs.class, button.attrs["aria-expanded"]];
+button.onclick(); await settle(); less(); out.mini = [...seen(), button.attrs.class, live(), intervals.size, document.activeElement === button];
+await hear("how is it going"); await push({ a: 1, say: "Well." }, { a: 1, end: true }); await voiced(); await sayDone();
+out.told = [says.at(-1).text, log().at(-1), panel.hidden];
+const box = new N("textarea"); box.focus();
+const ask = async id => { await hear("tell website"); await push({ a, say: "Yes or no?", order: { ...order, id } }, { a, end: true }); await voiced(); await sayDone(); };
+await ask("o1"); out.card = [...seen(), card().hidden, document.activeElement === box, button.attrs.class];
+btn("Send").onclick(); await settle(); out.send = [named("order").at(-1).order, named("order").at(-1).send, ...seen()];
+await ask("o2"); btn("Don't send").focus(); btn("Don't send").onclick(); await settle();
+out.dont = [named("order").at(-1).order, named("order").at(-1).send, ...seen(), document.activeElement === button];
+// a spoken yes counts for the same order, minimised as open
+await ask("o3"); await hear("yes"); out.spoken = named("say").at(-1).order;
+button.onclick(); out.back = [...seen(), live() > 0];
+button.onclick(); out.again = seen();  // the button minimises an open window: it never ends Talk
+out.closes = named("close").length;
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        hidden = [True, "talk-panel mini", "false"]
+        self.assertEqual(out["mini"], [*hidden, "talk-btn listening", 1, 1, True])
+        self.assertEqual(out["told"], ["Well.", "Assistant: Well.", True])
+        self.assertEqual(out["card"], [False, "talk-panel mini", "false", False, True, "talk-btn order"])  # the message box keeps the focus
+        self.assertEqual(out["send"], ["o1", True, *hidden])
+        self.assertEqual(out["dont"], ["o2", False, *hidden, True])
+        self.assertEqual(out["spoken"], "o3")
+        self.assertEqual(out["back"], [False, "talk-panel", "true", True])
+        self.assertEqual((out["again"], out["closes"]), (hidden, 0))
+        css = (ROOT / "plugins" / "talk" / "page.css").read_text()
+        self.assertIn(".talk-panel.mini > :not(.talk-order) { display: none; }", css)  # the card alone
+
+    def test_talk_window_is_moved_by_its_head_and_its_place_remembered(self):
+        out = self.talk_page(r"""
+const out = {};
+// page.css: the window's own place, or the one asked for
+globalThis.getComputedStyle = () => { const m = /--r: ([-\d.]+)px; --b: ([-\d.]+)px/.exec(panel.attrs.style || "");
+  return m ? { right: `${Math.max(+m[1], 8)}px`, bottom: `${Math.max(+m[2], 8)}px` } : { right: "8px", bottom: "140px" }; };
+panel.getBoundingClientRect = () => ({ width: 380 }); panel.offsetWidth = 304;  // the interface at 125%
+const head = () => all(panel).find(n => n.attrs.class === "talk-head");
+const down = (on = null) => head().onpointerdown({ button: 0, clientX: 1000, clientY: 500, target: { closest: () => on }, preventDefault() {} });
+const move = (x, y, buttons = 1) => winOn.pointermove?.({ buttons, clientX: x, clientY: y });
+button.onclick(); await settle();
+down(); winOn.pointerup(); out.click = [store["coteam.talkplace"] ?? null, panel.attrs.class, "pointermove" in winOn];
+down({}); out.link = "pointermove" in winOn;
+down(); move(875, 250); await push({ a: 1, say: "Hi." });  // Talk goes on while it is dragged: it stays under the pointer
+out.drag = [panel.attrs.class, panel.attrs.style, store["coteam.talkplace"] ?? null];
+winOn.pointerup(); out.dropped = [store["coteam.talkplace"], "pointermove" in winOn];
+down(); move(2000, 2000); winOn.pointerup(); out.edge = store["coteam.talkplace"];  // past the edge: where page.css holds it
+down(); move(900, 500); move(900, 500, 0); out.lost = ["pointermove" in winOn, store["coteam.talkplace"]];  // let go unseen
+btn("End Talk").onclick(); button.onclick(); await settle(); out.reopened = [panel.attrs.class, panel.attrs.style];
+out.bad = [];
+for (const v of ["x", "[1]", "[null,2]", '["1","2"]', "{}"]) { store["coteam.talkplace"] = v; btn("End Talk").onclick(); button.onclick(); out.bad.push(panel.attrs.class); }
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["click"], [None, "talk-panel", False])
+        self.assertFalse(out["link"])  # the link and "–" are not handles
+        self.assertEqual(out["drag"], ["talk-panel moved", "--r: 108px; --b: 340px", None])
+        self.assertEqual(out["dropped"], ["[108,340]", False])
+        self.assertEqual(out["edge"], "[8,8]")
+        self.assertEqual(out["lost"], [False, "[88,8]"])
+        self.assertEqual(out["reopened"], ["talk-panel moved", "--r: 88px; --b: 8px"])
+        self.assertEqual(out["bad"], ["talk-panel"] * 5)
+        # a window made smaller since: page.css brings it back inside
+        css = (ROOT / "plugins" / "talk" / "page.css").read_text()
+        self.assertIn("right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px));", css)
 
     def test_talk_loop(self):
         out = self.talk_page(r"""
@@ -136,7 +238,7 @@ await push({ a: 1, say: "The rest of it." }, { a: 1, end: true });  // of the an
 out.dropped = [says.length, log().length, records.length];
 await hear("shorter"); await push({ a: 1, say: "Late." }, { a: 2, say: "Short." }); await voiced(); out.next = says.slice(1).map(s => s.text);
 btn("Stop and listen").onclick(); await settle(); out.button = [records.length, live()];
-out.listening_esc = esc();  // nothing to stop while it listens
+out.listening_esc = [esc(), panel.hidden, live()]; button.onclick();  // nothing to stop while it listens: minimised, and Talk goes on
 // cut short while `say` is on its way: what that answer was going to be is dropped too
 let back; reply.say = () => new Promise(r => back = r);
 await hear("never mind"); esc(); await settle(); back({ a: 3 }); await settle(); delete reply.say; a = 3;
@@ -145,7 +247,7 @@ await push({ a: 3, say: "Too late." }); out.flying = [says.length, records.lengt
 const r = rec(); btn("End Talk").onclick(); await settle();
 out.closed = [r.signal.aborted, named("close").at(-1), panel.hidden, button.attrs["aria-expanded"], intervals.size, part("talk-log").kids.length, esc(), document.activeElement === button, mic.released];
 // close while thinking: the reply that comes later starts nothing
-button.onclick(); await settle(); reply.say = () => new Promise(r => back = r); await hear("hm"); button.onclick(); await settle();
+button.onclick(); await settle(); reply.say = () => new Promise(r => back = r); await hear("hm"); btn("End Talk").onclick(); await settle();
 let n = records.length; back({ a: 5 }); await fire(); out.thinking = [records.length - n, named("close").at(-1).talk, part("talk-log").kids.length];
 delete reply.say;
 // close while speaking: the voice stops and nothing listens after it
@@ -153,7 +255,7 @@ button.onclick(); await settle(); await hear("go"); await push({ a: 4, say: "Lon
 n = records.length; const hushed = sound.hushed; btn("End Talk").onclick(); await fire(); out.speaking = [sound.hushed - hushed, records.length - n];
 // shut before `open` answered: it is closed once it has
 let opened; reply.open = () => new Promise(r => opened = r);
-button.onclick(); button.onclick(); opened({ talk: "slow" }); await settle(); out.slow = named("close").at(-1).talk;
+button.onclick(); btn("End Talk").onclick(); opened({ talk: "slow" }); await settle(); out.slow = named("close").at(-1).talk;
 emit("off"); out.off = keydown;
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -163,7 +265,7 @@ process.exit(0);
         self.assertEqual(out["dropped"], [1, 2, 3])
         self.assertEqual(out["next"], ["Short."])
         self.assertEqual(out["button"], [5, 1])
-        self.assertFalse(out["listening_esc"])
+        self.assertEqual(out["listening_esc"], [True, True, 1])
         self.assertEqual(out["flying"], [2, 7])
         self.assertEqual(out["closed"], [True, {"talk": "T1"}, True, "false", 0, 0, False, True, 1])  # and the mic is let go
         self.assertEqual(out["thinking"], [0, "T2", 0])
@@ -577,7 +679,8 @@ await way("off", () => emit("off"));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out, {k: [True, 0] for k in ("end", "button", "left", "chat", "silence", "spoken", "off")})
+        # the button only minimises: Talk goes on, the mic with it
+        self.assertEqual(out, {"button": [False, 1], **{k: [True, 0] for k in ("end", "left", "chat", "silence", "spoken", "off")}})
 
     def test_talk_card_for_the_assistant(self):
         out = self.talk_page(r"""
@@ -655,7 +758,7 @@ await push({ result: true, look: true, a: 3, team: "assistant", team_name: "Sam"
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out["head"], ["#/teams/assistant/chat/lead", "Assistant", "◉Talk"])
+        self.assertEqual(out["head"], ["#/teams/assistant/chat/lead", "Assistant", "Listening"])
         self.assertEqual(out["none"], "")
         self.assertEqual(out["one"], ["looking, 0:34", "Listening…"])
         self.assertEqual(out["meanwhile"], ["looking, 1:15", "Assistant: Fine."])
@@ -703,18 +806,21 @@ process.exit(0);
     def test_talk_without_an_assistant(self):
         out = self.talk_page(r"""
 const out = {}; const title = () => all(panel).find(n => n.tag === "a" && textOf(n) === "Assistant");
-const line = "No assistant yet: press Set up assistant at the top of the Teams tree.";
+const line = "No assistant yet: press Set up assistant above Teams in the tree.";
 reply.open = async () => ({ no_assistant: line });
 button.onclick(); await settle(); await fire(); await fire();
-out.shown = [panel.hidden, records.length, note(), state(), part("talk-foot").hidden, "href" in title().attrs, calls.map(c => c[0]), esc()];
+out.shown = [panel.hidden, records.length, note(), state(), part("talk-foot").hidden, "href" in title().attrs, calls.map(c => c[0])];
 winOn.pagehide(); out.left = note() === line;
+// no Talk to keep on: Escape, "–" and the rail button close it, and starting it again asks again
+out.shut = [esc(), panel.hidden]; for (const less of [() => all(panel).find(n => n.attrs["aria-label"] === "Close").onclick(), () => button.onclick()]) {
+  button.onclick(); await settle(); less(); out.shut.push(panel.hidden); }
 btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle();
 out.again = [named("open").length, records.length, note(), part("talk-foot").hidden, "href" in title().attrs, state()];
 btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: line }); button.onclick(); await settle();
 uses[0](); await settle(); out.chat = note() === line;  // the chat's mic leaves the line alone
 // each of the program's lines as it is, markup and all as text
 out.lines = [];
-for (const text of ["Talk works through your assistant: press Set up assistant at the top of the Teams tree.",
+for (const text of ["Talk works through your assistant: press Set up assistant above Teams in the tree.",
   "Your assistant is archived: press Restore on it under Archived.", "Your assistant's files can't be read: <b>look</b> at it in the Teams tree."]) {
   btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: text }); button.onclick(); await settle(); out.lines.push(note() === text);
 }
@@ -727,9 +833,10 @@ btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle(); 
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out["shown"], [False, 0, "No assistant yet: press Set up assistant at the top of the Teams tree.", "", True, False, ["open"], False])
+        self.assertEqual(out["shown"], [False, 0, "No assistant yet: press Set up assistant above Teams in the tree.", "", True, False, ["open"]])
+        self.assertEqual(out["shut"], [True, True, True, True])
         self.assertTrue(out["left"])
-        self.assertEqual(out["again"], [2, 1, "", False, True, "Listening…"])
+        self.assertEqual(out["again"], [4, 1, "", False, True, "Listening…"])
         self.assertTrue(out["chat"])
         self.assertEqual(out["lines"], [True, True, True])
         self.assertEqual(out["gone"], [True, "", 0, 0, True, 0, True, []])
@@ -1106,7 +1213,7 @@ process.exit(0);
         def refused(opened, line):
             self.assertEqual(opened, {"no_assistant": line})
 
-        refused(self.talk_on(assistant=False), "Talk works through your assistant: press Set up assistant at the top of the Teams tree.")
+        refused(self.talk_on(assistant=False), "Talk works through your assistant: press Set up assistant above Teams in the tree.")
         self.coteam("new-team", "assistant")
         roster = self.root / "teams" / "assistant" / "roster.json"
         good = roster.read_text()

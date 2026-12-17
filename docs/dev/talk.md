@@ -25,15 +25,16 @@
 - A turn takes one queued message, so the limit never falls on another. It stops mistakes, not a member that means to
   get around it.
 - Its name and character are its team's `name` and `character` settings. The character goes last in its lead's
-  `system_prompt()` only and sets only the tone. Talk's panel and page lines show the name (`coteam.assistant()`); the
+  `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`); the
   talker's prompts don't use it yet.
 
 ## Talk: the page
 
 - Talk: `plugins/talk/` (`plugin.json`, `server.py`; its README.md is the page's contract for the calls,
-  design/plugins/TALK.md the why; `page.mjs` and `page.css` are a ◉ Talk button in the status bar, its panel (titled
-  with the assistant's name, a link to the assistant lead's chat; the time since `looking` is counted there) and the loop, which records
-  nothing before `open` has replied a `talk` (a `{no_assistant: line}` reply shows the line, and only opening the panel
+  design/plugins/TALK.md the why; `page.mjs` and `page.css` are a Talk button on the rail (place `rail`), its window
+  (in place `status`, fixed over the page; titled with the assistant's name, a link to the assistant lead's chat; the time
+  since `looking` is counted there) and the loop, which records
+  nothing before `open` has replied a `talk` (a `{no_assistant: line}` reply shows the line, and only starting Talk
   again asks again): it listens with voice-input's `record()` and speaks with spoken-summaries' `say()`, both reached
   through `coteam.get`, keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
   that voice is audible, since the next one posts a look (`record({keep})`): speech before its voice is heard joins the
@@ -44,6 +45,11 @@
   chat's mic or Conversation starts (`onUse`), keeps nothing but the Pause, Interrupt by voice and Model settings
   (localStorage `coteam.talkpause`, `coteam.talkinterrupt`, `coteam.talkmodel`), and is tested under node by `TALK_JS`
   in the tests).
+- Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),
+  "–" and Escape in the window with nothing to cut short minimise: the panel is hidden but for a waiting order's card
+  (`.mini`), which takes no focus. `pause(…, calm)` tells "Mic off" from "Stopped". The window stands on the log by CSS
+  anchor positioning (`#logbox`; Safari 26), at 1000 px or less by a fixed height above the message box; dragged by its head, its place from the right and bottom edges is kept
+  (localStorage `coteam.talkplace`) and page.css clamps it into the page.
 
 ## Its program
 

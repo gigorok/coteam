@@ -1,4 +1,4 @@
-// Talk (README.md here), the page part: a button in the status bar opens the assistant's panel and a loop. Listen (voice-input's record()), `say` to the
+// Talk (README.md here), the page part: a button on the rail opens the assistant's window and a loop. Listen (voice-input's record()), `say` to the
 // program, speak what `next` gives (spoken-summaries' say()). The mic stays open meanwhile: speech before its voice has begun goes on with what
 // was said, speech while it speaks cuts it short. Nothing of it is kept: closing drops it.
 // Only the `coteam` object is used; the other two plugins are reached through coteam.get(), each time anew.
@@ -18,10 +18,24 @@ const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
 const pauseS = () => { const v = Number(saved(KEY)); return v >= 0.3 && v <= 5 ? v : PAUSE; };
 const model = () => saved(MODEL) === "haiku" ? "haiku" : "sonnet";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The button's states: its word, and its disc's shape (a path, and its stroke where not 2), so colour is not what says it.
+const BARS = "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4";
+const FACES = {
+  off: ["Talk", BARS], noassistant: ["Talk", BARS], listening: ["Listening", BARS],
+  thinking: ["Thinking", "M6 12h.01M12 12h.01M18 12h.01", 3.4],
+  looking: ["Looking", "M16 10.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0M15 15l5 5"],
+  speaking: ["Speaking", "M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18.2 6.3a8 8 0 0 1 0 11.4"],
+  order: ["Yes or no?", "M8.5 9a3.5 3.5 0 1 1 5.2 3.1c-1.2.7-1.7 1.3-1.7 2.6M12 18.8h.01", 2.4],
+  micoff: ["Mic off", "M4 10v4M8 9v6M12 12v8M16 14v3M20 10v4M4 4l16 16"],
+  error: ["Stopped", "M12 5v8M12 18h.01", 2.6],
+};
+const PLACE = "coteam.talkplace";  // where the human left the window: [px from the right edge, px from the bottom]
+const place = () => { try { const p = JSON.parse(saved(PLACE)); return p?.length === 2 && p.every(Number.isFinite) ? p : null; } catch (e) { return null; } };
+const svg = (tag, attrs, ...kids) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
 
 export default function (coteam) {
   const { h, el } = coteam;
-  let cur = null, ctx = null, watched = null;  // cur: the open Talk's state, null when the panel is shut
+  let cur = null, ctx = null, watched = null;  // cur: the open Talk's state, null when Talk is off
   const ears = () => coteam.get("voice-input"), voice = () => coteam.get("spoken-summaries");
   const missing = () => !ears()?.record ? "Voice input" : !voice()?.say ? "Spoken summaries" : "";
   const live = s => s === cur;
@@ -33,7 +47,7 @@ export default function (coteam) {
     coteam.call(name, args, ctl.signal).then(ok, no).finally(() => { clearTimeout(late); outer?.removeEventListener("abort", cut); });
   });
 
-  // ---------- the panel ----------
+  // ---------- the button and the window ----------
   const CHAT = "#/teams/assistant/chat/lead";
   const title = h("a", { href: CHAT, title: "Open the assistant's chat" }, "Assistant");
   const looking = h("span", { class: "talk-looking" });  // not in the status: a clock would be read out each second
@@ -41,31 +55,82 @@ export default function (coteam) {
   const log = h("div", { class: "talk-log", tabindex: "0", "aria-label": "This talk" });
   const card = h("div", { class: "talk-order", role: "group", "aria-label": "An order waiting for your yes", "aria-live": "polite", hidden: true });
   const main = h("button", { type: "button", onclick: () => { if (cur) { cur.reopens = 0; interrupt(cur); } } });
-  const end = h("button", { type: "button", onclick: () => close(true) }, "End Talk");
-  const foot = h("div", { class: "talk-foot" }, main, el("small", "talk-hint", "Escape stops the voice and listens. End Talk closes and forgets this talk."));
+  const end = h("button", { type: "button", class: "danger", onclick: () => close(true) }, "End Talk");
+  const less = h("button", { type: "button", class: "talk-min", "aria-label": "Minimise", title: "Minimise: Talk goes on", onclick: () => minimise() },
+    svg("svg", { viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": "true" }, svg("path", { d: "M2 9.5h8" })));
+  const foot = h("div", { class: "talk-foot" }, main, end);
   const panel = h("div", { id: "talk-panel", class: "talk-panel", role: "region", "aria-label": "Assistant", hidden: true },
-    h("div", { class: "talk-head" }, el("b", "", title), h("span", { class: "talk-now" }, state, looking), end), log, card, note, foot);
-  const button = h("button", { type: "button", class: "limawake", "aria-expanded": "false", "aria-controls": "talk-panel", title: "Talk with your teams",
-    onclick: () => cur ? close(true) : start() }, h("span", { "aria-hidden": "true" }, "◉"), el("span", "", "Talk"));
-  coteam.add("status", button); coteam.add("status", panel);
+    h("div", { class: "talk-head", onpointerdown: e => grab(e) }, el("b", "", title), h("span", { class: "talk-now" }, state, looking), less), log, card, note, foot);
+  const shape = svg("path", {}), word = el("span", "word", "");
+  const button = h("button", { type: "button", class: "talk-btn", "aria-expanded": "false", "aria-controls": "talk-panel", title: "Talk with your assistant",
+    onclick: () => { if (!cur) return start(); if (cur.none) return close(); cur.mini = !cur.mini; draw(); } },  // only End Talk ends a Talk
+    h("span", { class: "disc", "aria-hidden": "true" }, svg("svg", { viewBox: "0 0 24 24" }, shape)), word);
+  coteam.add("rail", button); coteam.add("status", panel);
   const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };  // a status line is read out when it changes
   // whether the mic also listens while something is said: the human's setting, and only where record() can
   const beside = () => saved(INTERRUPT) !== "0" && !!ears()?.beside?.();
   // the person has the floor: the mic is on and nothing of Talk's is under way, or they are speaking
   const listening = s => !!s.rec && (s.rec.spoken || !s.sound && !s.answering && !s.parts.length);
   const busy = s => !listening(s) && (s.sound > 0 || !s.paused);  // something to cut short
+  // what the button shows
+  const face = s => !s ? "off" : s.none ? "noassistant" : s.order ? "order" : s.rec?.spoken ? "listening" : s.sound && !s.said ? "speaking"
+    : s.paused ? s.broke ? "error" : "micoff" : !s.talk || s.sound || s.answering || s.parts.length ? "thinking"
+    : !s.rec && voice()?.busy() ? "speaking" : s.looking ? "looking" : "listening";
+  let shown;  // the face on the button: redrawn only when it changes, so its animation isn't restarted
   function draw() {
-    button.setAttribute("aria-expanded", String(!!cur)); panel.hidden = !cur;
-    const s = cur;
+    const s = cur, is = face(s);
+    if (is !== shown) {
+      const [text, d, width] = FACES[shown = is];
+      button.setAttribute("class", `talk-btn ${is}`); shape.setAttribute("d", d); shape.setAttribute("stroke-width", width || 2); word.textContent = text;
+    }
+    button.setAttribute("aria-expanded", String(!!s && !s.mini));
+    panel.hidden = !s || s.mini && !s.order;  // minimised: only an order that waits for a yes shows, as its card
     if (!s) return;
+    settle();
     if (s.rec && (s.sound || s.answering || s.parts.length)) s.rec.quiet = false;
     set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
       : s.none ? "" : s.paused ? "Paused" : !s.talk ? "Starting…" : s.sound || s.answering || s.parts.length ? "Thinking…" : !s.rec && voice()?.busy() ? "Speaking…" : "Listening…");
     main.hidden = listening(s);
     foot.hidden = s.none;  // no assistant: nothing to listen with, and no chat of one to open
+    less.setAttribute("aria-label", s.none ? "Close" : "Minimise"); less.setAttribute("title", s.none ? "Close" : "Minimise: Talk goes on");
     if (s.none) title.removeAttribute("href"); else title.setAttribute("href", CHAT);
     called(); clock(s);
     set(main, busy(s) ? "Stop and listen" : "Listen");
+  }
+  function minimise() {
+    const had = panel.contains(document.activeElement) && !card.contains(document.activeElement);
+    if (cur.none) return close(had);  // no Talk to go on with: starting it again is what asks again
+    cur.mini = true; draw();
+    if (had) button.focus();  // what had it is gone; focus in the message box stays there
+  }
+  // The window is moved by its header. page.css keeps it inside the page, also a window made smaller since.
+  let held = null;  // where it is while it is dragged
+  function settle() {
+    const at = held || place();
+    panel.setAttribute("class", ["talk-panel", cur?.mini && "mini", cur?.none && "none", at && "moved"].filter(Boolean).join(" "));
+    if (at) panel.setAttribute("style", `--r: ${at[0]}px; --b: ${at[1]}px`);
+  }
+  function grab(e) {
+    if (e.button || e.target.closest("a, button")) return;
+    e.preventDefault();  // no text selection
+    const z = panel.getBoundingClientRect().width / panel.offsetWidth || 1;  // screen px per CSS px (the interface size)
+    const from = getComputedStyle(panel), r = parseFloat(from.right), b = parseFloat(from.bottom);
+    let moved = false;
+    const move = m => {
+      if (!m.buttons) return drop();  // let go where no event told of it
+      moved = true;
+      held = [r - (m.clientX - e.clientX) / z, b - (m.clientY - e.clientY) / z];
+      settle();
+    };
+    const drop = () => {
+      for (const [type, f] of on) removeEventListener(type, f);
+      if (!moved) return;  // a click: it stays in its own place
+      const at = getComputedStyle(panel);  // where it really is, after page.css
+      save(PLACE, JSON.stringify([parseFloat(at.right), parseFloat(at.bottom)]));
+      held = null; settle();
+    };
+    const on = [["pointermove", move], ["pointerup", drop], ["pointercancel", drop]];
+    for (const [type, f] of on) addEventListener(type, f);
   }
   // the assistant's name, which may be changed while the panel is open
   function called() { const name = coteam.assistant(); set(title, name); panel.setAttribute("aria-label", name); }
@@ -85,14 +150,14 @@ export default function (coteam) {
   // ---------- the loop ----------
   function start() {
     // rec: the recording that hears now; parts: taken ones whose words aren't sent yet; said: what was sent and has had no voice yet
-    const s = cur = { words: "", ctl: new AbortController(), id: null, talk: null, none: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
+    const s = cur = { words: "", ctl: new AbortController(), id: null, talk: null, none: false, mini: false, broke: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
       sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
     s.timer = setInterval(() => { if (live(s)) { called(); clock(s); } resume(s); }, 200);
     listen(s);  // still in the click: WebKit wants the first recording there
     follow(s);
-    draw(); end.focus();
+    draw(); less.focus();
   }
   function close(focus) {
     const s = cur;
@@ -126,13 +191,14 @@ export default function (coteam) {
     for (const r of all) { lose(s, r); r?.ctl.abort(); }
   }
   // the mic stays off until Listen is pressed (answers from leads are still told); the line says why
-  function pause(s, why, link) {
-    stopRec(s); ears()?.release?.(); s.paused = why; s.answering = false;
+  // calm: nothing is wrong, the mic is just off (the button says so, and not that Talk stopped)
+  function pause(s, why, link, calm) {
+    stopRec(s); ears()?.release?.(); s.paused = why; s.broke = !calm; s.answering = false;
     note.replaceChildren(why, ...link ? [" ", h("a", { href: "#/plugins" }, "Open Plugins")] : []);
     draw();
   }
   const needs = (s, what) => pause(s, `Talk needs the ${what} plugin: switch it on on the Plugins page.`, true);
-  function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk."); s.chat = true; }
+  function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk.", false, true); s.chat = true; }
   // never beside the chat's mic or Conversation
   function watch(mic) {
     if (mic && mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }
@@ -236,7 +302,7 @@ export default function (coteam) {
     // one that ran while Talk thought or spoke (a cough may have cut it short) is no try of the person's
     // nor one while the assistant looks: the person waits, to answer by voice once told
     const waiting = Date.now() - Date.parse(s.looking) < LOOK_QUIET;
-    if (r.quiet && !waiting && ++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.");
+    if (r.quiet && !waiting && ++s.tries >= TRIES) return pause(s, "I didn't hear anything, so the mic is off. Answers from leads are still told. Press Listen to go on.", false, true);
     heard(s, r, "");
   }
   // What was taken goes as one text, once they are quiet again and all of it is written, with what was sent before it and not yet answered aloud.
@@ -319,7 +385,7 @@ export default function (coteam) {
       h("p", { class: "talk-heard" }, o.heard ? `Heard: ${o.heard}` : ""),
       h("div", { class: "talk-acts" }, h("button", { type: "button", class: "primary", onclick: () => decide(s, true) }, "Send"),
         h("button", { type: "button", onclick: () => decide(s, false) }, "Don't send"))] : []);
-    if (had && !o) end.focus();
+    if (had && !o) (s.mini ? button : less).focus();
   }
   // The program has another Talk, or none: nothing of this one's answers or orders is left.
   function over(s, why) {
@@ -330,7 +396,7 @@ export default function (coteam) {
     openTalk(s, true);
     draw(); resume(s);
   }
-  // `next`, one at a time, all the while the panel is open.
+  // `next`, one at a time, all the while Talk is on.
   async function follow(s) {
     let bad = 0;
     while (live(s)) {
@@ -396,12 +462,16 @@ export default function (coteam) {
   }
 
   // ---------- keys, the card's setting, what the page tells ----------
-  const onKey = e => {  // Escape: stop the voice and listen; an open dialog or menu takes it first
-    if (!cur || e.key !== "Escape" || !busy(cur) || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
-    e.preventDefault(); interrupt(cur);
+  // Escape: stop the voice and listen; with nothing to stop, in the window, minimise it. An open dialog or menu takes it first.
+  const onKey = e => {
+    if (!cur || e.key !== "Escape" || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [popover]:popover-open")) return;
+    const stop = busy(cur);
+    if (!stop && (cur.mini || !panel.contains(document.activeElement))) return;
+    e.preventDefault();
+    stop ? interrupt(cur) : minimise();
   };
   addEventListener("keydown", onKey);
-  const onLeave = () => { if (cur && !cur.none) pause(cur, "The page was left, so the mic is off. Press Listen to go on."); };
+  const onLeave = () => { if (cur && !cur.none) pause(cur, "The page was left, so the mic is off. Press Listen to go on.", false, true); };
   addEventListener("pagehide", onLeave);
   coteam.add("settings", h("label", null, "Pause", el("small", "", "Seconds of quiet after which Talk takes what you said."),
     h("input", { type: "number", min: "0.3", max: "5", step: "0.1", value: String(pauseS()),
@@ -413,6 +483,7 @@ export default function (coteam) {
     el("small", "", "Sonnet is quicker and more exact; Haiku uses less of your limit. Used from the next time you open Talk."),
     h("select", { onchange: e => save(MODEL, e.target.value) },
       [["sonnet", "Sonnet (default)"], ["haiku", "Haiku"]].map(([v, name]) => h("option", { value: v, selected: v === model() }, name)))));
+  draw();  // the button as it is before any Talk
   coteam.on("plugins", () => { const gone = missing(); if (cur && gone) needs(cur, gone); });
   coteam.on("off", () => { close(); removeEventListener("keydown", onKey); removeEventListener("pagehide", onLeave); try { ctx?.close()?.catch?.(() => {}); } catch (e) {} });
 }

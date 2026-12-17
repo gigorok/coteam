@@ -128,7 +128,7 @@
 - A plugin that fails at start has what it added removed; a module can't be unloaded, so one turned off starts again
   only after a reload.
 - `/?plugins=off` loads none (the status bar's "Plugins off" leads to the Plugins page, which has the link back).
-  `#plug-composer` in `#tools` and `plug.bar` in the status bar are the places.
+  The places: `#plug-composer` in `#tools`, `#plug-rail` under the rail's logo, `plug.bar` in the status bar and the plugin's own row.
 - Settings > General's "Colours" (settings.js `paintColours`/`pickColours`; no row without a theme that reads) is the
   same switch as on the Plugins page, read again when General opens and on a return to the window; `plugTheme` (app.js)
   sees in each read list that another theme is on and gives `#theme-css` a new address, so the colours change with no

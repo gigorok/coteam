@@ -614,14 +614,14 @@ const needsOf = s => {
   return "";
 };
 
-// ---------- plugins: the loader, the `coteam` object each gets, the three places and the events (design/plugins/PLAN.md, section 2) ----------
+// ---------- plugins: the loader, the `coteam` object each gets, the four places and the events (design/plugins/PLAN.md, section 2) ----------
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
 // Nothing here knows what a plugin does. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
 const plug = { list: [], error: null, theme: undefined, themeReads: 0, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
   q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
-const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
+const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, rail: () => $("plug-rail"), settings: rec => rec.host };
 const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins page and "Colours", if open
 // A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its row of the Plugins page.
 function plugBad(rec, e, what) {
