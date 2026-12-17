@@ -1,6 +1,7 @@
 # Settings
 
-The app-wide settings (`views.py`, `#/settings`), the team's settings form, the Terminal button and Keep awake.
+The app-wide settings (`appconfig.py`, `#/settings`), the team's settings form, the assistant's tab, the Terminal button and
+Keep awake.
 
 ## App-wide settings
 
@@ -22,6 +23,14 @@ The app-wide settings (`views.py`, `#/settings`), the team's settings form, the 
 - The team Settings form saves only the fields that differ from what it last filled (`was`, settings.js; `base` goes
   with a changed `repo`), so it doesn't undo a change made elsewhere.
 
+## The assistant's tab
+
+- Settings > Assistant (`#/settings/assistant`, settings.js) holds the personal assistant's name and character, kept in
+  its team.json (`GET`/`POST /api/settings`, team=assistant; CLI `settings --name/--character`). It saves only changed
+  fields, keeps an unsaved edit over a reload of them, and with no assistant, an archived or an unreadable one shows one
+  line instead. Only the assistant has `character` (`check_character`); new teams and templates never take one.
+- `clean_settings` refuses text that can't be encoded as UTF-8 (a lone surrogate would break every turn).
+
 ## Terminal button
 
 - Terminal button: `POST /api/terminal` (`views.open_terminal`) opens the user's terminal app in an active member's
@@ -40,7 +49,7 @@ The app-wide settings (`views.py`, `#/settings`), the team's settings form, the 
 
 ## Keep awake
 
-- Keep awake: the `awake` setting (`off` unset, `agent`, `on`) is applied by `keep_awake` (views.py) from the server
+- Keep awake: the `awake` setting (`off` unset, `agent`, `on`) is applied by `keep_awake` (appconfig.py) from the server
   loop every 10 s and after `POST /api/config`: at most one child (`caffeinate -i -w <server pid>`; Linux
   `systemd-inhibit ... tail --pid=<server pid>`, in its own group), killed when not wanted and on exit. `agent` = any
   live team's member holds its run lock.

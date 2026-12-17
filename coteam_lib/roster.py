@@ -1,13 +1,11 @@
 """The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent, hue)."""
 # Before you change this, read docs/dev/teams.md and docs/dev/clis.md.
-import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
-import time
 import uuid
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -15,23 +13,6 @@ from pathlib import Path
 from . import core
 from .core import *
 from .settings import *
-
-
-@contextmanager
-def locked(name, block=True, wait=0, shared=False, at=None):
-    """flock on locks/<name> (or the file at). Yields False when block=False and someone else still holds it after `wait` seconds."""
-    with open_safe(at or path("locks", name), "a") as f:
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if block else fcntl.LOCK_NB))
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    yield False
-                    return
-                time.sleep(0.01)
-        yield True
 
 
 # busy() holds the run lock for an instant, so a drainer waits that out before it takes "held" for an answer.
@@ -43,7 +24,6 @@ def busy(name):
     """Is a drainer (or fire) holding the run lock? A shared lock, so two probes at once don't see each other as busy."""
     with locked(f"{name}.run", block=False, shared=True) as got:
         return not got
-
 
 
 def roster():
@@ -297,8 +277,7 @@ def set_cli(name, cli, session=None):
     """Move a member between claude and codex. Their next turn starts a fresh session: the CLIs can't read each other's.
     session: the session_token the page's confirmation was for; None doesn't check."""
     from .clis import default_model
-    from .messages import kick, log_quiet, queued
-    from .turns import log_quietly
+    from .messages import kick, log_quiet, log_quietly, queued
     check_cli(cli)
     model, effort = app_defaults(cli, None, None)
     if model and not MODEL.fullmatch(model):
@@ -400,7 +379,6 @@ GIT_TIMEOUT = 30  # seconds for fire's git worktree remove
 def drop_run_files(name):
     """Call holding the member's run lock: no drainer or turn is alive, so the pid files are stale, and shutdown (which
     takes a held lock for a drainer) or stop would signal whatever process has those pids now."""
-    from .turns import run_file
     for f in ("drain", "pid"):
         unlink_safe(run_file(f"{name}.{f}"))
 

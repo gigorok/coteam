@@ -319,7 +319,7 @@ class TelegramTest(CoteamTest):
         self.assertFalse([t for t in shown("rita") if "Short one" in t])
 
     def test_always_leaves_one_summary_to_a_turn(self):
-        from coteam_lib.plugins import with_always
+        from coteam_lib.plugin_turn import with_always
         parts = {"b": {"always": True, "cut": "b"}, "a": {"always": True, "cut": "a"}, "n": {"always": True}, "v": {"cut": "voice"}, "o": {"always": False}}
         self.assertEqual(list(with_always({}, parts)), ["a", "n"])  # by id: the first with a cut; one without needs no leaving out
         self.assertEqual(with_always({"v": {"lang": "ru"}}, parts), {"v": {"lang": "ru"}, "n": {}})

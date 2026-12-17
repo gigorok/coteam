@@ -128,7 +128,7 @@ const saved = new Map(), location = { hash: "" }, history = { replaceState() {} 
 const plugEmit = () => {}, plugFields = () => ({});  // no plugin here
 let sayGate = {}, logGate; const sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
 const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) plugLeave(); },  // as the real one begins
-   disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+   disarm = noop, render = noop, setTitle = noop, fit = noop, ASSISTANT = "assistant", teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: () => null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
@@ -171,6 +171,14 @@ class CoteamTest(unittest.TestCase):
         else:
             self.assertNotEqual(res.returncode, 0, res.stdout)
         return res
+
+    def page(self, js):
+        """What js returns, run in the whole page under node (tests/page.js): its own functions and state, by name."""
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        res = subprocess.run(["node", str(ROOT / "tests" / "page.js")], input=js, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
 
     def calls_list(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []

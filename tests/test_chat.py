@@ -11,52 +11,32 @@ class ChatTest(CoteamTest):
         self.assertIn("a.ext {", page)
 
     def test_page_chat_inline_links_parse_edge_cases(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        a, b = src.index("function link("), src.index("// Copy: navigator")
-        js = r"""
-const h = (tag, props, ...kids) => ({ tag, props, kids: kids.flat(Infinity) });
-const el = (tag, cls, text) => h(tag, { class: cls }, text);
-const members = [{ name: "lead" }], select = () => {};
-""" + src[src.index("const mention = "):b] + r"""
-const out = s => inline(s).map(n => typeof n === "string" ? n : n.tag === "a" ? "<" + n.props.href + "|" + n.kids.join("") + ">" : n.tag === "button" ? "@" + n.kids[0] : n.tag + ":" + n.kids.join("")).join("");
-const eq = (s, want) => { const got = out(s); if (got !== want) throw new Error(s + " -> " + got); };
-eq("https://h/api is the endpoint, ask @lead", "<https://h/api|https://h/api> is the endpoint, ask @@lead");
-eq("'https://a.com/x'.", "'<https://a.com/x|https://a.com/x>'.");
-eq("[see https://a.com/x]", "[see <https://a.com/x|https://a.com/x>]");
-eq("*https://a.com*", "*<https://a.com|https://a.com>*");
-eq("[w](https://en.wikipedia.org/wiki/Foo_(bar))", "<https://en.wikipedia.org/wiki/Foo_(bar)|w>");
-eq("[x](javascript:alert(1))", "[x](javascript:alert(1))");
-eq("(https://a.com/b).", "(<https://a.com/b|https://a.com/b>).");
-"""
-        res = subprocess.run(["node", "-e", js], capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, res.stderr)
+        out = self.page(r"""
+members = [{ name: "lead" }];
+const show = n => n.localName === "a" ? `<${n.getAttribute("href")}|${n.textContent}>` : n.localName === "button" ? "@" + n.textContent : n.textContent ?? n;
+return ["https://h/api is the endpoint, ask @lead", "'https://a.com/x'.", "[see https://a.com/x]", "*https://a.com*", "[w](https://en.wikipedia.org/wiki/Foo_(bar))",
+  "[x](javascript:alert(1))", "(https://a.com/b)."].map(s => inline(s).map(show).join(""));""")
+        self.assertEqual(out, ["<https://h/api|https://h/api> is the endpoint, ask @@lead", "'<https://a.com/x|https://a.com/x>'.", "[see <https://a.com/x|https://a.com/x>]",
+                               "*<https://a.com|https://a.com>*", "<https://en.wikipedia.org/wiki/Foo_(bar)|w>", "[x](javascript:alert(1))", "(<https://a.com/b|https://a.com/b>)."])
 
     def test_page_draft_is_the_last_entry_until_the_full_answer_is_drawn(self):
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = (ROOT / "chat.js").read_text()
-        fn = src[src.index("let draftBox"):src.index("\n}\n", src.index("function drawDraft")) + 3]
-        js = """
-const mk = (cls, extra = {}) => { const n = {cls, children: [], parentNode: null, ...extra, remove() { const p = n.parentNode; if (p) p.children.splice(p.children.indexOf(n), 1); n.parentNode = null; },
-  get nextSibling() { return n.parentNode?.children[n.parentNode.children.indexOf(n) + 1] || null; }, append(c) { c.remove?.(); c.parentNode = this; this.children.push(c); } }; return n; };
-const log = mk("log"), $ = () => log; let tab = "chat", team = "t", current = "rita", pinned = true, unseen = false, jumps = 0, shown = 0, members = [{name: "rita", hue: 1}, {name: "bob", hue: 2}];
-const h = (tag, a, ...k) => mk((a?.class || "").includes("draft") ? "draft" : "x"), el = () => 0, md = t => t, nameOf = n => n, whoOf = n => n, hueOf = () => 1, toBottom = () => jumps++, drawJump = () => shown++;
-""" + fn + """
-const kinds = () => log.children.map(c => c.cls).join(), out = [];
-drawDraft({text: "Hel", ts: "t"}); out.push(kinds(), jumps);              // shown, and follows the bottom
-const box = draftBox; drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box && jumps === 1);  // same text: the same node, untouched (focus stays)
-box.remove(); log.append(mk("answer")); drawDraft({text: "Hel", ts: "t"}); out.push(draftBox === box, kinds());  // loadLog drew an entry: the same node goes back last
-drawDraft({text: "Hello", ts: "t"}); out.push(draftBox !== box, kinds());  // new text: a new node, last
-pinned = false; const j = jumps; log.append(mk("answer")); drawDraft({text: "Hello!", ts: "t"}); out.push(jumps === j, kinds(), unseen, shown);  // a reader who is up isn't scrolled, but "New messages" shows: the draft is below the view
-draftBox.remove(); log.append(mk("answer")); drawDraft(null); out.push(kinds(), draftBox);  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
-drawDraft({text: "x", ts: "t"}); current = "bob"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox._who);  // another member's chat: its own node, never rita's
-current = "bob"; tab = "members"; drawDraft({text: "x", ts: "t"}); out.push(kinds(), draftBox);  // not the chat tab
-console.log(JSON.stringify(out));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, ["draft", 1, True, True, "answer,draft", True, "answer,draft", True, "answer,answer,draft", True, 1, "answer,answer,answer", None, "answer,answer,answer,draft", "t/bob", "answer,answer,answer", None])
+        out = self.page("""
+team = "t"; current = "rita"; members = [{ name: "rita" }, { name: "bob" }];
+const log = $("log"), out = [], kinds = () => [...log.children].map(c => c.classList.contains("draft") ? "draft" : "answer").join(), answer = () => log.append(el("div", "entry msg"));
+log.scrollHeight = 500; log.clientHeight = 100;
+const scrolled = () => { const to = log.scrollTop; log.scrollTop = 0; return to; };
+drawDraft({ text: "Hel", ts: "t" }); out.push(kinds(), scrolled());  // shown, and follows the bottom
+const box = log.lastChild; drawDraft({ text: "Hel", ts: "t" }); out.push(log.lastChild === box && scrolled() === 0);  // same text: the same node, untouched (focus stays)
+box.remove(); answer(); drawDraft({ text: "Hel", ts: "t" }); out.push(log.lastChild === box, kinds());  // loadLog drew an entry: the same node goes back last
+drawDraft({ text: "Hello", ts: "t" }); out.push(log.lastChild !== box, kinds(), log.lastChild.textContent);  // new text: a new node, last
+pin(false); out.push($("newmsg").textContent); scrolled(); answer(); drawDraft({ text: "Hello!", ts: "t" });
+out.push(scrolled(), kinds(), $("newmsg").textContent);  // a reader who is up isn't scrolled, but "New messages" shows: the draft is below the view
+log.lastChild.remove(); answer(); drawDraft(null); out.push(kinds(), draftBox);  // the response with the full answer has no draft: only the answer, no duplicate; a later answer revives nothing
+drawDraft({ text: "x", ts: "t" }); current = "bob"; drawDraft({ text: "x", ts: "t" }); out.push(kinds(), log.lastChild.querySelector(".who").textContent, draftBox._who);  // another member's chat: its own node, never rita's
+tab = "members"; drawDraft({ text: "x", ts: "t" }); out.push(kinds(), draftBox);  // not the chat tab
+return out;""")
+        self.assertEqual(out, ["draft", 500, True, True, "answer,draft", True, "answer,draft", "ritawriting…Hello", "↓", 0, "answer,answer,draft", "New messages ↓",
+                               "answer,answer,answer", None, "answer,answer,answer,draft", "bob", "t/bob", "answer,answer,answer", None])
 
     def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
         # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
@@ -124,7 +104,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
         self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
-        self.assertIn("setReply(who, e.text, e.topic)", src)
+        self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
@@ -177,69 +157,39 @@ const during = async (start, meanwhile) => { const p = start(); await new Promis
         self.assertIn("if (t.archived) dropTeamDrafts(t.id);", src)
 
     def test_page_stale_working_headline(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
-        js = "const ago = ts => ts + ' ago';\n" + line("const stateOf") + line("const asOf") + """
-console.log(JSON.stringify([["working: x", "idle", "2 h"], ["Working: x", "failed", "2 h"], ["working: x", "idle", null],
-  ["working: x", "working", "2 h"], ["working: x", "queued", "2 h"], ["done: x", "idle", "2 h"], ["", "idle", "2 h"]].map(a => asOf(...a))));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out = self.page("""
+const ts = new Date(Date.now() - 2 * 3600e3).toISOString();
+return [["working: x", "idle", ts], ["Working: x", "failed", ts], ["working: x", "idle", null],
+  ["working: x", "working", ts], ["working: x", "queued", ts], ["done: x", "idle", ts], ["", "idle", ts]].map(a => asOf(...a));""")
         self.assertEqual(out, [" · as of 2 h ago", " · as of 2 h ago", "", None, None, None, None])
 
     def test_page_lead_working_headline_is_fresh_while_anyone_works(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
-        draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """const ago = () => '3 min ago', isOpen = {}, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "", mateIcons = () => {};
-const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
-const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
-const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { this.kids = k; } };
-let members, over; const team = 't', teamOf = () => over;
-""" + "".join(line("const " + n) for n in ("stateOf", "asOf", "headline", "liveState", "teamState")) + draw + """
-const out = [], lead = { name: "lead", status: "working: x", status_ts: "t" };
-for (const other of [{ busy: true }, { queued: 1 }, { busy: false, queued: 0 }]) {
-  members = [lead, other]; drawStatus(box, lead, { state: "idle" }, "lead"); out.push(find(box, "age")?.textContent ?? null);
-}
-members = [lead, { busy: false }]; over = { members: [{ name: "rita", state: "working" }] };  // the overview saw the start first
-drawStatus(box, lead, { state: "idle" }, "lead"); out.push(find(box, "age")?.textContent ?? null);
-out.push(teamState("lead", "idle", [{ state: "working" }]), teamState("lead", "idle", [{ state: "done" }]), teamState("qa", "idle", [{ busy: true }]));
-console.log(JSON.stringify(out));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        out = self.page("""
+team = "t";
+const out = [], box = el("div"), lead = { name: "lead", status: "working: x", status_ts: new Date(Date.now() - 180e3).toISOString() };
+const age = () => { drawStatus(box, lead, { state: "idle" }, "lead"); return box.querySelector(".age")?.textContent ?? null; };
+for (const other of [{ busy: true }, { queued: 1 }, { busy: false, queued: 0 }]) { members = [lead, other]; out.push(age()); }
+members = [lead, { busy: false }]; over = { teams: [{ id: "t", members: [{ name: "rita", state: "working" }] }] };  // the overview saw the start first
+out.push(age());
+return [...out, teamState("lead", "idle", [{ state: "working" }]), teamState("lead", "idle", [{ state: "done" }]), teamState("qa", "idle", [{ busy: true }])];""")
         self.assertEqual(out, [None, None, " · as of 3 min ago", None, "working", "idle", "idle"])
 
     def test_page_status_notes_label_lines_become_rows(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
-        js = """const inline = s => s.includes("`") ? "inline:" + s : s, codeBox = c => "code:" + c;
-const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
-""" + cut("const needsOf", "\n};\n") + cut("function labelOf(", "\n}\n") + cut("function md(", "\n}\n") + """
+        rows, all_notes, same, table, chat = self.page("""
 const notes = ["**Now:** nothing", "- **Item:** x", "**Needs you:** none.", "**Needs you:** merge x", "**`PATH`:** y",
   "```", "**In:** code", "```", "**one two three four:** long", "**Open:**"].join("\\n");
 const table = ["a | b", "--- | ---", "**Build:** package | ok", "plain | row"].join("\\n");
-const rows = md(notes, true);
-console.log(JSON.stringify([rows.filter(r => r.cls?.startsWith("kv")).map(r => [r.cls, ...r.kids.map(k => k.kids[0])]), JSON.stringify(rows), JSON.stringify(md(table, true)) === JSON.stringify(md(table)), JSON.stringify(md(table, true)), JSON.stringify(md(notes)).includes('"kv')]));"""
-        rows, all_notes, same, table, chat = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+const html = nodes => nodes.map(n => n.outerHTML ?? n).join("");
+return [md(notes, true).filter(r => r.className?.startsWith("kv")).map(r => [r.className, ...[...r.children].map(k => k.innerHTML)]),
+  html(md(notes, true)), html(md(table, true)) === html(md(table)), html(md(table, true)), html(md(notes)).includes('"kv')];""")
         self.assertEqual(rows, [["kv", "Now", "nothing"], ["kv", "Needs you", "none."], ["kv kvyou", "Needs you", "merge x"],
-                                ["kv", "inline:`PATH`", "y"]])
-        self.assertIn("code:**In:** code", all_notes)
+                                ["kv", "<code>PATH</code>", "y"]])
+        self.assertIn("<code>**In:** code</code>", all_notes)
         self.assertTrue(same)  # a pipe-less table's bold-label row stays in the table
-        self.assertIn("**Build:** package", table)
+        self.assertIn("<b>Build:</b> package</td>", table)
         self.assertFalse(chat)  # chat messages get no rows
 
     def test_page_status_notes_plain_lines(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, end: src[src.index(a):src.index(end, src.index(a)) + len(end)]  # noqa: E731
         labels = ["Needs you: OK to push", "!13656 (target master): pushed", "DAPI-13739: MR", "Go-live list (before debit_enabled): a, b",
                   "!13795 DAPI-13753: closed", "Needs you: none",
                   "Needs you : approve", "Needs you:\tapprove", "Needs you:approve"]
@@ -247,32 +197,25 @@ console.log(JSON.stringify([rows.filter(r => r.cls?.startsWith("kv")).map(r => [
                  "see http://x.test: down", "#49: shots", "> Note: x", "| Note: x", "1) Note: x", "(see note: x) later", "Run `a: b` now", "Open:", "A" * 33 + ": x",
                  "Go (" + "x" * 48 + "): y",
                  "[Build: logs](https://example.test/jobs)"]
-        js = """const inline = s => s, codeBox = c => c;
-const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids });
-""" + cut("const needsOf", "\n};\n") + cut("function labelOf(", "\n}\n") + cut("function md(", "\n}\n") + f"""
+        rows, chat, blocks = self.page(f"""
 const text = {json.dumps(chr(10).join(labels + [""] + plain))};
-console.log(JSON.stringify([md(text, true).map(r => [r.cls, r.cls === "ln" ? r.kids[0] : r.kids[0].kids[0]]), md(text)]));"""
-        rows, chat = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(rows, [["kv kvyou" if x.startswith("Needs") and not x.endswith("none") else "kv", "Needs you" if x.startswith("Needs") else x.split(": ")[0]] for x in labels] + [["ln", x] for x in plain])
-        self.assertEqual(chat, ["\n".join(labels + [""] + plain)])  # chat messages stay one run of text
+return [md(text, true).map(r => [r.className, r.className === "ln" ? r.textContent : r.firstChild.textContent]), md(text).map(n => n.textContent ?? n).join(""), md(text).filter(n => n.localName && !["code", "a"].includes(n.localName)).length];""")
+        shown = lambda s: re.sub(r"`|\[(.*)\]\(.*\)", r"\1", s)  # noqa: E731  (what the reader sees of `code` and a link)
+        self.assertEqual(rows, [["kv kvyou" if x.startswith("Needs") and not x.endswith("none") else "kv", "Needs you" if x.startswith("Needs") else x.split(": ")[0]] for x in labels]
+                         + [["ln", shown(x)] for x in plain])
+        self.assertEqual((chat, blocks), ("\n".join(labels + [""] + [shown(x) for x in plain]), 0))  # chat messages stay one run of text
 
     def test_page_status_panel_is_not_rebuilt_when_the_stale_age_ticks(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        line = lambda a: src[src.index(a):src.index("\n", src.index(a)) + 1]  # noqa: E731
-        draw = src[src.index("function drawStatus"):src.index("\n}\n", src.index("function drawStatus")) + 3]
-        js = """let now = '2 min ago'; const ago = () => now, isOpen = { member: true }, document = {}, progress = () => null, md = () => [], st = () => 0, needsOf = () => "", mateIcons = () => {};
-const h = (tag, a, ...kids) => ({ tag, cls: a?.class, kids }), el = (tag, cls, text) => ({ tag, cls, textContent: text, kids: [] });
-const find = (n, c) => n && typeof n === "object" ? n.cls === c ? n : (n.kids || []).map(k => find(k, c)).find(Boolean) : undefined;
-let builds = 0; const box = { dataset: {}, kids: [], contains: () => false, querySelector(s) { return find(this, s.slice(1)); }, replaceChildren(...k) { builds++; this.kids = k; } };
-""" + line("const stateOf") + line("const asOf") + line("const headline") + line("const liveState") + line("const teamState") + "const members = [], team = 't', teamOf = () => null;\n" + draw + """
-const out = [], go = (state, ts) => { drawStatus(box, { status: "working: x", status_ts: ts }, { state }, "member"); out.push([builds, find(box, "age")?.textContent ?? null]); };
-go("idle", null); go("idle", "t"); now = "4 min ago"; go("idle", "t"); go("working", "t");
-console.log(JSON.stringify(out));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[1, ""], [1, " · as of 2 min ago"], [1, " · as of 4 min ago"], [2, None]])
+        out = self.page("""
+team = "t"; isOpen.member = true;
+const box = el("div"), out = [], min = n => new Date(Date.now() - n * 60e3).toISOString();
+let line;
+for (const [state, ts] of [["idle", null], ["idle", min(2)], ["idle", min(4)], ["working", min(4)]]) {
+  drawStatus(box, { status: "working: x", status_ts: ts }, { state }, "member");
+  out.push([box.firstChild === line, box.querySelector(".age")?.textContent ?? null]); line = box.firstChild;
+}
+return out;""")
+        self.assertEqual(out, [[False, ""], [True, " · as of 2 min ago"], [True, " · as of 4 min ago"], [False, None]])
 
     def test_page_member_status_panel_gets_no_live_line_on_the_lead_tab(self):
         page = page_text()  # a live line alone would unhide an empty panel
@@ -299,59 +242,52 @@ console.log(JSON.stringify(out));"""
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first
         self.assertTrue((ROOT / "lead.md").read_text().count("@name (e.g. @qa)"))
 
-    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_page_report_card(self):
-        src, members = page_text(), (ROOT / "members.js").read_text()
-        js = """const h = (tag, props, ...kids) => ({ tag, ...props, kids: kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""), replaceWith(n) { this.now = n; }, append(...k) { this.kids.push(...k); } });
-const el = (tag, cls, text) => h(tag, { class: cls }, text), lineIcon = () => h("svg"), md = s => s, copyText = async () => {}, uiZoom = () => 1;
-const fileUrl = f => f.path, viewImage = () => {}, toBottom = () => {};
-let thumbWait = [], thumbsBusy = false, pinned = false, view = "team", team = "t", files = [];
-const api = async () => files, chatImages = () => [];
-""" + re.search(r"^const IMG = .*", members, re.M).group() + "\n" + src[src.index("function thumb("):src.index("// Messages waiting for the selected member")] \
-            + src[src.index("function inline("):src.index("// Copy:")] + src[src.index("// A report of finished work"):src.index("function draw(")] + r"""
-const text = c => typeof c === "string" ? c : c.kids.map(text).join("");
-const find = (n, cls, out = []) => { if (n.class?.split(" ").includes(cls)) out.push(n); for (const k of n.kids || []) if (k.kids) find(k, cls, out); return out; };
-const full = "Branch: `coteam/front-x`\nCommit: 4d86ae5f00\nTests: Ran 321 tests in 20s OK (skipped=1)\nScreenshots: /tmp/a.png, /x/uploads/front/20260101-120000-abcdef-b.png, /tmp/run.log\nNot checked: WebKit\n\nWhat changed:\n- a card";
+        out = self.page(r"""
+team = "t"; view = "team"; members = [{ name: "rita" }];
+const up = "/x/uploads/front/20260101-120000-abcdef-b.png";
+const full = `Branch: \`coteam/front-x\`\nCommit: 4d86ae5f00\nTests: Ran 321 tests in 20s OK (skipped=1)\nScreenshots: /tmp/a.png, ${up}, /tmp/run.log\nNot checked: WebKit\n\nWhat changed:\n- a card`;
 const report = reportOf(full), none = [
   "Done.\nBranch: x", "Tests: 3 passed\n\nmore", "Commit: message wording fixed", "Branch: new parser for reports", " Branch: x", "branch: x", "Branch:", "Not checked: x\n"].map(reportOf);
-const badge = s => testResult(s);
-const card = reportCard(report, new Date().toISOString());
-const chips = find(card, "rc-chip").map(c => [c.tag, text(c)]);
-const waiting = thumbWait.map(p => p.path), chip = thumbWait[0].chip;
-const gone = find(card, "rc-shots")[0].kids[1];  // another team's upload: the picture is a 404
-gone.kids[0].onerror();
-(async () => {
-  await showThumbs();
-  const early = [!!chip.now, thumbWait.length];
-  files = [{ path: "/tmp/a.png", exists: true }];
-  await showThumbs();
-  const prose = s => { const c = find(reportCard({ Branch: "x", Tests: s }, ""), "prose")[0]; return [c.title === s, c.kids[1].kids.map(k => typeof k === "string" ? k : [k.tag, text(k)])]; };
-  console.log(JSON.stringify({ prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "x".repeat(59) + "`tail`", "x".repeat(55) + "`code`", "one ` stray"].map(prose), report, none, chips, waiting, early, late: [chip.now.tag, chip.now.title, thumbWait.length], nc: text(find(card, "rc-nc")[0]),
-    shots: find(card, "rc-shots")[0].kids.map(k => k.tag), gone: [gone.now.tag, gone.now.class, text(gone.now)], crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"),
-    tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(badge),
-    unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
-      "5 passed, 1 failure", "5 passed, 2 of 7 failed", "Ran 3 tests OK; 1 failure in lint", "5 passed, 1 timed out"].map(badge) }));
-})();
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+const card = reportCard(report, new Date().toISOString()), all = (n, sel) => [...n.querySelectorAll(sel)];
+const chips = all(card, ".rc-chip").map(c => [c.localName, c.textContent]), shots = () => card.querySelector(".rc-shots").children, tags = [...shots()].map(k => k.localName);
+all(shots()[1], "img")[0].onerror();  // another team's upload: the picture is a 404
+let files = [{ path: "/tmp/run.log", exists: true }, { path: "/tmp/a.png", exists: false }];
+fake.answer = () => files;
+const waits = () => thumbWait.map(w => w.path), wait = [waits()];
+await showThumbs(); wait.push(waits());
+const early = shots()[0].localName;
+files[1].exists = true;
+await showThumbs(); wait.push(waits());
+const prose = s => { const c = reportCard({ Branch: "x", Tests: s }, "").querySelector(".prose"); return [c.title === s, [...c.lastChild.childNodes].map(k => k.localName ? [k.localName, k.textContent] : k.textContent)]; };
+// as the log draws it: agents' words only
+const log = el("div"), say = (from, kind) => { draw([{ ts: "2026-01-01T00:00:00Z", from, kind, text: full }], log, "rita", "t", []); return !!log.lastChild.querySelector(".rc"); };
+return { report, none, chips, tags, wait, early, late: [shots()[0].localName, shots()[0].title], log: shots()[2].localName, gone: [shots()[1].localName, shots()[1].className, shots()[1].textContent],
+  nc: card.querySelector(".rc-nc").textContent, crlf: reportOf("Branch: x\r\nCommit: 4d86ae5\r\n\r\ndone"), drawn: [say("rita", "msg"), say("qa", "reply"), say("you", "msg"), say("coteam", "msg"), say("rita", "result")],
+  prose: ["`./check.sh` green", "./tools/check.sh green, build `proto/build/obby-yard-slice-long-name.rbxl` ok", "x".repeat(59) + "` tail", "x".repeat(59) + "`tail`", "x".repeat(55) + "`code`", "one ` stray", "ask @rita, see [log](https://a.com/x)"].map(prose),
+  tests: ["Ran 5 tests in 1s\n OK", "Ran 214 tests FAILED (failures=1, errors=1, skipped=2, expected failures=3)", "2 failed, 212 passed", "212 passed / 0 failed, 1 skipped", "12 passed, 1 error", "Ran 5 tests in 1s OK (expected failures=2)"].map(testResult),
+  unsure: ["all green", "212/214 passed", "2 of 214 failed", "1,214 passed", "3 passed and 4 passed", "Ran 3 tests OK; lint: 1 failed", "Ran 3 tests OK, Ran 4 tests FAILED (failures=1)", "Ran 3 tests FAILED", "5 passed, FAIL",
+    "5 passed, 1 failure", "5 passed, 2 of 7 failed", "Ran 3 tests OK; 1 failure in lint", "5 passed, 1 timed out"].map(testResult) };""")
+        up = "/x/uploads/front/20260101-120000-abcdef-b.png"
         self.assertEqual(out["report"], {"Branch": "coteam/front-x", "Commit": "4d86ae5f00", "Tests": "Ran 321 tests in 20s OK (skipped=1)", "Not checked": "WebKit",
-                                         "Screenshots": "/tmp/a.png, /x/uploads/front/20260101-120000-abcdef-b.png, /tmp/run.log", "rest": "What changed:\n- a card"})
+                                         "Screenshots": f"/tmp/a.png, {up}, /tmp/run.log", "rest": "What changed:\n- a card"})
         self.assertEqual(out["none"], [None] * 8)  # anything else stays plain text
         self.assertEqual(out["chips"], [["span", "coteam/front-x"], ["button", "4d86ae5"], ["span", "320 passed1 skipped"], ["span", "/tmp/a.png"], ["span", "/tmp/run.log"]])
-        self.assertEqual(out["shots"], ["span", "a", "span"])  # an upload is a thumbnail at once
-        self.assertEqual(out["gone"], ["span", "rc-chip path", "/x/uploads/front/20260101-120000-abcdef-b.png"])  # not a dead link
+        self.assertEqual(out["tags"], ["span", "a", "span"])  # an upload is a thumbnail at once
+        self.assertEqual(out["wait"], [["/tmp/a.png"], ["/tmp/a.png"], []])  # looked for until it is there, then no more; a .log never
+        self.assertEqual(out["gone"], ["span", "rc-chip path", up])  # not a dead link
         self.assertEqual(out["crlf"], {"Branch": "x", "Commit": "4d86ae5", "rest": "done"})
-        self.assertEqual(out["waiting"], ["/tmp/a.png"])  # a .log is never a picture
-        self.assertEqual((out["early"], out["late"]), ([False, 1], ["a", "/tmp/a.png", 0]))  # a team file once the list has it
+        self.assertEqual((out["early"], out["late"], out["log"]), ("span", ["a", "/tmp/a.png"], "span"))  # a team file once the list has it; a .log is never a picture
         self.assertEqual(out["nc"], "Not checked: WebKit")
+        self.assertEqual(out["drawn"], [True, True, False, False, False])  # not yours, coteam's or a tool's
         self.assertEqual(out["tests"], [{"ok": "5 passed", "skipped": 0}, {"bad": "2 of 214 failed", "skipped": 2}, {"bad": "2 of 214 failed", "skipped": 0},
                                         {"ok": "212 passed", "skipped": 1}, {"bad": "1 of 13 failed", "skipped": 0}, {"ok": "3 passed", "skipped": 0}])
         self.assertEqual(out["unsure"], [None] * 13)  # never a green badge on a guess
         self.assertEqual(out["prose"], [[True, [["code", "./check.sh"], " green"]],  # words it can't read: text, with `code` as code
                                         [True, ["./tools/check.sh green, build ", ["code", "proto/build/obby-yard-slice-l"], "…"]],  # the cut closes its code span
                                         [True, ["x" * 59 + "`", "…"]],  # a stray one, with none past the cut, stays
-                                        [True, ["x" * 59, "…"]], [True, ["x" * 55, ["code", "code"], "…"]], [True, ["one ` stray"]]])
-        self.assertIn('const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text)', src)  # agents' words only
+                                        [True, ["x" * 59, "…"]], [True, ["x" * 55, ["code", "code"], "…"]], [True, ["one ` stray"]],
+                                        [True, ["ask @rita, see ", "log"]]])  # no chips or links in a badge
 
     def test_page_folds_only_long_messages_from_other_members(self):
         page = page_text()
@@ -1334,18 +1270,12 @@ console.log(JSON.stringify([...out, !!stalled(w), !!stalled({ ...w, last: at(30)
                                ["working for 20 min", ", ", "last step 2 min ago"], None, None, False, True])
 
     def test_page_a_working_members_header_counts_its_output_tokens(self):
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src, app = page_text(), (ROOT / "app.js").read_text()
-        line = lambda a: app[app.index(a):app.index("\n", app.index(a)) + 1]  # noqa: E731
-        js = """const el = {replaceChildren(...k) { this.kids = k; }}, $ = () => el, span = () => "13 min", h = (tag, a, text) => text;
-""" + line("const tok =") + line("const outTok") + line("let skew") + line("const mmss") + line("const compacting") + src[src.index("function drawState"):src.index("setInterval(", src.index("function drawState"))] + """
-const draw = (now, n, c) => { drawState(now, {since: {ts: 1}}, {out_tokens: n, compacting: c}); return el.kids.join(""); };
+        out = self.page("""
 const ago = s => new Date(Date.now() - s * 1000).toISOString();
-console.log(JSON.stringify([[0, 950, 1000, 1234, 9949, 9950, 12345, 1234567].map(n => outTok({out_tokens: n}).split(" ")[1]),
+const draw = (now, n, c) => { drawState(now, { since: { ts: ago(13 * 60) } }, { out_tokens: n, compacting: c }); return $("cstate").textContent; };
+return [[0, 950, 1000, 1234, 9949, 9950, 12345, 1234567].map(n => outTok({ out_tokens: n }).split(" ")[1]),
   draw("working", 1234), draw("working", null), draw("working", undefined), draw("idle", 5),
-  draw("working", 1234, ago(42)), draw("idle", 0, ago(42)), draw("working", null, null), [5, 3723, 600].map(s => mmss(ago(s)))]));"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+  draw("working", 1234, ago(42)), draw("idle", 0, ago(42)), draw("working", null, null), [5, 3723, 600].map(s => mmss(ago(s)))];""")
         self.assertEqual(out, [["0", "950", "1.0k", "1.2k", "9.9k", "10k", "12k", "1.2M"],
                                "working 13 min · ↓ 1.2k tokens", "working 13 min", "working 13 min", "idle",
                                "compacting 0:42", "idle", "working 13 min", ["0:05", "1:02:03", "10:00"]])  # compacting replaces the working time and token count
@@ -1477,10 +1407,10 @@ const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag +
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
-const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
+const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Pip" : s, sentName = s => s === "lead" ? "Assistant" : s;
 let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
 const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
-""" + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
+""" + src[src.index("const shownAs"):src.index("function render()")] + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
@@ -1494,7 +1424,8 @@ console.log(JSON.stringify([
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> - " + up + "b\\n> then this\\n\\nok",
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> -…\\n\\nok",
    "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title]),
-  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)]))]));
+  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)])),
+  (setReply("Assistant", "hi"), [replyTo.who, ser(chip)])]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -1508,13 +1439,14 @@ console.log(JSON.stringify([
         self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""],
                                   [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
                                   [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"],  # a reply to a reply: its own words
-                                  [["<div>Assistant: hi</div>", "hi"], "ok"]])  # the assistant's lead, as its chat names it
+                                  [["<div>Pip: hi</div>", "hi"], "ok"]])  # the assistant's lead: written "Assistant", drawn with its name
         self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
         # your quote: only the upload list's lines go (the last may be cut short), never what follows or a list typed by hand
         self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],
                                   ["<div>you: look then this</div>", "look\nthen this"], ["<div>you: look</div>", "look"],
                                   ["<div>you: mine Attached files: - /etc/hosts keep</div>", "mine\nAttached files:\n- /etc/hosts\nkeep"]])
         self.assertEqual(out[10], [["", "<span>Replying to lead: hi</span>"], ["d", "<span>Replying to lead in Design: hi</span>"]])
+        self.assertEqual(out[11], ["Assistant", "<span>Replying to Pip: hi</span>"])
 
     def test_page_choices(self):
         # an agent's ```choice blocks (chat.js) under node with a tiny fake DOM: parsing, answering with a click, closing once you wrote
@@ -1532,9 +1464,10 @@ const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
 let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
 const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+const ASSISTANT = "assistant", isAssistant = t => !!t?.asst, asstName = t => t.name, nameOf = s => s;
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
 const topicOf = id => members[0].topics?.find(x => x.id === id);
-""" + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
+""" + cut("const whoOf", "function render()") + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
 const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
@@ -1584,10 +1517,23 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
   members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
   console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
+  // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
+  team = ASSISTANT; ot = undefined; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
+  const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
+  await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
+  ot = { asst: true, name: "Pip" }; const again = entry(one, sentName("lead")); log = [again]; queuedMine = [mine(sent[0][2])]; fields.splice(0); settleChoices();
+  const [quote, rest] = quoteParts(sent[0][2]);
+  // and render() rewrites a quote already on screen
+  const shown = text(quote).split(":")[0]; ot.name = "Vimes"; quote.getAttribute = k => quote.attrs[k];
+  (($) => { """ + cut("  if (isAssistant(ot)) {  // renamed since drawn", "  const o = m && state(m.name)") + """ })(() => ({ querySelectorAll: s => s.startsWith(".quote") ? [quote] : [] }));
+  console.log(JSON.stringify([sent[0][2].split("\\n")[0], state(again), quote.className, shown, quote.textContent.split(":")[0], rest, early]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        parsed, answered, settled, picked, queued, topics = out
+        parsed, answered, settled, picked, queued, topics, renamed = out
+        self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
+        for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
+            self.assertIn(call, src)
         self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
@@ -1606,81 +1552,59 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
         self.assertEqual(queued, [[off], [["on", "on"], ["on", "on"]], [False, True]])
 
     def test_page_search(self):
-        # search in a chat (chat.js) under node: the snippet, hits that are too old to pick, and the jump to a hit's entry
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src, app = page_text(), (ROOT / "app.js").read_text()
-        cut = lambda a, b: src[src.index(a):src.index(b)]
+        # search in a chat: the snippet, hits that are too old to pick, and the jump to a hit's entry
         swift = (ROOT / "app" / "main.swift").read_text()
         self.assertIn('evaluateJavaScript("window.coteamFind?.()")', swift)  # the Mac app's ⌘F
         self.assertNotRegex(swift, "NSSearchField|findNext")  # and no whole-page find of its own
-        js = """
-const document = { createElement: tag => ({ tag, kids: [], attrs: {}, set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); }, setAttribute(k, v) { this.attrs[k] = v; }, scrollIntoView() {} }),
-  addEventListener() {}, querySelector: () => null };
-""" + app[app.index("function h("):app.index("// Image viewer")] + """
-const els = {}, $ = id => els[id] ||= { kids: [], attrs: {}, value: "", get children() { return this.kids; }, replaceChildren(...k) { this.kids = k; }, querySelector: () => true, focus() {}, select() {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
-const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
-const nameOf = id => id, stamp = ts => ts, pinWhen = ts => ts, guard = fn => fn, drawPins = () => {}, closePins = () => {}, MAC = true;
-const timers = [], setTimeout = f => timers.push(f), clearTimeout = () => timers.length = 0;
-let team = "t", current = "lead", view = "team", tab = "chat", pinsOpen = false, pinGone = "", oldest = 0, lastTop = 0, answer, asked = [];
-let older, jumped = []; const pin = () => {};
-const api = url => (asked.push(url), new Promise(r => answer = r));
-""" + cut("const pinKey", "function drawPins") + cut("async function entryOf", "// Reply:") + """
-const long = "a".repeat(50) + "\\n\\nThe Rate  limit is 60 (a+b)." + "z".repeat(300);
-const s = snippet(long, "rate limit"), plain = snippet("Straße", "strasse");
-console.log(JSON.stringify([[s[0], s[1], s[2].slice(0, 12), s[2].length], snippet("see (A+B) here", "(a+b)"), plain, snippet("short x1 y", "x1")]));
-const hit = text => ({ ts: "T", from: "lead", kind: "msg", text });
-const rows = () => $("searchhits").kids.map(li => [li.kids.map(text), li.kids[1].kids.filter(k => k.tag === "mark").map(text), li.attrs["aria-selected"]]);
-const type = v => { $("searchq").value = v; $("searchq").oninput(); };
-const enter = () => $("searchq").onkeydown({ key: "Enter", preventDefault() {} });
-const wait = () => new Promise(r => setImmediate(r));
-const box = e => ({ _e: e, _key: pinKey(e), offsetTop: 0, classList: { add: () => jumped.push(e.text), remove() {} } });
-(async () => {
-  const seq = [];
-  let p = runSearch("x y&"); answer({ hits: [hit("an x y& one"), hit("x Y& two")], more: true }); await p;
-  seq.push(asked.slice(), rows(), $("searchnote").textContent, $("searchq").attrs["aria-activedescendant"]);
-  // the member, the team and the words each outdate an answer on its way
-  for (const leave of [() => current = "rita", () => team = "u", () => closeSearch()]) {
-    p = runSearch("two"); leave(); answer({ hits: [hit("two")], more: false }); await p;
-    seq.push(rows().length);
-    current = "lead"; team = "t";
-  }
-  p = runSearch("none"); answer({ hits: [], more: false }); await p; seq.push($("searchnote").textContent);
-  // typing on drops the old words' hits at once: neither shown nor picked by Enter, and the new ones are asked for once, later
-  p = runSearch("old"); answer({ hits: [hit("old")], more: false }); await p;
-  $("log").kids = [box(hit("old"))]; asked.length = 0; type("older"); enter(); await wait();
-  seq.push([rows().length, jumped.slice(), asked.length, timers.length]);
-  // two messages with one pin key (same second, same sender, colliding hashes): the hit picks its own
-  const aa = hit("Roadmap Aa"), bb = hit("Roadmap BB");
-  $("log").kids = [box(aa), box(bb)];
-  p = runSearch("road"); answer({ hits: [bb, aa], more: false }); await p; enter(); await wait();
-  seq.push([pinKey(aa) === pinKey(bb), jumped.splice(0)]);
-  // a hit far back loads older pages up to it, and closing the search stops the loading
-  for (const close of [false, true]) {
-    let loads = 0; oldest = 600;
-    $("log").kids = [];
-    older = async () => { oldest -= 200; if (++loads === 3) $("log").kids = [box(hit("far back"))]; if (close) hideSearch(); };
-    p = runSearch("far"); answer({ hits: [hit("far back")], more: false }); await p; $("search").hidden = false; enter(); await wait(); await wait();
-    seq.push([loads, jumped.splice(0), $("search").hidden, $("searchnote").textContent]);
-  }
-  // ⌘F and the Mac app's menu: the chat's search where a chat is shown, else nothing
-  openSearch = () => seq.push("opened");
-  seq.push(coteamFind(), (tab = "hire", coteamFind()), (tab = "chat", view = "dash", coteamFind()));
-  console.log(JSON.stringify(seq));
-})();
-"""
-        out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        snips, seq = out
+        snips, seq, when = self.page(r"""
+team = "t"; current = "lead"; view = "team"; tab = "chat"; $("v-team").hidden = false;
+const long = "a".repeat(50) + "\n\nThe Rate  limit is 60 (a+b)." + "z".repeat(300), s = snippet(long, "rate limit");
+const snips = [[s[0], s[1], s[2].slice(0, 12), s[2].length], snippet("see (A+B) here", "(a+b)"), snippet("Straße", "strasse"), snippet("short x1 y", "x1")];
+const hit = text => ({ ts: "2026-01-01T00:00:00Z", from: "lead", kind: "msg", text }), log = $("log"), seq = [];
+const rows = () => [...$("searchhits").children].map(li => [li.querySelector(".meta").textContent, li.querySelector(".snip").textContent, li.querySelector("mark").textContent, li.getAttribute("aria-selected")]);
+const type = v => { $("searchq").value = v; $("searchq").oninput(); }, enter = () => $("searchq").onkeydown({ key: "Enter", preventDefault() {} });
+const show = (...es) => { log.replaceChildren(); draw(es, log, "lead", "t", []); }, jumped = () => [...log.querySelectorAll(".hl")].map(b => b._e.text);
+let answer; fake.answer = () => new Promise(r => answer = r);
+const search = async (q, hits, more = false, meanwhile = () => {}) => { const p = runSearch(q); meanwhile(); answer({ hits, more }); await p; };
+await search("x y&", [hit("an x y& one"), hit("x Y& two")], true);
+seq.push(fake.asked.splice(0), rows(), $("searchnote").textContent, $("searchq").getAttribute("aria-activedescendant"));
+// the member, the team and the words each outdate an answer on its way
+for (const leave of [() => current = "rita", () => team = "u", () => closeSearch()]) {
+  await search("two", [hit("two")], false, leave);
+  seq.push(rows().length);
+  current = "lead"; team = "t";
+}
+await search("none", []); seq.push($("searchnote").textContent);
+// typing on drops the old words' hits at once: neither shown nor picked by Enter, and the new ones are asked for once, later
+await search("old", [hit("old")]);
+show(hit("old")); fake.run(); fake.asked.length = 0; type("olde"); type("older"); enter(); await fake.settle();
+seq.push([rows().length, jumped(), fake.asked.length]); fake.run(); seq.push(fake.asked.splice(0));
+// two messages with one pin key (same second, same sender, colliding hashes): the hit picks its own
+const aa = hit("Roadmap Aa"), bb = hit("Roadmap BB");
+show(aa, bb); await search("road", [bb, aa]); enter(); await fake.settle();
+seq.push([pinKey(aa) === pinKey(bb), jumped()]);
+// a hit far back loads older pages up to it, and closing the search stops the loading
+for (const close of [false, true]) {
+  let loads = 0; oldest = 600;
+  log.replaceChildren(el("button", "older"));
+  older = async () => { oldest -= 200; if (++loads === 3) draw([hit("far back")], log, "lead", "t", []); if (close) hideSearch(); };
+  await search("far", [hit("far back")]); $("search").hidden = false; enter(); await fake.settle();
+  seq.push([loads, jumped(), $("search").hidden, $("searchnote").textContent]);
+}
+// ⌘F and the Mac app's menu: the chat's search where a chat is shown, else nothing
+seq.push([coteamFind(), $("search").hidden, document.activeElement.id], (tab = "hire", coteamFind()), (tab = "chat", view = "dash", coteamFind()));
+return [snips, seq, pinWhen(hit("").ts)];""")
         self.assertEqual(snips[0], ["…" + "a" * 25 + " The ", "Rate limit", " is 60 (a+b)", 160])
         self.assertEqual(snips[1:], [["see ", "(A+B)", " here"], ["Straße", "", ""], ["short ", "x1", " y"]])
-        self.assertEqual(seq[0], ["/api/search/lead?q=x%20y%26"])
-        self.assertEqual(seq[1], [[["lead T", "an x y& one"], ["x y&"], "true"], [["lead T", "x Y& two"], ["x Y&"], "false"]])
-        self.assertEqual(seq[2:9], ["The 2 newest matches; there are more.", "hit-0", 2, 2, 0, "No matches.", [0, [], 0, 1]])
-        self.assertEqual(seq[9], [True, ["Roadmap BB"]])
-        self.assertEqual(seq[10], [3, ["far back"], True, ""])  # loaded back, jumped, the search closed
-        self.assertEqual(seq[11], [1, [], True, ""])  # closed meanwhile: one page, no jump
-        self.assertEqual(seq[12:], ["opened", True, False, False])
+        self.assertRegex(when, r"\d")  # a day, as the locale writes it
+        self.assertEqual(seq[0], [["/api/search/lead?q=x%20y%26&team=t"]])
+        self.assertEqual(seq[1], [[f"lead {when}", "an x y& one", "x y&", "true"], [f"lead {when}", "x Y& two", "x Y&", "false"]])
+        self.assertEqual(seq[2:9], ["The 2 newest matches; there are more.", "hit-0", 2, 2, 0, "No matches.", [0, [], 0]])
+        self.assertEqual(seq[9], [["/api/search/lead?q=older&team=t"]])
+        self.assertEqual(seq[10], [True, ["Roadmap BB"]])
+        self.assertEqual(seq[11], [3, ["far back"], True, ""])  # loaded back, jumped, the search closed
+        self.assertEqual(seq[12], [1, [], True, ""])  # closed meanwhile: one page, no jump
+        self.assertEqual(seq[13:], [[True, False, "searchq"], False, False])
 
     def test_page_ctx_band(self):
         # ctxBand() from index.html under node: colour band of context use against the limit that applies
@@ -1698,41 +1622,23 @@ console.log(JSON.stringify([b(49, 100), b(50, 100), b(69, 100), b(70, 100), b(89
         self.assertEqual(out, ["done", "queue", "queue", "work", "work", "block", "block", "block", "queue", "", "", "", "done"])
 
     def test_page_turn_ticks_list(self):
-        # the turn ticks of chat.js under node: a tick is a message of the human's; peers', coteam's and the member's
-        # own incoming entries get none and don't take the answer, the first thing the member says after it; one tick is tabbable; an open popover gets the answer that arrives
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        start = src.index("const startsTurn")
-        code = src[start:src.index("\n", start) + 1] + src[src.index("function turnsOf"):src.index('$("turnmap").onpointerleave')]
-        js = """
-const el = (tag, cls, text) => ({text});
-const h = (tag, props) => ({...props, tabIndex: +props.tabindex, attr: {}, offsetTop: 0, offsetHeight: 10,
-  setAttribute(k, v) { this.attr[k] = v; }, removeAttribute(k) { delete this.attr[k]; }});
-const log = {children: [], offsetTop: 0, offsetWidth: 0, clientWidth: 0, scrollTop: 0, scrollHeight: 1000, clientHeight: 100, offsetParent: {}};
-const map = {style: {}, children: [], offsetTop: 0, offsetWidth: 22, replaceChildren(...k) { this.children = k; }, contains: n => map.children.includes(n)};
-const pop = {style: {}, replaceChildren(...k) { this.shown = k.map(x => x.text); }, offsetHeight: 20};
-const $ = id => ({log, turnmap: map, turnpop: pop, logbox: {clientHeight: 500}})[id];
-const document = {activeElement: null}, nameOf = n => n;
-""" + code + """
-const msg = (top, e, from, ask) => ({offsetTop: top, ...startsTurn(e, from) && {_turn: e}, ...ask && {_ask: {text: ask}}, ...e.from === "me" && {_said: e.text}});  // as draw() marks them
-const into = (from, text, more) => ({kind: "msg", from, text, ...more});
-log.children = [msg(0, into("me", "before any message"), ""), msg(10, into("you", "> old\\nnew q"), " you", "new q"),
-  msg(20, into("coteam", "task stopped", {incoming: true}), ""), msg(30, into("qa", "peer, no mark"), " peer"),
-  msg(40, into("me", "note to self", {incoming: true}), ""), msg(50, into("me", " first answer "), ""), msg(60, into("me", "more"), ""),
-  msg(300, into("you", "unanswered", {incoming: true}), " you"), msg(600, into("you", "third"), " you")];
-const auto = msg(0, into("you", "[schedule] morning check", {incoming: true}), " you", "[schedule] morning check");
-const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])];
-const tabs = () => map.children.map(b => [b.tabIndex, b.attr["aria-current"] || ""].join());
+        # a tick is a message of the human's; peers', coteam's and the member's own incoming entries get none and don't take the answer,
+        # the first thing the member says after it; one tick is tabbable; an open popover gets the answer that arrives
+        out = self.page(r"""
+team = "t"; $("v-team").hidden = false;
+const log = $("log"), map = $("turnmap"), pop = () => [...$("turnpop").children].map(x => x.textContent);
+Object.assign(log, { scrollHeight: 1000, clientHeight: 100 });
+const say = (top, from, text, more) => { draw([{ ts: "2026-01-01T00:00:00Z", kind: "msg", from, text, ...more }], log, "me", "t", []); log.lastChild.offsetTop = top; return log.lastChild; };
+const own = { incoming: true };
+say(0, "me", "before any message"); say(10, "you", "> [me]\n> old\n\nnew q"); say(20, "coteam", "task stopped", own); say(30, "qa", "peer, no mark"); say(40, "me", "note to self", own);
+say(50, "me", " first answer "); say(60, "me", "more"); say(300, "you", "unanswered", own); const third = say(600, "you", "third");
+const out = [turnsOf(log.children).map(t => [t.from, t.text, t.reply])], tabs = () => [...map.children].map(b => `${b.tabIndex},${b.getAttribute("aria-current") || ""}`);
 drawTurns(); out.push(tabs());
 log.scrollTop = 600; markTurn(); out.push(tabs());
-showTurn(log.children.at(-1)); out.push(pop.shown);
-log.children = [...log.children, msg(950, into("me", "done"), "")]; drawTurns(); out.push(pop.shown);
-log.children = [auto, ...log.children]; drawTurns(); showTurn(auto); out.push([auto._tick["aria-label"], pop.shown]);
-console.log(JSON.stringify(out));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+showTurn(third); out.push(pop());
+say(950, "me", "done"); drawTurns(); out.push(pop());
+const auto = say(0, "you", "[schedule] morning check", own); log.prepend(auto); drawTurns(); showTurn(auto); out.push([auto._tick.getAttribute("aria-label"), pop()]);
+return out;""")
         self.assertEqual(out.pop(), ["automation: morning check", ["automation: morning check", "before any message"]])  # reads apart from a typed one
         self.assertEqual(out[0], [["you", "new q", "first answer"], ["you", "unanswered", ""], ["you", "third", ""]])
         self.assertEqual(out[1], ["0,true", "-1,", "-1,"])  # at the top
@@ -1756,28 +1662,20 @@ console.log(JSON.stringify([t("saved `/w/a.png`."), t("see (/w/x/../a.png), /w//
         self.assertEqual(out, [["/w/a.png"], ["/w/a.png", "/w/d.JPG"], [], [], [], []])
 
     def test_page_attached_files(self):
-        # attached() and brief() from chat.js under node: your message's words, apart from the uploads listed at its end
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        js = src[src.index("function thumb("):src.index("const attachment")] + """
-const up = (n) => "/my home/uploads/lead/20261210-120000-0a1b2c-" + n, list = "\\n\\nAttached files:\\n- " + up("é a.png") + "\\n- " + up("b.txt");
-console.log(JSON.stringify([attached("look" + list), attached(list), attached("see\\n\\nAttached files:\\n- /u/a.png"),
-  attached("Attached files:\\n- " + up("a.png") + "\\nand more text"), [brief("look" + list), brief(list), brief("plain")],
-  attached("see\\n\\nAttached files:\\n- project/uploads/lead/20261210-120000-0a1b2c-r.txt"), attached(list + "\\n")[1].length]));
+        # your message's words, apart from the uploads listed at its end
+        out, fast, failed = self.page(r"""
+const up = n => "/my home/uploads/lead/20261210-120000-0a1b2c-" + n, list = "\n\nAttached files:\n- " + up("é a.png") + "\n- " + up("b.txt");
+const out = [attached("look" + list), attached(list), attached("see\n\nAttached files:\n- /u/a.png"),
+  attached("Attached files:\n- " + up("a.png") + "\nand more text"), [brief("look" + list), brief(list), brief("plain")],
+  attached("see\n\nAttached files:\n- project/uploads/lead/20261210-120000-0a1b2c-r.txt"), attached(list + "\n")[1].length];
 // many blank lines (a pasted log): linear, where a regex retried at each newline took seconds
-const long = "x" + "\\n".repeat(200000) + "y", t0 = Date.now();
+const long = "x" + "\n".repeat(200000) + "y", t0 = Date.now();
 attached(long); attached(long + list);
-console.log(JSON.stringify(Date.now() - t0 < 2000));
+const fast = Date.now() - t0 < 2000;
 // a sent picture that fails to load, after a switch to another team: its chip still links to the team it was sent in
-let team = "alpha", swapped;
-const h = (tag, a, ...kids) => ({tag, a, kids, replaceWith: n => swapped = n}), fileUrl = f => team + f.path, viewImage = () => {};
-const box = thumb({path: "/p.png", upload: true}); team = "beta"; box.kids[0].a.onerror();
-console.log(JSON.stringify([swapped.a.class, swapped.a.href]));
-"""
-        out, fast, failed = map(json.loads, subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines())
-        self.assertEqual((fast, failed), (True, ["fchip", "alpha/p.png"]))
+team = "alpha"; const box = el("div"); box.append(thumb({ path: "/p.png", upload: true })); team = "beta"; box.querySelector("img").onerror();
+return [out, fast, [box.firstChild.className, box.firstChild.getAttribute("href")]];""")
+        self.assertEqual((fast, failed), (True, ["fchip", "/api/file?team=alpha&path=%2Fp.png"]))
         up = "/my home/uploads/lead/20261210-120000-0a1b2c-"
         self.assertEqual(out, [["look", [up + "é a.png", up + "b.txt"]], ["", [up + "é a.png", up + "b.txt"]],
                                ["see\n\nAttached files:\n- /u/a.png", []], [f"Attached files:\n- {up}a.png\nand more text", []],

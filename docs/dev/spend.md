@@ -1,6 +1,6 @@
 # Spend and plan limits
 
-The usage ledger (`views.py`), the spend cap (`settings.py`, `drain`) and the CLIs' plan limits.
+The usage ledger and the spend cap (`usage.py`; `drain` checks the cap), and the CLIs' plan limits.
 
 - Spend: each turn appends to the team's `usage.jsonl`.
 - Claude's `$` is the API list price (an estimate on a subscription); rows carry the session id, so a rehired name's new

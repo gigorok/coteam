@@ -1,6 +1,6 @@
 # Plugins
 
-`plugins.py`, `watch.py`, the folders in `plugins/`, and the page's side of them. Talk has a file of its own, `talk.md`.
+`plugins.py` (manifests), `plugin_run.py` (their programs), `plugin_turn.py` (turns and the feed), `watch.py`, the folders in `plugins/`, and the page's side of them. Talk has a file of its own, `talk.md`.
 
 ## What ships
 
@@ -62,7 +62,7 @@
 
 ## Programs that stay
 
-- Programs that stay (`"run": true`, `server.py run`): `supervise(port)` (plugins.py), called by the server loop and
+- Programs that stay (`"run": true`, `server.py run`): `supervise(port)` (plugin_run.py), called by the server loop and
   after `POST /api/plugin`, never waits; each runs under `watch.py`, which ends it (stdin, TERM, KILL) when the server
   closes the pipe or dies; one flock per plugin, `plugin-data/<id>.lock`; tests shorten its second with
   `COTEAM_RUN_SECOND`.

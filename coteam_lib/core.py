@@ -4,6 +4,7 @@ The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X f
 tests change them, and a star-imported copy would go stale.
 """
 # Before you change this, read docs/dev/sandbox.md.
+import fcntl
 import functools
 import json
 import math
@@ -11,6 +12,8 @@ import os
 import re
 import shutil
 import stat
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -297,6 +300,36 @@ def replace_safe(p, text, tmp=None, perm=None):
         os.close(s)
 
 
+@contextmanager
+def locked(name, block=True, wait=0, shared=False, at=None):
+    """flock on locks/<name> (or the file at). Yields False when block=False and someone else still holds it after `wait` seconds."""
+    with open_safe(at or path("locks", name), "a") as f:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if block else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.01)
+        yield True
+
+
+def run_file(name):
+    """A drain's or turn's pid file. Not in locks/, which members can write: stop, halt and shutdown signal these pids."""
+    d = ROOT / "teams" / f".run-{TEAM}"  # outside every team's folder; teams() skips it (no roster)
+    os.close(dir_fd(d, make=True))
+    return d / name
+
+
+def read_pid(p):
+    try:
+        pid = int(p.read_text().split("\n")[0])
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 1 else None  # killpg(0) or (-1) would hit us or everything
 
 
 def team_info(home):
@@ -321,6 +354,21 @@ def teams(with_archived=False):
         if (home / "roster.json").exists() and (with_archived or not archived(home)):
             out.append({"id": t, "name": team_info(home).get("name", t), **({"archived": archived(home)} if archived(home) else {})})
     return out
+
+
+def switch_team(team, create=False, archived_ok=False):
+    """Switch to a team. An archived team is read-only: only callers that just read pass archived_ok. create: no checks, as
+    use_team then makes the team."""
+    global TEAM, HOME
+    tid = to_id(team, True)
+    home = home_of(tid)
+    if not create and not (home / "roster.json").exists():
+        have = ", ".join(t["id"] for t in teams()) or "none yet"
+        raise Err(f"no team named {team} (teams: {have}); create one with `coteam new-team NAME` or pick one with --team")
+    if not create and not archived_ok and archived(home):
+        raise Err(f"team {team} is archived and read-only; restore it first (`coteam restore {tid}`)")
+    TEAM, HOME = tid, home
+
 
 # Only core.X reads the mutable names: a star-imported copy would go stale after use_team(), so a bare TEAM elsewhere is a NameError.
 __all__ = [n for n in globals() if not n.startswith("_") and n not in ("ROOT", "TEAM", "HOME", "CLAUDE_DIR", "CODEX_DIR", "SELF")]

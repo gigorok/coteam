@@ -11,15 +11,8 @@ from .schedules import *
 
 
 def use_team(team, create=False, archived_ok=False):
-    """Switch to a team. An archived team is read-only: only callers that just read pass archived_ok."""
-    tid = to_id(team, True)
-    home = home_of(tid)
-    if not create and not (home / "roster.json").exists():
-        have = ", ".join(t["id"] for t in teams()) or "none yet"
-        raise Err(f"no team named {team} (teams: {have}); create one with `coteam new-team NAME` or pick one with --team")
-    if not create and not archived_ok and archived(home):
-        raise Err(f"team {team} is archived and read-only; restore it first (`coteam restore {tid}`)")
-    core.TEAM, core.HOME = tid, home
+    """switch_team(), and with create=True make the team: its folders, its lead, its name."""
+    switch_team(team, create, archived_ok)
     if create:
         init()
         if not path("team.json").exists():
@@ -39,7 +32,7 @@ def new_team(label, changes=None, template=None, members=None):
     hire() dicts) replaces the template's list. Returns (team id, [{name, from, to}] of members moved off a CLI that is off)."""
     tpl = load_template(template) if template is not None else {"settings": {}, "members": []}
     # a star is per team: a template's (hand-written, or saved by an older put_template) is not taken
-    changes = {**{k: str(v) for k, v in tpl["settings"].items() if v is not None and k != "favorite"}, **(changes or {})}
+    changes = {**{k: str(v) for k, v in tpl["settings"].items() if v is not None and k not in ("favorite", "character")}, **(changes or {})}
     changes.pop("name", None)  # the label is the name; a rename is a settings change
     members = tpl["members"] if members is None else members
     if not isinstance(members, list) or not all(isinstance(m, dict) and str(m.get("name") or "").strip()
@@ -57,6 +50,7 @@ def new_team(label, changes=None, template=None, members=None):
         raise Err("member names must be unique and not 'lead' or 'you'")
     clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
     tid = to_id(label, True)
+    check_character(clean, tid)
     if tid in (t["id"] for t in teams()):
         raise Err(f"team {label} already exists")
     if (home_of(tid) / "roster.json").exists():
@@ -157,7 +151,7 @@ def save_template(name, names=None):
         mems.append({"name": m["display"], "role": read(f"roles/{n}.md").strip(), "cli": m["cli"], "model": m.get("model"),
                      "effort": m.get("effort"), "groups": m.get("groups") or [], "permanent": bool(m.get("permanent")),
                      **({"icon": m["icon"]} if m.get("icon") else {})})
-    st = {k: v for k, v in settings().items() if k not in ("repo", "base", "folder", "favorite", "name")}
+    st = {k: v for k, v in settings().items() if k not in ("repo", "base", "folder", "favorite", "character", "name")}
     ship_templates()  # first, so it can't land on this save; it takes the same lock
     with templates_lock():
         write_json(p, {"settings": st, "members": mems}, indent=2)
@@ -176,7 +170,7 @@ def put_template(name, st, members, old_name=None):
     # repo/base (hand-written ones the editor keeps) are checked as new_team checks them, then stored as given, not resolved
     # a base alone is kept unchecked: new_team checks it against the repo given then (`new-team --repo X`)
     base_only = {"base": given.pop("base").strip()} if "base" in given and not given.get("repo", "").strip() else {}
-    st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None and k != "favorite"}
+    st = {k: given[k].strip() if k in ("repo", "base") else v for k, v in clean_settings(given).items() if v is not None and k not in ("favorite", "character")}
     st.update({k: v for k, v in base_only.items() if v})
     if not isinstance(members, list) or not all(isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"].strip() for m in members):
         raise Err("members must be a list of {name, role, ...}")

@@ -11,11 +11,14 @@
   (team settings panel, new team page, app Settings page with the theme, Automations); the server serves them from its
   `STATIC` route. No build step, no dependencies, no requests outside this machine (no web fonts).
 - The server reads them from disk on every request, so a page-only change needs a reload, not a restart.
+- A new API route is one line in one of server.py's tables (global: before the team switch; team: after it) plus its function.
+  Every route in `POST_TEAM` refuses an archived team; a test loops over the POST tables.
 
 ## Hash routes
 
 - `#/` dashboard, `#/teams`, `#/new`, `#/settings` (General).
 - `#/settings/templates[/<name>|/+new]` (the list, a template's editor, a new one).
+- `#/settings/assistant` (the personal assistant's name and character, or why there is none; see `settings.md`).
 - `#/plugins`: see `plugins.md`. `#/automations`: see `schedules.md`. `#/live`: see `live.md`.
 - `#/activity[/<id>]` (every team's journal, archived ones too; loaded on opening, not polled).
 - `#/artifacts[/<id>]` (every team's `/api/files` and `/api/links`, loaded the same way, in a table with a preview panel
@@ -41,7 +44,11 @@
 
 - A live team with id `assistant` (hardcoded) is the personal assistant: the tree shows it only as its own row on top
   (`asstRow`, rail.js: no members under it; Pip's face, awake while its lead works), and in its lead's chat the header
-  is Pip and "Assistant", which the log's who column says too (`whoOf`).
+  is Pip and its name (`asstName`, app.js: its team's name, else "Assistant"), which the log's who column and drawn
+  reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called (`sentName`), so a rename breaks no
+  match.
+- In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js),
+  which links on to `#/teams/assistant/settings`.
 - Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);
   the drawings are the `#pip-art` template in index.html.
 - With no such team, archived or not, the row's place holds Set up assistant (`asstSlot`), which creates it through

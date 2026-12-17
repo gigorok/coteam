@@ -1,7 +1,7 @@
 # Messages and turns
 
-`messages.py` and `turns.py`: the queue, who gets an answer, a turn's live files, Stop and shutdown. Topics have a file
-of their own, `topics.md`.
+`messages.py` (the queue, who gets an answer), `turns.py` (a turn and its live files), `stop.py` (Stop and shutdown) and
+`artifacts.py` (files and links). Topics have a file of their own, `topics.md`.
 
 ## Turns and answers
 
@@ -153,4 +153,4 @@ of their own, `topics.md`.
 ## Artifacts
 
 - What Artifacts lists is filtered at read time (what is recorded is unchanged): `DELIVERABLE_EXT` for files,
-  `work_link` for URLs, both in `turns.py`.
+  `work_link` for URLs, both in `artifacts.py`.

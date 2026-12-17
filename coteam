@@ -41,6 +41,7 @@ def main():
         p.add_argument("--mcp", help="MCP servers Claude members may use, comma-separated (letters, digits, - and _); 'none' for none ('' for all, the default; claude.ai connectors only with all). A URL or command allow rule in your own Claude settings can keep a chosen server blocked")
         if with_name:
             p.add_argument("--name", help="the team's display name (its id and folders don't change)")
+            p.add_argument("--character", help="team assistant only: its character, up to 1000 characters; it sets only the tone ('' clears it)")
         p.add_argument("--folder", help="folder the team is listed under in the page's side list (short text; '' clears it)")
     nt = sub.add_parser("new-team", help="create a team with its own lead")
     nt.add_argument("name")
