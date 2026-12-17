@@ -103,7 +103,7 @@ def local_host(d):
 def check_character(clean, team):
     """`character` is the personal assistant's alone (the team with id `assistant`)."""
     if "character" in clean and team != "assistant":
-        raise Err("character is only for the personal assistant (team assistant)")
+        raise Err("character is only for the personal assistant")
 
 
 def apply_settings(clean):

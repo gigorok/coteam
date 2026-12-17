@@ -1065,7 +1065,7 @@ process.exit(0);
     def test_a_copy_of_talks_mark_is_not_a_note_to_the_assistant(self):
         self.talk_on()  # the note below is the plugin's
         note = self.talk_note(True)
-        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        self.assistant_member()
 
         def say(team, text, **more):
             self.assertEqual(self.web("/api/say", {"team": team, "name": "lead", "text": text, **more})[0], 200)

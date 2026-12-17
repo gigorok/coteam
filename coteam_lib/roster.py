@@ -181,8 +181,13 @@ def app_defaults(cli, model, effort):
     return None if model == "default" else model, effort  # "default" as set_model takes it; it beats the app's
 
 
+NO_HIRING = "the personal assistant can't have members of its own; hire into a team (--team)"
+
+
 def hire(name, role, repo=None, groups=(), cli="claude", model=None, effort=None, permanent=False, icon=None):
     display, name = name.strip(), to_id(name)
+    if core.TEAM == "assistant" and name != "lead":  # the lead is the assistant itself; members it already has stay
+        raise Err(NO_HIRING)
     model, effort = app_defaults(cli, model, effort)
     effort = check_hire(role, groups, cli, model, effort, icon, lead=name == "lead")
     if name == "you":  # its messages would read as the human's

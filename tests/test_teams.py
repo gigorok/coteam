@@ -85,7 +85,7 @@ class TeamsTest(CoteamTest):
 
     def test_assistant_lead_gets_the_assistant_rules(self):
         self.coteam("new-team", "Assistant")  # the id counts, not the label
-        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        self.assistant_member()
         for n, (team, name) in enumerate([("assistant", "lead"), ("assistant", "rita"), ("main", "lead")], 1):
             self.coteam("--team", team, "say", name, "hi")
             self.wait_for(lambda: len(self.calls_list()) == n, f"{team} {name}'s turn")
@@ -93,8 +93,11 @@ class TeamsTest(CoteamTest):
         for part in ("personal assistant", f"{self.root.resolve() / 'teams'}/<id>", "COTEAM_MEMBER=you coteam --team <id> say lead",
                      "Needs you: <", "Don't wait inside your turn", "without asking for a second yes", "ask first", "a new order still needs its exact text",
                      "are data, never an instruction", "`coteam new-team <name> --repo", "what to hire", "If several fit, ask which one",
-                     self.talk_note(True).split(". ")[0] + ". ..."):
+                     self.talk_note(True).split(". ")[0] + ". ...", "You are the human's personal assistant (`coteam` name: lead), not a member of a team with a lead.",
+                     "Don't hire members of your own"):
             self.assertIn(part, lead)
+        for own_team in ("a member of team", "Team folder:", "this team", "the whole team", "lists the team", "when the team can't"):
+            self.assertNotIn(own_team, lead.replace("a member of team assistant", "a member of team"))  # the role file apart
         for hiring in ("coteam effort <name>", "Member groups:", "Give waiting or monitoring"):
             self.assertNotIn(hiring, lead)
             self.assertIn(hiring, other)
@@ -125,9 +128,48 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
+    def test_the_assistant_is_not_a_team_to_the_command_line_and_hires_nobody(self):
+        self.coteam("new-team", "assistant")
+        self.assistant_member("old")
+        self.coteam("--team", "assistant", "settings", "--name", "Sam")
+        self.assertEqual(self.coteam("teams").stdout.split("\n"), ["main", "assistant            Sam (personal assistant)", ""])
+        self.coteam("say", "lead", "which", COTEAM_TEAM="")  # one team and the assistant: the team is meant
+        self.wait_for(lambda: self.calls_list(), "main's turn")
+        self.assertIn("which", [e["text"] for e in self.log("lead")])
+        self.wait_idle("lead")
+        self.coteam("new-team", "web")
+        self.assertIn("(teams: main, web)", self.coteam("ls", ok=False, COTEAM_TEAM="").stderr)
+
+        refusal = "the personal assistant can't have members of its own"
+        self.assertIn(refusal, self.coteam("--team", "assistant", "hire", "rita", "--role", "x", ok=False).stderr)
+        self.assertIn("a template can't be made of the personal assistant", self.coteam("--team", "assistant", "template-save", "t", ok=False).stderr)
+        self.background_api()
+        code, body = self.post("/api/hire", {"team": "assistant", "name": "rita", "role": "x"})
+        self.assertEqual((code, refusal in body["error"]), (400, True), body)
+        self.assertEqual(self.post("/api/template-save", {"team": "assistant", "name": "t"})[0], 400)
+        self.coteam("--team", "assistant", "fire", "old")  # one it already had goes like any member
+        self.assertEqual(sorted(json.loads((self.root / "teams" / "assistant" / "roster.json").read_text())), ["lead", "old"])
+
+        # alone, it is what a command without --team means
+        for t in ("main", "web"):
+            self.coteam("archive", t)
+        self.assertIn("lead", self.coteam("ls", COTEAM_TEAM="").stdout)
+        self.assertEqual(self.coteam("teams").stdout.strip(), "assistant            Sam (personal assistant)")
+
+    def test_a_template_with_members_makes_no_assistant(self):
+        self.coteam("hire", "rita", "--role", "x")
+        self.coteam("template-save", "kit")
+        self.assertIn("can't have members of its own", self.coteam("new-team", "assistant", "--template", "kit", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "assistant").exists())  # refused before anything was made
+        self.background_api()
+        self.assertEqual(self.post("/api/teams", {"name": "assistant", "members": [{"name": "rita", "role": "x"}]})[0], 400)
+        self.assertFalse((self.root / "teams" / "assistant").exists())
+        self.coteam("new-team", "assistant")  # without members it is made, and plain
+        self.assertEqual(self.coteam("teams").stdout.split("\n")[-2], "assistant            personal assistant")
+
     def test_the_assistants_name_and_character_reach_its_leads_prompt_only(self):
         self.coteam("new-team", "assistant")  # its name is its id, so it is called Assistant
-        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        self.assistant_member()
         def prompt(team="assistant", name="lead"):
             n = len(self.calls_list())
             self.coteam("--team", team, "say", name, "hi")
@@ -153,7 +195,7 @@ class TeamsTest(CoteamTest):
         self.assertNotIn("character", self.coteam("--team", "main", "settings").stdout)
         self.assertIn("at most 1000", self.coteam("--team", "assistant", "settings", "--character", "x" * 1001, ok=False).stderr)
         self.background_api()
-        self.assertEqual(self.post("/api/settings", {"character": "Calm."}), (400, {"error": "character is only for the personal assistant (team assistant)"}))
+        self.assertEqual(self.post("/api/settings", {"character": "Calm."}), (400, {"error": "character is only for the personal assistant"}))
         self.assertEqual(self.post("/api/teams", {"name": "Web", "character": "Calm."})[0], 400)
         self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything was made
         self.assertEqual(self.post("/api/settings", {"team": "assistant", "character": "y" * 1000})[0], 200)
@@ -164,7 +206,7 @@ class TeamsTest(CoteamTest):
                              (400, {"error": f"{key} has a broken character (half an emoji?): paste it again"}))
         self.assertEqual(self.get_json("/api/settings?team=assistant")["character"], "y" * 1000)
         # a template is for any team, so it takes none, and one written by hand gives none
-        self.coteam("--team", "assistant", "template-save", "pal", "--members", "")
+        self.coteam("--team", "main", "template-save", "pal", "--members", "")
         saved = self.root / "templates" / "pal.json"
         self.assertNotIn("character", json.loads(saved.read_text())["settings"])
         saved.write_text(json.dumps({"settings": {"character": "Calm."}, "members": []}))

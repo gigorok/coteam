@@ -5,7 +5,10 @@
 - The root holds only what is global (templates, `limits.json`, `config.json`, `automations.json`, the `shutdown`
   marker, the pid and stage folders in `teams/`).
 - No default team: team-scoped endpoints answer 400 without `team` (global ones like `/api/config`, `/api/overview`,
-  `/api/templates` don't need it), the CLI takes `--team`, `$COTEAM_TEAM` or the only team.
+  `/api/templates` don't need it), the CLI takes `--team`, `$COTEAM_TEAM` or the only team (the personal assistant
+  counts only when there is no other; `coteam teams` lists it last, marked).
+- The team `assistant` is one member, its lead: `hire()` refuses any other (`new_team` before it makes anything), and
+  `save_template` refuses it. Members it already has work on and can be fired.
 - Archived teams (`archived`, or `disbanded` from older code, in `team.json`) are read-only: `use_team` refuses them
   unless the caller passes `archived_ok`, which only GETs, `/api/overview` and restore do.
 - A team whose `roster.json` is unreadable is skipped by `resume`/`shutdown` and listed as unreadable by

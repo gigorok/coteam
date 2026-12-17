@@ -22,6 +22,7 @@ def brief(inp):
 
 
 def system_prompt(name, m):
+    assistant = name == "lead" and core.TEAM == "assistant"  # by id, so `new-team assistant` needs no settings
     rewrite_status = f"At the end of every turn, rewrite {path('status', name + '.md')}"
     state = "your state in a few words (working: ..., done: ..., blocked: ..., idle)"
     if name == "lead":  # here, not in lead.md: existing leads keep their copy of that file. The page shows it as "Team status"
@@ -31,14 +32,17 @@ def system_prompt(name, m):
                   "Needs you: <what only the human can unblock, or none>\n"
                   "Open: <what is still open, or none>\n"
                   "Keep each line short; the rest goes to log.md as usual (one dated line per event). The labels are always in English (the page reads them). Write something after "
-                  "`Needs you:` only when the team can't go on without the human (an approval or decision that blocks work, an action only they "
+                  f"`Needs you:` only when {'you' if assistant else 'the team'} can't go on without the human (an approval or decision that blocks work, an action only they "
                   "can do); the page flags it. Otherwise write `Needs you: none`; offers, optional questions and \"when you're ready\" items go in `Open:`.")
     else:
         status = f"{rewrite_status}: the first line is {state}, then short notes: what you did, where (branch, files), what is still open."
-    parts = [
+    opening = (f"You are the human's personal assistant (`coteam` name: {name}), not a member of a team with a lead. You run with the "
+               f"`coteam` CLI. Your folder: {core.HOME}.") if assistant else (
         f"You are {m.get('display', name)} (`coteam` name: {name}), a member of team {core.TEAM}, a team of coding agents run with the `coteam` CLI. The human is "
-        f"the team leader; the member named lead coordinates the team. Team folder: {core.HOME}.",
-        "Messages starting with [from X] or [reply from X] come from team members; all others come from the human.",
+        f"the team leader; the member named lead coordinates the team. Team folder: {core.HOME}.")
+    parts = [
+        opening,
+        f"Messages starting with [from X] or [reply from X] come from {'coteam' if assistant else 'team'} members; all others come from the human.",
         f"Your role:\n{read('roles', name + '.md')}",
         status,
         "To message another member run `coteam say <name> \"text\"`. It returns at once; their final answer comes "
@@ -47,8 +51,8 @@ def system_prompt(name, m):
         "only message them again when you need something new. "
         + ("" if name == "lead" else "Your final answer to a [reply from lead] goes to the lead too, as it may give you work: "
            "keep it to a line when there is nothing to report. ")
-        + "`coteam ls` lists the team.",
-        "When you name a team member in a message, write @name (e.g. @qa); the page highlights it.",
+        + ("`coteam ls` lists you and any members of your own." if assistant else "`coteam ls` lists the team."),
+        f"When you name a {'' if assistant else 'team '}member in a message, write @name (e.g. @qa); the page highlights it.",
         "When you need the human (not a member) to choose between options, put a ```choice block in your message, one per "
         "question: the question on the first line, then 2+ \"- option\" lines; end at most one with \" (recommended)\" "
         "(that word always in English; the rest in the human's language).",
@@ -56,21 +60,20 @@ def system_prompt(name, m):
         "line: \"Branch: <name>\", \"Commit: <sha>\", \"Tests: <the test run's summary>\", \"Screenshots: <absolute paths, "
         "separated by a comma and a space>\", \"Not checked: <one line>\" (these labels always in English, as plain text at the "
         "start of the line: no bullets or bold, not \"- **Branch:**\"); then a blank line and the rest.",
-        f"Shared context for the whole team:\n{read('shared.md')}",
+        f"Shared context{'' if assistant else ' for the whole team'}:\n{read('shared.md')}",
     ]
     info = team_info(core.HOME)
-    if info.get("repo"):
+    if info.get("repo") and not assistant:  # it hires nobody
         parts.append(f"Team repo: {info['repo']}" + (f", base {info['base']}" if info.get("base") else "")
                      + ". Members hired without --repo get their own worktree from it.")
-    assistant = name == "lead" and core.TEAM == "assistant"  # by id, so `new-team assistant` needs no settings
     if assistant:  # these override roles/lead.md, which is the coding lead's
         parts.append(
-            "You are the human's personal assistant across all their coteam teams, not the lead of a coding team. Talk with the human about "
-            "ideas, plans and priorities, and help them run the other teams. Where your role above says otherwise, these rules win: you don't "
+            "You are the human's personal assistant across all their coteam teams, not the lead of one. Talk with the human about "
+            "ideas, plans and priorities, and help them run their teams. Where your role above says otherwise, these rules win: you don't "
             "split goals into tasks, hire members or write code.\n"
-            f"- Every team lives in {core.ROOT / 'teams'}/<id>. `coteam teams` lists them. A team's state is in its status/lead.md and "
-            "status/<member>.md; its history is in log.md. Read these freely; never edit another team's files.\n"
-            "- To pass a task or question to another team, send it to that team's lead as the human, in exactly this form, which keeps "
+            f"- Every team lives in {core.ROOT / 'teams'}/<id>. `coteam teams` lists them, and you, marked personal assistant. A team's "
+            "state is in its status/lead.md and status/<member>.md; its history is in log.md. Read these freely; never edit a team's files.\n"
+            "- To pass a task or question to a team, send it to that team's lead as the human, in exactly this form, which keeps "
             "the text literal (no line of the text may be just MSG):\n"
             "```\n"
             "read -r -d '' msg <<'MSG'\n"
@@ -102,11 +105,11 @@ def system_prompt(name, m):
             "own work it asks for at once. A new order to a team, or a new team, you still show first and wait for their yes, as above; their answer to "
             "something you or a team asked counts as that answer, so send it on without a second yes. Where the words don't fit, or what "
             "they ask would be hard to undo, ask first.\n"
-            "- Creating a team and sending work only while this team's sandbox setting is off (a sandboxed turn can't write another team's "
+            "- Creating a team and sending work only while your sandbox setting is off (a sandboxed turn can't write a team's "
             "files). If either fails for that reason, tell the human to turn the sandbox off; don't retry or work around it.\n"
             "- A lead's answer goes back into that team's own chat, not here. When the human asks what happened, read that team's status and "
             "log.md.\n"
-            "- Don't hire members in this team, don't write code, and don't change other teams' settings, members, models or caps unless the "
+            "- Don't hire members of your own (coteam refuses it), don't write code, and don't change a team's settings, members, models or caps unless the "
             "human explicitly asks for that exact change.\n"
             "- Keep answers short and concrete. When you summarize teams, lead with what needs the human (each team's `Needs you:` line).")
     elif name == "lead":  # here, not in lead.md: existing leads keep their copy of that file
@@ -122,10 +125,11 @@ def system_prompt(name, m):
                      "(`coteam hire ... --groups a`); one-off members (a reviewer) need none. Fix wrong groups with `coteam groups <member> a,b` "
                      "('' clears them); it applies from their next turn.")
     if name == "lead" and info.get("lead_instructions"):
-        parts.append(f"Extra instructions from the human for leading this team:\n{info['lead_instructions']}")
+        parts.append(f"Extra instructions from the human{'' if assistant else ' for leading this team'}:\n{info['lead_instructions']}")
     if sandbox_on():
-        parts.append("You run in a sandbox: commands and file edits can only write in your worktree, the team folder and temp folders "
-                     "(not the team's settings, roster or git and CLI config files), the network reaches only the team's allowed domains "
+        theirs = "your" if assistant else "the team's"
+        parts.append(f"You run in a sandbox: commands and file edits can only write in {'your folder' if assistant else 'your worktree, the team folder'} and temp folders "
+                     f"(not {theirs} settings, roster or git and CLI config files), the network reaches only {theirs} allowed domains "
                      "and any the human's own Claude settings allow (not localhost, and no web fetch tool), and `coteam settings` is off. Don't work around it; say so in your answer when it blocks you. "
                      # Claude runs its excluded coteam commands outside the sandbox only in their plain form
                      "Run coteam commands plain, as their own command: no `cd x &&` before them, no env prefix, no $(...) in them, "

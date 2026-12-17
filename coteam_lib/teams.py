@@ -20,8 +20,9 @@ def use_team(team, create=False, archived_ok=False):
 
 
 def only_team():
-    """The team when none is given: the only one there is."""
+    """The team when none is given: the only one there is. The personal assistant counts only when there is no other."""
     ts = [t["id"] for t in teams()]
+    ts = [t for t in ts if t != "assistant"] or ts
     if len(ts) == 1:
         return ts[0]
     raise Err(f"no team given; pick one with --team (teams: {', '.join(ts)})" if ts else "no teams yet; create one with `coteam new-team NAME`")
@@ -51,6 +52,8 @@ def new_team(label, changes=None, template=None, members=None):
     clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
     tid = to_id(label, True)
     check_character(clean, tid)
+    if tid == "assistant" and members:  # before anything is made: hire() would refuse with the team half there
+        raise Err(NO_HIRING)
     if tid in (t["id"] for t in teams()):
         raise Err(f"team {label} already exists")
     if (home_of(tid) / "roster.json").exists():
@@ -137,6 +140,8 @@ def templates():
 def save_template(name, names=None):
     """Save the team in use (settings without repo/base, plus members) as a template; re-saving overwrites."""
     p = template_path(name)
+    if core.TEAM == "assistant":
+        raise Err("a template can't be made of the personal assistant")
     r = roster()
     if names is None:
         names = [n for n, m in r.items() if m["state"] == "active" and n != "lead"]
