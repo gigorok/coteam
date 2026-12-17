@@ -6,8 +6,11 @@ from .plugins import *
 from .plugin_run import *
 from .plugin_turn import *
 from .clis import *
+from .usage import *
 from .turns import *
 from .schedules import *
 from .teams import *
+from .appconfig import *
+from .logs import *
 from .views import *
 from .server import *
