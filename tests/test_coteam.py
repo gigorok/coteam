@@ -9428,6 +9428,18 @@ btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle();
 out.again = [named("open").length, records.length, note(), part("talk-foot").hidden, "href" in title().attrs, state()];
 btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: line }); button.onclick(); await settle();
 uses[0](); await settle(); out.chat = note() === line;  // the chat's mic leaves the line alone
+// each of the program's lines as it is, markup and all as text
+out.lines = [];
+for (const text of ["Talk works through your assistant: press Set up assistant at the top of the Teams tree.",
+  "Your assistant is archived: press Restore on it under Archived.", "Your assistant's files can't be read: <b>look</b> at it in the Teams tree."]) {
+  btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: text }); button.onclick(); await settle(); out.lines.push(note() === text);
+}
+// the program started again and the assistant is gone: the open mic is closed, nothing listens, nothing to say again
+btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle();
+const had = records.length, freed = mic.released, shuts = named("close").length;
+reply.open = async () => ({ no_assistant: line }); await push({ over: "closed" }); await fire(); await fire();
+out.gone = [note() === line, state(), live(), records.length - had, mic.released > freed, named("close").length - shuts, part("talk-foot").hidden, log()];
+btn("End Talk").onclick(); delete reply.open; button.onclick(); await settle(); out.back = [live(), note(), state()];
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -9435,6 +9447,9 @@ process.exit(0);
         self.assertTrue(out["left"])
         self.assertEqual(out["again"], [2, 1, "", False, True, "Listening…"])
         self.assertTrue(out["chat"])
+        self.assertEqual(out["lines"], [True, True, True])
+        self.assertEqual(out["gone"], [True, "", 0, 0, True, 0, True, []])
+        self.assertEqual(out["back"], [1, "", "Listening…"])
 
     def test_talk_call_that_never_answers_is_given_up(self):
         out = self.talk_page(r"""

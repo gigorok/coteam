@@ -127,7 +127,7 @@ export default function (coteam) {
   const needs = (s, what) => pause(s, `Talk needs the ${what} plugin: switch it on on the Plugins page.`, true);
   function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk."); s.chat = true; }
 
-  function openTalk(s) {
+  function openTalk(s, again) {
     const p = s.id = (async () => {
       for (let i = 0; ; i++) try {
         const r = await call("open", {});
@@ -141,7 +141,11 @@ export default function (coteam) {
     })();
     p.then(talk => {
       if (!talk) return;
-      if (!live(s)) shut(talk); else if (s.id === p) { s.talk = talk; draw(); resume(s); }  // now it listens
+      if (!live(s)) shut(talk);
+      else if (s.id === p) {
+        s.talk = talk; if (again) line("sys", "", "Talk's program started again: say that again.");
+        draw(); resume(s);  // now it listens
+      }
     }, e => { if (live(s) && s.id === p) { s.id = null; pause(s, `Talk didn't start: ${e.message}`); } });
   }
   // Listen at the human's word (Talk was opened, the button, Escape): nothing goes on being read.
@@ -276,8 +280,7 @@ export default function (coteam) {
     Object.assign(s, { id: null, talk: null, looking: null, min: 0, max: 0, answering: false });
     if (why !== "closed") return pause(s, "Talk was opened in another window. Press Listen to take it back.");
     if (++s.reopens > 3) return pause(s, "Talk's program keeps restarting. Press Listen to try again.");
-    line("sys", "", "Talk's program started again: say that again.");
-    openTalk(s);
+    openTalk(s, true);
     draw(); resume(s);
   }
   // `next`, one at a time, all the while the panel is open.
