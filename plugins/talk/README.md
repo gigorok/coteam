@@ -8,10 +8,14 @@ team's lead as an order, after you say yes or press Send. Off until you switch i
 Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Then
 press **◉ Talk** in the bottom bar. The panel opens and listens.
 
-- Speak. After 0.8 s of quiet what you said is taken (a short click), answered aloud, and Talk listens again. The quiet is **Pause** (0.3 to 5 s)
-  in Talk's row on the Plugins page.
-- To cut an answer short, press **Stop and listen** or Escape.
-- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+- Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
+  the Plugins page.
+- The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
+  is the same sentence: both parts are sent as one.
+- To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
+  hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
+- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end (a yes said over the reading sends
+  nothing), or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
 - **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
@@ -54,7 +58,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 - **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
   open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
-  read-back was spoken to its end before the recording began**. Words only on screen don't count (a long order can be cut by its
+  read-back was spoken to its end before that speech began**. Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
@@ -78,6 +82,10 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 - `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
   and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one
   already on its way.
-- **Interrupting** (button or Escape) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
+- **Interrupting** (button, Escape or speech) is the page's own: stop the sound, drop what you hold, remember that `a` and drop its later items.
   No call is needed. A waiting order stays.
-- While you record, play nothing; you may also stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
+- The page records all the while, with echo cancelling. Speech before the answer's voice has begun is more of the same sentence: the answer is
+  dropped and one `say` carries both parts (its `order` only if it would go with each part). The page holds `next` items meanwhile; you may also
+  stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
+- To change what counts as speech: `OVER` in `page.mjs` (the level and the number of 100 ms looks in a row, while a voice is coming out),
+  `PAUSE` there, and `LOUD`, `DEAF`, `LEAD` in voice-input's `page.mjs`.

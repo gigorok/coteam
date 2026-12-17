@@ -18,7 +18,7 @@ export default function (coteam) {
   const { h, el, guard, poll } = coteam, synth = window.speechSynthesis, bar = h("span", { class: "limvoice" });
   if (!synth) {  // nothing can be read here: no switch, no ask
     coteam.add("settings", el("p", "muted", "This browser can't speak, so nothing can be read aloud here."));
-    return { on: () => false, start() {}, busy: () => false, hush() {}, hold() {}, read: async () => false, lang: () => "", gender: () => "", onQuiet() {}, onStopped() {}, say: async () => false };
+    return { on: () => false, start() {}, busy: () => false, audible: () => false, hush() {}, hold() {}, read: async () => false, lang: () => "", gender: () => "", onQuiet() {}, onStopped() {}, say: async () => false };
   }
   synth.getVoices();  // WebKit has no list until it was first asked: ask now, so the first summary gets the chosen voice
   const player = new Audio();  // one for all
@@ -249,6 +249,7 @@ export default function (coteam) {
     on,
     start() { if (!on()) setOn(true); lock(true); },  // turn it on and read in this window, which takes it from another one
     busy,
+    audible: () => !!reading && (synth.speaking || !player.paused),  // a sound is coming out, so a mic beside it would hear it
     hush,  // the one being read, and all say() was given: the summaries that wait go on after hold(false), or at once without a hold
     say,
     hold(v) { holding = !!v; if (!v) { release(); pump(); } },  // true while a mic records: nothing starts then

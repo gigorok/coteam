@@ -67,7 +67,7 @@ listed under Voice there.
   why its `timeout` is 80: the old way keeps 60 whatever the kept one did (the page waits 100).
 - `page.mjs` uses only the `coteam` object. Browser storage keeps the old names: `coteam.voiceon` (`1`/`0`), `coteam.voice` (a browser voice's
   `voiceURI`, or `say:Silero <name>`) and `coteam.voicelang`. The default export returns what other plugins get from
-  `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `say(text)` (below),
+  `coteam.get("spoken-summaries")`: `on()`, `start()` (turn it on and read in this window, taking the lock), `busy()`, `audible()` (a sound is coming out now), `say(text)` (below),
   `hush()` (stop what is read and all that `say` was given; the feed's summaries stay queued until something starts playback again: `hold(false)`, the next feed read, or the end of a new `say()`), `hold(bool)` (true while a microphone
   records: nothing starts to sound; what is ready, a made Silero clip too, waits), `read()` (a promise, never rejected: true when a feed read that began
   after the call succeeded here and what it brought is queued; false otherwise: the read failed or timed out (the error shows like a poll's, and goes at the next good read), or nothing was asked: off, another window holds the lock), `lang()`, `gender()`, `onQuiet(fn)` (nothing is read or waits: after an item, or a feed read) and
