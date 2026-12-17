@@ -9242,10 +9242,11 @@ process.exit(0);
 const out = {};
 const offer = () => push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
 const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await settle(); await fire(); };
-const yes = async () => { reply.say = async () => ({ a: ++a, sent: false }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
+const yes = async more => { reply.say = async () => ({ a: ++a, sent: false, ...more }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
 button.onclick(); await settle(); await hear("tell them");
 await told(false); out.card = card().hidden; out.unheard = await yes();
 await told(true); hide(true); out.heard = await yes(); hide(false);
+await told(true); out.unclear = (await yes({ unclear: true }))[1];
 // Escape while it is being read
 await offer(); esc(); await settle(); out.cut = await yes();
 // leaving the page stops the recording
@@ -9257,6 +9258,7 @@ process.exit(0);
         unheard = [None, "Order not sent: a spoken yes counts only after it is read to its end."]
         self.assertEqual((out["card"], out["unheard"], out["cut"]), (False, unheard, unheard))
         self.assertEqual(out["heard"], ["o1", "Order not sent: it was dropped."])
+        self.assertEqual(out["unclear"], "Order not sent: that wasn't a clear yes. Next time say only “yes” or “да”, or press Send.")
         self.assertEqual(out["left"], [True, "Paused", "The page was left, so the mic is off. Press Listen to go on."])
         self.assertEqual(out["off"], [])
 
@@ -17321,7 +17323,24 @@ console.log(JSON.stringify(out));
             for key in ("read", "read_assistant"):
                 words = mod.phrase(say[key].replace("?", "")).split()
                 for i in range(len(words)):
-                    self.assertNotIn(" ".join(words[i:]), mod.YES, (lang, key))
+                    self.assertFalse(mod.says(mod.YES, " ".join(words[i:])), (lang, key, i))
+
+    def test_talk_yes_is_a_whole_phrase_of_yes_words(self):
+        mod = self.program_module("talk")
+
+        def heard(text):
+            said = mod.phrase(text)
+            return mod.says(mod.YES, said), mod.says(mod.NO, mod.NOT.sub("нет", said))
+        for text in ("Да.", "Ну да.", "Отправляем.", "Да, отправляем!", "Давай.", "Давайте!", "Ага.", "Угу.", "Да-да.", "Да, да.",
+                     "Конечно, отправляйте.", "Отправьте, пожалуйста.", "Подтверждаю.", "Окей.", "Ок, отправь.", "Yes.",
+                     "Yeah, send it.", "Yep.", "Sure.", "OK, send it please.", "Okay, confirm."):
+            self.assertEqual(heard(text), (True, False), text)
+        for text in ("Нет.", "Ну нет.", "Нет, не надо.", "Не отправляем.", "Не отправляйте!", "No.", "Don’t send it.", "Отмена."):
+            self.assertEqual(heard(text), (False, True), text)
+        for text in ("Да?", "Отправляем?", "Да нет.", "Да, но поменяй.", "Хорошо, но…", "Хорошо.", "Так.", "Ну.", "Пожалуйста.",
+                     "Please.", "Да, подожди.", "Давай подождём.", "Не да.", "Отправляй не всем.", "Go ahead.", "Yes but first.",
+                     "Yes, no.", "Нет, отправь.", "Send it?", ""):
+            self.assertEqual(heard(text), (False, False), text)
 
     def test_talk_sends_an_order_only_after_a_yes(self):
         self.talk_on()
@@ -17337,11 +17356,11 @@ console.log(JSON.stringify(out));
 
         for answer in ("да, но сначала прочитай лог", "yes but first", "да?", "yes please do", "Продолжение следует..."):
             reply, items = self.heard(answer, order=order())
-            self.assertFalse(reply["sent"], answer)
+            self.assertEqual((reply["sent"], reply.get("unclear")), (False, True), answer)
             self.assertIn(self.said(items)[0], ("Не отправил.", "Not sent."), answer)
-        for answer in ("нет", "no"):
+        for answer in ("нет", "no", "Ну нет.", "Нет, не надо.", "Не отправляйте!"):
             reply, items = self.heard(answer, order=order())
-            self.assertEqual((reply["sent"], len(self.said(items))), (False, 1), answer)
+            self.assertEqual((reply["sent"], reply.get("unclear"), len(self.said(items))), (False, None, 1), answer)
         reply, items = self.heard("yes", order="0000")  # a yes to some other words
         self.assertNotIn("sent", reply)  # (nothing was waiting)
         order()
@@ -17364,6 +17383,9 @@ console.log(JSON.stringify(out));
         self.assertEqual(self.call("order", {"talk": self.tid, "order": oid, "send": True}, "talk")[0], 400)
         self.assertEqual(self.talk("order", order=order(), send=True)["sent"], True)  # the button
         self.wait_for(lambda: len(self.orders_in()) == 2, "the second order")
+        for n, answer in enumerate(("Ну да.", "Отправляем."), 3):
+            self.assertTrue(self.heard(answer, order=order())[0]["sent"], answer)
+            self.wait_for(lambda: len(self.orders_in()) == n, answer)
 
     def test_a_copy_of_talks_mark_is_not_a_note_to_the_assistant(self):
         self.talk_on()  # the note below is the plugin's

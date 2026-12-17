@@ -257,7 +257,8 @@ export default function (coteam) {
     const turn = s.turn + 1;
     try {
       const r = await ask(s, "say", { text, team: c.shown ? c.team : undefined, order });
-      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : order ? "Order not sent: it was dropped."
+      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.unclear ? "Order not sent: that wasn't a clear yes. Next time say only “yes” or “да”, or press Send."
+        : order ? "Order not sent: it was dropped."
         : lost ? "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
         : "Order not sent: a spoken yes counts only after it is read to its end.");
     } catch (e) {
