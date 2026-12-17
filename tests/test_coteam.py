@@ -9008,7 +9008,7 @@ process.exit(0);
 const out = {};
 button.onclick(); await settle();
 const heardWith = async text => { await hear(text); return named("say").at(-1).order ?? null; };
-const readBack = async n => { await push({ a: n, say: "To Website: Fix the footer. Send?", order }, { a: n, end: true }); await sayDone(); };
+const readBack = async n => { await push({ a: n, say: "To Website: Fix the footer. Yes or no?", order }, { a: n, end: true }); await sayDone(); };
 await hear("tell website to fix the footer"); await readBack(1);
 out.card = [card().hidden, textOf(card()), records.length];
 reply.say = async () => ({ a: ++a, sent: true }); a = 1;
@@ -9016,14 +9016,14 @@ out.yes = [await heardWith("yes"), card().hidden, log().at(-1)];
 delete reply.say;
 await push({ a: 2, end: true }); await fire();
 // it arrives in the middle of a recording: that phrase was begun before the words were there
-await push({ a: 2, say: "Send?", order }); reply.say = async () => ({ a: ++a, sent: false });
+await push({ a: 2, say: "Yes or no?", order }); reply.say = async () => ({ a: ++a, sent: false });
 out.early = [await heardWith("yes"), log().at(-1)];
 await push({ a: 3, end: true }); await fire(); await hear("again"); document.hidden = true;
-await push({ a: 4, say: "Send?", order }, { a: 4, end: true }); await sayDone();
+await push({ a: 4, say: "Yes or no?", order }, { a: 4, end: true }); await sayDone();
 out.hiddenPage = [await heardWith("yes"), card().hidden]; document.hidden = false;
 delete reply.say; a = 5;
 // the buttons
-const offer = async () => { await push({ a, say: "Send?", order }, { a, end: true }); await sayDone(); };
+const offer = async () => { await push({ a, say: "Yes or no?", order }, { a, end: true }); await sayDone(); };
 await push({ a, end: true }); await fire(); await hear("tell them"); await offer();
 let r = rec(); btn("Send").onclick(); await settle();
 out.send = [named("order").at(-1), r.signal.aborted, card().hidden, log().at(-1)];
@@ -9032,9 +9032,9 @@ await hear("tell them"); await offer(); btn("Don't send").onclick(); await settl
 out.not = [named("order").at(-1).send, card().hidden, log().at(-1)];
 await push({ a, end: true }); await fire();
 // dropped by the program; an order that is no longer waiting
-await push({ a, say: "Send?", order }); await push({ a: a + 1, say: "Not sent: no answer.", done: "o1" });
+await push({ a, say: "Yes or no?", order }); await push({ a: a + 1, say: "Not sent: no answer.", done: "o1" });
 out.late = [card().hidden, log().slice(-2)];
-await push({ a: a + 1, say: "Send?", order }); reply.order = async () => { throw new Error("that order is no longer waiting"); };
+await push({ a: a + 1, say: "Yes or no?", order }); reply.order = async () => { throw new Error("that order is no longer waiting"); };
 btn("Send").onclick(); await settle(); out.gone = [card().hidden, log().at(-1)];
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -9051,7 +9051,7 @@ process.exit(0);
     def test_talk_yes_needs_the_read_back_heard(self):
         out = self.talk_page(r"""
 const out = {};
-const offer = () => push({ a, say: "Send?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
+const offer = () => push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
 const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await fire(); };
 const yes = async () => { reply.say = async () => ({ a: ++a, sent: false }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
 button.onclick(); await settle(); await hear("tell them");
@@ -9106,7 +9106,7 @@ let signal; reply.next = (args, s) => (signal = s, never());
 button.onclick(); await settle(); const first = signal; await lapse(); out.cut = [first.aborted, signal !== first]; await lapse(); await lapse(); out.next = now();
 btn("End Talk").onclick(); delete reply.next;
 button.onclick(); await settle(); reply.say = never; await hear("hello"); await lapse(); out.say = now(); delete reply.say;
-await listenAgain(); await push({ a: 1, say: "Send?", order }, { a: 1, end: true }); reply.order = never; btn("Send").onclick(); await settle(); await lapse(); out.order = log().at(-1);
+await listenAgain(); await push({ a: 1, say: "Yes or no?", order }, { a: 1, end: true }); reply.order = never; btn("Send").onclick(); await settle(); await lapse(); out.order = log().at(-1);
 out.ms = [...lateMs];
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -16798,13 +16798,21 @@ console.log(JSON.stringify(out));
         self.assertEqual((turns[1]["pid"], turns[1]["turn"]), (first["pid"], 2))  # the one process, held open
         self.assertEqual(self.orders_in(), [])
 
+    def test_talk_read_back_never_ends_in_a_yes(self):
+        mod = self.program_module("talk")  # its echo, written down without the "?", must not send the order
+        for lang, say in mod.SAY.items():
+            for key in ("read", "read_assistant"):
+                words = mod.phrase(say[key].replace("?", "")).split()
+                for i in range(len(words)):
+                    self.assertNotIn(" ".join(words[i:]), mod.YES, (lang, key))
+
     def test_talk_sends_an_order_only_after_a_yes(self):
         self.talk_on()
 
         def order():
             _, items = self.heard("ORDER:main:check the tests")  # the fake orders: as a model that invents one does
             back = next(i for i in items if "order" in i)
-            self.assertEqual(back["say"], "To the lead of main: check the tests. Send?")
+            self.assertEqual(back["say"], "To the lead of main: check the tests. Yes or no?")
             self.assertEqual({k: back["order"][k] for k in ("team", "team_name", "text", "heard")},
                              {"team": "main", "team_name": "main", "text": "check the tests", "heard": "ORDER:main:check the tests"})
             self.assertEqual(self.said(items), ["Передаю.", back["say"]])  # the tag is never spoken
@@ -16853,7 +16861,7 @@ console.log(JSON.stringify(out));
         self.coteam("new-team", "assistant")
         _, items = self.heard("ORDER:assistant:make a team with a developer and a tester")
         back = next(i for i in items if "order" in i)
-        self.assertEqual(back["say"], "To your assistant: make a team with a developer and a tester. Send?")
+        self.assertEqual(back["say"], "To your assistant: make a team with a developer and a tester. Yes or no?")
         self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.haiku_turns()[-1]["content"])
         self.assertNotIn("no personal assistant", self.haiku_turns()[-1]["content"])
         self.assertTrue(self.heard("yes", order=back["order"]["id"])[0]["sent"])

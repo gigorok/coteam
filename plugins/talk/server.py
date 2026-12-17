@@ -43,18 +43,18 @@ STATUS_MAX = 8000  # of the teams' data. shortcut: about 2,000-3,000 tokens when
 YES = {"да", "отправляй", "отправь", "отправить", "да отправляй", "да отправь", "yes", "send", "send it", "yes send", "yes send it"}
 NO = {"нет", "не надо", "не отправляй", "отмена", "отмени", "no", "cancel", "don't send"}
 SAY = {
-    "ru": {"read": "Лиду команды «{team}»: {words} Отправить?", "sent": "Передал, расскажу.", "not": "Не отправил.",
+    "ru": {"read": "Лиду команды «{team}»: {words} Да или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
            "late": "Не отправил: не дождался ответа.", "gone": "Не отправил: такой команды больше нет.", "fail": "Не отправил: {why}",
            "one": "По одному поручению за раз: ничего не отправлено.", "bad": "Ничего не отправлено: повторите поручение.",
            "back": "Лид команды «{team}» ответил, ответ в чате.",
-           "read_assistant": "Ассистенту: {words} Отправить?", "back_assistant": "Ассистент ответил, ответ в чате.",
+           "read_assistant": "Ассистенту: {words} Да или нет?", "back_assistant": "Ассистент ответил, ответ в чате.",
            "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant вверху списка команд.",
            "archived": "Ничего не отправлено: ассистент в архиве. Нажмите Restore на нём в разделе Archived."},
-    "en": {"read": "To the lead of {team}: {words} Send?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
+    "en": {"read": "To the lead of {team}: {words} Yes or no?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
            "late": "Not sent: no answer in time.", "gone": "Not sent: that team is gone.", "fail": "Not sent: {why}",
            "one": "One order at a time: nothing is sent.", "bad": "Nothing is sent: say the order again.",
            "back": "The lead of {team} has answered; it is in the chat.",
-           "read_assistant": "To your assistant: {words} Send?", "back_assistant": "Your assistant has answered; it is in the chat.",
+           "read_assistant": "To your assistant: {words} Yes or no?", "back_assistant": "Your assistant has answered; it is in the chat.",
            "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.",
            "archived": "Nothing is sent: the assistant is archived. Press Restore on it under Archived."},
 }

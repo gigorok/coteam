@@ -67,7 +67,7 @@ as a staying program's has; the two then talk over a private socket there (0.025
    The open chat's team in full, the others shorter; about 1,000 tokens, fresh with each question. Asked for more than that, it says that it has only the start, and offers to ask the lead.
 3. **It answers** in one to three short sentences, spoken as each is finished, or says that it doesn't know.
 4. **An order** is a tag at the end of its answer, with the team and the words. The program takes it only from a turn that your voice started, one at a time, for a live team's lead.
-   It reads **the words it will send** aloud: "To the lead of Website: check why the tests fail. Send?"
+   It reads **the words it will send** aloud: "To the lead of Website: check why the tests fail. Yes or no?"
    - Code, not the model, looks for the yes: the whole next phrase must be one of a short list ("да", "отправляй", "yes", "send"), or you press Send. Anything else, also Whisper's inventions out of
      noise, drops the order, and it says so.
    - It goes through `/api/say` with `via: "talk"`, so the lead's chat marks it, with what Whisper heard below it. Then: "Passed on, I'll tell you."

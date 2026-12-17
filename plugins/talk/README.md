@@ -13,7 +13,7 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
   in Talk's row on the Plugins page.
 - To cut an answer short, press **Stop and listen** or Escape.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
-  pass it to the assistant: "To your assistant: … Send?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
+  pass it to the assistant: "To your assistant: … Yes or no?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
