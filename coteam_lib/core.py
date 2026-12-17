@@ -27,9 +27,12 @@ def version():
     if not (APP / ".git").exists():  # a copy inside another repo would report that repo's tag
         return "unknown"
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # GIT_DIR would redirect the lookup
+    def git(*args):
+        return subprocess.run(["git", "-C", str(APP), "--no-optional-locks", *args], capture_output=True, encoding="utf-8", errors="replace", timeout=2, env=env, check=True).stdout.strip()
     try:
-        r = subprocess.run(["git", "-C", str(APP), "describe", "--tags", "--always", "--dirty"], capture_output=True, encoding="utf-8", errors="replace", timeout=2, env=env)
-        return r.stdout.strip() or "unknown" if r.returncode == 0 else "unknown"
+        # not `describe --dirty`: it rewrites the index under index.lock whatever the flags, and a kill there leaves the lock
+        tag = git("describe", "--tags", "--always")
+        return tag + ("-dirty" if git("status", "--porcelain", "-uno") else "") if tag else "unknown"
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
