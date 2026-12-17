@@ -284,7 +284,7 @@ export default function (coteam) {
     // of an answer that was cut short: below this one's number, or, while this one has none, maybe an open older request's
     if (!it.result && (it.a < s.min || s.told !== s.turn && [...s.flying].some(t => t !== s.turn))) return;
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
-    const who = it.result ? `${it.team_name || it.team}:` : "Talk:";
+    const who = !it.result ? "Talk:" : it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
     if (it.order) setOrder(s, it.order);
     if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }

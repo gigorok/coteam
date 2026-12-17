@@ -9073,7 +9073,7 @@ process.exit(0);
 const out = {};
 button.onclick(); await settle();
 const heardWith = async text => { await hear(text); return named("say").at(-1).order ?? null; };
-const readBack = async n => { await push({ a: n, say: "To Website: Fix the footer. Send?", order }, { a: n, end: true }); await sayDone(); };
+const readBack = async n => { await push({ a: n, say: "To Website: Fix the footer. Yes or no?", order }, { a: n, end: true }); await sayDone(); };
 await hear("tell website to fix the footer"); await readBack(1);
 out.card = [card().hidden, textOf(card()), records.length];
 reply.say = async () => ({ a: ++a, sent: true }); a = 1;
@@ -9081,14 +9081,14 @@ out.yes = [await heardWith("yes"), card().hidden, log().at(-1)];
 delete reply.say;
 await push({ a: 2, end: true }); await fire();
 // it arrives in the middle of a phrase: that one was begun before the words were heard
-await push({ a: 2, say: "Send?", order: { ...order, read: undefined } }); reply.say = async () => ({ a: ++a, sent: false });
+await push({ a: 2, say: "Yes or no?", order: { ...order, read: undefined } }); reply.say = async () => ({ a: ++a, sent: false });
 out.early = [await heardWith("yes"), log().at(-1)];
 await push({ a: 3, end: true }); await fire(); await hear("again"); document.hidden = true;
-await push({ a: 4, say: "Send?", order }, { a: 4, end: true }); await sayDone();
+await push({ a: 4, say: "Yes or no?", order }, { a: 4, end: true }); await sayDone();
 out.hiddenPage = [await heardWith("yes"), card().hidden]; document.hidden = false;
 delete reply.say; a = 5;
 // the buttons
-const offer = async () => { await push({ a, say: "Send?", order }, { a, end: true }); await sayDone(); };
+const offer = async () => { await push({ a, say: "Yes or no?", order }, { a, end: true }); await sayDone(); };
 await push({ a, end: true }); await fire(); await hear("tell them"); await offer();
 let r = rec(); btn("Send").onclick(); await settle();
 out.send = [named("order").at(-1), r.signal.aborted, card().hidden, log().at(-1)];
@@ -9097,9 +9097,9 @@ await hear("tell them"); await offer(); btn("Don't send").onclick(); await settl
 out.not = [named("order").at(-1).send, card().hidden, log().at(-1)];
 await push({ a, end: true }); await fire();
 // dropped by the program; an order that is no longer waiting
-await push({ a, say: "Send?", order }); await push({ a: a + 1, say: "Not sent: no answer.", done: "o1" });
+await push({ a, say: "Yes or no?", order }); await push({ a: a + 1, say: "Not sent: no answer.", done: "o1" });
 out.late = [card().hidden, log().slice(-2)];
-await push({ a: a + 1, say: "Send?", order }); reply.order = async () => { throw new Error("that order is no longer waiting"); };
+await push({ a: a + 1, say: "Yes or no?", order }); reply.order = async () => { throw new Error("that order is no longer waiting"); };
 btn("Send").onclick(); await settle(); out.gone = [card().hidden, log().at(-1)];
 console.log(JSON.stringify(out));
 process.exit(0);
@@ -9116,7 +9116,7 @@ process.exit(0);
     def test_talk_yes_needs_the_read_back_heard(self):
         out = self.talk_page(r"""
 const out = {};
-const offer = () => push({ a, say: "Send?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
+const offer = () => push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true });  // fresh, as each item from the server is
 const told = async spoken => { await offer(); for (const s of says.splice(0)) s.done(spoken); await fire(); };
 const yes = async () => { reply.say = async () => ({ a: ++a, sent: false }); await hear("yes"); return [named("say").at(-1).order ?? null, log().at(-1)]; };
 button.onclick(); await settle(); await hear("tell them");
@@ -9190,7 +9190,7 @@ await words(await taken(), "shorter"); out.said = named("say").map(s => s.text);
 // what stopped it was nothing: it listens on, twice over, and the order being read is not heard
 await push({ a: 2, end: true }); await fire();
 for (const n of [3, 4]) {
-  await push({ a: n, say: "Send?", order: { ...order } }, { a: n, end: true }); sound.audible = true; await fire();
+  await push({ a: n, say: "Yes or no?", order: { ...order } }, { a: n, end: true }); sound.audible = true; await fire();
   await speech(); await nothing(); sound.audible = false; await fire();
 }
 out.nothing = [state(), note(), live()];
@@ -9228,7 +9228,7 @@ process.exit(0);
     def test_talk_yes_begun_over_the_read_back(self):
         out = self.talk_page(r"""
 const out = {};
-const offer = async () => { await push({ a, say: "Send?", order: { ...order } }, { a, end: true }); };
+const offer = async () => { await push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true }); };
 const last = () => named("say").at(-1).order ?? null;
 button.onclick(); await settle(); await hear("tell them");
 // noticed after the read-back ended, but begun 500 ms before that
@@ -9251,13 +9251,15 @@ process.exit(0);
         out = self.talk_page(r"""
 const out = {};
 button.onclick(); await settle(); await hear("remind me");
-await push({ a: 1, say: "Send?", order: { ...order, team: "assistant", team_name: "Assistant" } }, { a: 1, end: true });
-out.card = textOf(card()); reply.order = async () => ({ a: 2, sent: true }); btn("Send").onclick(); await settle(); out.log = log().at(-1);
+await push({ a: 1, say: "Yes or no?", order: { ...order, team: "assistant", team_name: "Assistant" } }, { a: 1, end: true });
+out.card = textOf(card()); reply.order = async () => ({ a: 2, sent: true }); btn("Send").onclick(); await settle(); out.log = [log().at(-1)];
+await push({ a: 3, say: "Yes or no?", order: { ...order, id: "o2", team: "assistant" } }, { a: 3, end: true }); reply.order = async () => ({ a: 4, sent: false }); btn("Don't send").onclick(); await settle(); out.log.push(log().at(-1));
+await push({ result: true, a: 5, team: "assistant", team_name: "Pip", say: "Done." }); out.log.push(log().at(-1));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
         self.assertTrue(out["card"].startswith("To your assistant:Fix the footer."), out["card"])
-        self.assertEqual(out["log"], "Order sent to your assistant.")
+        self.assertEqual(out["log"], ["Order sent to your assistant.", "Order not sent to your assistant.", "Assistant: Done."])
 
     def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
         out = self.talk_page(r"""
@@ -9294,7 +9296,7 @@ let signal; reply.next = (args, s) => (signal = s, never());
 button.onclick(); await settle(); const first = signal; await lapse(); out.cut = [first.aborted, signal !== first]; await lapse(); await lapse(); out.next = now();
 btn("End Talk").onclick(); delete reply.next;
 button.onclick(); await settle(); reply.say = never; await hear("hello"); await lapse(); out.say = now(); delete reply.say;
-await listenAgain(); await push({ a: 1, say: "Send?", order }, { a: 1, end: true }); reply.order = never; btn("Send").onclick(); await settle(); await lapse(); out.order = log().at(-1);
+await listenAgain(); await push({ a: 1, say: "Yes or no?", order }, { a: 1, end: true }); reply.order = never; btn("Send").onclick(); await settle(); await lapse(); out.order = log().at(-1);
 out.ms = [...lateMs];
 console.log(JSON.stringify(out));
 process.exit(0);
