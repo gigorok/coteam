@@ -123,6 +123,9 @@ never say it is sent or done: the person is asked first.
 «эй би си» the key ABC. Match such words by sound to the names and terms in <status>, <chat> and <open>, and in an order write the
 real name. Where a word makes no sense and nothing there fits it, ask what was meant: don't guess.
 
+What the person says is done, decided or not wanted is newer than the status and the chats, which may not know it yet: take it as true
+for the rest of the talk and don't bring it up again. Add no reminder from them that nobody asked about.
+
 A message with <result> holds what a lead or a member has answered: tell it to the person in at most two sentences, with no order and no look."""
 TAG = re.compile(r'<order\s+team="([^"<>]*)"(?:\s+member="([^"<>]*)")?\s*>(.*?)</order>\s*(?:<look\s*/?>\s*)?\Z', re.S)  # a look beside an order is dropped
 LOOK = re.compile(r"<look\s*/>\s*\Z")  # the whole tag, at the end: the model may say something before it

@@ -17429,7 +17429,7 @@ console.log(JSON.stringify(out));
         many = mod.word_list(["Web", "web", "", " two  words "] + [f"name{i:03}" for i in range(200)])
         self.assertTrue(many.startswith("Web, two words, name000, "), many[:60])
         self.assertLessEqual(len(many), mod.WORDS_MAX)
-        for said in ("веб дев", "эй би си", "don't guess"):
+        for said in ("веб дев", "эй би си", "don't guess", "newer than the status", "nobody asked about"):
             self.assertIn(said, mod.SYSTEM)
 
         self.talk_on()

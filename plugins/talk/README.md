@@ -17,6 +17,8 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - **Model** there chooses which model answers, Sonnet (the default) or Haiku. A change is used from the next time you open Talk.
 - The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
   is the same sentence: both parts are sent as one.
+- What you say is done, decided or not wanted counts over an older status: Talk doesn't bring it up again, nor remind you of things
+  you didn't ask about.
 - **Names and terms.** With Voice input's Whisper, Talk tells it how yours are spelled: the names of teams and members, and the keys and
   words in Latin letters of the chat open on your screen and of your assistant's (`ABC` from `ABC-123`). A name heard by its sound all the
   same is matched to them; where nothing fits, Talk asks.
