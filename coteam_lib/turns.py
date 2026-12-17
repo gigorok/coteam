@@ -214,6 +214,18 @@ def needs_line(status):
 TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics}\nThis message was sent {where}. Before anything else, "
               "before any tool call, if it clearly belongs to another of these topics, begin your answer with <topic>ID</topic> "
               "(the 8-character id) and go on as usual. If it fits where it was sent, or none, write no tag. Never invent an id.]")
+# Added to a message that only asks to look (Talk's question to the personal assistant, sent with no yes). The turn's
+# COTEAM_LOOK makes `coteam` refuse every change; the rest is the member's word. A turn takes one queued message, so no other
+# message shares the limit.
+LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
+             "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
+             "Answer within about a minute, or say what you have and offer to give the rest to a lead. Begin with a sentence or two "
+             "for the ear: the person is listening.]")
+# Talk's turn note (plugins/talk/plugin.json) is the one a member acts on: the personal assistant takes it as the human's yes. So
+# in the assistant's team its start is defanged wherever someone else's words go into a prompt (a message of any kind, a topic's
+# name), and only coteam writes it. Any other text, and every other team's, goes through as it is.
+# shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
+TALK_MARK = re.compile(r"\[(?=\s*coteam\s*:\s*sent\s*by\s*talk)", re.I)
 TOPIC_TAG = re.compile(r"\s*<topic>\s*([0-9a-f]{8})\s*</topic>\s*")  # only at the start of an answer
 
 
@@ -236,6 +248,11 @@ def tag_pending(draft):
     return bool(TAG_START.match(draft)) and not TOPIC_TAG.match(draft)  # a whole tag is cut by split_topic
 
 
+def unmark(text):
+    """Someone's words for a prompt, without a copy of Talk's mark where one would be believed (see TALK_MARK)."""
+    return TALK_MARK.sub("(quoted ", text) if core.TEAM == "assistant" else text
+
+
 def run_turn(name, msg):
     m = member(name)
     cli = m.get("cli", "claude")
@@ -244,6 +261,7 @@ def run_turn(name, msg):
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
     to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
@@ -255,6 +273,8 @@ def run_turn(name, msg):
     if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
         try:
             parts = turn_plugins()
+            # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
+            # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
             if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
                 asked = asked_plugins(msg.get("plugins"), parts)
             if to == "you":
@@ -274,10 +294,13 @@ def run_turn(name, msg):
     picked = False  # the filing is settled
     if offered:
         here = next((t for t in topics if t["id"] == topic), None)
-        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {t['name']}" for t in topics),
-                                   where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
+        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
+                                   where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
     for pid, given in asked.items():
         prompt += turn_note(parts[pid], given)
+    look = msg.get("look") is True
+    if look:
+        prompt += LOOK_NOTE
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
@@ -287,6 +310,7 @@ def run_turn(name, msg):
     todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
     env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
            **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
+           "COTEAM_LOOK": "1" if look else "",
            "PATH": turn_path()}
     needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
 
@@ -298,7 +322,7 @@ def run_turn(name, msg):
             if line != needed:
                 needed = line
                 if line:
-                    feed_event("needs", name, m, None, line)
+                    feed_event("needs", name, m, msg, line)
     pidfile, stopmark = run_file(f"{name}.pid"), run_file(f"{name}.stopped")
     unlink_safe(stopmark)  # set only by a Stop whose TERM reached this turn's CLI
 

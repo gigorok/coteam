@@ -1,7 +1,9 @@
 # Talk
 
 You speak, a small fast model (Haiku, through your Claude Code) answers at once from what coteam already knows, and real work goes to a
-team's lead as an order, after you say yes or press Send. Off until you switch it on on the Plugins page.
+team's lead as an order, after you say yes or press Send. Work that no one team's lead owns goes the same way to your
+[personal assistant](../../README.md#personal-assistant). A question that takes a look at the code or files goes to the assistant at
+once, with no yes. Off until you switch it on on the Plugins page.
 
 ## Using it
 
@@ -14,6 +16,11 @@ press **◉ Talk** in the bottom bar. The panel opens and listens.
   is the same sentence: both parts are sent as one.
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
+- Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
+  pass it to the assistant: "To your assistant: … Yes or no?". With no assistant yet, press **Set up assistant** at the top of the Teams tree.
+- Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
+  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; go on talking meanwhile. With the assistant
+  in the middle of something else, Talk says your question waits. Three questions can be out at once.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end (a yes said over the reading sends
   nothing), or press **Send** or **Don't send**.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
@@ -30,14 +37,23 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 
 - Claude Code runs with no tools, no MCP servers, no settings, hooks or slash commands, saves no session, and starts in an empty folder.
   Where it says it has a tool anyway, it is ended and not used.
-- Its only way out is an **order**: words for one team's lead. Only an answer to something you said can make one (never the telling of a
+- It has two ways out, an order and a look. An **order** is words for one team's lead (the assistant is the lead of the team `assistant`). Only an answer to something you said can make one (never the telling of a
   result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
   (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
   the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+- A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
+  heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
+  order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
+- A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
+  in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
+  team (the assistant's sandbox is off).
 - The lead gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose team has another lead by
   then (archived and restored, or made anew under the same id) is not sent.
+- An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
+  these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
+  sends its new lead the work.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
-- The talk itself is saved nowhere. Orders and answers are in the leads' chats.
+- The talk itself is saved nowhere. Orders, looks and answers are in the leads' chats.
 
 ## The program and its calls (for the page)
 
@@ -72,12 +88,18 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | Item | What to do |
 |---|---|
 | `{}` | nothing yet, call again |
+| `{"looking": "<ISO time, UTC>"}` | nothing yet, and a look is out: since then (the oldest one, if several) |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
 | `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard"}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. Keep `id` for `say`/`order` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Haiku failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you |
+| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) |
+
+- Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
+  reply, so it can be up to 25 s late when `next` isn't being called.
+- Each turn of a lead is told as its own result, so two answers that are ready at once are two results.
 
 - `a` numbers the answers. **Keep the highest `a` you have seen in `say` and `order` replies, even when replies come out of order,
   and drop any item without `result` whose `a` is below it.** The program stops giving the old answer's items at once; this is for one
