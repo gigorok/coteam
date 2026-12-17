@@ -158,14 +158,17 @@ def is_busy(team):
 
 def over(team, turn, waiting):
     """Whether the lead's turn `turn` has ended or will never run. team: it in the overview, None: gone. waiting: the ids in the
-    lead's queue, read before the overview; None: not read."""
+    lead's queue, read before the overview; None: not read, so anything on or waiting may be it."""
     if not team:
         return True
-    if waiting is None or turn in waiting:
+    if waiting is None:
+        return not is_busy(team)
+    if turn in waiting:
         return False
     lead = next(m for m in team["members"] if m["name"] == "lead")
     # working with no `running`: the turn is just starting or ending. shortcut: one put back in the queue between these two reads,
-    # ps having timed out, is taken for over
+    # ps having timed out, is taken for over, and so is a waiting one where the queue reads as empty by mistake: `looked` keeps
+    # its id, so its answer is still told when it comes
     return lead.get("state") != "working" or lead.get("running") not in (None, turn)
 
 
@@ -610,23 +613,21 @@ class Talk:
             for i in items:
                 ours = i.get("team") in self.handed or i.get("team") == ASSISTANT and i.get("turn") in self.looked
                 if ours and i.get("member") == "lead" and i.get("kind") in ("answer", "needs"):
-                    t = by.setdefault((i["team"], i.get("turn")), {"name": str(i.get("team_name") or i["team"]), "texts": [], "kinds": set(), "spoken": []})
+                    t = by.setdefault((i["team"], i.get("turn")), {"name": str(i.get("team_name") or i["team"]), "texts": [], "spoken": []})
                     if i["kind"] == "answer":
                         t["spoken"].append(str(i.get("summary") or "").strip())
                     t["texts"].append(("Needs you: " if i["kind"] == "needs" else "") + str(i.get("text") or ""))
-                    t["kinds"].add(i["kind"])
             for (tid, turn), t in by.items():
                 self.a += 1
                 job = {"talk": talk, "a": self.a, "result": tid, "name": t["name"], "text": "\n".join(t["texts"])[:4000]}
                 if tid == ASSISTANT and turn in self.looked:
                     job["look"] = True
-                    if "answer" in t["kinds"]:
-                        self.looks.pop(turn, None)
+                    self.looks.pop(turn, None)  # a changed "Needs you" alone is what it has to tell; a later answer is told too
                 if tid == ASSISTANT and t["spoken"] and all(t["spoken"]):
                     # the assistant worded what the person hears, what it needs from them too: its `Needs you:` line isn't retold
                     job["words"] = " ".join(t["spoken"])
                 self.results.append(job)
-            # a look that ended with no answer in the feed (stopped, failed, removed from the queue) is said, not waited for
+            # a look that ended with nothing in the feed (stopped, failed, removed from the queue) is said, not waited for
             if overview and len(items) < FEED_PAGE:
                 assistant = live(overview).get(ASSISTANT)
                 for turn in out:
