@@ -13931,7 +13931,7 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         mod.core.ROOT, mod.core.HOME = self.root, self.home
         folder = folder or self.tmp / "folder"
         folder.mkdir(exist_ok=True)
-        old = g["member"], g["sys"], dict(os.environ)
+        old = {k: g[k] for k in ("member", "sys", "OPEN", "TERMINAL_WAIT")}, dict(os.environ)
         g["member"], g["sys"] = (lambda n: {"workdir": str(folder)}), types.SimpleNamespace(platform=platform)
         g["OPEN"] = opener or g["OPEN"]
         g["TERMINAL_WAIT"] = {"darwin": wait, "linux": wait}  # a python stand-in can take over 2 s to start on a loaded machine: that was the flake
@@ -13939,9 +13939,9 @@ console.log(JSON.stringify([focused, reopened, seenAtDraw[0]]));"""
         try:
             mod.open_terminal("rita")
         finally:
-            g["member"], g["sys"] = old[0], old[1]
+            g.update(old[0])
             os.environ.clear()
-            os.environ.update(old[2])
+            os.environ.update(old[1])
 
     def test_terminal_on_macos_runs_a_cd_in_a_new_window(self):
         bindir = self.tmp / "mbin"
