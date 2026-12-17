@@ -156,8 +156,8 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
   Conversation button talks, hears the answer and talks again.
-- **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude Haiku, on the same login) that
-  knows what the teams are doing and answers aloud in a few seconds. It needs Voice input and Spoken summaries on. An order goes to a lead only
+- **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
+  knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on. An order goes to a lead only
   after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. A question that takes a look at the code goes to
   your personal assistant at once, to look only. The talk itself isn't saved.
 - **[Telegram](plugins/telegram/README.md)** tells you on your phone, through a bot of your own, when a lead needs you or a member has

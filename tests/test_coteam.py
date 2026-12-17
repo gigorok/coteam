@@ -9619,7 +9619,7 @@ for (const s of says) s.done(true); await fire();
 await push({ over: "taken" }); await fire(); out.taken = now();
 all(panel).find(n => textOf(n) === "Listen").onclick(); await settle(); await fire(); out.reopened = [named("open").length, note()];
 await push({ over: "closed" }); await fire(); out.restarted = [named("open").length, log().at(-1), live()];
-await hear("still there"); await push({ a: ++a, error: "Haiku hung" }); await fire(); out.error = [...now(), log().at(-1)];
+await hear("still there"); await push({ a: ++a, error: "Talk's model hung" }); await fire(); out.error = [...now(), log().at(-1)];
 // a plugin it needs is switched off
 all(panel).find(n => textOf(n) === "Listen").onclick(); await settle();
 const ears = mods["voice-input"]; delete mods["voice-input"]; emit("plugins"); await fire(); out.off = now();
@@ -9649,7 +9649,7 @@ process.exit(0);
         self.assertEqual(out["taken"], ["Paused", "Talk was opened in another window. Press Listen to take it back.", 0])
         self.assertEqual(out["reopened"], [2, ""])
         self.assertEqual(out["restarted"], [3, "Talk's program started again: say that again.", 1])
-        self.assertEqual(out["error"], ["Paused", "Talk couldn't answer. Press Listen to try again.", 0, "Assistant: Haiku hung"])
+        self.assertEqual(out["error"], ["Paused", "Talk couldn't answer. Press Listen to try again.", 0, "Assistant: Talk's model hung"])
         self.assertEqual(out["off"], ["Paused", "Talk needs the Voice input plugin: switch it on on the Plugins page. Open Plugins", 0])
         self.assertIn("Spoken summaries", out["off2"])
         self.assertEqual(out["open"], ["Paused", "Talk didn't start: talk couldn't start", 0])
@@ -17222,7 +17222,7 @@ console.log(JSON.stringify(out));
         """The shipped Talk plugin switched on in a running server, and opened: `open`'s reply."""
         if assistant:
             self.coteam("new-team", "assistant")  # Talk doesn't start without one
-        self.env["COTEAM_RUN_SECOND"] = "0.2"  # in the program: a `next` waits 5 s, Haiku's first words 4 s
+        self.env["COTEAM_RUN_SECOND"] = "0.2"  # in the program: a `next` waits 5 s, the talker's first words 4 s
         self.background_api()
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": True})[0], 200)
         self.wait_for(lambda: self.call("open", {}, "talk")[0] == 200, "Talk")
@@ -17264,7 +17264,7 @@ console.log(JSON.stringify(out));
     def said(self, items):
         return [i["say"] for i in items if "say" in i]
 
-    def haiku_turns(self):
+    def talker_turns(self):
         p = Path(str(self.calls) + ".talk")
         return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
@@ -17279,9 +17279,9 @@ console.log(JSON.stringify(out));
         reply, items = self.heard("что делают команды?", team="main")
         self.assertEqual(self.said(items), ["Ответ на: что делают команды?.", "Второе предложение."])  # a sentence each, as they come
         self.assertEqual([(i["a"], i.get("end")) for i in items], [(reply["a"], None), (reply["a"], None), (reply["a"], True)])
-        first = self.haiku_turns()[0]
+        first = self.talker_turns()[0]
         argv = first["argv"]
-        for flag, value in (("--model", "haiku"), ("--tools", ""), ("--setting-sources", "")):
+        for flag, value in (("--model", self.program_module("talk").MODEL), ("--tools", ""), ("--setting-sources", "")):
             self.assertEqual(argv[argv.index(flag) + 1], value, flag)
         self.assertTrue({"-p", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"} <= set(argv), argv)
         self.assertEqual(first["files"], [])
@@ -17295,7 +17295,7 @@ console.log(JSON.stringify(out));
         self.assertNotIn("\nteam id=fake", first["content"])
         self.assertIn("<heard>что делают команды?</heard>", first["content"])
         self.heard("а ещё?")
-        turns = self.haiku_turns()
+        turns = self.talker_turns()
         self.assertEqual((turns[1]["pid"], turns[1]["turn"]), (first["pid"], 2))  # the one process, held open
         self.assertEqual(self.orders_in(), [])
 
@@ -17403,7 +17403,7 @@ console.log(JSON.stringify(out));
         first = self.talk("open")["talk"]
         self.coteam("archive", "assistant")
         refused(self.talk("open"), "Your assistant is archived: press Restore on it under Archived.")
-        self.assertEqual(self.haiku_turns(), [])  # no model was started
+        self.assertEqual(self.talker_turns(), [])  # no model was started
         self.tid = first
         self.heard("still there?")  # the Talk that was open before goes on
 
@@ -17419,13 +17419,13 @@ console.log(JSON.stringify(out));
         good = roster.read_text()
         roster.write_text("{")  # it goes away during a Talk
         refused("Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.")
-        self.assertIn("\nThe personal assistant is there, but its files can't be read", self.haiku_turns()[-1]["content"])
+        self.assertIn("\nThe personal assistant is there, but its files can't be read", self.talker_turns()[-1]["content"])
         roster.write_text(good)
         _, items = self.heard("ORDER:assistant:make a team with a developer and a tester")
         back = next(i for i in items if "order" in i)
         self.assertEqual(back["say"], "To your assistant: make a team with a developer and a tester. Yes or no?")
-        self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.haiku_turns()[-1]["content"])
-        self.assertNotIn("no personal assistant", self.haiku_turns()[-1]["content"])
+        self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.talker_turns()[-1]["content"])
+        self.assertNotIn("no personal assistant", self.talker_turns()[-1]["content"])
         self.assertTrue(self.heard("yes", order=back["order"]["id"])[0]["sent"])
         self.wait_for(lambda: self.calls_list(), "the assistant's turn")
         prompt = self.calls_list()[0]["prompt"]
@@ -17443,7 +17443,7 @@ console.log(JSON.stringify(out));
         reply, items = self.heard("yes", order=order)
         self.assertEqual((reply["sent"], self.said(items)), (False, ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."]))
         refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
-        self.assertIn("\nThe personal assistant is archived", self.haiku_turns()[-1]["content"])
+        self.assertIn("\nThe personal assistant is archived", self.talker_turns()[-1]["content"])
 
     def test_talk_speaks_the_assistants_own_sentences_as_they_are(self):
         self.talk_on()
@@ -17454,20 +17454,20 @@ console.log(JSON.stringify(out));
         _, items = self.heard("ORDER:assistant:SPOKENBLOCK make it")
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
         self.assertEqual(self.said(self.listen(result=True)), ["I made it.", "Nothing is needed."])
-        self.assertFalse([t for t in self.haiku_turns() if "<result" in t["content"]])  # no retelling
+        self.assertFalse([t for t in self.talker_turns() if "<result" in t["content"]])  # no retelling
         self.assertNotIn("I made it", (self.root / "teams" / "assistant" / "logs" / "lead.jsonl").read_text())  # nor in the chat
         self.heard("and then?")
-        self.assertIn("<told>I made it. Nothing is needed.</told>", self.haiku_turns()[-1]["content"])  # Haiku hears of it with the next phrase
+        self.assertIn("<told>I made it. Nothing is needed.</told>", self.talker_turns()[-1]["content"])  # the talker hears of it with the next phrase
 
     def test_talk_gets_the_assistants_chat_and_the_assistant_what_was_said(self):
         self.talk_on()
         self.heard("zero")
-        self.assertNotIn("<chat>", self.haiku_turns()[-1]["content"])  # nothing said or typed to the assistant yet
+        self.assertNotIn("<chat>", self.talker_turns()[-1]["content"])  # nothing said or typed to the assistant yet
         self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "what is in repo one?"})[0], 200)
         self.wait_idle("lead", self.root / "teams" / "assistant")
         for phrase in ("one", "two"):
             self.heard(phrase)
-        content = self.haiku_turns()[-1]["content"]
+        content = self.talker_turns()[-1]["content"]
         self.assertIn("\n<chat>\nPerson: what is in repo one?\nAssistant: echo: what is in repo one?\n</chat>\n", content)
         self.assertLess(content.index("<chat>"), content.index("<heard>two"))
         _, items = self.heard("ORDER:main:run the tests")
@@ -17587,7 +17587,7 @@ console.log(JSON.stringify(out));
         results = self.looks_in(3)
         self.assertEqual([bool(r[-1].get("look")) for r in results], [True, True, True])
         self.assertEqual(self.talk("next"), {})  # the long job typed in its chat is not Talk's to tell
-        told = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
+        told = [t["content"] for t in self.talker_turns() if "<result" in t["content"]]
         self.assertEqual([re.findall(r"echo: (HOLDTAG a long job|LOOK at \w+)", t) for t in told],
                          [["LOOK at one"], ["LOOK at two"], ["LOOK at three"]])
         # a turn takes one message: the limit is on the looks and on nothing else
@@ -17609,7 +17609,7 @@ console.log(JSON.stringify(out));
         self.assertEqual({(i["result"], i["look"], i["team"]) for i in result}, {(True, True, "assistant")})
         self.assertFalse([s for s in self.said(result) if "no answer" in s], result)
         self.assertNotIn("looking", self.talk("next"))
-        [told] = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
+        [told] = [t["content"] for t in self.talker_turns() if "<result" in t["content"]]
         self.assertIn("Needs you: pick a colour", told)
         [item] = map(json.loads, (self.root / "feeds" / "talk.jsonl").read_text().splitlines())
         self.assertEqual((item["kind"], item["turn"]), ("needs", self.orders_in("assistant")[0]["turn"]))
@@ -17623,14 +17623,14 @@ console.log(JSON.stringify(out));
         items = [json.loads(line) for line in (self.root / "feeds" / "talk.jsonl").read_text().splitlines()]
         turn = self.orders_in("assistant")[0]["turn"]
         self.assertEqual([(i["kind"], i["turn"]) for i in items], [("answer", turn), ("needs", turn)])
-        [told] = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
+        [told] = [t["content"] for t in self.talker_turns() if "<result" in t["content"]]
         self.assertIn("Needs you: pick a colour", told)
 
     def test_talk_takes_no_look_with_an_order_or_from_an_answer(self):
         self.talk_on()
         _, items = self.heard("ORDER:main:LOOK PEEK do it")
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
-        self.listen(result=True)  # the lead's echo says PEEK, so Haiku's telling ends with a look tag
+        self.listen(result=True)  # the lead's echo says PEEK, so the talker's telling ends with a look tag
         self.assertEqual(self.orders_in("assistant"), [])
         self.assertEqual(len(self.orders_in()), 1)
 
@@ -17746,7 +17746,7 @@ console.log(JSON.stringify(out));
         _, talk, tid = self.talk_module(api)
         talk.call("say", {"talk": tid, "text": "where is it"})
         job = talk.question
-        talk.call("say", {"talk": tid, "text": "other"})  # while Haiku answered the first
+        talk.call("say", {"talk": tid, "text": "other"})  # while the talker answered the first
         talk.look(job, overview)
         self.assertEqual((talk.pending, list(talk.out)), (None, []))
         talk.look(talk.question, overview)
@@ -17774,10 +17774,10 @@ console.log(JSON.stringify(out));
         _, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
         looked = []
         talk.look = lambda job, overview: looked.append(job["heard"])
-        talk.haiku.start = lambda talk: None
+        talk.talker.start = lambda talk: None
         for said, looks in (("<look/>", True), ("Let me see. <look />\n", True), ("Type <lookup> there.", False), ("<lookup/>", False),
                             ("<look>", False), ("The tag is <look/> in the file.", False)):
-            talk.haiku.ask = lambda content, on_text: said
+            talk.talker.ask = lambda content, on_text: said
             talk.call("say", {"talk": tid, "text": said})
             talk.turn(talk.question)
             self.assertEqual(looked[-1:] == [" ".join(said.split())], looks, said)
@@ -17847,7 +17847,7 @@ console.log(JSON.stringify(out));
         self.assertEqual({(i["team"], i["team_name"]) for i in result}, {("main", "main")})
         self.assertEqual({i["team"] for i in result}, {"main"})
         self.assertFalse([i for i in items if "order" in i])
-        told = self.haiku_turns()[-1]["content"]
+        told = self.talker_turns()[-1]["content"]
         self.assertIn('<result team="main">', told)
         self.assertIn("PLANT check", told)
         self.assertNotIn("<status>", told)
@@ -17875,7 +17875,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(self.orders_in("web"), [])
         self.assertTrue(self.heard("send", order=order())[0]["sent"])
 
-    def test_talk_says_so_when_haiku_dies_hangs_or_has_tools(self):
+    def test_talk_says_so_when_the_talker_dies_hangs_or_has_tools(self):
         self.talk_on()
         for text, why in (("DIE now", "the talker died"), ("HANG on", "too long"), ("TOOLS please", "tools")):
             with self.subTest(text):
@@ -17884,7 +17884,7 @@ console.log(JSON.stringify(out));
                 self.assertIn(why, items[0]["error"])
                 _, items = self.heard("still there?")
                 self.assertEqual(self.said(items)[0], "Ответ на: still there?.")  # a new one
-        self.assertEqual(len({t["pid"] for t in self.haiku_turns()}), 4)
+        self.assertEqual(len({t["pid"] for t in self.talker_turns()}), 4)
 
     def test_talk_has_one_page_at_a_time(self):
         self.talk_on()
@@ -17905,7 +17905,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(self.talk("next"), {"over": "closed"})
         self.assertEqual(self.orders_in(), [])
 
-    def test_talk_lets_an_order_lapse_starts_haiku_anew_and_frees_it(self):
+    def test_talk_lets_an_order_lapse_starts_the_talker_anew_and_frees_it(self):
         m = self.program_module("talk")
         m.EVERY, m.IDLE, m.POLL, m.ORDER_LIFE = 2, 3, 0.05, -1
         talk = m.Talk("", str(ROOT / "tests" / "fake_claude.py"))
@@ -17920,7 +17920,7 @@ console.log(JSON.stringify(out));
         env = unittest.mock.patch.dict(os.environ, {"FAKE_CALLS": str(self.calls)})
         env.start()
         self.addCleanup(env.stop)
-        self.addCleanup(talk.haiku.stop)
+        self.addCleanup(talk.talker.stop)
         threading.Thread(target=talk.work, daemon=True).start()
         overview["teams"].append({"id": "assistant", "members": [{"name": "lead", "display": "lead", "state": "idle"}]})
         tid = talk.call("open", {})["talk"]
@@ -17941,12 +17941,12 @@ console.log(JSON.stringify(out));
         self.assertNotIn("sent", talk.call("say", {"talk": tid, "text": "yes", "order": oid}))
         until_end()
         answer("third")
-        turns = self.haiku_turns()
+        turns = self.talker_turns()
         self.assertEqual([t["turn"] for t in turns], [1, 2, 1])  # a new one after EVERY turns, told what was said before
         self.assertIn("Person: ORDER:web:hello\nYou: Передаю.\nPerson: yes\n", turns[2]["content"])
         self.assertIn("The order to team web was not sent.", turns[1]["content"])
         self.assertEqual(sent, [])
-        self.wait_for(lambda: talk.haiku.p is None, "Haiku to be ended when idle")
+        self.wait_for(lambda: talk.talker.p is None, "the talker to be ended when idle")
         # two tags in one answer, and words nobody would hear, are the module's to refuse or clean
         job = {"a": talk.a, "talk": tid, "heard": "x", "before": []}
         with talk.cv:
@@ -17970,11 +17970,11 @@ console.log(JSON.stringify(out));
 
         def ask(content, on_text):
             talk.handed, talk.cursor = {"web"}, 0
-            talk.poll(tid, 0)  # a poll comes back while Haiku answers
+            talk.poll(tid, 0)  # a poll comes back while the talker answers
             talk.order = {"id": "o", "team": "web", "lang": "en", "until": -1}
             talk.next({"talk": tid})  # and an order lapses
             return "Yes."
-        talk.haiku.start, talk.haiku.ask = lambda talk: None, ask
+        talk.talker.start, talk.talker.ask = lambda talk: None, ask
         a = talk.call("say", {"talk": tid, "text": "hello"})["a"]
         talk.turn(talk.question)
         self.assertEqual([(i.get("say"), i.get("end")) for i in talk.out if i["a"] == a], [("Yes.", None), (None, True)])
@@ -18051,7 +18051,7 @@ console.log(JSON.stringify(out));
         talk.order = {"id": "o", "team": "web", "lead": None, "text": "go", "heard": "go", "lang": "en", "until": None}
         reply = talk.call("order", {"talk": tid, "order": "o", "send": True})
         self.assertEqual((reply["sent"], list(talk.out)), (True, []))
-        self.assertIn("web was sent", talk.notes[-1])  # Haiku still hears of it
+        self.assertIn("web was sent", talk.notes[-1])  # the talker still hears of it
 
     def test_talk_status_keeps_who_waits_however_big_the_first_team_is(self):
         m = self.program_module("talk")
@@ -18098,9 +18098,9 @@ console.log(JSON.stringify(out));
             out = m.status_of({"teams": teams}, "big")
             self.assertIn(says, out.split("\n")[-1])
             self.assertLessEqual(len(out), m.STATUS_MAX)
-        # its answer to an order, where Haiku fails to tell it
+        # its answer to an order, where the talker fails to tell it
         other, talk, tid = self.talk_module(lambda path, body=None: {"teams": []})
-        talk.haiku.start = lambda talk: (_ for _ in ()).throw(other.Failed("no"))
+        talk.talker.start = lambda talk: (_ for _ in ()).throw(other.Failed("no"))
         talk.turn({"talk": tid, "a": 1, "result": "assistant", "name": "assistant", "text": "done"})
         self.assertEqual(talk.told[0]["say"], "Your assistant has answered; it is in the chat.")
 
@@ -18131,11 +18131,11 @@ console.log(JSON.stringify(out));
         program.write_text("#!/nonexistent\n")
         program.chmod(0o755)
         scratch.mkdir()
-        haiku = m.Haiku(str(program))
+        talker = m.Talker(str(program))
         with unittest.mock.patch.object(m.tempfile, "tempdir", str(scratch)), self.assertRaises(OSError):
-            haiku.start("t")
+            talker.start("t")
         self.assertEqual(list(scratch.iterdir()), [])
-        self.assertTrue(haiku.err.closed)
+        self.assertTrue(talker.err.closed)
 
 if __name__ == "__main__":
     unittest.main()

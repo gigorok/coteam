@@ -3,7 +3,7 @@
 design/plugins/TALK.md for the why). A call only passes its arguments to the program that stays over a private socket in the data folder
 and prints the answer. Imports nothing from coteam; it asks coteam's own API at the address the start line gives.
 
-The program that stays holds one Claude Code process (Haiku, nothing attached) and decides about orders itself: the model can only ask
+The program that stays holds one Claude Code process (the talker, nothing attached) and decides about orders itself: the model can only ask
 for one, and only the human's yes to the words read back sends it."""
 import contextlib
 import json
@@ -38,11 +38,12 @@ EVERY = 20  # turns before Claude Code starts anew, with the last KEEP exchanges
 KEEP = 3
 TEXT_MAX = 4000  # characters of one heard phrase
 ORDER_MAX = 500  # of an order's words: they are all read aloud
+MODEL = "sonnet"  # Talk's model
 ASSISTANT = "assistant"  # the personal assistant's team id, as coteam has it
 FEED_PAGE = 50  # items coteam gives at once
 STATUS_MAX = 8000  # of the teams' data. shortcut: about 2,000-3,000 tokens when full; cut answers shorter first if that costs too much
 SAID = 3  # phrases heard that go to the assistant with what is passed on to it
-CHAT = 4  # messages of the assistant's chat that Haiku gets with each question, CHAT_CHARS of each
+CHAT = 4  # messages of the assistant's chat that the talker gets with each question, CHAT_CHARS of each
 CHAT_CHARS = 500
 # shortcut: log lines read for them, tool calls too; a turn with more calls than this hides what was asked, raise it then
 CHAT_LINES = 500
@@ -98,7 +99,7 @@ never say it is sent or done: the person is asked first.
 
 A message with <result> holds what a lead has answered: tell it to the person in at most two sentences, with no order and no look."""
 TAG = re.compile(r'<order\s+team="([^"<>]*)"\s*>(.*?)</order>\s*(?:<look\s*/?>\s*)?\Z', re.S)  # a look beside an order is dropped
-LOOK = re.compile(r"<look\s*/>\s*\Z")  # the whole tag, at the end: a small model may say something before it
+LOOK = re.compile(r"<look\s*/>\s*\Z")  # the whole tag, at the end: the model may say something before it
 NEEDS_LINE = re.compile(r"\s*(?:- +)?(?:\*\*)?needs you(?:\*\*)?\s*:\s*(?:\*\*)?(.*)", re.I)
 NEEDS_NOTHING = re.compile(r"(?:(?:none|nothing)(?![A-Za-z0-9_]).*|[-—]?\.?)", re.I)
 SENTENCE = re.compile(r"\s*.*?[.!?…]+[»\")\]]*(?=\s)", re.S)
@@ -277,7 +278,7 @@ def sentences(text, done, final):
     return out
 
 
-class Haiku:
+class Talker:
     """One Claude Code process with no tools, MCP servers, settings, hooks, slash commands or saved session, in an empty folder of
     its own, asked one turn at a time. Used by the worker thread alone (stop() also on the way out)."""
     p = talk = None
@@ -294,7 +295,7 @@ class Haiku:
         self.err = tempfile.TemporaryFile()
         self.buf, self.turns, self.talk = b"", 0, talk
         try:
-            self.p = subprocess.Popen([exe, "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+            self.p = subprocess.Popen([exe, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                                        "--disable-slash-commands", "--no-session-persistence", "--system-prompt", SYSTEM, "--input-format",
                                        "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose"],
                                       cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
@@ -325,10 +326,10 @@ class Haiku:
         out = self.p.stdout.fileno()
         while b"\n" not in self.buf:
             if not select.select([out], [], [], max(0, end - time.monotonic()))[0]:
-                raise Failed("Haiku took too long")
+                raise Failed("Talk's model took too long")
             part = os.read(out, 65536)
             if not part:
-                raise Failed(self.why() or "Haiku ended")
+                raise Failed(self.why() or "Talk's model ended")
             self.buf += part
         line, self.buf = self.buf.split(b"\n", 1)
         return line
@@ -351,14 +352,14 @@ class Haiku:
                     on_text(got)
                 if kind == "result":
                     if e.get("is_error"):
-                        raise Failed(str(e.get("result") or "Haiku failed")[:200])
+                        raise Failed(str(e.get("result") or "Talk's model failed")[:200])
                     return str(e.get("result") or got)
             except (ValueError, KeyError, TypeError, AttributeError):  # a line that isn't an event
                 continue
 
 
 class Talk:
-    """The one Talk there is: `open` ends the one before it. Everything here is under `cv`, but the calls to coteam and Haiku."""
+    """The one Talk there is: `open` ends the one before it. Everything here is under `cv`, but the calls to coteam and the talker."""
     id = None
     a = 0  # numbers the answers
     asked = 0  # the `a` of the latest say or order: results and lapsed orders take numbers of their own, past it
@@ -366,7 +367,7 @@ class Talk:
     posting = 0  # the looks among them
 
     def __init__(self, url, program):
-        self.url, self.haiku = url, Haiku(program)
+        self.url, self.talker = url, Talker(program)
         self.cv = threading.Condition()
         self.reset()
 
@@ -676,7 +677,7 @@ class Talk:
             self.cv.notify_all()
 
     def chat(self):
-        """The last messages of the assistant's chat, typed ones too, as data for Haiku; of the assistant's run of texts, the last."""
+        """The last messages of the assistant's chat, typed ones too, as data for the talker; of the assistant's run of texts, the last."""
         got = []
         try:
             for e in self.api(f"/api/log/lead?team={ASSISTANT}&limit={CHAT_LINES}")["entries"]:
@@ -699,21 +700,21 @@ class Talk:
                 if self.question:
                     job, self.question = self.question, None
                     self.answering = True
-                # shortcut: what is said while a result is being told waits behind it (a second or two, TURN if Haiku hangs)
+                # shortcut: what is said while a result is being told waits behind it (a second or two, TURN if the talker hangs)
                 elif self.results and not self.order:
                     job = self.results.popleft()
-                elif self.haiku.p and (self.haiku.talk != self.id or time.monotonic() - used > IDLE):
+                elif self.talker.p and (self.talker.talk != self.id or time.monotonic() - used > IDLE):
                     stale = True
                 else:
                     self.cv.wait(POLL)
             if stale:
-                self.haiku.stop()
+                self.talker.stop()
             if job:
                 try:
                     self.turn(job)
                 except Exception as e:  # the worker must outlive whatever one turn met
                     print(f"talk: {type(e).__name__}: {e}"[:200], file=sys.stderr, flush=True)
-                    self.haiku.stop()
+                    self.talker.stop()
                 used = time.monotonic()
                 with self.cv:
                     self.answering = False
@@ -744,7 +745,7 @@ class Talk:
                 if not current():
                     return
                 history, notes, lang = list(self.history), list(self.notes), self.lang
-            if words := job.get("words"):  # spoken as they are: no turn of Haiku's, which only hears of it with the next question
+            if words := job.get("words"):  # spoken as they are: no turn of the talker's, which only hears of it with the next question
                 speak(words, True)
                 put({"end": True})
                 with self.cv:
@@ -752,11 +753,11 @@ class Talk:
                         self.history.append(("(a lead answered)", words))
                         self.notes.append(f"<told>{clip(words, 600)}</told>")
                 return
-            if self.haiku.p and (self.haiku.talk != talk or self.haiku.turns >= EVERY or self.haiku.p.poll() is not None):
-                self.haiku.stop()
+            if self.talker.p and (self.talker.talk != talk or self.talker.turns >= EVERY or self.talker.p.poll() is not None):
+                self.talker.stop()
             content = []
-            if not self.haiku.p:
-                self.haiku.start(talk)
+            if not self.talker.p:
+                self.talker.start(talk)
                 if history:
                     content.append("<earlier>\n" + "\n".join(f"Person: {clip(q, 300)}\nYou: {clip(s, 300)}" for q, s in history) + "\n</earlier>")
             if result:
@@ -767,14 +768,14 @@ class Talk:
                 chat = "" if no_assistant(overview) else self.chat()
                 content += [f"<status>\n{status_of(overview, job['focus'])}\n</status>", *([f"<chat>\n{chat}\n</chat>"] if chat else []), *notes,
                             f"<heard>{clip(job['heard'], TEXT_MAX)}</heard>"]
-            text = self.haiku.ask("\n".join(content), speak)
+            text = self.talker.ask("\n".join(content), speak)
             speak(text, True)
             said = text.split("<", 1)[0].strip()
             with self.cv:
                 if current():
                     self.history.append(("(a lead answered)" if result else job["heard"], said))
                     if not result:
-                        del self.notes[:len(notes)]  # Haiku has been told these
+                        del self.notes[:len(notes)]  # the talker has been told these
                         if "<order" in text:
                             self.order_from(job, text, overview)
                         else:  # never together with an order
@@ -782,7 +783,7 @@ class Talk:
             if look:
                 self.look(job, overview)
         except (Failed, OSError, KeyError, TypeError, ValueError) as e:
-            self.haiku.stop()
+            self.talker.stop()
             if result:
                 put({"say": SAY[self.lang]["back_assistant" if result == ASSISTANT else "back"].format(team=job["name"])})
             else:
@@ -849,7 +850,7 @@ def run():
     def until_stdin_ends():  # coteam is stopping us, or is gone
         while os.read(0, 4096):
             pass
-        talk.haiku.stop()
+        talk.talker.stop()
         os._exit(0)
 
     threading.Thread(target=until_stdin_ends, daemon=True).start()

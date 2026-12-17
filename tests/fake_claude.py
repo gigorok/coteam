@@ -11,7 +11,7 @@ import time
 
 
 def talker():
-    """Stands in for Talk's Haiku (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
+    """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
     it does: ORDER:<team>:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
     one with PEEK a look tag, that nobody asked for."""
     for turn, line in enumerate(sys.stdin.buffer, 1):
