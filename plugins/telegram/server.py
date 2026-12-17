@@ -38,6 +38,7 @@ NO_ASSISTANT = {
 # The other teams' needs that reached the phone since the human last wrote, as (Telegram's message id, team, line), which go with what
 # they write next, so the assistant knows what a "yes" answers. shortcut: kept in memory, after a restart the assistant has the teams'
 # status files; 50 notices of one team push the others out
+# shortcut: an answer written before sendMessage has returned goes without that question, which goes with the next message
 asked = collections.deque(maxlen=50)
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # as coteam knows a slash command: it takes nothing along
 ONLY_TEXT = "Only plain text can be sent to coteam for now."
