@@ -209,7 +209,7 @@ export default function (coteam) {
       for (let i = 0; ; i++) try {
         const r = await call("open", { model: model() });
         // no assistant to talk to: no Talk, and the mic stays shut; only opening the panel again asks again
-        if (r.no_assistant && live(s) && s.id === p) { s.id = null; s.none = true; pause(s, r.no_assistant); }
+        if (r.no_assistant && live(s) && s.id === p) { s.id = null; s.none = true; s.mini = false; pause(s, r.no_assistant); }  // minimised meanwhile: the line must show
         return r.talk;
       } catch (e) {
         if (i >= 5 || !live(s) || !/isn't running yet|^busy:/.test(e.message)) throw e;  // just switched on: its program is starting

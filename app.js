@@ -326,6 +326,12 @@ function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); 
 function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
 // the bar covers the bottom of the window: main keeps its height clear (padding, the chat view's height, the settings save bar)
 new ResizeObserver(() => { document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`); limPlace(); }).observe($("lims"));
+// --saytop: how far the message box's top is above the window's bottom edge (0: no box in view), for what floats over the page and
+// must leave the box clear. CSS anchoring can't say it: WebKit doesn't follow a page that scrolls (narrow windows).
+const sayTop = () => { const r = $("say").getBoundingClientRect(); document.body.style.setProperty("--saytop", `${r.height ? Math.max(0, innerHeight - r.top) / uiZoom() : 0}px`); };
+const sayWatch = new ResizeObserver(sayTop);
+sayWatch.observe($("say")); sayWatch.observe(document.body);  // the box grows; on a narrow page what is above moves it
+window.addEventListener("scroll", sayTop, { passive: true }); window.addEventListener("resize", sayTop);
 // Live's time axis and team headings stick under its pinned top, whose height follows its wrapping
 new ResizeObserver(() => $("v-live").style.setProperty("--pin", `${$("lv-pin").offsetHeight}px`)).observe($("lv-pin"));
 window.addEventListener("resize", limPlace);  // the window's height alone leaves the bar's size, and the observer, as they were

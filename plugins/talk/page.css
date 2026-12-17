@@ -19,15 +19,16 @@
   @keyframes talk-call { to { transform: scale(1.5); opacity: 0; } }
 }
 
-/* The window floats over the page at the bottom right, on the end of the chat's log, so a message box, a plan or a queue that grows
-   lifts it; on a page with no chat it stands at about the same height. With top and bottom both set, max-height leaves the rest to the
-   auto margin. 304px and the 8px margin stay inside the 320px Details column, so Send stays free while it is open. */
+/* The window floats over the page at the bottom right of the chat's column, on the end of its log, so a message box, a plan or a queue
+   that grows lifts it; on a page with no chat it stands at about the same height. It never comes lower than the message box's top
+   (--saytop, app.js), wherever it is put. Beside the open Details it keeps to the chat's column, and reaches over them only where the
+   column is narrower than itself. With top and bottom both set, max-height leaves the rest to the auto margin. */
 #logbox { anchor-name: --chat-log; }
-.talk-panel { position: fixed; top: 52px; right: 8px; bottom: calc(anchor(--chat-log bottom, calc(var(--limh, 0px) + 124px)) + 8px); margin-top: auto; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: 460px; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
-/* there the page scrolls, and the message box is at its end: clear of where that box is once scrolled to */
-@media (max-width: 1000px) { .talk-panel { bottom: calc(var(--limh, 0px) + 150px); } }
+.talk-panel { position: fixed; top: 52px; right: max(8px, min(calc(anchor(--chat-log right, 0px) + 8px), calc(anchor(--chat-log left, 100vw) - 312px))); bottom: max(calc(anchor(--chat-log bottom, calc(var(--limh, 0px) + 124px)) + 8px), calc(var(--saytop, 0px) + 8px)); margin-top: auto; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: 460px; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
+/* there the page scrolls, and the log with it: by the message box alone, above the status bar while the box is out of view */
+@media (max-width: 1000px) { .talk-panel { bottom: max(calc(var(--limh, 0px) + 8px), calc(var(--saytop, 0px) + 8px)); } }
 /* moved by hand (--r, --b: from the right and bottom edges): kept inside the page, also one made smaller since */
-.talk-panel.moved { --h: min(460px, calc(100 * var(--vh) - 16px)); top: auto; height: var(--h); right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px)); }
+.talk-panel.moved { --h: min(460px, calc(100 * var(--vh) - 16px)); top: 8px; max-height: var(--h); right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: max(clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px)), calc(var(--saytop, 0px) + 8px)); }
 .talk-panel[hidden], .talk-order[hidden] { display: none; }
 .talk-panel > :not(.talk-head, .talk-foot) { margin-inline: 12px; }
 .talk-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; padding: 6px 6px 7px 12px; background: var(--sunk); border-bottom: 1px solid var(--line); cursor: move; -webkit-user-select: none; user-select: none; touch-action: none; }

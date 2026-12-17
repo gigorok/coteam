@@ -48,7 +48,8 @@
 - Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),
   "–" and Escape in the window with nothing to cut short minimise: the panel is hidden but for a waiting order's card
   (`.mini`), which takes no focus. `pause(…, calm)` tells "Mic off" from "Stopped". The window stands on the log by CSS
-  anchor positioning (`#logbox`; Safari 26), at 1000 px or less by a fixed height above the message box; dragged by its head, its place from the right and bottom edges is kept
+  anchor positioning (`#logbox`; Safari 26), which also keeps it in the chat's column beside Details; its bottom is never lower than the message
+  box's top (`--saytop`, app.js: measured, as WebKit's anchors don't follow a page that scrolls); dragged by its head, its place from the right and bottom edges is kept
   (localStorage `coteam.talkplace`) and page.css clamps it into the page.
 
 ## Its program

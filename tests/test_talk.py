@@ -87,11 +87,28 @@ const order = { id: "o1", team: "website", team_name: "Website", text: "Fix the 
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
         return json.loads(res.stdout)
 
-    def test_talk_panel_stays_inside_the_details_column(self):
-        # so Send stays free while Details is open
-        right, width = re.search(r"\.talk-panel \{[^}]*?right: (\d+)px;[^}]*? width: (\d+)px", (ROOT / "plugins" / "talk" / "page.css").read_text()).groups()
-        details = re.search(r"#insp \{[^}]*? width: (\d+)px", (ROOT / "app.css").read_text()).group(1)
-        self.assertLess(int(right) + int(width), int(details))
+    def test_talk_window_never_covers_the_message_box_and_keeps_to_the_chats_column(self):
+        css = (ROOT / "plugins" / "talk" / "page.css").read_text()
+        bottoms = re.findall(r"\.talk-panel(?:\.moved)? \{[^}]*? bottom: ([^;]*);", css)
+        self.assertEqual(len(bottoms), 3)  # its own place, the narrow page's, a place given by hand
+        for b in bottoms:
+            self.assertTrue(b.startswith("max(") and "calc(var(--saytop, 0px) + 8px))" in b, b)
+        self.assertIn("right: max(8px, min(calc(anchor(--chat-log right, 0px) + 8px), calc(anchor(--chat-log left, 100vw) - 312px)));", css)
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        code = re.search(r"const sayTop = .*?addEventListener\(\"resize\", sayTop\);", (ROOT / "app.js").read_text(), re.S).group(0)
+        js = """let rect, z, set; const seen = [], on = [], innerHeight = 700, uiZoom = () => z;
+const $ = id => ({ id, getBoundingClientRect: () => rect }), document = { body: { id: "body", style: { setProperty: (k, v) => set = `${k} ${v}` } } };
+class ResizeObserver { observe(n) { seen.push(n.id); } } const window = { addEventListener: t => on.push(t) };
+""" + code + """
+const out = [];
+for ([rect, z] of [[{ top: 547, height: 133 }, 1], [{ top: 500, height: 133 }, 1.25], [{ top: 0, height: 0 }, 1], [{ top: 900, height: 133 }, 1]]) { sayTop(); out.push(set); }
+console.log(JSON.stringify([out, seen, on]));"""
+        res = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        # in CSS px; 0 with no box (another view) or with the box below the window (a narrow page not scrolled to it)
+        self.assertEqual(json.loads(res.stdout), [["--saytop 153px", "--saytop 160px", "--saytop 0px", "--saytop 0px"], ["say", "body"], ["scroll", "resize"]])
 
     def test_talk_button_says_the_state_by_word_shape_and_ring(self):
         out = self.talk_page(r"""
@@ -144,6 +161,9 @@ await ask("o3"); await hear("yes"); out.spoken = named("say").at(-1).order;
 button.onclick(); out.back = [...seen(), live() > 0];
 button.onclick(); out.again = seen();  // the button minimises an open window: it never ends Talk
 out.closes = named("close").length;
+// minimised before `open` says there is no assistant: the window comes back with the line
+btn("End Talk").onclick(); let answer; reply.open = () => new Promise(r => answer = r); button.onclick(); await settle(); less();
+out.before = panel.hidden; answer({ no_assistant: "set one up" }); await settle(); out.unmade = [...seen(), note(), button.attrs.class];
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -156,6 +176,7 @@ process.exit(0);
         self.assertEqual(out["spoken"], "o3")
         self.assertEqual(out["back"], [False, "talk-panel", "true", True])
         self.assertEqual((out["again"], out["closes"]), (hidden, 0))
+        self.assertEqual((out["before"], out["unmade"]), (True, [False, "talk-panel none", "true", "set one up", "talk-btn noassistant"]))
         css = (ROOT / "plugins" / "talk" / "page.css").read_text()
         self.assertIn(".talk-panel.mini > :not(.talk-order) { display: none; }", css)  # the card alone
 
@@ -193,7 +214,7 @@ process.exit(0);
         self.assertEqual(out["bad"], ["talk-panel"] * 5)
         # a window made smaller since: page.css brings it back inside
         css = (ROOT / "plugins" / "talk" / "page.css").read_text()
-        self.assertIn("right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px));", css)
+        self.assertIn("right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: max(clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px)),", css)
 
     def test_talk_loop(self):
         out = self.talk_page(r"""
