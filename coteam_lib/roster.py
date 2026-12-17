@@ -1,4 +1,5 @@
 """The roster: locks, hire/fire and the per-member settings (model, effort, groups, icon, permanent, hue)."""
+# Before you change this, read docs/dev/teams.md and docs/dev/clis.md.
 import fcntl
 import hashlib
 import json

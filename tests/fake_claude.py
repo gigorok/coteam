@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Stands in for `claude -p --output-format stream-json`: records how it was called and echoes the prompt."""
+# Before you change this, read docs/dev/tests.md.
 import json
 import os
 import re

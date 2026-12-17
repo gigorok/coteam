@@ -3,6 +3,7 @@
 The mutable names (ROOT, TEAM, HOME, CLAUDE_DIR, CODEX_DIR) are read as core.X from other modules: use_team() and the
 tests change them, and a star-imported copy would go stale.
 """
+# Before you change this, read docs/dev/sandbox.md.
 import functools
 import json
 import math

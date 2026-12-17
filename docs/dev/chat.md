@@ -1,0 +1,46 @@
+# The chat
+
+`chat.js`, without topics (`topics.md`).
+
+## Search
+
+- On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (chat.js); a hit
+  jumps to its entry (`pickHit` matches `ts`, `from` and the full text, not the hashed `pinKey` pins use; `entryOf`
+  loads older pages until it is there).
+- Elsewhere ⌘F stays the browser's; in the Mac app, whose Find menu calls the page's `coteamFind()`, it does nothing
+  there.
+- Search: `GET /api/search/<name>?q=` (`search_log`, team-scoped like `/api/log`) reads that member's whole log:
+  case-insensitive substring (q trimmed, 2+ characters) in `msg`, `reply`, `error` and `event` entries, replying
+  `{hits: [{ts, from, kind, text}], more}`, newest first, at most 50; `text` is the whole entry's, which the page
+  matches the hit by (with `ts` and `from`).
+
+## Report cards
+
+- Report cards: an agent's `msg`/`reply` whose first lines are `Branch:`, `Commit:`, `Tests:`, `Screenshots:` (absolute
+  paths, `, ` between) or `Not checked:`, with a Branch or Commit (hex) among them, shows those as a card (`reportOf`,
+  chat.js).
+- The test badge is green or red only for one unittest run or an "X passed, Y failed" summary, and green only if it
+  mentions no other failure or error; anything unsure stays the member's text. A screenshot is a thumbnail only if
+  `/api/file` serves it (upload or team file).
+- Reports: `system_prompt()` tells members to start a report of finished work with `Branch:`, `Commit:`, `Tests:`,
+  `Screenshots:` (absolute paths, `, ` between) and `Not checked:` lines, only those that apply, in that order, then a
+  blank line and free text; the labels are always English, plain text at the start of the line (no bullets or bold).
+- The contract with the page's report card; it is agent text: untrusted, and any line may be missing.
+
+## Choices
+
+- Choices: `system_prompt()` tells members to ask the human with a fenced `choice` block, the contract with the page:
+  one question per block, first non-empty line the question, then 2+ `- ` option lines, at most one ending in
+  ` (recommended)` (always English). Only an agent's `msg`/`reply` entries get buttons (chat.js).
+- The answer is a Reply: the option alone, or one `question: option` line per block; the page reads that back to mark
+  what was picked.
+
+## Compacting
+
+- Compacting: a member's `compacting` (ISO time Claude began compacting its context, else null) on `/api/members` and
+  `/api/overview` makes the chat header say "compacting m:ss" instead of the working time (chat.js `drawState`), Details
+  show "Compacting context… m:ss" with a moving bar (`drawAbout`, `#compact`; a still bar under reduced motion) and the
+  tree row's tooltip say so; the clocks tick once a second (`ctime`, `aria-hidden`: the live region announces
+  "compacting" once), counted on the server's clock (`skew`, from the overview's `now`; only this clock).
+- The member's own `compacting` wins even as null (the overview's is older; it is used only where the member lacks the
+  field), and a time that doesn't parse is no compaction (`compacting`, app.js). No percentage: Claude gives none.

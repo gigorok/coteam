@@ -1,0 +1,30 @@
+# Teams and templates
+
+`teams.py`: making, archiving and restoring a team, and the templates.
+
+- The root holds only what is global (templates, `limits.json`, `config.json`, `automations.json`, the `shutdown`
+  marker, the pid and stage folders in `teams/`).
+- No default team: team-scoped endpoints answer 400 without `team` (global ones like `/api/config`, `/api/overview`,
+  `/api/templates` don't need it), the CLI takes `--team`, `$COTEAM_TEAM` or the only team.
+- Archived teams (`archived`, or `disbanded` from older code, in `team.json`) are read-only: `use_team` refuses them
+  unless the caller passes `archived_ok`, which only GETs, `/api/overview` and restore do.
+- A team whose `roster.json` is unreadable is skipped by `resume`/`shutdown` and listed as unreadable by
+  `/api/overview`.
+
+## Templates
+
+- `templates/`: shipped team templates (same JSON as saved ones). `ship_templates` copies each into
+  `$COTEAM_HOME/templates` once (names in `templates/.shipped`; one already there is kept), after which it is a plain
+  template: editable, renamable, deletable, never brought back. A test loads every file, so keep them valid.
+- Templates live in `$COTEAM_HOME/templates/<id>.json` (global, not per team).
+- API: `GET /api/templates`, `GET /api/template?name=X`, `POST /api/template-save` (from the team in use),
+  `/api/template-put` (`put_template`: a whole template from the page, `old_name` is the one edited and renames it,
+  without it a save only creates; a hand-written `repo`/`base` is checked as for a new team and kept as given, but a
+  `base` without `repo` is kept unchecked (new_team checks it against the repo given then); `save_template` leaves out
+  repo, base, folder and name; a member's CLI needn't be on here: `check_hire(here=False)`; the page runs all its
+  template writes one after another (`tplWrite`), and an MCP name it refuses blocks Save) and `/api/template-delete`,
+  and `POST /api/teams` takes `template` and `members` and answers `moved`: members on a CLI that is off or not
+  installed, hired on claude with its defaults (`app_defaults`, in roster.py) when claude is on and installed;
+  `new-team` prints them.
+- Validate names with `to_id` like any path. Every write there (seeding, save, put, delete) holds `templates/.lock`
+  (`templates_lock`); reads go through `open_safe` (`read_template`).

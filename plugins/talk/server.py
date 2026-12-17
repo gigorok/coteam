@@ -5,6 +5,7 @@ and prints the answer. Imports nothing from coteam; it asks coteam's own API at 
 
 The program that stays holds one Claude Code process (the talker, nothing attached) and decides about orders itself: the model can only ask
 for one, and only the human's yes to the words read back sends it."""
+# Before you change this, read docs/dev/talk.md.
 import contextlib
 import json
 import os

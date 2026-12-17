@@ -1,4 +1,5 @@
 """End-to-end check of coteam with a fake claude: python3 -m unittest discover tests"""
+# Before you change this, read docs/dev/tests.md.
 import base64
 import contextlib
 import http.client
@@ -101,6 +102,24 @@ class SyntaxTest(unittest.TestCase):
         for f in (COTEAM, *sorted(ROOT.glob("coteam_lib/*.py")), *sorted(ROOT.glob("tests/*.py"))):
             r = subprocess.run([old, "-c", "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')", str(f)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class DevDocsTest(unittest.TestCase):
+    def test_agents_md_stays_small_and_maps_every_area_file(self):
+        # It goes into every session's context: details belong in docs/dev, read when needed.
+        core = (ROOT / "AGENTS.md").read_bytes()
+        self.assertLessEqual(len(core), 12 * 1024)
+        table = re.findall(r"^\|.*\|$", core.decode(), re.M)
+        self.assertEqual(set(re.findall(r"`([\w-]+\.md)`", "\n".join(table))) - {"README.md"}, {f.name for f in ROOT.glob("docs/dev/*.md")})
+
+    def test_every_module_names_its_area_file(self):
+        mods = [f for g in ("coteam_lib/*.py", "*.js", "app/*.swift", "plugins/*/*.py", "plugins/*/*.mjs") for f in ROOT.glob(g) if f.name != "__init__.py"]
+        self.assertGreater(len(mods), 20)
+        for f in mods:
+            named = re.findall(r"docs/dev/[\w-]+\.md", "\n".join(f.read_text().split("\n")[:15]))
+            self.assertTrue(named, f"{f}: no docs/dev pointer near the top")
+            for n in named:
+                self.assertTrue((ROOT / n).is_file(), f"{f} names {n}")
 
 
 class MacAppTest(unittest.TestCase):

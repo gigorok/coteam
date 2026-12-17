@@ -1,4 +1,5 @@
 """Automations (scheduled messages), all teams' in ROOT/automations.json, run by the server once a minute."""
+# Before you change this, read docs/dev/schedules.md.
 import json
 import re
 import secrets

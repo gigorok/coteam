@@ -1,0 +1,185 @@
+# Plugins
+
+`plugins.py`, `watch.py`, the folders in `plugins/`, and the page's side of them. Talk has a file of its own, `talk.md`.
+
+## What ships
+
+- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/spoken-summaries/` and
+  `plugins/voice-input/` (each with a `plugin.json`, a `page.mjs` and a program `server.py` that holds the Silero and
+  the Whisper code), `plugins/talk/` (a program that stays, and a page part; see `talk.md`), `plugins/telegram/` (see
+  Telegram below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
+  `plugin.json`); turns and the page use them).
+
+## The folder
+
+- A plugin is a folder `plugins/<id>/` in the repo (shipped, wins) or `$COTEAM_HOME/plugins/<id>/` with `plugin.json`
+  and `page.mjs`, `page.css`, `server.py`; `plugins.py` checks them on every read (nothing cached), and a key or type
+  core doesn't know is refused by name ("needs a newer coteam").
+
+## Themes
+
+- A `theme` plugin is data only (no other part; `THEME_COLOURS`, `#rgb`/`#rrggbb`; unknown names go to the entry's
+  `note`): `theme_css` writes `GET /theme.css` (always there, `no-store`, empty without one; dark under
+  `:root:not([data-theme=light])`; each half it writes also sets `accent-color: var(--focus)`, so radios and checkboxes
+  follow), which index.html links after app.css and drops with `?plugins=off`; switching a theme on switches the others
+  off in the same save (entries marked `"theme": true`).
+
+## plugins.json and the routes
+
+- `plugins.json` (on, settings per id) is written only by `edit_plugins`; unknown entries are kept, and a damaged file
+  turns everything off and is never written over.
+- Routes, all global: `GET /api/plugins`, `POST /api/plugin`, `POST /api/plugin-call`, `GET /plugins/<id>/page.mjs` and
+  `page.css` (only while on).
+
+## Calls
+
+- A call runs `<python> -I <folder>/server.py <call>` through `run_group` (capture mode) from `aside`, with
+  `{settings, args, data}` (`data`: `plugin-data/<id>`, made 0700; left out where it can't be made or opened, so only a
+  program that needs it suffers) as one JSON line on stdin; stdout is the reply.
+- The call's environment has `TMPDIR` set to a folder made for that call, which core removes when the call is over
+  however it ended (after the group is killed, which also happens when the program ends normally, before the call lock
+  is released); `serve()` ends on SIGTERM (the Mac app's quit) as on Ctrl+C, ignores both signals from then on (a second
+  one doesn't cut the cleanup short), and its `finally` runs `quit_calls`: every call in flight is killed with its group
+  and its folder removed (waiting 2 s at most), and a call that starts after is refused; members' turns are drainers of
+  their own and are not touched.
+- A server killed outright (SIGKILL, a crash) can do none of it: its calls and folders stay.
+
+## Files members can't touch, and secrets
+
+- `sandbox_locked` has the shipped `plugins` folder, `$COTEAM_HOME/plugins`, `plugins.json` (+ `.tmp`, `.lock`),
+  `feeds/`, `plugin-data/` and `plugin-secrets.json` (`secret_files`, also denied for reading to both CLIs).
+- Setting types `text` and `secret`: a secret is saved only in `plugin-secrets.json` (0600, `edit_secrets`), reaches a
+  program only on stdin, is served as `set`, and is scrubbed from error texts and stderr lines (as it is, as
+  `quote(v, safe="")` writes it and as JSON escapes it, no other form; control characters dropped first).
+
+## Events
+
+- Events (`"events": ["answer", "needs"]`): `feed_event` (turns.py) writes feed items of those kinds only for plugins
+  that are on and ask, both with the turn's `topic` and `turn`, an `answer` with its cut block (any tag, the first with
+  words; only the result's own; where the result is empty, as Codex's is, those of the last text event, never an earlier
+  one's) as `summary`, no key without one; `needs_line` reads the lead's `Needs you:` as app.js `needsOf` does, so
+  change both together.
+
+## Programs that stay
+
+- Programs that stay (`"run": true`, `server.py run`): `supervise(port)` (plugins.py), called by the server loop and
+  after `POST /api/plugin`, never waits; each runs under `watch.py`, which ends it (stdin, TERM, KILL) when the server
+  closes the pipe or dies; one flock per plugin, `plugin-data/<id>.lock`; tests shorten its second with
+  `COTEAM_RUN_SECOND`.
+
+## Turns
+
+- Turns: `/api/say` takes `plugins: {<id>: {<field>: <word>}}`; `page_say` keeps only plugins that are on and have a
+  manifest `turn` part, only its fields and only words (`[A-Za-z0-9_-]{1,40}`; present means asked, anything else is
+  dropped, the message goes through) and writes them on the queue line as `plugins`; `run_turn` checks again (only a
+  `page: true` line from `you` of kind `msg`, not a slash command: members write queues) and adds each plugin's `note`
+  (`{field}` from the manifest's texts, `*` any other word, `""` none; one pass over the note's own placeholders; over
+  `NOTE_MAX` 4000 characters: no note) to the prompt, not the log, after the topic note.
+- A turn part with `"always": true` is added unasked to every turn whose answer goes to the human (`to == "you"`),
+  whatever queue line started it (only manifest text goes in), never a slash command; `"always": "assistant"`
+  (Telegram's) only to such turns of the personal assistant's lead; `with_always` leaves an `always` `cut` out where
+  another `cut` is already asked (Spoken summaries), and of two takes the first by id.
+
+## Cut blocks and feeds
+
+- `cut` is a tag: its block at the very end of an answer (several plugins' in any order; `split_cuts`, `hold_back` for a
+  live draft, where a tag still being written goes too; each tag once, so one tag's last block only; an answer of blocks
+  only shows the whole words of the first block that has any (else the text itself; only the feed's text is capped at
+  `CUT_MAX` 1000 characters); a block with text after it or a backtick is words about it and shows) is cut from the log,
+  the reply and the draft, for every tag in the member's roster `cuts` (every tag it was ever asked for, also after the
+  plugin is off or gone, as its session may go on writing them), and the summary goes to `feeds/<id>.jsonl` (`feed_add`,
+  best effort: one flock `.lock`, waited `FEED_WAIT` 1 s, one deadline for all of a result's writes, then given up;
+  ASCII-escaped JSON lines `{id, ts, kind, team, team_name, member, display, topic, turn,
+  text}`, ids rising by one from the last line's, `kind` always `cut`, names as of the turn, `topic` the turn's now, `turn` the human's queue id or null; past `FEED_MAX`
+  (1 MiB) the newest half stays) only for a plugin asked in this turn and on, once per delivered result (not a stopped
+  or failed one; the result's own block, else the last text event's since the previous result, cleared at every result;
+  a turn that goes on after a result adds one per later one).
+- `GET /api/plugin-feed?id=&after=` (`plugin_feed`) -> `{next, items}`: items with a higher id, at most 50, `next` the
+  last id returned; without `after` only `{next}` (the end, so history is never read); `after` digits only (400 else,
+  blank too); one past the end gets the end back; a missing file is an empty feed, a failed read an error (the page asks
+  again from the same cursor).
+- Nothing in a manifest, `plugins.json` or a feed fails or delays a turn (`turn_plugins` and `feed_cut` swallow errors).
+- Shortcuts: a deleted feed restarts ids at 1; a cursor older than the cut gets what is left; a forged `page: true` on a
+  queue line still asks (a member outside the sandbox can write a feed itself). Other limits are in the code.
+
+## The page
+
+- Page side (app.js, the block `plugins:`; settings.js `drawPlugins`, the Plugins page; code is never switched on with
+  its trust text unseen: turning it on from a shut row only opens it, a second press within 0.5 s is ignored, and a
+  press on a theme's row sends `theme: true` to `/api/plugin`, which refuses a folder that holds code now; the page then
+  draws the rows again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
+  is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
+  there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
+- Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
+  `plugins`, every message through `postSay`, chat.js); `leave` fires once each time an open composer changes or closes
+  (a closed topic, a fired member, another chat, topic, reply or page; `plugLeave` is the one emitter, which says
+  nothing when the composer was already left; `route()` checks the composer too, so the chat shown again from Settings
+  or another page counts as open: an extra `leave` is harmless, a missed one is not), `members` after a members poll,
+  `tick` every 3 s and from the hidden overview poll.
+- A handler's error (a rejected promise from a `send` handler too) shows once with the plugin's name (`plugBad`), never
+  stops a send.
+- The Plugins calls (a read, a switch, a save: `plugAsk`) go one at a time, each after the one before, whether it failed
+  or not, so the replies come in the order the server saw them (a call with no answer in `PLUG_WAIT`, 15 s, fails and
+  frees the queue); a field on the Plugins page sends when it differs from the last value sent, not the last saved.
+- A switch or a save whose call fails or times out reads the list again and follows it (an Off the server did carry out
+  stops the plugin; a saved value that landed is no error); if the read fails too nothing changes here and the error
+  shows.
+- A switch off gives a plugin whose function had begun its `off`, and one whose start it overtakes runs nothing more.
+- A plugin that fails at start has what it added removed; a module can't be unloaded, so one turned off starts again
+  only after a reload.
+- `/?plugins=off` loads none (the status bar's "Plugins off" leads to the Plugins page, which has the link back).
+  `#plug-composer` in `#tools` and `plug.bar` in the status bar are the places.
+- Settings > General's "Colours" (settings.js `paintColours`/`pickColours`; no row without a theme that reads) is the
+  same switch as on the Plugins page, read again when General opens and on a return to the window; `plugTheme` (app.js)
+  sees in each read list that another theme is on and gives `#theme-css` a new address, so the colours change with no
+  reload and the old sheet stays until the new one is in.
+- Shortcut: a theme whose file is edited while it stays on shows after a reload.
+
+## The Plugins page
+
+- `#/plugins` (its own rail page under Automations, settings.js `drawPlugins`: a row per plugin with its On switch and a
+  word only when it is `failed`, `stopped` or `can't be used`, opening on its details and settings; a plugin that is on
+  and broke opens by itself; a `secret` setting's field is never filled ("set"/"not set", Clear; leaving it empty keeps
+  it), a `text` one has no found mark; while the page is open and a plugin with `run` is on, the list is read again
+  every 10 s (`readRuns`) for its program's state and last lines, repainting only what changed; the colour themes are a
+  group at the bottom).
+
+## via
+
+- `via`: `POST /api/say` takes `via`, the id of a plugin that is on (else dropped, the message goes through); it is on
+  the queue line, in `/api/queue/<name>` and on the turn's incoming log entry in `/api/log`, only where `from` is `you`
+  and only in a plugin id's shape (`via_tag`). Members write both files, so it is a note, not a proof.
+
+## Spoken summaries
+
+- Spoken summaries: `plugins/spoken-summaries/` (shipped; its README.md has the page side, the `voices`/`speak` calls
+  and Silero's program, setup and limits).
+- Its `page.mjs` uses only the `coteam` object and is tested by `test_spoken_summaries_page`; its program that stays
+  keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
+  model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the
+  socket.
+- A call's `timeout` is 60 s plus the program's `WAIT`, and the page's deadline is over it: change them together; its
+  `plugin.json` turn part is the note `voice_plugin()` (tests) copies; the plugin is off until the human switches it on,
+  and the `voice` tag can't be shared with another plugin that is on.
+
+## Voice input
+
+- Whisper: the voice-input plugin (`plugins/voice-input/`: `plugin.json`, `page.mjs`, `page.css`, `server.py`); what it
+  does, its calls and limits are in its README.md. Tests put a fake in the `bin` setting; never run the real whisper-cli
+  or a model there.
+
+## Telegram
+
+- `plugins/telegram/` (no page part: a program that stays, which carries only the personal assistant: it sends the feed
+  items of team `assistant`, member `lead`, and of other leads only `needs` ("<team> needs you: …", so the words of
+  every team's `Needs you` go to Telegram), and nothing else; the needs that reached the phone since the human last
+  wrote (Telegram's message id below that of what they wrote; each team's latest, of at most 5 teams; in memory) and the
+  bot's message they reply to go with their next text as `said`, and the assistant's rules (`system_prompt`) let it send
+  that answer to the team's lead with no second yes; a second thread reads the bot (`getUpdates`; its place is `offset`
+  in the data folder, saved after each update was dealt with) and posts the human's text to `/api/say` for the
+  assistant's lead with `via: "telegram"`, only from the configured id in the private chat, telling a missing or
+  archived assistant from coteam's error text (`NO_ASSISTANT`); the program calls no other coteam route than that and
+  the feed (it switches the bot's `has_topics_enabled` off, which earlier versions switched on; only `sendMessage` is
+  waited for), and an `"always": "assistant"` turn part that asks for the summary it sends; its wording is `message()`;
+  README.md has the rest; tests point it at a fake with `COTEAM_TELEGRAM_API`, which takes `http://127.0.0.1:<port>`
+  only, and never at the real API).

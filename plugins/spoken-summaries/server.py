@@ -7,6 +7,7 @@ Python (it has torch; coteam's has not).
 
 The program that stays keeps that Python with the model loaded, from the first answer until none has come for IDLE seconds. A call asks
 it over a socket in the data folder, and loads the model itself, as ever, wherever that fails: an answer is never lost to it."""
+# Before you change this, read docs/dev/plugins.md.
 import contextlib
 import json
 import os

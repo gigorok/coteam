@@ -3,6 +3,7 @@
 
 A prompt containing PING makes it message the lead the way a sandboxed Codex would.
 """
+# Before you change this, read docs/dev/tests.md.
 import json
 import os
 import subprocess

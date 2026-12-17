@@ -1,4 +1,5 @@
 """Team settings (team.json and shared.md) and the sandbox lists built from them."""
+# Before you change this, read docs/dev/settings.md and docs/dev/sandbox.md.
 import ipaddress
 import math
 import re
