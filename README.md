@@ -182,7 +182,7 @@ export default function (coteam) {
 ```
 
 `coteam` also has events (`send`, `sent`, `typed`, `tick`, `off` and more), the open chat, a plugin's settings and programs, and a way to add to the
-status bar and to its own row on the Plugins page. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the shipped
+status bar, the left rail and to its own row on the Plugins page. The plugin API may change in any release for now. The contract is in [design/plugins/PLAN.md](design/plugins/PLAN.md) (section 2) and the shipped
 plugins are working examples.
 
 #### Colour themes

@@ -71,7 +71,7 @@ SAY = {
            "read_member": "{member}, команда «{team}»{topic}: {words} Да или нет?", "back_member": "{member}, команда «{team}»: ответ в чате.",
            "gone_member": "Не отправил: этого участника больше нет.",
            "passing": "Передаю ассистенту{topic}: {words}", "back_assistant": "Ассистент ответил, ответ в чате.",
-           "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant вверху списка команд.",
+           "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant над списком команд.",
            "archived": "Ничего не отправлено: ассистент в архиве. Нажмите Restore на нём в разделе Archived.",
            "unreadable": "Ничего не отправлено: ассистент есть, но его файлы не читаются. Посмотрите на него в списке команд.",
            "look": "Сейчас посмотрю.", "waits": "Ассистент занят: вопрос подождёт.",
@@ -83,7 +83,7 @@ SAY = {
            "read_member": "{member} in {team}{topic}: {words} Yes or no?", "back_member": "{member} in {team} has answered; it is in the chat.",
            "gone_member": "Not sent: that member is gone.",
            "passing": "Passing to your assistant{topic}: {words}", "back_assistant": "Your assistant has answered; it is in the chat.",
-           "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.",
+           "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant above Teams in the tree.",
            "archived": "Nothing is sent: the assistant is archived. Press Restore on it under Archived.",
            "unreadable": "Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.",
            "look": "Let me look.", "waits": "The assistant is busy: your question waits.",
@@ -291,13 +291,13 @@ def member_line(m, now, full):
 
 
 SHUT = {  # the panel's line where Talk doesn't start: it works through the assistant
-    "unmade": "Talk works through your assistant: press Set up assistant at the top of the Teams tree.",
+    "unmade": "Talk works through your assistant: press Set up assistant above Teams in the tree.",
     "archived": "Your assistant is archived: press Restore on it under Archived.",
     "unreadable": "Your assistant's files can't be read: look at it in the Teams tree.",
 }
 # for an assistant that goes away during a Talk ("unmade" then: its folder was deleted by hand)
 NO_ASSISTANT = {  # a status line: what Talk's model tells the person
-    "unmade": "There is no personal assistant yet: the person can press Set up assistant at the top of the Teams tree.",
+    "unmade": "There is no personal assistant yet: the person can press Set up assistant above Teams in the tree.",
     "archived": "The personal assistant is archived: the person can press Restore on it, under Archived in the Teams tree.",
     "unreadable": "The personal assistant is there, but its files can't be read: the person can look at it in the Teams tree.",
 }

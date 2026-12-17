@@ -213,7 +213,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 | `coteam.` | Why voice needs it |
 |---|---|
 | `h`, `el`, `guard`, `poll` | build elements and report errors the way the page does |
-| `add(place, node)` | places `composer`, `status`, `settings`. Core puts the node there; the plugin updates it |
+| `add(place, node)` | places `composer`, `status`, `rail` (under the logo), `settings`. Core puts the node there; the plugin updates it |
 | `on(event, fn)` | the events below |
 | `call(name, args, signal)`, `feed(after)` | its own program (JSON, or a Blob for audio) and its own feed |
 | `settings`, `found` | saved values, and which files are there |

@@ -326,6 +326,12 @@ function limOutside(e) { if (!e.composedPath().includes($("lims"))) limClose(); 
 function limLeave(e) { if (e.relatedTarget && !$("lims").contains(e.relatedTarget)) limClose(); }
 // the bar covers the bottom of the window: main keeps its height clear (padding, the chat view's height, the settings save bar)
 new ResizeObserver(() => { document.body.style.setProperty("--limh", `${$("lims").offsetHeight}px`); limPlace(); }).observe($("lims"));
+// --saytop: how far the message box's top is above the window's bottom edge (0: no box in view), for what floats over the page and
+// must leave the box clear. CSS anchoring can't say it: WebKit doesn't follow a page that scrolls (narrow windows).
+const sayTop = () => { const r = $("say").getBoundingClientRect(); document.body.style.setProperty("--saytop", `${r.height ? Math.max(0, innerHeight - r.top) / uiZoom() : 0}px`); };
+const sayWatch = new ResizeObserver(sayTop);
+sayWatch.observe($("say")); sayWatch.observe(document.body);  // the box grows; on a narrow page what is above moves it
+window.addEventListener("scroll", sayTop, { passive: true }); window.addEventListener("resize", sayTop);
 // Live's time axis and team headings stick under its pinned top, whose height follows its wrapping
 new ResizeObserver(() => $("v-live").style.setProperty("--pin", `${$("lv-pin").offsetHeight}px`)).observe($("lv-pin"));
 window.addEventListener("resize", limPlace);  // the window's height alone leaves the bar's size, and the observer, as they were
@@ -614,14 +620,14 @@ const needsOf = s => {
   return "";
 };
 
-// ---------- plugins: the loader, the `coteam` object each gets, the three places and the events (design/plugins/PLAN.md, section 2) ----------
+// ---------- plugins: the loader, the `coteam` object each gets, the four places and the events (design/plugins/PLAN.md, section 2) ----------
 // plug.run: id -> {state: starting | started | failed | off, mod (what its start returned), on (handlers by event), nodes (what it added), host, settings, found, err, last}.
 // Nothing here knows what a plugin does. Chat code calls plugEmit/plugFields at its places; a plugin that is off or broke is skipped.
 const plug = { list: [], error: null, theme: undefined, themeReads: 0, run: new Map(), shown: new Set(), off: new URLSearchParams(location.search).get("plugins") === "off", bar: el("span", "limplug"),
   q: Promise.resolve(),  // the Plugins calls queue up here: one at a time
   imp: url => import(url) };  // imp: the one import, so a test can hand modules over
 const PLUG_EVENTS = ["send", "sent", "leave", "typed", "members", "tick", "settings", "plugins", "off"];
-const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, settings: rec => rec.host };
+const PLUG_PLACES = { composer: () => $("plug-composer"), status: () => plug.bar, rail: () => $("plug-rail"), settings: rec => rec.host };
 const plugRedraw = () => typeof plugPaint === "function" && plugPaint();  // settings.js: the Plugins page and "Colours", if open
 // A plugin's error shows once (per message, a few hundred at most) in the error line with its name, and stays on its row of the Plugins page.
 function plugBad(rec, e, what) {

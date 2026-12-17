@@ -8,9 +8,16 @@ once, with no yes. Off until you switch it on on the Plugins page.
 ## Using it
 
 Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
-works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** at the top of the Teams
-tree (an archived one: **Restore** under Archived). Then press **◉ Talk** in the bottom bar. The panel, titled with the assistant's name (a link
-to its chat), opens and listens. Without an assistant it shows one line saying what to press, with the mic off; open Talk again after that.
+works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** above Teams in the
+tree (an archived one: **Restore** under Archived). Then press **Talk** on the left rail, under the logo. Its window, titled with the
+assistant's name (a link to its chat), opens at the bottom right, above the message box, and Talk listens. Without an assistant it shows one
+line saying what to press, with the mic off; close it and press **Talk** again after that.
+
+- The rail button says what Talk is doing, by its shape and its word: **Listening**, **Thinking**, **Looking**, **Speaking**, **Yes or no?**
+  (an order waits), **Mic off**, **Stopped** (something is wrong; the window says what). A ring around it means Talk is on.
+- **–** in the window's head, the rail button or Escape in the window (with nothing to cut short) minimise it: Talk goes on, and the rail
+  button shows the window again. An order that waits for your yes meanwhile shows by itself, as its card with **Send** and **Don't send**.
+- Drag the window by its head; its place is remembered in this browser.
 
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.
@@ -28,7 +35,7 @@ to its chat), opens and listens. Without an assistant it shows one line saying w
   passes it to the assistant at once: "Passing to your assistant: …". There is no yes to say; the assistant still shows you a new team,
   and a new order to a team, and waits for your yes in its chat.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
-  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the panel shows "looking, 0:34" meanwhile,
+  assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the window shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
   at once.
 - **Talk knows which chat you have open** as you begin to speak (team, member, topic): "yes, agreed" or "the second one" is about it, and
@@ -38,7 +45,7 @@ to its chat), opens and listens. Without an assistant it shows one line saying w
   answer to the order is told; of a lead, what it answers from then on.
 - It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
-- **What is for your assistant isn't read back.** Talk says what it passes on, and the panel then shows the words that went and what was
+- **What is for your assistant isn't read back.** Talk says what it passes on, and the window then shows the words that went and what was
   heard. Go on speaking while it says them, and your whole sentence takes their place; once it has said them, they are sent.
 - An order to a team's lead or a member shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
   A yes is “да”, “да, отправляй”, “согласен”, “подтверждаю”, “yes”, “send it” and the like, with nothing else in it.
@@ -51,7 +58,7 @@ to its chat), opens and listens. Without an assistant it shows one line saying w
 - After hearing nothing twice the mic goes off; the answer to an order is still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
-- **End Talk** (or **◉ Talk** again) closes the panel and forgets the talk.
+- Only **End Talk** ends it: the window closes and the talk is forgotten.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
@@ -120,12 +127,12 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | `close` | `{"talk"}` | `{}` |
 
 Any call with a `talk` that is no longer the current one replies `{"over": "taken"}` (another page opened Talk) or `{"over": "closed"}`
-(closed, or the program was restarted). Stop the loop then; on `closed` while the panel is open, `open` again.
+(closed, or the program was restarted). Stop the loop then; on `closed` while Talk is on, `open` again.
 
-- **`open`**: when the Talk panel opens. It ends any Talk before it, with its order and its memory of the talk.
+- **`open`**: when Talk is started. It ends any Talk before it, with its order and its memory of the talk.
   `model`: `"sonnet"` (also when left out) or `"haiku"`, what this Talk's talker runs on to its end; anything else is an error.
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
-  the reply is `no_assistant`, a line for the panel saying what to press, with no `talk`. No model is started, the mic has nothing to
+  the reply is `no_assistant`, a line for the window saying what to press, with no `talk`. No model is started, the mic has nothing to
   listen for, and a Talk open elsewhere is left as it is.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic`: the chat on
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. `order`: the id of the order on screen, **only if, for this very order, the
@@ -147,14 +154,14 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   `"Отправить или нет?"` / `"Send it or not?"` once any `say` has carried `read` for it, else the whole read-back. Its two minutes start
   anew with that question. Every other phrase that isn't the yes ends the order; `asked`: it went on as a question, so what the person
   adds before a voice answers it goes with it, as for any phrase (it may lead to an order to the assistant, which waits for no yes).
-- **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
+- **`next`**: call it in a loop, one at a time, all the while Talk is on (its window minimised too). It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
   **The `next` after the one that gave a look's sentence posts the look**, and the same goes for an order to the assistant and its
   "Passing to your assistant: …", so don't call it while the person goes on with what they just said: a newer `say` then drops the
   unposted one. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
   for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
   result with `"look": true`.
-- **`close`**: when the panel closes. The talker ends; what a lead answers later waits in its chat.
+- **`close`**: at End Talk. The talker ends; what a lead answers later waits in its chat.
 
 ### Items from `next`
 

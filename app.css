@@ -961,9 +961,9 @@
   .limawake.muted { color: var(--muted); }
   .limawake.active { color: var(--done); font-weight: 600; }
   .limawake:disabled { opacity: .55; cursor: default; }
-  /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row */
+  /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row, its rail ones under the logo */
   #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
-  .limplug, #plug-composer { display: contents; }
+  .limplug, #plug-composer, #plug-rail { display: contents; }
   /* the Plugins page (settings.js): Automations' rows, each opening on its details */
   #v-plugins { transition: opacity .15s .3s; } #v-plugins[inert] { opacity: .5; }
   #v-plugins .folder-h { margin: 18px 0 4px; } #v-plugins > p { margin: 0 0 8px; } #v-plugins > p a { text-decoration: underline; }

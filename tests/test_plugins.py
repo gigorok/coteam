@@ -719,11 +719,12 @@ const out = {};
   await plugLoad(); await tick();
   out.failed = [names(), LOG.filter(l => l[1] === "plugins").length, $("plug-composer").kids.length, plug.bar.kids.length, document.head.kids.length, plug.run.get("f").err, $("err").textContent];
   // one turned on later (css only: its page.mjs is a 404) and off again: `off` is its last event, its controls and style go, and it does not start twice
-  mk("late", false); FILES.late = { "page.css": "i { color: blue }" }; mod("late", c => { c.add("composer", h("button")); c.on("off", () => LOG.push(["late", "off"])); c.on("plugins", () => LOG.push(["late", "plugins"])); });
+  mk("late", false); FILES.late = { "page.css": "i { color: blue }" }; mod("late", c => { c.add("composer", h("button")); c.add("rail", h("button")); c.on("off", () => LOG.push(["late", "off"])); c.on("plugins", () => LOG.push(["late", "plugins"])); });
   FILES.late["page.mjs"] = "x"; LOG.length = 0;
   await plugSwitch("late", true); await tick();
-  const on1 = [names(), $("plug-composer").kids.length, document.head.kids.length, plug.run.get("late").mod.id];
+  const on1 = [names(), $("plug-composer").kids.length, document.head.kids.length, plug.run.get("late").mod.id], rail = [$("plug-rail").kids.length];
   await plugSwitch("late", false); await tick();
+  out.rail = [...rail, $("plug-rail").kids.length];  // off: nothing left under the rail's logo
   out.late = [on1, names(), $("plug-composer").kids.length, document.head.kids.length, LOG.filter(l => l[0] === "late").map(l => l[1]).join(), plug.run.get("late").mod.id];
   await plugSwitch("late", true); await tick();
   out.again = [names(), LOG.filter(l => l[0] === "late" && l[1] === "start").length];  // a module is not started a second time
@@ -772,6 +773,10 @@ const out = {};
             self.assertEqual([l for l in out[k][1] if l.startswith("b plugins")][-1], "b plugins a b")
         self.assertEqual(out["failed"], ["a:started f:failed", 2, 0, 0, 0, "boom", "Plugin “P-f” failed to start: boom"])
         self.assertEqual(out["late"], [["a:started f:failed late:started", 1, 1, "late"], "a:started f:failed late:off", 0, 0, "start,plugins,off", "late"])  # off is its last event
+        self.assertEqual(out["rail"], [1, 0])
+        # the rail's place is under the logo, and empty it takes no room: with no plugin there is no button and no gap
+        self.assertRegex((ROOT / "index.html").read_text(), r'</div>\n  <span id="plug-rail"></span>\n  <a href="#/" data-view="dash">')
+        self.assertIn(".limplug, #plug-composer, #plug-rail { display: contents; }", (ROOT / "app.css").read_text())
         self.assertEqual(out["again"][1], 1)
         self.assertEqual(out["css"], ["started", 1])
         self.assertEqual(out["switchFail"], ["no save", "started"])
