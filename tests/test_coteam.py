@@ -716,6 +716,52 @@ class CoteamTest(unittest.TestCase):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
+    def test_the_assistants_name_and_character_reach_its_leads_prompt_only(self):
+        self.coteam("new-team", "assistant")  # its name is its id, so it is called Assistant
+        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        def prompt(team="assistant", name="lead"):
+            n = len(self.calls_list())
+            self.coteam("--team", team, "say", name, "hi")
+            self.wait_for(lambda: len(self.calls_list()) > n, f"{team} {name}'s turn")
+            self.wait_idle(name, self.root / "teams" / team)
+            argv = self.calls_list()[n]["argv"]
+            return argv[argv.index("--append-system-prompt") + 1]
+        plain = prompt()
+        self.assertIn("\n\nYour name is Assistant.", plain)
+        self.assertNotIn("Your character", plain)
+        self.coteam("--team", "assistant", "settings", "--name", "Sam Vimes", "--character", "  Calm, a bit ironic.\nOne joke at most.  ")
+        self.assertIn("character: Calm, a bit ironic., One joke at most.", self.coteam("--team", "assistant", "settings").stdout)
+        lead = prompt()
+        self.assertIn("Your name is Sam Vimes.", lead)
+        self.assertIn("Your character, as the human wrote it:\nCalm, a bit ironic.\nOne joke at most.\nIt sets only your tone", lead)
+        self.assertTrue(lead.endswith("Write messages to teams and their leads plainly, with no character."), lead[-300:])
+        for other in (prompt(name="rita"), prompt(team="main")):
+            self.assertNotIn("Your name is", other)
+            self.assertNotIn("Calm, a bit ironic", other)
+        # no other team has one, not even to clear; it has a length; the API says the same
+        for args in (("--character", "Calm."), ("--character", "")):
+            self.assertIn("only for the personal assistant", self.coteam("--team", "main", "settings", *args, ok=False).stderr)
+        self.assertNotIn("character", self.coteam("--team", "main", "settings").stdout)
+        self.assertIn("at most 1000", self.coteam("--team", "assistant", "settings", "--character", "x" * 1001, ok=False).stderr)
+        self.background_api()
+        self.assertEqual(self.post("/api/settings", {"character": "Calm."}), (400, {"error": "character is only for the personal assistant (team assistant)"}))
+        self.assertEqual(self.post("/api/teams", {"name": "Web", "character": "Calm."})[0], 400)
+        self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything was made
+        self.assertEqual(self.post("/api/settings", {"team": "assistant", "character": "y" * 1000})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=assistant")["character"], "y" * 1000)
+        self.assertNotIn("character", self.get_json("/api/settings?team=main"))
+        # a template is for any team, so it takes none, and one written by hand gives none
+        self.coteam("--team", "assistant", "template-save", "pal", "--members", "")
+        saved = self.root / "templates" / "pal.json"
+        self.assertNotIn("character", json.loads(saved.read_text())["settings"])
+        saved.write_text(json.dumps({"settings": {"character": "Calm."}, "members": []}))
+        self.coteam("new-team", "Web", "--template", "pal")
+        self.assertNotIn("character", json.loads((self.root / "teams" / "web" / "team.json").read_text()))
+        self.assertEqual(self.post("/api/template-put", {"name": "pal", "old_name": "pal", "settings": {"character": "Calm."}, "members": []})[0], 200)
+        self.assertEqual(json.loads(saved.read_text())["settings"], {})
+        self.coteam("--team", "assistant", "settings", "--character", "")
+        self.assertNotIn("Your character", prompt())
+
     def test_pid_files_out_of_members_reach(self):
         victim = subprocess.Popen(["sleep", "60"], start_new_session=True)  # what a member would like coteam to kill
         self.addCleanup(victim.wait)
@@ -1648,6 +1694,28 @@ console.log(JSON.stringify([first, read()]));"""
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
+    def test_page_settings_put_the_assistants_name_and_character_on_top(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        page = page_text()
+        js = r"""
+const mk = (tag, props, ...kids) => { const n = { tag, props: props || {}, kids: [], hidden: !!props?.hidden, textContent: "", value: "",
+  prepend(k) { if (k.parentNode) k.parentNode.kids.splice(k.parentNode.kids.indexOf(k), 1); k.parentNode = this; this.kids.unshift(k); },
+  querySelector(t) { return this.kids.find(k => k.tag === t); }, get firstChild() { return this.kids[0]; } };
+  for (const k of kids.reverse()) n.prepend(typeof k === "string" ? { textContent: k } : k); return n; };
+const h = mk, el = (tag, cls, text) => mk(tag, { class: cls }, text ?? ""), ASSISTANT = "assistant", refresh = () => {};
+const input = mk("input"), label = mk("label", null, "Team name", mk("small"), input), general = mk("div", null, label), form = mk("form", null, general);
+const els = { "s-name": input, "settings-form": form, "new-form": mk("form") }, $ = id => els[id] ??= mk("x");
+""" + page[page.index("const nameLabel = "):page.index('for (const f of [$("settings-form"), $("new-form")])')] + r"""
+const at = () => [asstGrp.hidden, form.kids[0] === asstGrp, asstBody.kids[0] === label, general.kids[0] === label, label.kids[0].textContent];
+const out = [(placeName("a"), at()), (placeName("assistant"), at()), (placeName("web"), at()), asstBody.kids.length + general.kids.length];
+$("s-name").value = "Sam"; $("s-character").value = " "; asstGrp.refresh(); out.push(asstSum.textContent);
+console.log(JSON.stringify(out));
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [[True, True, False, True, "Team name"], [False, True, True, False, "Name"], [True, True, False, True, "Team name"],
+                               2, "Sam · no character"])
+
     def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
         import shutil
         if not shutil.which("node"):
@@ -1882,6 +1950,7 @@ const resets = { "settings-form": ["s-context", "s-name"], "mg-new": [] };
 for (const [f, ids] of Object.entries(resets)) $(f).reset = () => ids.forEach(i => $(i).value = "");
 const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
 const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = (tag, p, ...k) => k, el = h, permTag = () => "", guard = f => f, poll = f => f, loadOverview = () => {};
+const placeName = () => {};
 const mgForm = g => "new " + g.name, mgMembers = () => "", mgCount = () => {}, held = [];
 let team = "a", tplNames = [], mcpList = [];
 const api = (url, body, t) => new Promise((ok, no) => held.push({ url, t, ok, no }));
@@ -2432,7 +2501,7 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         js = """
 const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, querySelectorAll: () => [], reset() { this.value = ""; }, replaceChildren() {} };
 const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
-const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {};
+const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {}, placeName = () => {};
 const fillMemberGroups = () => {}, errors = [], held = [];
 const poll = fn => () => fn().catch(e => errors.push(e.message));
 let team = "a", tplNames = [];
@@ -2795,7 +2864,7 @@ console.log(JSON.stringify(out));"""
 let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
 const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const asstName", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
 const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, location = {hash: ""}, poll = f => async () => { try { await f(); } catch (e) {} };
@@ -2820,6 +2889,8 @@ asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; d
 over = {teams: [T("a")]}; drawRail(); out.push(shown());
 folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
 over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
+asst.name = "Sam Vimes"; team = "assistant"; drawRail(); const named = [tree[0].a.title, tree[0].kids[1].kids, whoOf("lead")];
+asst.name = "Assistant"; drawRail(); named.push(tree[0].kids[1].kids, asstName({id: "assistant", name: "assistant"}), asstName(undefined)); asst.name = "assistant"; out.push(named);
 over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
 over = {teams: []}; drawRail(); const setup = tree[0];
 Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
@@ -2828,7 +2899,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
   console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        held, says, shown, row, elsewhere, awake, without, archived, names, loading, setup, offline = out[8:]
+        held, says, shown, row, elsewhere, awake, without, archived, names, named, loading, setup, offline = out[8:]
+        self.assertEqual(named, ["Sam Vimes: working", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
         unknown = "spend unknown, messages held"
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
@@ -3065,7 +3137,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
         self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
-        self.assertIn("setReply(who, e.text, e.topic)", src)
+        self.assertIn("setReply(whoOf(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
@@ -9060,6 +9132,8 @@ const coteam = { h, el, add: (place, node) => { placed.push([place, node]); retu
   call: (name, args, signal) => { calls.push([name, args]); if (signal && name === "next") signal.addEventListener("abort", () => takers.length = 0); return (reply[name] || fake[name])(args, signal); },
   chat: () => ({ ...onScreen }), get: id => mods[id] };
 let onScreen = { team: "website", member: "lead", shown: true };
+coteam.assistant = () => assistantName;
+let assistantName = "Assistant";
 const emit = e => (handlers[e] || []).forEach(f => f());
 mods["voice-input"] = { onUse: f => uses.push(f), beside: () => mic.beside, release: () => mic.released++, wake: () => mic.woken++, record: opts => { const r = { ...opts };
   records.push(r); const p = new Promise((resolve, reject) => Object.assign(r, { resolve, reject })); return Promise.race([p, abortable(opts.signal)]); } };
@@ -9658,6 +9732,8 @@ await push({ looking: since(34) }); out.one = [looking(), state()];
 await hear("and you?"); await push({ a: 1, say: "Fine.", looking: since(75) }, { a: 1, end: true, looking: since(75) }); out.meanwhile = [looking(), log().at(-1)]; await voiced();
 await sayDone();
 await push({ result: true, look: true, a: 2, team: "assistant", team_name: "Pip", say: "It is done." }); out.result = [looking(), log().at(-1)];
+assistantName = "Sam"; await fire(); const link = all(panel).find(n => n.tag === "a"); out.named = [textOf(link), panel.attrs["aria-label"]];  // by the clock alone
+await push({ result: true, look: true, a: 3, team: "assistant", team_name: "Sam", say: "And that." }); out.named.push(log().at(-1));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -9666,6 +9742,7 @@ process.exit(0);
         self.assertEqual(out["one"], ["looking, 0:34", "Listening…"])
         self.assertEqual(out["meanwhile"], ["looking, 1:15", "Assistant: Fine."])
         self.assertEqual(out["result"], ["", "Assistant: It is done."])
+        self.assertEqual(out["named"], ["Sam", "Sam", "Sam: And that."])
 
     def test_talk_quiet_while_the_assistant_looks_keeps_the_mic_on(self):
         out = self.talk_page(r"""

@@ -218,6 +218,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 | `call(name, args, signal)`, `feed(after)` | its own program (JSON, or a Blob for audio) and its own feed |
 | `settings`, `found` | saved values, and which files are there |
 | `chat()`, `members()` | the open chat: team, member, topic, in view, busy or queued, as of which members list; names, a hint for Whisper |
+| `assistant()` | the personal assistant's name ("Assistant" unless renamed) |
 | `text()`, `text(v)`, `submit()` | the message box and the form's own submit |
 | `get(id)` | what another plugin returned, or undefined (rules above) |
 

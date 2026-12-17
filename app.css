@@ -619,6 +619,7 @@
   /* a message that came through a plugin: beside "you", so it adds no line. Only that line grows leftwards to hold it: the time wraps as before */
   .via { font: 400 10px/1 var(--sans); color: var(--muted); }
   .entry .who:has(> .via) { margin-left: -8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .entry .who[data-from="lead"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* the assistant's name can be long */
   .entry.you { padding-left: 109px; background: color-mix(in srgb, var(--focus) 10%, var(--panel)); border-left: 3px solid var(--focus); }
   .entry .acts { float: right; display: flex; gap: 4px; margin-left: 12px; font-size: 12px; line-height: 18px; }
   .entry :is(.reply-btn, .pin-btn, .mv-btn) { all: unset; padding: 0 6px; cursor: pointer; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }

@@ -187,9 +187,9 @@ function teamRows(t) {
 // The assistant's own row, above folders and teams: Pip is awake while its lead works.
 function asstRow(t) {
   const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
-  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: awake ? "Assistant: working" : "Assistant: not working",
+  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${awake ? "" : "not "}working`,
     "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
-    pipArt(awake ? "av" : "av idle"), el("span", "nm", "Assistant"), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
+    pipArt(awake ? "av" : "av idle"), el("span", "nm", asstName(t)), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
     el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
 }
 // One team per press: a poll redraws the button while the request is out. The id the name gives (ASSISTANT) is what hands its lead the assistant's rules.

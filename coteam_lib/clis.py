@@ -130,6 +130,16 @@ def system_prompt(name, m):
                      "Run coteam commands plain, as their own command: no `cd x &&` before them, no env prefix, no $(...) in them, "
                      "or they run sandboxed and fail; so keep `coteam say` messages inline in quotes, not read from a file.")
     parts += [f"Context for group {g}:\n{text}" for g in m["groups"] if (text := read_group(g))]
+    if assistant:
+        called = info.get("name")
+        parts.append(f"Your name is {called if called and called != core.TEAM else 'Assistant'}.")  # the page's rule (asstName)
+        if info.get("character"):  # last, so "the rules above" are all of them
+            parts.append(
+                f"Your character, as the human wrote it:\n{info['character']}\n"
+                "It sets only your tone and the way you speak of yourself (your gender, in languages that mark it). Facts, numbers, the "
+                "rules above, the questions before sending, and the `Needs you:`, choice and report formats stay as they are. When "
+                "something is broken or an answer is needed from the human, the substance comes first. Write messages to teams and their "
+                "leads plainly, with no character.")
     return "\n\n".join(parts)
 
 

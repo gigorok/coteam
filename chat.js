@@ -276,7 +276,7 @@ function pipHead(state) {
   if (wave) wave.style.animationDelay = `-${Date.now() % 6000}ms`;
   return h("span", { class: "pipbox", role: "img", title: label, "aria-label": label }, art);
 }
-const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? "Assistant" : nameOf(from);  // the log's and header's name for it
+const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? asstName(teamOf(team)) : nameOf(from);  // the log's and header's name for it
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
@@ -287,6 +287,7 @@ function render() {
   $("conv-head").classList.toggle("asst", !!pet);  // its name stands alone, with no team before it (app.css)
   $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("title").title = m ? whoOf(m.name) : "";  // truncated in a narrow header
+  if (isAssistant(ot)) for (const n of $("log").querySelectorAll('.who[data-from="lead"]')) n.firstChild.textContent = whoOf("lead");  // renamed since drawn
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
@@ -791,8 +792,8 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (report) report.asks = asks;
     const via = viaMark(e);
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
-      h("div", { class: "meta" }, h("span", { class: "who" }, who, via && " ", via), time(e.ts)),
-      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
+      h("div", { class: "meta" }, h("span", { class: "who", "data-from": e.from }, who, via && " ", via), time(e.ts)),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(whoOf(e.from), e.text, e.topic) }, "Reply"),
         e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a topic", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       e.filed && e.kind === "msg" && h("div", { class: "filed" }, filedMark(e.filed)),
@@ -1341,7 +1342,7 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", whoOf("lead"), ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", whoOf("lead"), "Assistant", ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);  // Assistant: quoted before it got a name
   // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
   const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
   const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;

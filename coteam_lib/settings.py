@@ -10,7 +10,7 @@ from . import core
 from .core import *
 
 
-SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "favorite", "name")
+SETTINGS = ("context", "lead_instructions", "repo", "base", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp", "folder", "favorite", "character", "name")
 MCP_NAME = re.compile(r"[A-Za-z0-9_-]{1,100}")  # what Claude takes as an allowlist serverName
 
 
@@ -23,6 +23,8 @@ def clean_settings(changes, stored_repo=None):
         v = (v or "").strip()
         if k == "name" and (not v or len(v) > 60 or not v.isprintable()):
             raise Err("name must be 1 to 60 characters on one line")
+        if k == "character" and (len(v) > 1000 or "\0" in v):
+            raise Err("character must be at most 1000 characters")
         if k in ("cap_usd", "cap_tokens", "autocompact") and v:
             try:
                 v = float(v) if k == "cap_usd" else int(v)
@@ -93,11 +95,18 @@ def local_host(d):
         return False
 
 
+def check_character(clean, team):
+    """`character` is the personal assistant's alone (the team with id `assistant`)."""
+    if "character" in clean and team != "assistant":
+        raise Err("character is only for the personal assistant (team assistant)")
+
+
 def apply_settings(clean):
     """Store settings for the team in use. Context goes to shared.md, the rest to team.json."""
     from .roster import busy, roster
     from .messages import kick, queued
     from .schedules import edit_info
+    check_character(clean, core.TEAM)
     # a save of only these can't let a waiting turn run, so it must not start an idle member's queued one
     quiet = bool(clean) and set(clean) <= {"favorite", "folder"}
     if "context" in clean:
@@ -119,7 +128,8 @@ def apply_settings(clean):
 
 def settings():
     info = team_info(core.HOME)
-    return {"context": read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1]}, "name": info.get("name") or core.TEAM}
+    return {"context": read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1] if k != "character" or core.TEAM == "assistant"},
+            "name": info.get("name") or core.TEAM}
 
 
 def sandbox_on():

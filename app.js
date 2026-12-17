@@ -574,6 +574,8 @@ document.addEventListener("keydown", e => {
 // shortcut: the team id is hardcoded; make it a setting if another team should be the assistant.
 const ASSISTANT = "assistant";
 const isAssistant = t => t?.id === ASSISTANT && !t.archived;
+// What it is called: its team's name. One made by `coteam new-team assistant` has only its id for a name.
+const asstName = (t = teamOf(ASSISTANT)) => t && t.name !== t.id ? t.name : "Assistant";
 // What all the teams are doing, by what the human should hear of first: a lead asks, a cap holds messages back, then the busy states.
 const pipState = teams => {
   const live = teams.filter(t => !t.archived), any = f => live.some(t => t.members.some(f));
@@ -689,6 +691,7 @@ function plugApi(rec) {
       return { team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden, busy: !!m?.busy, queued: m?.queued || 0, at: memAt };
     },
     members: () => members.filter(listed).map(m => m.display),
+    assistant: () => asstName(),  // the personal assistant's name
     text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },
     submit: () => $("say").requestSubmit(),
     get: id => { const r = plug.run.get(id); return r?.state === "started" ? r.mod : undefined; },  // not safe while starting: the other may come later, or never

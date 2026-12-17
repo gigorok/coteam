@@ -32,7 +32,7 @@ function fields(prefix, name) {
   return GROUPS.map(([title, open, keys, sum]) => {
     const span = el("span", "muted", ""), d = h("details", { class: "grp", open }, h("summary", null, el("b", "", title), span),
       h("div", { class: "body" }, keys.map(k => Array.isArray(k) ? h("div", { class: "two" }, k.map(x => by[x])) : by[k])));
-    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: $(prefix + "name").value }); };
+    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: d.contains($(prefix + "name")) && $(prefix + "name").value }); };  // the assistant's name has a group of its own
     return d;
   });
 }
@@ -80,6 +80,20 @@ const foldForm = (form, title, sum) => { const span = el("span", "muted", sum); 
 $("settings-form").append(...fields("s-", h("label", null, "Team name", el("small", "", "Shown in the lists and header. The team's id and folders don't change."),
     h("input", { id: "s-name", required: true, maxlength: 60 }))), h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save settings")));
 $("new-form").append(...fields("n-", $("n-name").parentNode), h("div", { class: "actions" }, h("button", { class: "primary" }, "Create team"), h("a", { class: "btn", href: "#/teams" }, "Cancel")));
+// The personal assistant's team has its name, with a character, in a group of its own on top; the one name field moves there.
+const nameLabel = $("s-name").parentNode, nameHome = nameLabel.parentNode;
+const asstSum = el("span", "muted", ""), asstBody = h("div", { class: "body" }, h("label", null, "Character", h("textarea", { id: "s-character", rows: 4, maxlength: 1000 }),
+  el("small", "", "e.g. Calm, a bit ironic, speaks of itself as she. One joke at most. It changes only the tone.")));
+const asstGrp = h("details", { class: "grp", open: true, hidden: true }, h("summary", null, el("b", "", "Name and character"), asstSum), asstBody);
+asstGrp.refresh = () => { asstSum.textContent = `${$("s-name").value} · ${$("s-character").value.trim() ? "with a character" : "no character"}`; };
+$("settings-form").prepend(asstGrp);
+function placeName(t) {
+  const asst = t === ASSISTANT;
+  asstGrp.hidden = !asst;
+  (asst ? asstBody : nameHome).prepend(nameLabel);
+  nameLabel.firstChild.textContent = asst ? "Name" : "Team name";
+  nameLabel.querySelector("small").textContent = asst ? `Shown in the tree, the chat and Talk. The team's id stays ${ASSISTANT}.` : "Shown in the lists and header. The team's id and folders don't change.";
+}
 for (const f of [$("settings-form"), $("new-form")]) { f.oninput = () => refresh(f); refresh(f); }
 // a required field in a folded group can't be focused: open the group so the browser can show its message
 document.addEventListener("invalid", e => e.target.closest("details")?.setAttribute("open", ""), true);
@@ -153,7 +167,7 @@ function showCap() {
 }
 let setFor = null;  // the team whose values the settings forms hold
 let setSeq = 0, was = {};  // was: the values last filled (or saved); a field that differs holds an unsaved edit
-const formValues = () => ({ ...values("s-"), name: $("s-name").value });
+const formValues = () => ({ ...values("s-"), name: $("s-name").value, character: $("s-character").value });
 // A disabled submit button stops Enter too; unlike inert (drawTeamHead's) it leaves the fields focusable for showCap.
 const lock = (on, ...ids) => ids.forEach(id => { $(id).querySelector(".primary").disabled = on; });
 async function fillSettings() {
@@ -166,6 +180,7 @@ async function drawSettings(t, stale) {
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
     setFor = t; lock(true, "settings-form", "tpl-form");
     for (const id of ["settings-form", "tpl-form", "mg-new"]) $(id).reset();
+    placeName(t);
     mcpList = []; setField("s-mcp", "");  // not the last team's servers while this team's load
     refresh($("settings-form"));
     for (const id of ["tpl-members", "mg-list"]) $(id).replaceChildren();
@@ -177,7 +192,7 @@ async function drawSettings(t, stale) {
   const cur = await api("/api/settings", undefined, t);
   if (stale()) return;
   const now = formValues();
-  for (const k of ["name", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
+  for (const k of ["name", "character", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
   refresh($("settings-form"));
   lock(false, "settings-form");
   // its own member list: the page's may not have loaded for this team yet, and a template saved without it has no members
