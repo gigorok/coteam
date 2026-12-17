@@ -69,7 +69,7 @@ def stop(name, turn=None):
             with contextlib.suppress(ValueError, AttributeError, RecursionError):
                 retire_sender(name, json.loads(lines[i]))
         note = f"; can't tell which topic it is in ({unsure}), so the queue was left alone" if unsure else ""
-        log_quietly(name, f"stopped by {who()}{note}", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
+        log_quietly(name, f"stopped by {who()}{note}", outcome="stopped", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
         if unread:
             raise unread
 
@@ -341,7 +341,7 @@ def halt(name):
             return None
         if res:
             topic, turn = turn_state(name)
-            log_quietly(name, "stopped: app closed", **topic_tag(topic), **turn_mark(turn))  # still locked, as in stop()
+            log_quietly(name, "stopped: app closed", outcome="stopped", **topic_tag(topic), **turn_mark(turn))  # still locked, as in stop()
     return res
 
 

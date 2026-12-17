@@ -325,7 +325,7 @@ class Turn:
         self.drop_draft()
         self.pending, self.last = {}, {}
         if self.done:  # a later result failing must not lose the report already written
-            self.log("coteam", f"a later result failed: {text}", "error")
+            self.log("coteam", f"a later result failed: {text}", "error", outcome="failed-after")
         else:
             self.error = text
 
@@ -430,7 +430,7 @@ class Turn:
             replace_safe(self.compactfile, json.dumps(now())) if began else unlink_safe(self.compactfile)
 
     def on_compacted(self, text):
-        self.log("coteam", text, "event")  # /compact's own result is empty: this is its answer
+        self.log("coteam", text, "event", outcome="compacted")  # /compact's own result is empty: this is its answer
         with contextlib.suppress(Err, OSError):
             unlink_safe(self.compactfile)
 
@@ -465,12 +465,12 @@ class Turn:
             return
         if self.error or not self.done:
             detail = self.error or f"see {path('logs', self.name + '.stderr')}"
-            self.log("coteam", f"turn failed (exit {rc}): {detail}", "error")
+            self.log("coteam", f"turn failed (exit {rc}): {detail}", "error", outcome="failed")
             self.reply(f"(turn failed: {detail})")
             return
         if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
             note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
-            self.log("coteam", note, "error")
+            self.log("coteam", note, "error", outcome="failed-after")
             self.reply(f"({note})")
         self.remember(digest)
 
@@ -516,7 +516,7 @@ def start_cli(turn, cmd, env):
         with locked(f"{turn.name}.queue"):  # back to the front, as drain() popped it; no reply: the sender's message isn't lost
             rewrite(turn.name, json.dumps(turn.msg) + "\n" + read("queue", f"{turn.name}.jsonl", strip=False, strict=True))
         # shortcut: the retry logs the message a second time; log it after the CLI starts if that bothers anyone
-        log_quietly(turn.name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", **topic_tag(turn.topic), **turn_tag(turn.msg))
+        log_quietly(turn.name, f"{e}: the message is back in the queue; the next message or `coteam resume` retries it", "error", outcome="requeued", **topic_tag(turn.topic), **turn_tag(turn.msg))
         raise SystemExit  # ends the drainer without popping it again (drain() catches Exception, not this)
     with locked(f"{turn.name}.queue"):  # halt() reads it and signals the drain under this lock: the CLI is on record or never prompted
         write_safe(run_file(f"{turn.name}.topic"), f"{turn.topic or ''}\n{turn_tag(turn.msg).get('turn', '')}")  # turn_state(): what Stop drops and the page marks
@@ -600,7 +600,7 @@ def drain(name, kicked=None):
                     if pid:  # the crash left this turn's CLI running: it must not overlap the next message's
                         signal_group(pid, signal.SIGTERM)
                         unlink_safe(run_file(f"{name}.pid"))
-                    log(name, "coteam", f"turn failed: {detail}", "error", **topic_tag(msg.get("topic")), **turn_tag(msg))
+                    log(name, "coteam", f"turn failed: {detail}", "error", outcome="failed", **topic_tag(msg.get("topic")), **turn_tag(msg))
                     tell_sender(name, msg, f"(turn failed: {detail})")
                 retire_sender(name, msg)  # every answer of its turn has gone; a requeued one (SystemExit) keeps its record
                 for other in roster():  # messages this turn queued from a sandbox

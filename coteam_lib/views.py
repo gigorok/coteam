@@ -285,6 +285,30 @@ def member_view(name, m, now):
             "branch": m.get("branch") or ("team folder" if not m.get("repo") else None), "entries": marked}
 
 
+OUTCOMES = ("failed", "failed-after", "stopped", "requeued", "compacted")  # a coteam log line's `outcome`: what it says of the turn
+
+
+def line_outcome(e):
+    """A line's `outcome`, else (logs from before the field) what its words say; None: nothing. The member can write the log,
+    so a value not in OUTCOMES counts as none."""
+    if e.get("outcome") in OUTCOMES:
+        return e["outcome"]
+    kind, text = e["kind"], e["text"]
+    if kind == "event":
+        if text.startswith("stopped by ") or text == "stopped: app closed":
+            return "stopped"
+        if text.startswith("context compacted"):
+            return "compacted"
+    elif kind == "error":
+        if "the message is back in the queue" in text:
+            return "requeued"
+        if text.startswith("turn failed"):
+            return "failed"
+        if text.startswith(("a later result failed", "process ended with exit")):
+            return "failed-after"
+    return None
+
+
 def log_turns(name, entries, running):
     """A member's turns, oldest first, worked out from their log lines: {start, end, outcome, from, text, sent}, plus
     `to_you` where a result was for the human. An incoming message starts one; nothing marks a good end, so `end` is its
@@ -313,22 +337,21 @@ def log_turns(name, entries, running):
                     cur["to_you"] = True
         elif frm != "coteam":
             continue
-        elif kind == "event" and (text.startswith("stopped by ") or text == "stopped: app closed"):
-            cur.update(end=ts, outcome="stopped", closed=True)
-        elif kind == "error":
-            if "the message is back in the queue" in text:  # it never ran; the retry logs it again
-                turns.pop()
-                cur = None
-            elif text.startswith("turn failed"):
-                cur.update(end=ts, outcome="failed", closed=True)
-            elif text.startswith(("a later result failed", "process ended with exit")):
-                cur.update(end=ts, outcome="failed")
         elif kind == "block":
             cur["end"] = ts
-        elif kind == "event" and text.startswith("context compacted"):
-            cur["end"] = ts
-            if cur["text"] == "/compact":  # its answer is this line: the CLI's result is empty, so no mark
-                cur["outcome"] = "done"
+        else:
+            said = line_outcome(e)
+            if said in ("stopped", "failed"):
+                cur.update(end=ts, outcome=said, closed=True)
+            elif said == "failed-after":  # the turn goes on
+                cur.update(end=ts, outcome="failed")
+            elif said == "requeued":  # it never ran; the retry logs it again
+                turns.pop()
+                cur = None
+            elif said == "compacted":
+                cur["end"] = ts
+                if cur["text"] == "/compact":  # its answer is this line: the CLI's result is empty, so no mark
+                    cur["outcome"] = "done"
     if running and turns and not turns[-1]["closed"]:
         turns[-1].update(end=None, outcome=None)
     return [{**{k: t.get(k) for k in ("start", "end", "outcome", "from", "text", "sent")}, **({"to_you": True} if t.get("to_you") else {})} for t in turns]
@@ -424,7 +447,7 @@ def overview():
             for e in m.pop("entries"):
                 t_ = when(e.get("ts"))
                 if t_ and t_.astimezone().date() == today:
-                    stats["failed"] += e["kind"] == "error" and e["text"].startswith("turn failed")
+                    stats["failed"] += line_outcome(e) == "failed"
                     stats["from_you"] += e["kind"] == "msg" and e["from"] == "you"
                 # answers are the results marked as the human's; a log written before results were marked shows none
                 answer = e["kind"] == "result" and e.get("to") == "you"
