@@ -202,11 +202,13 @@ function drawJournal() {
     ...[...byName.values()].map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
   const who = $("a-who").value, mode = $("a-mode").value;
   $("a-mode").disabled = !who;
-  // mentioning: every picked journal, a team without that member too. A whole word, so "front" is not named by "front-chatfont"
-  // (names are letters, digits, spaces, "-" and "_", so nothing to escape)
+  // mentioning: every picked journal, the assistant's and a team without that member too. A whole word, so "front" is not named by
+  // "front-chatfont". The assistant's name may hold anything: it is escaped, and no boundary is asked past an end that is no letter
   const names = new Set([who, ...pool.flatMap(j => j.members).filter(m => m.name === who).map(m => m.display)]);
-  const named = who && mode === "named" && new RegExp(`(?<![\\w-])(${[...names].join("|")})(?![\\w-])`, "i");
-  const lines = (who ? pool : picked).flatMap(j => j.lines.filter(({ l }) => !who || (named ? named.test(l) : journalLine(l, j.members).by?.name === who)).map(x => ({ ...x, j })))
+  const word = "[\\p{L}\\p{N}_-]", inWord = c => new RegExp(word, "u").test(c);
+  const whole = n => (inWord(n[0]) ? `(?<!${word})` : "") + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (inWord(n.at(-1)) ? `(?!${word})` : "");
+  const named = who && mode === "named" && new RegExp([...names].map(whole).join("|"), "iu");
+  const lines = (who && !named ? pool : picked).flatMap(j => j.lines.filter(({ l }) => !who || (named ? named.test(l) : journalLine(l, j.members).by?.name === who)).map(x => ({ ...x, j })))
     .sort((a, b) => b.day.localeCompare(a.day));  // stable: within a day each team's own order, teams in the rail's
   let last;  // the day of the heading above
   const draw = ({ l, day, j }) => {
@@ -217,8 +219,9 @@ function drawJournal() {
     return [head, h("li", null, !own && h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, teamName(j.t)),
       by ? [mention(by.name, own ? by.display : text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
   };
-  const links = () => $("journal").querySelectorAll("a.jteam");  // one per line
-  const more = () => { const n = links().length; drawJournal(); links()[n]?.focus(); };  // the pager button was replaced
+  const lineRows = () => $("journal").querySelectorAll("li:not(.day, .pager)");
+  // the pager button was replaced: focus goes to the first new line, to its team's link or, the assistant's own having none, its author
+  const more = () => { const n = lineRows().length; drawJournal(); lineRows()[n]?.querySelector("a, button").focus(); };
   const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, more, "li").flat();  // even when empty: a filter change resets the count
   $("a-note").textContent = note;
   $("journal").replaceChildren(...(lines.length ? rows

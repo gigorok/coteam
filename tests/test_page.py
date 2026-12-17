@@ -129,9 +129,9 @@ const options = id => $(id).kids.map(text);
   showJournal(true); out.push(calls);
   await new Promise(setImmediate); calls = 0; over.teams.push({id: "d", name: "D"}); journalTeam = "d"; showJournal(false);
   out.push(shown(), calls);  // a new team: nothing of another team's meanwhile, and it loads
-  const links = () => $("journal").kids.flat().flatMap(li => li.kids).filter(k => k.props?.class === "jteam");
-  $("journal").querySelectorAll = links;
-  journalTeam = ""; $("a-who").value = ""; pageN = 1; drawJournal(); pageN = 3; showMore(); out.push([links().length, focused === links()[1]]);  // Show more: the first new line
+  const rows = () => $("journal").kids.flat().filter(li => li.props.class !== "day");
+  $("journal").querySelectorAll = () => rows().map(li => ({querySelector: () => li.kids[0]}));
+  journalTeam = ""; $("a-who").value = ""; pageN = 1; drawJournal(); pageN = 3; showMore(); out.push([rows().length, focused === rows()[1].kids[0]]);  // Show more: the first new line
   console.log(JSON.stringify(out));
 })();"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -867,10 +867,10 @@ const TS = n => `2026-12-14T10:00:0${n}+00:00`;
 const M = (name, o) => ({ name, display: name, state: "idle", queued: 0, status_text: "", status: "", cli: "claude", tape: Array(48).fill(""), last: TS(1), topics: [], ...o });
 const T = (id, name, members, o) => ({ id, name, members, fired: [], folder: "", home: "/h/" + id, total: { tokens_in: 0, tokens_out: 0, cost_usd: 0 }, by_member: {}, week_usd: 1, context: "", last: TS(1), ...o });
 const sams = () => M("lead", { state: "working", since: { ts: TS(1) }, answer: { ts: TS(5), text: "done" }, tape: Array(48).fill("done") });
-let old = false;  // the assistant archived
+let old = false, asstCalled = "Sam";  // the assistant archived
 const overview = () => ({ now: TS(9), limits: {}, version: "v1", today: { turns: 1, cost_usd: 0, from_you: 0, failed: 0 },
   week: [1, 2, 3, 4, 5, 6, 7].map(d => ({ day: `2026-12-0${d}`, cost_usd: 0, tokens: 0 })),
-  teams: [T("web", "Web", [M("lead", { tape: Array(48).fill("done"), answer: { ts: TS(4), text: "yo" } }), M("assistant")]), T("assistant", "Sam", old ? [] : [sams()], old ? { archived: TS(2) } : {})],
+  teams: [T("web", "Web", [M("lead", { tape: Array(48).fill("done"), answer: { ts: TS(4), text: "yo" } }), M("assistant")]), T("assistant", asstCalled, old ? [] : [sams()], old ? { archived: TS(2) } : {})],
   feed: [{ team: "assistant", team_name: "Sam", member: "lead", who: "lead", kind: "answer", text: "hi", ts: TS(5), n: 1 }, { team: "web", team_name: "Web", member: "lead", who: "lead", kind: "answer", text: "yo", ts: TS(4), n: 1 }] });
 const schedules = [{ id: "1", team: "web", to: "lead", name: "Evening", text: "e", days: "daily", at: "17:00", next: "2026-12-15T17:00+00:00" },
   { id: "2", team: "assistant", to: "lead", name: "Morning", text: "m", days: "mon-fri", at: "08:30", next: "2026-12-15T08:30+00:00" }];
@@ -948,6 +948,36 @@ return out;""")
         self.assertEqual(out["live"], [["Everyone", "Sam", "Web"], ["Web"], ["assistant/lead"], ["Sam"]])  # its lane first, no heading, never folded
         self.assertEqual(out["autos"], [["Sam", "Web"], ["mon-fri · 08:30", "Web · lead · daily · 17:00"]])
         self.assertEqual(out["form"], [["Sam", "Web"], [["To", False], ["Member", True]], [["To", False], ["Member", False]]])
+
+    def test_page_assistant_in_activity_mentions_and_paging_and_in_run_now(self):
+        out = self.page(self.ASST_PAGE + r"""
+asstCalled = "Pip (";  // a name may hold what a RegExp reads
+const logs = { assistant: "2026-12-14 lead: asked assistant to check\n2026-12-13 told Pip (x) too\n2026-12-12 the Pipper (y), a xPip (z)", web: "2026-12-14 lead: note" };
+const base = fake.answer;
+let run = { ok: true, to: "rita", started: true, team: "assistant" };
+fake.answer = url => { const [path, q] = url.split("?"), t = new URLSearchParams(q).get("team");
+  return path === "/api/journal" ? { text: logs[t] } : path === "/api/schedule-run" ? run : base(url); };
+await loadOverview(); const out = {};
+view = "activity"; $("v-activity").hidden = false; await loadJournal(); await fake.settle();
+const lines = () => [...$("journal").querySelectorAll("li:not(.day, .pager)")].map(li => li.textContent);
+const named = who => { $("a-who").value = who; $("a-mode").value = "named"; drawJournal(); return lines(); };
+journalTeam = "assistant"; drawJournal(); out.own = named("lead");
+journalTeam = ""; $("a-who").value = ""; drawJournal(); out.everyone = named("assistant");
+// Show more, where the new rows are the assistant's own, with no team link
+logs.assistant = Array.from({ length: 52 }, (_, i) => `2026-12-14 lead: line ${i}`).join("\n");
+$("a-who").value = ""; $("a-mode").value = "by"; journalTeam = "assistant"; await loadJournal(); await fake.settle();
+$("journal").querySelector(".pager button").click();
+out.more = [lines().length, document.activeElement.textContent, document.activeElement.closest("li").textContent];
+const said = []; toast = (t, m) => said.push(m.answer.text);
+view = "automations"; journalTeam = ""; team = null; await drawAutomations();
+const now = async () => { $("v-automations").querySelector("li button").click(); await fake.settle(); };
+await now(); run = { ...run, to: "lead" }; await now();
+out.said = said;
+return out;""")
+        self.assertEqual(out["own"], ["Pip (: asked assistant to check", "Pip (told Pip (x) too"])  # not "Pipper (" or "xPip ("
+        self.assertEqual(out["everyone"], ["Pip (: asked assistant to check"])  # its journal is searched
+        self.assertEqual(out["more"], [52, "Pip (", "Pip (: line 1"])  # the first new row's author
+        self.assertEqual(out["said"], ["Sent to rita", "Sent to Pip ("])
 
     def test_page_assistant_has_its_own_row_and_pip_says_what_all_teams_do(self):
         if not shutil.which("node"):

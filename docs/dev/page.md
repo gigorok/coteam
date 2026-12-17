@@ -53,8 +53,8 @@
   awake while its lead works); its chat lights nothing on the rail. In that chat the header is Pip and its name, which
   the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
   (`sentName`), so a rename breaks no match.
-- Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it. Live
-  has one lane for it, first and never folded, with a heading only for its cap or unreadable files.
+- Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
+  "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for its cap or unreadable files.
 - In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js),
   which links on to `#/teams/assistant/settings`.
 - Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);

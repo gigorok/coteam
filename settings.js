@@ -763,7 +763,7 @@ async function drawAutomations() {
         try {
           const r = await api("/api/schedule-run", { id: x.id });
           const t = teamOf(r.team) ?? (r.team ? { id: r.team, name: r.team } : g.t);  // r.team: it may have moved since the list was drawn
-          const to = isAssistant(t) ? asstName(t) : r.to;
+          const to = isAssistant(t) && r.to === "lead" ? asstName(t) : r.to;
           toast(t, { name: r.to, answer: { text: r.started ? `Sent to ${to}` : `Queued for ${to}; couldn't start them` } });
         } finally { running.delete(x.id); b.disabled = false; await drawAutomations(); }  // what ran, or why not, may differ from the row
       }) }, "Run now"),

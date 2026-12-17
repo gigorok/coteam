@@ -342,7 +342,7 @@ hire or write code itself. What you say to it through [Talk](plugins/talk/README
 it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
-  there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of teams.
+  there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
 - Give it a name and a character in Settings > Assistant (the gear in its chat opens it), or
   `coteam --team assistant settings --name … --character …`; the character changes only its tone.
 - Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or
