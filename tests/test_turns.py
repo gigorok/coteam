@@ -649,19 +649,23 @@ class TurnsTest(CoteamTest):
         mod = load_coteam("coteam_mod_err")
         replies = lambda who: [e["text"] for e in self.log("lead") if e["from"] == who and e["kind"] == "reply"]  # noqa: E731
         for who, text, answer, error in [("cody", "RECONNECT", "codex: RECONNECT", "Reconnecting... 1/5"),
+                                         ("cody", "LATENOTICE", "codex: LATENOTICE", "model at capacity"),
                                          ("rita", "ERRFIRST", "second report", "echo: [from lead]\nERRFIRST")]:
+            before = len(replies(who))
             self.coteam("say", who, text, COTEAM_MEMBER="lead")
-            self.wait_for(lambda: replies(who), f"{who}'s reply")
+            self.wait_for(lambda: len(replies(who)) > before, f"{who}'s reply to {text}")
             self.wait_idle(who)
             log = self.log(who)
-            self.assertEqual(replies(who), [answer])
+            self.assertEqual(replies(who)[before:], [answer])
             self.assertEqual([e for e in log if e["kind"] == "error"], [])
-            self.assertEqual([e["text"] for e in log if e["from"] == "coteam" and e["kind"] == "event"][1:], [f"an error before the answer: {error}"])  # the first: hired by
+            self.assertEqual([e["text"] for e in log if e["from"] == "coteam" and e["kind"] == "event"][-1], f"an error before the answer: {error}")
             self.assertEqual(mod.log_turns(who, log, False)[-1]["outcome"], "done")
-        self.coteam("say", "cody", "GAVEUP", COTEAM_MEMBER="lead")  # nothing good after the error
-        self.wait_for(lambda: any("(turn failed: model at capacity)" == r for r in replies("cody")), "the failure reply")
-        self.wait_idle("cody")
-        self.assertEqual(mod.log_turns("cody", self.log("cody"), False)[-1]["outcome"], "failed")
+        # still failures: nothing at all to say after the error, and a turn the CLI says failed
+        for text, failure in [("NOTEXT", "Reconnecting... 1/5"), ("TURNFAILED", "stream lost")]:
+            self.coteam("say", "cody", text, COTEAM_MEMBER="lead")
+            self.wait_for(lambda: f"(turn failed: {failure})" in replies("cody"), f"the failure reply to {text}")
+            self.wait_idle("cody")
+            self.assertEqual(mod.log_turns("cody", self.log("cody"), False)[-1]["outcome"], "failed")
 
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
