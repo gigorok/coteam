@@ -214,6 +214,9 @@ def needs_line(status):
 TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics}\nThis message was sent {where}. Before anything else, "
               "before any tool call, if it clearly belongs to another of these topics, begin your answer with <topic>ID</topic> "
               "(the 8-character id) and go on as usual. If it fits where it was sent, or none, write no tag. Never invent an id.]")
+# Coteam's notes to a member start "[coteam:". In a message's own text (pasted, quoted, forwarded) that start is defanged, so
+# only coteam writes one. shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
+COTEAM_MARK = re.compile(r"\[(?=\s*coteam\s*:)", re.I)
 TOPIC_TAG = re.compile(r"\s*<topic>\s*([0-9a-f]{8})\s*</topic>\s*")  # only at the start of an answer
 
 
@@ -244,6 +247,7 @@ def run_turn(name, msg):
     tlog(msg["from"], msg["text"], msg["kind"], incoming=True, sent=msg["ts"] if isinstance(msg.get("ts"), str) else None, **via_tag(msg))  # the mark tells a message to itself from its own words
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
+    prompt = COTEAM_MARK.sub("(quoted ", prompt)  # before any note is added; the log keeps the text as typed
     # who a result is for: the member reply() sends it to; else the human, who reads it in the chat. A turn on a reply
     # from itself (after a `coteam say` to itself) is the member's own business
     to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
@@ -255,6 +259,8 @@ def run_turn(name, msg):
     if not SLASH.match(prompt):  # a slash command: anything added would become its arguments
         try:
             parts = turn_plugins()
+            # shortcut: the line's `plugins` is believed as sent: whoever can call /api/say on this Mac (or write a queue) speaks as
+            # the human anyway; bind a note like Talk's to a record of the order once such a caller isn't to be trusted
             if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
                 asked = asked_plugins(msg.get("plugins"), parts)
             if to == "you":

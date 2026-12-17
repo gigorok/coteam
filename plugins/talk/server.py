@@ -49,14 +49,16 @@ SAY = {
            "back": "Лид команды «{team}» ответил, ответ в чате.",
            "read_assistant": "Ассистенту: {words} Да или нет?", "back_assistant": "Ассистент ответил, ответ в чате.",
            "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant вверху списка команд.",
-           "archived": "Ничего не отправлено: ассистент в архиве. Нажмите Restore на нём в разделе Archived."},
+           "archived": "Ничего не отправлено: ассистент в архиве. Нажмите Restore на нём в разделе Archived.",
+           "unreadable": "Ничего не отправлено: ассистент есть, но его файлы не читаются. Посмотрите на него в списке команд."},
     "en": {"read": "To the lead of {team}: {words} Yes or no?", "sent": "Passed on, I'll tell you.", "not": "Not sent.",
            "late": "Not sent: no answer in time.", "gone": "Not sent: that team is gone.", "fail": "Not sent: {why}",
            "one": "One order at a time: nothing is sent.", "bad": "Nothing is sent: say the order again.",
            "back": "The lead of {team} has answered; it is in the chat.",
            "read_assistant": "To your assistant: {words} Yes or no?", "back_assistant": "Your assistant has answered; it is in the chat.",
            "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree.",
-           "archived": "Nothing is sent: the assistant is archived. Press Restore on it under Archived."},
+           "archived": "Nothing is sent: the assistant is archived. Press Restore on it under Archived.",
+           "unreadable": "Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree."},
 }
 SYSTEM = f"""You are the voice assistant of a person who runs teams of coding agents. You are heard, not read: answer in the language of
 what was said, plainly, in 1-3 short sentences, the first of at most eight words, with no lists, paths, ids, code or markup.
@@ -122,9 +124,9 @@ def live(overview):
 
 def no_assistant(overview):
     """Where no order can go to the personal assistant, why: the key of SAY and of NO_ASSISTANT; None where it can."""
-    # shortcut: one that is there but can't be read is called not made yet, though its button isn't shown; a third text if it happens
     if ASSISTANT not in live(overview):
-        return "archived" if any(t["id"] == ASSISTANT and t.get("archived") for t in overview["teams"]) else "unmade"
+        t = next((t for t in overview["teams"] if t["id"] == ASSISTANT), None)
+        return "unmade" if t is None else "archived" if t.get("archived") else "unreadable"
 
 
 def lead_of(team):
@@ -178,6 +180,7 @@ def member_line(m, now, full):
 NO_ASSISTANT = {  # a status line: what Talk's model tells the person
     "unmade": "There is no personal assistant yet: the person can press Set up assistant at the top of the Teams tree.",
     "archived": "The personal assistant is archived: the person can press Restore on it, under Archived in the Teams tree.",
+    "unreadable": "The personal assistant is there, but its files can't be read: the person can look at it in the Teams tree.",
 }
 
 

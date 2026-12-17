@@ -332,9 +332,9 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 A team with the id `assistant` is your personal assistant: one chat to talk over ideas, plans and priorities across all
 your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
-you, after showing you the text and getting your yes. Ask it for a new team and it creates one and tells the new lead
-what to hire and what the work is. It is told not to hire or write code itself. An order you confirmed in
-[Talk](plugins/talk/README.md) it doesn't ask you about again.
+you, after showing you the text and getting your yes. Ask it for a new team and it shows you the name, the folder and
+what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It is told not to
+hire or write code itself. An order you confirmed in [Talk](plugins/talk/README.md) it doesn't ask you about again.
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
   row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
