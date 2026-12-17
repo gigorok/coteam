@@ -166,13 +166,13 @@ const took = () => posts.splice(0).map(p => [p.title, p.body, p.hash].join(" "))
 
 
 class ParTest(unittest.TestCase):
-    def par(self, source):
+    def par(self, source, *args):
         """Runs a copy of tests/par.py over one made-up test file."""
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         shutil.copy(ROOT / "tests" / "par.py", d)
         (d / "test_made_up.py").write_text("import os, unittest\n" + source)
-        return subprocess.run([sys.executable, str(d / "par.py"), "-j", "3"], capture_output=True, text=True, timeout=60)
+        return subprocess.run([sys.executable, str(d / "par.py"), "-j", "3", *args], capture_output=True, text=True, timeout=60)
 
     def test_parallel_runner_reports_like_unittest(self):
         head = "class T(unittest.TestCase):\n"
@@ -203,6 +203,17 @@ class ParTest(unittest.TestCase):
         res = self.par("import no_such_module\n")  # nothing loads: not a pass, and the real reason is shown
         self.assertEqual(res.returncode, 1, res.stderr)
         self.assertIn("No module named 'no_such_module'", res.stderr)
+
+    def test_parallel_runner_runs_only_what_k_matches(self):
+        source = ("class T(unittest.TestCase):\n    def test_apple(self): pass\n    def test_banana(self): pass\n"
+                  "    def test_cherry(self): self.fail('not picked')\n")
+        res = self.par(source, "-k", "apple", "-k", "*.T.test_ban*")  # a substring of the id, or a glob
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertRegex(res.stderr, r"Ran 2 tests in [\d.]+s \(-j 3\)\n\nOK\n$")
+        res = self.par(source, "-k", "plum", "-k", "test_ban")
+        self.assertRegex(res.stderr, r"Ran 1 tests ")
+        res = self.par(source, "-k", "plum")
+        self.assertEqual((res.returncode, res.stderr), (1, "FAILED: no test matches -k *plum*\n"))
 
 
 SHIPPED = {p.stem for p in (ROOT / "templates").glob("*.json")}

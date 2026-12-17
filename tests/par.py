@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The same tests in parallel, a fresh process each: python3 tests/par.py [-j N]
+"""The same tests in parallel, a fresh process each: python3 tests/par.py [-j N] [-k PATTERN]
 
 `python3 -m unittest discover tests` stays the reference. Each test makes its own scratch homes, so they share
 no files; a process each keeps os.environ patches and module globals apart too.
@@ -16,6 +16,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from unittest.main import _convert_select_pattern  # what unittest's own -k does to its value
 
 TESTS = Path(__file__).resolve().parent
 RULE = "=" * 70
@@ -67,12 +68,19 @@ def report(test, text):
 
 def main():
     ap = argparse.ArgumentParser(description="Run the tests in parallel.")
-    ap.add_argument("-j", type=int, default=min(8, os.cpu_count() or 1), help="tests at once (default: %(default)s)")
-    jobs = max(1, ap.parse_args().j)
+    ap.add_argument("-j", type=int, default=min(12, os.cpu_count() or 1), help="tests at once (default: %(default)s)")
+    ap.add_argument("-k", action="append", type=_convert_select_pattern,
+                    help="only the tests whose id has this in it, or matches it if it has a *; may be repeated (as unittest's -k)")
+    args = ap.parse_args()
+    jobs = max(1, args.j)
     loader = unittest.TestLoader()
+    loader.testNamePatterns = args.k
     ids = [t.id() for t in flatten(loader.discover(str(TESTS)))]
     if loader.errors:  # a worker couldn't load these by name, and the real traceback would be lost
         print("".join(f"{RULE}\n{e}\n" for e in loader.errors) + "FAILED: tests that don't load", file=sys.stderr)
+        return 1
+    if args.k and not ids:
+        print(f"FAILED: no test matches -k {' -k '.join(args.k)}", file=sys.stderr)
         return 1
     began, totals, bad, ran, ok = time.perf_counter(), {}, [], 0, True
     pool = ThreadPoolExecutor(jobs)
