@@ -28,6 +28,7 @@ import http.server
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -677,7 +678,7 @@ class CoteamTest(unittest.TestCase):
             self.wait_for(lambda: len(self.calls_list()) == n, f"{team} {name}'s turn")
         lead, rita, other = (c["argv"][c["argv"].index("--append-system-prompt") + 1] for c in self.calls_list())
         for part in ("personal assistant", f"{self.root.resolve() / 'teams'}/<id>", "COTEAM_MEMBER=you coteam --team <id> say lead",
-                     "Needs you: <", "Don't wait inside your turn", "`coteam new-team <name> --repo", "what to hire",
+                     "Needs you: <", "Don't wait inside your turn", "`coteam new-team <name> --repo", "what to hire", "If several fit, ask which one",
                      json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]["note"].split(". ")[0] + ". ..."):
             self.assertIn(part, lead)
         for hiring in ("coteam effort <name>", "Member groups:", "Give waiting or monitoring"):
@@ -16903,6 +16904,123 @@ console.log(JSON.stringify(out));
         self.assertEqual(self.calls_list()[1]["prompt"], "check the tests")
         self.coteam("archive", "assistant")
         refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
+
+    def looks_in(self, n):
+        """The answers to `n` looks or orders, as Talk tells them: each result's items."""
+        return [self.listen(result=True) for _ in range(n)]
+
+    def test_talk_passes_a_question_to_the_assistant_to_be_looked_at(self):
+        self.talk_on()
+        _, items = self.heard("LOOK where is the config")
+        self.assertEqual(self.said(items), ["Nothing is sent: there is no assistant yet. Press Set up assistant at the top of the Teams tree."])
+        self.coteam("new-team", "assistant")
+        _, items = self.heard("LOOK where is the config,  please")
+        self.assertEqual(self.said(items), ["Let me look."])  # no read-back, and no word of the model's
+        self.assertFalse([i for i in items if "order" in i])
+        since = items[0]["looking"]
+        self.assertLess(abs((datetime.now(timezone.utc) - datetime.fromisoformat(since)).total_seconds()), 60)
+        result = self.listen(result=True)
+        self.assertEqual({(i["result"], i["look"], i["team"]) for i in result}, {(True, True, "assistant")})
+        self.assertNotIn("looking", result[-1])
+        self.assertNotIn("looking", self.talk("next"))
+        call = self.calls_list()[0]
+        heard, note = call["prompt"].split("\n\n", 1)
+        self.assertEqual(heard, "LOOK where is the config, please")  # as heard
+        self.assertTrue(note.startswith("[coteam: look only.") and note.endswith("]"), note)  # and no note of a yes
+        self.assertEqual((call["look"], call["member"]), ("1", "lead"))
+        entry = self.orders_in("assistant")[0]
+        self.assertEqual((entry["text"], entry["via"]), ("LOOK where is the config, please", "talk"))
+        self.assertEqual(len(self.calls_list()), 1)
+
+    def test_talk_looks_wait_for_a_busy_assistant_and_each_answer_is_told_once(self):
+        hold = self.tmp / "hold"
+        self.env["FAKE_HOLD"] = str(hold)
+        self.talk_on()
+        self.coteam("new-team", "assistant")
+        self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "HOLDTAG a long job"})[0], 200)
+        self.wait_for(lambda: self.calls_list(), "the long turn")
+        said, since = [], []
+        for n in ("one", "two", "three", "four"):
+            _, items = self.heard(f"LOOK at {n}")
+            said += self.said(items)
+            since.append(items[0]["looking"])
+        self.assertEqual(said, ["The assistant is busy: your question waits."] * 3
+                         + ["Three questions are being looked at: ask again once one is answered."])
+        self.assertEqual(len(set(since[:1] + since[-1:])), 1)  # since the oldest one still out
+        hold.touch()
+        results = self.looks_in(4)
+        self.assertEqual([bool(r[-1].get("look")) for r in results], [False, True, True, True])
+        self.assertEqual(self.talk("next"), {})
+        told = [t["content"] for t in self.haiku_turns() if "<result" in t["content"]]
+        self.assertEqual([re.findall(r"echo: (HOLDTAG a long job|LOOK at \w+)", t) for t in told],
+                         [["HOLDTAG a long job"], ["LOOK at one"], ["LOOK at two"], ["LOOK at three"]])
+        # a turn takes one message: the limit is on the looks and on nothing else
+        self.assertEqual([c["look"] for c in self.calls_list()], ["", "1", "1", "1"])
+        self.assertEqual(self.calls_list()[0]["prompt"], "HOLDTAG a long job")
+
+    def test_talk_says_when_a_look_ends_with_no_answer(self):
+        self.talk_on()
+        self.coteam("new-team", "assistant")
+        self.heard("LOOK VOICEFAIL")
+        result = self.listen(result=True)
+        self.assertEqual(self.said(result), ["The assistant gave no answer to your question; see its chat."])
+        self.assertEqual({(i["look"], i["team"], i["team_name"]) for i in result}, {(True, "assistant", "assistant")})
+        self.assertNotIn("looking", self.talk("next"))
+
+    def test_talk_takes_no_look_with_an_order_or_from_an_answer(self):
+        self.talk_on()
+        self.coteam("new-team", "assistant")
+        _, items = self.heard("ORDER:main:LOOK PEEK do it")
+        self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
+        self.listen(result=True)  # the lead's echo says PEEK, so Haiku's telling ends with a look tag
+        self.assertEqual(self.orders_in("assistant"), [])
+        self.assertEqual(len(self.orders_in()), 1)
+
+    def test_coteam_refuses_every_change_in_a_turn_that_only_looks(self):
+        self.coteam("new-team", "web")
+        self.coteam("--team", "main", "hire", "bob", "--role", "dev")
+        self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "hi")
+        sid = json.loads((self.root / "automations.json").read_text())[0]["id"]
+
+        def state():
+            return {str(p.relative_to(self.root)): p.read_bytes() for p in self.root.rglob("*")
+                    if p.is_file() and p.suffix in (".json", ".jsonl", ".md") and "logs" not in p.parts}
+
+        before = state()
+        refused = [("say", "bob", "hi"), ("new-team", "api"), ("template-save", "t"), ("template-rm", "t"), ("settings", "--context", "x"),
+                   ("settings", "--folder", ""), ("archive", "web"), ("restore", "web"), ("hire", "eve", "--role", "qa"), ("fire", "bob"),
+                   ("permanent", "bob", "on"), ("stop", "bob"), ("model", "bob", "sonnet"), ("effort", "bob", "low"), ("cli", "bob", "codex"),
+                   ("groups", "bob", "a"), ("icon", "bob", "x"), ("schedule", "add", "lead", "--at", "10:00", "x"),
+                   ("schedule", "edit", sid, "--text", "y"), ("schedule", "rm", sid), ("schedule", "pause", sid),
+                   ("schedule", "resume", sid), ("schedule", "run", sid), ("ui", "--port", "0"), ("shutdown",), ("resume",), ("_drain", "bob")]
+        self.env["COTEAM_LOOK"] = "1"
+        for member in (None, "lead", "you"):  # "you" is how the assistant speaks to another team as the human
+            if member:
+                self.env["COTEAM_MEMBER"] = member
+            for args in refused:
+                with self.subTest(args=args, member=member):
+                    r = self.coteam("--team", "main", *args, ok=False)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertIn("coteam: this turn only looks", r.stderr)
+        self.assertEqual(state(), before)
+        for args in (("ls",), ("teams",), ("usage",), ("templates",), ("settings",), ("schedule", "ls")):
+            with self.subTest(args=args):
+                self.coteam("--team", "main", *args)
+        self.env["COTEAM_LOOK"] = ""  # an ordinary turn
+        self.coteam("--team", "main", "say", "bob", "hi")
+
+    def test_say_with_look_is_for_the_personal_assistant_only(self):
+        self.background_api()
+        self.coteam("new-team", "assistant")
+        for team, name, text in (("main", "lead", "where?"), ("assistant", "lead", "/compact")):
+            with self.subTest(team=team, text=text):
+                self.assertEqual(self.web("/api/say", {"team": team, "name": name, "text": text, "look": True})[0], 400)
+        self.assertEqual(self.orders_in() + self.orders_in("assistant"), [])
+        for look in (True, False):
+            self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": "where?", "look": look})[0], 200)
+        self.wait_for(lambda: len(self.calls_list()) == 2, "both turns")
+        self.assertEqual([(c["prompt"].split("\n\n[coteam: look only.")[0], "look only" in c["prompt"], c["look"]) for c in self.calls_list()],
+                         [("where?", True, "1"), ("where?", False, "")])
 
     def test_talk_refuses_what_is_not_an_order_it_can_read_back(self):
         self.talk_on()

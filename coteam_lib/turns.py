@@ -214,6 +214,13 @@ def needs_line(status):
 TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics}\nThis message was sent {where}. Before anything else, "
               "before any tool call, if it clearly belongs to another of these topics, begin your answer with <topic>ID</topic> "
               "(the 8-character id) and go on as usual. If it fits where it was sent, or none, write no tag. Never invent an id.]")
+# Added to a message that only asks to look (Talk's question to the personal assistant, sent with no yes). The turn's
+# COTEAM_LOOK makes `coteam` refuse every change; the rest is the member's word. A turn takes one queued message, so no other
+# message shares the limit.
+LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
+             "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
+             "Answer within about a minute, or say what you have and offer to give the rest to a lead. Begin with a sentence or two "
+             "for the ear: the person is listening.]")
 # Coteam's notes to a member start "[coteam:". In a message's own text (pasted, quoted, forwarded) that start is defanged, so
 # only coteam writes one. shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
 COTEAM_MARK = re.compile(r"\[(?=\s*coteam\s*:)", re.I)
@@ -284,6 +291,9 @@ def run_turn(name, msg):
                                    where=f"in the topic '{here['name']}' ({topic})" if here else "with no topic (in All)")
     for pid, given in asked.items():
         prompt += turn_note(parts[pid], given)
+    look = msg.get("look") is True
+    if look:
+        prompt += LOOK_NOTE
     cmd, prompt, digest = (codex_cmd if cli == "codex" else claude_cmd)(name, m, prompt)
     events = codex_events if cli == "codex" else claude_events
     # Claude Code leaves its todo tools off on newer models, and offers Task* tools in place of TodoWrite: ask for the
@@ -293,6 +303,7 @@ def run_turn(name, msg):
     todo = cli == "claude" and "CLAUDE_CODE_TASK_LIST_ID" not in claude_settings()[1]
     env = {**({"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_ENABLE_TASKS": "0"} if todo else {}),
            **team_env(), "COTEAM_MEMBER": name, "COTEAM_TOPIC": topic or "",  # always set: this drainer may have inherited a sender's
+           "COTEAM_LOOK": "1" if look else "",
            "PATH": turn_path()}
     needed = needs_line(read("status", f"{name}.md")) if name == "lead" else ""
 

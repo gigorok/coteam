@@ -116,6 +116,11 @@ def main():
     sub.add_parser("_drain").add_argument("name")
     sub.choices["_drain"].add_argument("kicked", nargs="?")
     a = ap.parse_args()
+    # a turn that only looks (see LOOK_NOTE): what reads is listed, so a new command is refused until it is added here
+    # shortcut: stops mistakes, not an agent that means to get around it (it has a shell)
+    if os.environ.get("COTEAM_LOOK") and not (a.cmd in ("ls", "teams", "usage", "templates") or a.cmd == "schedule" and a.sub == "ls"
+                                              or a.cmd == "settings" and all(getattr(a, k, None) is None for k in SETTINGS)):
+        sys.exit("coteam: this turn only looks, so nothing is sent or changed; say what you found and offer to give the rest to a lead")
     try:
         if a.cmd == "ui":
             return serve(a.port)
