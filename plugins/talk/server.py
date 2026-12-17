@@ -126,8 +126,10 @@ def lang_of(text):
 
 
 def phrase(text):
-    """What was said, to hold against YES and NO: the whole of it, small letters, no punctuation but a question mark."""
-    return " ".join(re.sub(r"[.,!…«»\"\-–—]", " ", text.lower().replace("ё", "е").replace("’", "'")).split())
+    """What was said, to hold against YES and NO: the whole of it, small letters, no punctuation but a question mark
+    and a dash at the end: the person was going on, so it stays, and the phrase is neither."""
+    said = " ".join(re.sub(r"[.,!…«»\"\-–—]", " ", text.lower().replace("ё", "е").replace("’", "'")).split())
+    return said + " —" if re.search(r"[-–—][.,!…«»\"\s]*$", text) else said
 
 
 def says(words, said):

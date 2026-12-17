@@ -50,8 +50,8 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   result), one at a time, only for a live team. The exact words are read back to you; only a clear yes or the Send button sends them.
   A clear yes is a whole phrase made of yes words (`да`, `ага`, `угу`, `конечно`, `давай`, `давайте`, `отправляй`, `отправляйте`,
   `отправь`, `отправьте`, `отправить`, `отправляем`, `подтверждаю`, `yes`, `yeah`, `yep`, `sure`, `ok`, `okay`, `ок`, `окей`, `send`,
-  `confirm`) and, if you like, `ну`, `пожалуйста`, `it`, `please`: "Ну да.", "Yes, send it." One other word, a "не" or "no", or a question
-  mark, and it isn't one. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+  `confirm`) and, if you like, `ну`, `пожалуйста`, `it`, `please`: "Ну да.", "Yes, send it." One other word, a "не" or "no", a question
+  mark, or a dash at the end (you were going on), and it isn't one. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
 - A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
   heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
   order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.

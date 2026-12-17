@@ -17333,13 +17333,14 @@ console.log(JSON.stringify(out));
             return mod.says(mod.YES, said), mod.says(mod.NO, mod.NOT.sub("нет", said))
         for text in ("Да.", "Ну да.", "Отправляем.", "Да, отправляем!", "Давай.", "Давайте!", "Ага.", "Угу.", "Да-да.", "Да, да.",
                      "Конечно, отправляйте.", "Отправьте, пожалуйста.", "Подтверждаю.", "Окей.", "Ок, отправь.", "Yes.",
-                     "Yeah, send it.", "Yep.", "Sure.", "OK, send it please.", "Okay, confirm."):
+                     "Yeah, send it.", "Yep.", "Sure.", "OK, send it please.", "Okay, confirm.", "Да — отправляй."):
             self.assertEqual(heard(text), (True, False), text)
         for text in ("Нет.", "Ну нет.", "Нет, не надо.", "Не отправляем.", "Не отправляйте!", "No.", "Don’t send it.", "Отмена."):
             self.assertEqual(heard(text), (False, True), text)
         for text in ("Да?", "Отправляем?", "Да нет.", "Да, но поменяй.", "Хорошо, но…", "Хорошо.", "Так.", "Ну.", "Пожалуйста.",
                      "Please.", "Да, подожди.", "Давай подождём.", "Не да.", "Отправляй не всем.", "Go ahead.", "Yes but first.",
-                     "Yes, no.", "Нет, отправь.", "Send it?", ""):
+                     "Yes, no.", "Нет, отправь.", "Send it?", "",
+                     "Send—", "Да —", "Да-", "Отправляй –", "Send—…", "Нет —"):  # a dash at the end: going on
             self.assertEqual(heard(text), (False, False), text)
 
     def test_talk_sends_an_order_only_after_a_yes(self):
