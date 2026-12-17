@@ -206,20 +206,3 @@ def sandbox_locked(git):
 def autocompact():
     """Tokens where this team's Claude members compact on their own."""
     return team_info(core.HOME).get("autocompact") or AUTOCOMPACT
-
-
-def over_cap():
-    """Why the team may not start new turns, or None."""
-    from .usage import read_usage
-    info = team_info(core.HOME)
-    if info.get("cap_usd") is None and info.get("cap_tokens") is None:
-        return None
-    try:
-        t = read_usage(strict=True)["total"]
-    except Err as e:  # fail closed: a ledger a member broke mustn't lift the cap
-        return f"spend unknown ({e})"
-    if info.get("cap_usd") is not None and t["cost_usd"] >= info["cap_usd"]:
-        return f"${t['cost_usd']:.2f} of ${info['cap_usd']:.2f}"
-    if info.get("cap_tokens") is not None and t["tokens_in"] + t["tokens_out"] >= info["cap_tokens"]:
-        return f"{t['tokens_in'] + t['tokens_out']:,} of {info['cap_tokens']:,} tokens"
-    return None
