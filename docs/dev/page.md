@@ -41,13 +41,20 @@
   `drawPlan`, as a section there or, shut, a line above the composer; the tree row's count is from the overview's
   `plan`) and back, so nothing is drawn twice (`drawFacts`, rail.js, draws the facts as labelled rows there).
 
-## The assistant's row
+## The personal assistant
 
-- A live team with id `assistant` (hardcoded) is the personal assistant: the tree shows it only as its own row on top
-  (`asstRow`, rail.js: no members under it; Pip's face, awake while its lead works), and in its lead's chat the header
-  is Pip and its name (`asstName`, app.js: its team's name, else "Assistant"), which the log's who column and drawn
-  reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called (`sentName`), so a rename breaks no
-  match.
+- A live team with id `assistant` (hardcoded) is the personal assistant. It is stored as a team and shown as one member,
+  by two rules (app.js): its `lead` goes by the assistant's name (`asstName`: its team's name, else "Assistant"), set
+  where members are loaded (`nameAssistant`, in `api()`: the overview with its feed, `/api/members`, `/api/live`); and
+  "in which team" is empty for it (`inTeam`), lists of teams leave it out (`teamsOnly`) and where it is picked beside
+  teams it comes first (`asstFirst`). An archived one is an archived team like any other. A new view that names a
+  member's team, or lists teams, uses these.
+- Its row is above the tree's "Teams" heading, in `#rail-asst` (`asstRow`, rail.js: no members under it; Pip's face,
+  awake while its lead works); its chat lights nothing on the rail. In that chat the header is Pip and its name, which
+  the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
+  (`sentName`), so a rename breaks no match.
+- Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
+  "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for its cap or unreadable files.
 - In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js),
   which links on to `#/teams/assistant/settings`.
 - Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);

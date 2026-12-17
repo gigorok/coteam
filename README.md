@@ -334,16 +334,16 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 ### Personal assistant
 
-A team with the id `assistant` is your personal assistant: one chat to talk over ideas, plans and priorities across all
-your teams. Its lead reads the other teams' status and logs, and can pass a task or question to another team's lead as
+Your personal assistant is one chat to talk over ideas, plans and priorities across all your teams. It is stored as a
+team with the id `assistant` and shown as one member, above your teams. It reads the other teams' status and logs, and can pass a task or question to another team's lead as
 you, after showing you the text and getting your yes (your answer to a team's "Needs you" that reached your phone through
 [Telegram](plugins/telegram/README.md) it passes on without asking again). Ask it for a new team and it shows you the name, the folder and
 what it will tell the new lead (what to hire and what the work is), and creates it once you say yes. It gets no members
 of its own (`coteam` refuses to hire in it, though ones it already had stay; no template is made of it) and is told not to write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it with no read-back, marked as possibly misheard: it does its own work at once, and still asks before it sends a team a new order. A question Talk passes
 it with no yes is a look only: `coteam` then refuses to send or change anything.
 
-- Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
-  row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
+- Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
+  there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
 - Give it a name and a character in Settings > Assistant (the gear in its chat opens it), or
   `coteam --team assistant settings --name … --character …`; the character changes only its tone.
 - Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or

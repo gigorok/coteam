@@ -836,7 +836,7 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", sentName("lead"), ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", sentName("lead"), ...members.flatMap(m => [m.display, m.name])].find(w => q[0] === `[${w}]`);
   // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
   const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
   const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;

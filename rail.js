@@ -205,12 +205,12 @@ async function setupAssistant() {
     location.hash = `#/teams/${id}/chat/lead`;
   } finally { settingUp = false; }
 }
-// The slot above folders and teams: the assistant's row, a button to set one up while there is none, nothing for an archived one.
+// The slot above the "Teams" heading: the assistant's row, a button to set one up while there is none, nothing for an archived one.
 function asstSlot(all) {
   const t = all.find(isAssistant);
   const top = t ? asstRow(t) : over && !all.some(t => t.id === ASSISTANT)
     && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
-  return top ? [top, el("div", "asst-sep")] : [];
+  return top ? [top] : [];
 }
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
 function teamNode(t) {
@@ -244,7 +244,8 @@ function keepFocus(box, redraw) {
 }
 function drawRail() {
   if (drag || heldPtr || heldKey) { dragLate = true; return; }
-  const all = over?.teams || [], teams = drawn = all.filter(t => !isAssistant(t)), out = asstSlot(all);
+  const all = over?.teams || [], teams = drawn = teamsOnly(all), out = [], slot = $("rail-asst");
+  keepFocus(slot, () => slot.replaceChildren(...asstSlot(all)));
   const groups = byFolder(teams), favs = groups.flatMap(([f, list]) => f === ARCH ? [] : list.filter(t => t.favorite));  // in the tree's order
   // A starred live team shows in Favorites only. Its folder keeps its heading even when that leaves it empty: it is a drop target.
   const rest = groups.map(([f, list]) => [f, f === ARCH ? list : list.filter(t => !t.favorite)]);
@@ -260,7 +261,7 @@ function drawRail() {
   const rt = $("rail-teams");  // redrawn by a toggle and by the 3 s poll
   keepFocus(rt, () => rt.replaceChildren(...out));
   setTitle();
-  const here = view === "team" ? "teams" : view;
+  const here = view !== "team" ? view : isAssistant(teamOf(team)) ? "" : "teams";  // its chat is no part of Teams
   for (const a of document.querySelectorAll("a[data-view]")) a.dataset.view === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
 }
 
@@ -312,7 +313,7 @@ function nextCard() {
       const at = new Date(x.next), t = teamOf(x.team);
       return h("a", { class: "nx", href: "#/automations", "data-k": `nx:${x.team}/${x.id}`, title: `${nextRun(x.next)}: ${x.name}` },
         el("span", "mono", at - Date.now() < 864e5 ? at.toTimeString().slice(0, 5) : at.toLocaleDateString([], { weekday: "short" })),
-        h("span", { class: "what" }, el("b", "", x.name), el("small", "muted", `to ${t?.members.find(m => m.name === x.to)?.display ?? x.to}, ${t?.name ?? x.team}`)),
+        h("span", { class: "what" }, el("b", "", x.name), el("small", "muted", [`to ${t?.members.find(m => m.name === x.to)?.display ?? x.to}`, t ? inTeam(t) : x.team].filter(Boolean).join(", "))),
         el("span", "muted", at > Date.now() ? `in ${until(at / 1000)}` : "due now"));
     }),
     !nextGot ? el("p", "muted", "Loading…") : err ? el("p", "muted", "Could not load automations") : rows.length ? null
@@ -364,19 +365,19 @@ function drawDash() {
       h("div", { class: "col" },
         h("section", { class: "card", "aria-labelledby": "needs-h" },
           h("h2", { id: "needs-h" }, "Needs you", needs.length ? el("span", needs.some(n => ["failed", "blocked", "queued"].includes(n.st)) ? "count bad" : "count", String(needs.length)) : null),
-          needs.length ? h("div", { class: "list" }, needs.map(n => h("div", { class: "need" },
-            st(n.st), h("div", { title: `${n.what} in ${n.t.name}` }, el("span", "what", n.what), " ", el("span", "muted", `in ${n.t.name}`)),
+          needs.length ? h("div", { class: "list" }, needs.map(n => { const where = n.m && isAssistant(n.t) ? "" : `in ${n.t.name}`; return h("div", { class: "need" },  // a spend cap has no member to name it
+            st(n.st), h("div", { title: where ? `${n.what} ${where}` : n.what }, el("span", "what", n.what), " ", el("span", "muted", where)),
             h("div", { class: "quote", title: n.quote }, n.quote), h("span", { class: "when", title: n.when ? stamp(n.when) : false }, agoShort(n.when)),
             n.settings
               ? h("span", { class: "capacts" }, capActs(n.t))
-              : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat"))))
+              : h("a", { class: "btn small", href: `#/teams/${n.t.id}/chat/${n.m.name}`, "data-k": `n:${n.st}:${n.t.id}/${n.m.name}` }, "Open chat")); }))
           : h("div", { class: "empty" }, el("p", "", "Nothing needs you right now. A lead’s “Needs you” line, unread answers for you, blocked members, failed turns and spend caps show up here."))),
         h("section", { class: "card", "aria-labelledby": "tapes-h" },
           h("div", { class: "cardh" }, h("h2", { id: "tapes-h" }, "The last 24 hours"),
             h("div", { class: "legend" }, [["var(--work)", "working"], ["var(--done)", "answered"], ["var(--block)", "failed"]]
               .map(([c, t]) => h("span", null, h("i", { style: `background:${c}` }), t)))),
           tapes.length ? h("div", { class: "list" }, tapes.filter(m => allTapes || latest.has(m)).map(m => h("a", { class: "tape-row", href: `#/teams/${m.t.id}/chat/${m.name}`, "data-k": `tp:${m.t.id}/${m.name}` },
-            h("div", { class: "tape-who", title: `${m.display}, ${m.t.name}` }, st(m.state), h("b", null, m.display), el("span", "", m.t.name)),
+            h("div", { class: "tape-who", title: [m.display, inTeam(m.t)].filter(Boolean).join(", ") }, st(m.state), h("b", null, m.display), el("span", "", inTeam(m.t))),
             h("div", { class: "tape", "aria-hidden": "true" }, m.tape.map((c, i) => h("i", { class: (c + (m.state === "working" && i === 47 ? " live" : "")).trim() || false }))),
             m.state === "working" ? h("div", { class: "now" }, h("div", null, stalled(m) || `working ${m.since ? span(m.since.ts) : ""}`), m.step && h("div", { class: "step", title: m.step }, m.step))
               : el("div", "now", m.state === "queued" ? `${m.queued} waiting` : m.state))))
@@ -388,7 +389,7 @@ function drawDash() {
           h("h2", { id: "feed-h" }, "Recent activity"),
           over.feed.length ? h("ol", { class: "list" }, over.feed.slice(0, 15).map(e => h("li", null,
             h("time", { datetime: e.ts, title: stamp(e.ts) }, feedTime(e.ts)),
-            h("a", { href: `#/teams/${e.team}/chat/${e.member}`, "data-k": feedKey.get(e) }, h("b", null, e.who), " ", el("span", "muted", e.team_name)),
+            h("a", { href: `#/teams/${e.team}/chat/${e.member}`, "data-k": feedKey.get(e) }, h("b", null, e.who), " ", el("span", "muted", isAssistant(teamOf(e.team)) ? "" : e.team_name)),
             h("span", { class: `txt ${e.kind}` }, e.n > 1 ? el("b", "", `${e.n} answers: `) : null,
               e.kind === "block" ? `blocked: ${e.text}` : e.text))))
           : h("div", { class: "empty" }, el("p", "", "No answers or failures yet.")))),
@@ -414,7 +415,7 @@ function drawDash() {
 }
 
 function drawTeams() {
-  const teams = over.teams;
+  const teams = teamsOnly(over.teams);
   $("v-teams").replaceChildren(
     h("div", { class: "head" }, h("div", null, el("h1", "", "Teams"),
       el("p", "lede", teams.length ? `${teams.length} team${teams.length > 1 ? "s" : ""}, ${teams.reduce((n, t) => n + t.members.length, 0)} members.` : "No teams yet.")),

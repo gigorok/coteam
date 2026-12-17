@@ -210,7 +210,7 @@ return out;""")
         self.assertIn("mention(m.name, t, id)", fn)
         self.assertIn('onclick: () => { location.hash = `#/teams/${t || team}/chat/${name}`; }', fn)  # a link, from Activity too
         journal = page[page.index("function drawJournal"):]
-        self.assertIn("[mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text)", journal)  # Activity lines use the same chips
+        self.assertIn("[mention(by.name, own ? by.display : text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text)", journal)  # Activity lines use the same chips
         self.assertIn("named ? named.test(l) : journalLine(l, j.members).by?.name === who", journal)  # by author, unless "mentioning" is picked
         self.assertNotIn("innerHTML", fn)
         self.assertIn("mentions(p)", page[page.index("function inline"):page.index("// Copy:")])  # code spans are split out first

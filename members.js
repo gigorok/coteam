@@ -129,8 +129,8 @@ addEventListener("focus", reloadCfg); addEventListener("visibilitychange", reloa
 let journal = [], journalTeam = "", journalSig = null, journalSeq = 0;
 // shared with the Artifacts page below: both load every team on opening and filter by a team named in the URL
 const teamsSig = () => over.teams.map(t => `${t.id} ${!!t.archived}`).join();
-const allTeams = () => byFolder(over.teams).flatMap(([, list]) => list);
-const teamName = t => t.archived ? `${t.name} (archived)` : t.name;
+const allTeams = () => asstFirst(byFolder(over.teams).flatMap(([, list]) => list));
+const teamName = t => isAssistant(t) ? asstName(t) : t.archived ? `${t.name} (archived)` : t.name;
 // loads each team with one(t) and shows what there is as each arrives, so a slow team holds up only itself; old: kept on screen until replaced
 async function loadTeams(old, one, show) {
   const teams = allTeams(), got = teams.map(t => old.find(x => x.t.id === t.id)), put = () => show(got.filter(Boolean));
@@ -141,7 +141,7 @@ async function loadTeams(old, one, show) {
 function teamPick(select, loaded, id) {
   loaded = loaded.filter(x => over.teams.some(t => t.id === x.t.id));  // a team deleted since it was loaded is gone at once
   const one = loaded.find(x => x.t.id === id), unknown = id && !over.teams.some(t => t.id === id);
-  $(select).replaceChildren(h("option", { value: "" }, "All teams"), ...loaded.map(x => h("option", { value: x.t.id, selected: x === one }, teamName(x.t))));
+  $(select).replaceChildren(h("option", { value: "" }, "Everyone"), ...loaded.map(x => h("option", { value: x.t.id, selected: x === one }, teamName(x.t))));
   const picked = id && !unknown ? loaded.filter(x => x === one) : loaded, bad = picked.filter(x => x.err);
   const note = [unknown && `No team "${id}": showing all teams.`, bad.length && `Not loaded: ${bad.map(x => `${x.t.name} (${x.err})`).join(", ")}`].filter(Boolean).join(" ");
   return { picked, note, loading: id && !unknown ? !one : loaded.length < over.teams.length };
@@ -195,27 +195,33 @@ function journalLine(l, list) {  // list: the members of the line's team
 }
 function drawJournal() {
   const { picked, note, loading } = teamPick("a-team", journal, journalTeam), prev = $("a-who").value, byName = new Map();  // one entry per name across teams, an active one if any
-  for (const m of picked.flatMap(j => j.members).sort((a, b) => (a.state === "fired") - (b.state === "fired"))) if (!byName.has(m.name)) byName.set(m.name, m);
-  $("a-who").replaceChildren(h("option", { value: "" }, "Everyone"),
+  // beside teams, the assistant's lead is not "a lead": it is picked by the first filter, by its own name
+  const pool = picked.length > 1 ? picked.filter(j => !isAssistant(j.t)) : picked;
+  for (const m of pool.flatMap(j => j.members).sort((a, b) => (a.state === "fired") - (b.state === "fired"))) if (!byName.has(m.name)) byName.set(m.name, m);
+  $("a-who").replaceChildren(h("option", { value: "" }, "All members"),
     ...[...byName.values()].map(m => h("option", { value: m.name, selected: m.name === prev }, m.state === "fired" ? `${m.display} (fired)` : m.display)));
   const who = $("a-who").value, mode = $("a-mode").value;
   $("a-mode").disabled = !who;
-  // mentioning: every picked journal, a team without that member too. A whole word, so "front" is not named by "front-chatfont"
-  // (names are letters, digits, spaces, "-" and "_", so nothing to escape)
-  const names = new Set([who, ...picked.flatMap(j => j.members).filter(m => m.name === who).map(m => m.display)]);
-  const named = who && mode === "named" && new RegExp(`(?<![\\w-])(${[...names].join("|")})(?![\\w-])`, "i");
-  const lines = picked.flatMap(j => j.lines.filter(({ l }) => !who || (named ? named.test(l) : journalLine(l, j.members).by?.name === who)).map(x => ({ ...x, j })))
+  // mentioning: every picked journal, the assistant's and a team without that member too. A whole word, so "front" is not named by
+  // "front-chatfont". The assistant's name may hold anything: it is escaped, and no boundary is asked past an end that is no letter
+  const names = new Set([who, ...pool.flatMap(j => j.members).filter(m => m.name === who).map(m => m.display)]);
+  const word = "[\\p{L}\\p{N}_-]", inWord = c => new RegExp(word, "u").test(c);
+  const whole = n => (inWord(n[0]) ? `(?<!${word})` : "") + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + (inWord(n.at(-1)) ? `(?!${word})` : "");
+  const named = who && mode === "named" && new RegExp([...names].map(whole).join("|"), "iu");
+  const lines = (who && !named ? pool : picked).flatMap(j => j.lines.filter(({ l }) => !who || (named ? named.test(l) : journalLine(l, j.members).by?.name === who)).map(x => ({ ...x, j })))
     .sort((a, b) => b.day.localeCompare(a.day));  // stable: within a day each team's own order, teams in the rail's
   let last;  // the day of the heading above
   const draw = ({ l, day, j }) => {
     const { text, by, len } = journalLine(l, j.members), chips = s => mentions(s, j.members, j.t.id);
     const head = day !== last && h("li", { class: "day" }, el("h3", "", day ? dayLabel(day) : "No date"));
     last = day;
-    return [head, h("li", null, h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, teamName(j.t)),
-      by ? [mention(by.name, text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
+    const own = by && isAssistant(j.t) && by.name === "lead";  // its name once: as the author, with no team before it
+    return [head, h("li", null, !own && h("a", { class: "jteam", href: `#/teams/${j.t.id}` }, teamName(j.t)),
+      by ? [mention(by.name, own ? by.display : text.slice(0, len), j.t.id), chips(text.slice(len))] : chips(text))].filter(Boolean);
   };
-  const links = () => $("journal").querySelectorAll("a.jteam");  // one per line
-  const more = () => { const n = links().length; drawJournal(); links()[n]?.focus(); };  // the pager button was replaced
+  const lineRows = () => $("journal").querySelectorAll("li:not(.day, .pager)");
+  // the pager button was replaced: focus goes to the first new line, to its team's link or, the assistant's own having none, its author
+  const more = () => { const n = lineRows().length; drawJournal(); lineRows()[n]?.querySelector("a, button").focus(); };
   const rows = paged("journal", journalTeam + "|" + who + "|" + mode, lines, draw, more, "li").flat();  // even when empty: a filter change resets the count
   $("a-note").textContent = note;
   $("journal").replaceChildren(...(lines.length ? rows
@@ -288,7 +294,7 @@ function drawArtifacts() {
       h("td", { title: f.path || f.url }, h("div", { class: "nm" }, h("span", { class: "kind", role: "img", "aria-label": ext }, f.url ? "↗" : ext.slice(0, 3)), btn,
         f.exists === false && el("span", "miss", "missing"),
         el("span", "where mono muted", f.url ? f.url.replace(/^https?:\/\//, "") : f.path.split("/").slice(-3, -1).join("/") + "/"))),
-      h("td", { title: teamName(f.t) }, artTeamLink(f)),
+      isAssistant(f.t) ? h("td") : h("td", { title: teamName(f.t) }, artTeamLink(f)),
       h("td", { title: artBy(f) }, artBy(f)),
       el("td", "num", f.url || !f.exists ? "" : fileSize(f.size)),
       h("td", { class: "num", title: stamp(f.ts) }, agoShort(f.ts)));
@@ -342,7 +348,7 @@ function drawPreview(f) {
     h("div", { class: "bar" }, h("h2", { title: artName(f) }, artName(f)),
       f.exists !== false && h("a", { class: "btn small", href: url, target: "_blank", rel: "noopener", onclick: img ? viewImage : null }, "Open"),
       h("button", { type: "button", class: "small", "aria-label": "Close preview", onclick: closePreview }, "×")),
-    h("dl", null, row("Team", artTeamLink(f)), row(f.url ? "Shared by" : "Written by", h("span", { title: stamp(f.ts) }, `${artBy(f)}, ${today ? "today " : ""}${time(f.ts)}`)),
+    h("dl", null, isAssistant(f.t) ? null : row("Team", artTeamLink(f)), row(f.url ? "Shared by" : "Written by", h("span", { title: stamp(f.ts) }, `${artBy(f)}, ${today ? "today " : ""}${time(f.ts)}`)),
       f.url ? row("URL", h("a", { class: "ext mono", href: url, title: url, target: "_blank", rel: "noopener" }, url))
         : row("Path", h("span", { class: "mono", title: f.path }, inTeam ? f.t.id + f.path.slice(f.t.home.length) : f.path)),
       !f.url && f.exists && row("Size", fileSize(f.size))),
@@ -514,15 +520,15 @@ function drawLive() {
   const w = $("lv-tl").clientWidth - 2, track = w - 150 - Math.min(320, Math.max(200, .26 * w));  // app.css's columns
   const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, track), ids = allTeams().map(t => t.id), lanes = {}, sections = [];
   const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team");
-  const folders = byFolder(over.teams.filter(t => !t.archived && listed.some(x => x.id === t.id))).map(g => g[0]).filter(Boolean);
+  const folders = byFolder(teamsOnly(over.teams).filter(t => !t.archived && listed.some(x => x.id === t.id))).map(g => g[0]).filter(Boolean);
   const sig = JSON.stringify([folders, listed.map(t => [t.id, teamName(t)])]);
   if (!(lvTeam.startsWith("f:") ? folders.includes(lvTeam.slice(2)) : listed.some(t => t.id === lvTeam))) lvTeam = "";  // gone from the page: all teams again
   if (pick.dataset.sig !== sig) {  // only when the teams change: a redraw would disturb an open list
     pick.dataset.sig = sig;
-    const option = (value, text) => h("option", { value, selected: value === lvTeam }, text), teamOptions = listed.map(t => option(t.id, teamName(t)));
-    pick.replaceChildren(option("", "All teams"), ...folders.length ? [h("optgroup", { label: "Folders" }, folders.map(f => option(`f:${f}`, f))), h("optgroup", { label: "Teams" }, teamOptions)] : teamOptions);
+    const option = (value, text) => h("option", { value, selected: value === lvTeam }, text), teamOptions = teamsOnly(listed).map(t => option(t.id, teamName(t)));
+    pick.replaceChildren(option("", "Everyone"), ...listed.filter(isAssistant).map(t => option(t.id, teamName(t))), ...folders.length ? [h("optgroup", { label: "Folders" }, folders.map(f => option(`f:${f}`, f))), h("optgroup", { label: "Teams" }, teamOptions)] : teamOptions);
   }
-  const folderOf = id => { const o = over.teams.find(x => x.id === id); return o && !o.archived && o.folder || ""; };
+  const folderOf = id => { const o = over.teams.find(x => x.id === id); return o && !o.archived && !isAssistant(o) && o.folder || ""; };
   const teams = listed.filter(t => !lvTeam || t.id === lvTeam || lvTeam === `f:${folderOf(t.id)}`).map(t => {
     const o = over.teams.find(x => x.id === t.id);
     return { t, o, list: t.members.map(m => {
@@ -538,7 +544,7 @@ function drawLive() {
   });
   let y = 28, shown = 0;  // the axis row; the heights are app.css's, for the arrows
   for (const { t, o, list } of teams) {
-    const on = r => lvOnly ? r.kind === lvOnly : lvAll || !["done", "idle"].includes(r.kind);
+    const own = isAssistant(t), on = r => lvOnly ? r.kind === lvOnly : own || lvAll || !["done", "idle"].includes(r.kind);  // the assistant's lane always shows
     const active = list.filter(on), idle = lvOnly ? [] : list.filter(r => !on(r)), open = lvOpen.has(t.id);
     if (lvOnly && !active.length) continue;
     const name = t.archived ? `${t.name} (archived)` : t.name;
@@ -547,9 +553,10 @@ function drawLive() {
       const n = list.filter(r => r.kind === k).length;
       return n ? [h("span", { class: "nw-n", title: `${n} ${k === "needs" ? (n === 1 ? "needs you" : "need you") : k}` }, st(k), String(n))] : [];
     });
-    const rows = [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: name }, lvName(name)), h("div", { class: "nw" }, h("span", {}, sums)),
+    const head = own && list.length ? "" : name;  // the assistant's lane says who: a heading is only for its cap or bad files
+    const rows = own && list.length && !note ? [] : [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: head }, lvName(head)), h("div", { class: "nw" }, h("span", {}, sums)),
       h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: `#/teams/${t.id}/settings`, "data-k": `cap:${t.id}` }, note))))];
-    y += 28;
+    y += 28 * rows.length;
     const lane = r => {
       const { m, s, kind } = r, state = kind === "answer" ? s.st : kind, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));
       const last = m.turns.at(-1)?.end, from = last ? X(last) : 0;
@@ -584,7 +591,7 @@ function drawLive() {
   const layer = h("div", { class: "lv-layer", "aria-hidden": "true" }, ticks, lvSvg("svg", { width: "100%", height: y }, lvSvg("g", { transform: "translate(6 0)" }, ...arrows)),
     h("span", { class: "lv-now", style: `left:${now}%` }));
   const count = teams.reduce((n, x) => n + x.list.length, 0);
-  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name", title: `${teams.length} team${teams.length === 1 ? "" : "s"}` }, `${shown === count ? "" : `${shown} of `}${count} member${count === 1 ? "" : "s"}`),
+  const axis = h("div", { class: "lv-row lv-axis" }, h("div", { class: "lv-name", title: `${teamsOnly(teams.map(x => x.t)).length} team${teamsOnly(teams.map(x => x.t)).length === 1 ? "" : "s"}` }, `${shown === count ? "" : `${shown} of `}${count} member${count === 1 ? "" : "s"}`),
     h("div", { class: "nw" }, el("b", "", `Now ${time(d.now, true)}`)), h("div", { class: "lv-track", "aria-hidden": "true" }, times));
   keepFocus($("lv-stuck"), () => $("lv-stuck").replaceChildren(...counts.flatMap((b, i) => i ? [el("span", "muted", "·"), b] : [b])));
   keepFocus($("lv-tl"), () => $("lv-tl").replaceChildren(sections.length ? h("div", { class: "lv-box" }, layer, axis, sections) : el("p", "empty", lvOnly ? "No members match." : "No teams yet.")));
@@ -639,7 +646,7 @@ function openTurn(t, m, u) {
   })().catch(e => { err.textContent = e.message; });
   const from = v.from && (t.members.find(x => x.name === v.from)?.display || v.from);
   box.replaceChildren(
-    h("h2", { id: "lv-h" }, `${t.name} / ${m.display}`),
+    h("h2", { id: "lv-h" }, [inTeam(t), m.display].filter(Boolean).join(" / ")),
     c.when,
     ...from ? [h("p", {}, "Asked by ", h("b", {}, from))] : [],
     ...v.text ? [h("p", { class: "lv-text" }, v.text)] : [], c.tok, err,

@@ -77,6 +77,10 @@ def chat_text():  # the chat's scripts (between rail.js and members.js), for a t
     return "\n".join((ROOT / f).read_text() for f in PAGE[PAGE.index("rail.js") + 1:PAGE.index("members.js")])
 
 
+def page_assistant(src):  # app.js: ASSISTANT and the two rules that show it as one member (a test that cuts a view's source needs them)
+    return src[src.index("const ASSISTANT = "):src.index("\n", src.index("const asstFirst = ")) + 1]
+
+
 def page_model_names(src):  # app.js: modelName, modelEntry, modelLabel, unsetModel, shownModel, modelChoices, modelOptions, effortChoices
     return src[src.index("// Model names come from"):src.index("const badge = ")]
 
