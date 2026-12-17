@@ -451,6 +451,46 @@ class Turn:
                                 "turns": int(not self.usages)}) + "\n")
         self.usages += 1
 
+    # ---------- its end
+
+    def finish(self, proc, digest):
+        """The CLI's output has ended. digest: of the instructions a Codex session was given, else None."""
+        record_files(self.name, self.m["workdir"], self.written, self.answer)
+        rc = proc.wait()
+        self.tell_needs()  # stopped or failed too: the line is in the status file, and the next turn won't see it change
+        unlink_safe(self.bgfile)
+        self.drop_live()
+        unlink_safe(self.pidfile)
+        if self.stopped():
+            return
+        if self.error or not self.done:
+            detail = self.error or f"see {path('logs', self.name + '.stderr')}"
+            self.log("coteam", f"turn failed (exit {rc}): {detail}", "error")
+            self.reply(f"(turn failed: {detail})")
+            return
+        if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
+            note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
+            self.log("coteam", note, "error")
+            self.reply(f"({note})")
+        self.remember(digest)
+
+    def remember(self, digest):
+        """What the next turn and the page need of this one, when it wasn't stopped and didn't fail."""
+        seen = transcript_model(self.m)
+        with contextlib.suppress(Err, OSError):  # as in on_limits
+            wins = codex_limits(self.m) if self.cli == "codex" else {}
+            if wins:
+                save_limits("codex", wins)
+        with edit_roster() as r:
+            if r[self.name].get("model") == self.m.get("model"):  # changed during the turn: `seen` is the old one's, and set_model cleared it
+                r[self.name]["last_model"] = seen
+            if self.window:
+                r[self.name]["window"] = self.window
+            if self.msg["from"] == "you" or self.name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
+                r[self.name]["suggestion"] = self.suggestion
+            if digest:
+                r[self.name]["context_hash"] = digest
+
 
 def start_cli(turn, cmd, env):
     """Start a turn's CLI and put it on record; it waits for its prompt."""
@@ -510,40 +550,7 @@ def run_turn(name, msg):
             continue
         for kind, value in events(e):
             getattr(turn, f"on_{kind}")(value)
-    record_files(name, turn.m["workdir"], turn.written, turn.answer)
-    rc = proc.wait()
-    turn.tell_needs()  # stopped or failed too: the line is in the status file, and the next turn won't see it change
-    unlink_safe(turn.bgfile)
-    turn.drop_draft()
-    for f in (turn.planfile, turn.tokensfile, turn.compactfile):
-        with contextlib.suppress(Err, OSError):
-            unlink_safe(f)
-    unlink_safe(turn.pidfile)
-    if turn.stopped():
-        return
-    if turn.error or not turn.done:
-        detail = turn.error or f"see {path('logs', name + '.stderr')}"
-        turn.log("coteam", f"turn failed (exit {rc}): {detail}", "error")
-        turn.reply(f"(turn failed: {detail})")
-        return
-    if rc:  # results already went out; whoever waits for a promised follow-up must not wait forever
-        note = f"process ended with exit {rc} after answering: any background work's follow-up won't come"
-        turn.log("coteam", note, "error")
-        turn.reply(f"({note})")
-    seen = transcript_model(turn.m)
-    with contextlib.suppress(Err, OSError):  # as above
-        wins = codex_limits(turn.m) if turn.cli == "codex" else {}
-        if wins:
-            save_limits("codex", wins)
-    with edit_roster() as r:
-        if r[name].get("model") == turn.m.get("model"):  # changed during the turn: `seen` is the old one's, and set_model cleared it
-            r[name]["last_model"] = seen
-        if turn.window:
-            r[name]["window"] = turn.window
-        if msg["from"] == "you" or name == "lead":  # a non-lead's guess after a member's message is what another member would say, not the human; the lead's is the human's reply to its report
-            r[name]["suggestion"] = turn.suggestion
-        if digest:
-            r[name]["context_hash"] = digest
+    turn.finish(proc, digest)
 
 
 def drain(name, kicked=None):

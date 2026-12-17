@@ -30,7 +30,7 @@ the rules, the map and what holds everywhere. **Before you change an area, read 
   (ids, tags, moves), `messages` (queues, replies), `plugins` (manifests, `plugins.json`), `plugin_run` (their
   programs, `run_group`), `plugin_turn` (what a turn and the feed use), `clis` (claude/codex command lines, event
   streams, session files), `usage` (the spend ledger), `artifacts` (files and links), `stop` (Stop, shutdown,
-  resume), `turns` (run_turn, drain), `schedules`, `teams` (use_team, new team, templates, archive), `appconfig`
+  resume), `turns` (run_turn, Turn, drain), `schedules`, `teams` (use_team, new team, templates, archive), `appconfig`
   (app settings, Keep awake), `logs` (a member's log for the page, pins), `views` (members, overview, Live),
   `server`. A module star-imports the layers below it; the few
   calls upward are function-local imports. The mutable globals (`ROOT`, `TEAM`, `HOME`, `CLAUDE_DIR`, `SELF`,

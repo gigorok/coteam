@@ -30,7 +30,7 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
 
 - Filing (automatic topics): a page message into a chat with open topics is filed by the member itself, in the turn that
   answers it, no extra call.
-- `run_turn` adds `TOPIC_NOTE` to the prompt (not the log) when the message is a plain one from the page (`from` you,
+- `build_prompt` adds `TOPIC_NOTE` to the prompt (not the log) when the message is a plain one from the page (`from` you,
   `page: true`, no `fixed` (a Reply or a choice answer: `/api/say {fixed: true}`; stays in its topic), not a slash
   command), has a queue id and the member has an open topic: the open topics' ids and names, where it was sent, and a
   request to begin the answer with `<topic>id</topic>` before any tool call if it clearly belongs to another one, else

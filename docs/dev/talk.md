@@ -18,7 +18,7 @@
   (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as `(quoted coteam:`
   (`unmark`, turns.py); the log keeps it as typed, and every other text goes through untouched.
 - Look only: `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
-  makes `run_turn` add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
+  makes the turn add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
   every command but `ls`, `teams`, `usage`, `templates`, `schedule ls` and a `settings` that sets nothing: an
   allow-list, so a new command is refused until added there.
 - A turn takes one queued message, so the limit never falls on another. It stops mistakes, not a member that means to
@@ -105,7 +105,7 @@
 - Memory, both ways and never the other's replies: the talker gets the last `CHAT` messages of the assistant's chat in
   `<chat>` with each question (`chat()`, `/api/log`, clipped, data); an order to the assistant and a look carry `said`
   (`Talk.talked`: the last `SAID` phrases heard before it and the orders sent between them), which `/api/say` keeps for
-  the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `run_turn` appends as `SAID_NOTE` after the plugin
+  the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin
   notes (prompt only, unmarked, never logged).
 
 ## One voice

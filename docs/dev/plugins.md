@@ -71,7 +71,7 @@
 
 - Turns: `/api/say` takes `plugins: {<id>: {<field>: <word>}}`; `page_say` keeps only plugins that are on and have a
   manifest `turn` part, only its fields and only words (`[A-Za-z0-9_-]{1,40}`; present means asked, anything else is
-  dropped, the message goes through) and writes them on the queue line as `plugins`; `run_turn` checks again (only a
+  dropped, the message goes through) and writes them on the queue line as `plugins`; `plugin_asks` (turns.py) checks again (only a
   `page: true` line from `you` of kind `msg`, not a slash command: members write queues) and adds each plugin's `note`
   (`{field}` from the manifest's texts, `*` any other word, `""` none; one pass over the note's own placeholders; over
   `NOTE_MAX` 4000 characters: no note) to the prompt, not the log, after the topic note.
