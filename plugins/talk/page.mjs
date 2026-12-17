@@ -278,6 +278,8 @@ export default function (coteam) {
     try {
       const r = await ask(s, "say", { text, ...on, order, read });
       if (r?.kept && s.said?.line === said) s.said = null;  // it was about the order: what comes next isn't more of it
+      // no yes after all: what is added still goes with it, and until then nothing is posted for it
+      else if (r?.asked && turn === s.turn) s.said ||= { text, order: undefined, line: said, on };
       if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.kept ? "Not sent yet: Talk asks again. Say “yes” or “да” after it, or press Send."
         : "Order not sent: it was dropped.");
     } catch (e) {
@@ -361,6 +363,9 @@ export default function (coteam) {
     const who = it.member_name ? `${it.member_name} in ${it.team_name || it.team}:`
       : !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
     if (it.order) { it.order.say = it.say; setOrder(s, it.order); }
+    if (it.passed) {  // gone to the assistant with no read-back: the words that went, and what was heard
+      line("sys", "", `Sent to ${whom(it.passed)}:`); line("words", "", it.passed.text); line("heard", "", `Heard: ${it.passed.heard}`);
+    }
     if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
     if (it.error) {

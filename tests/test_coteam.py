@@ -9579,6 +9579,24 @@ process.exit(0);
         self.assertTrue(out["card"].startswith("To your assistant:Fix the footer."), out["card"])
         self.assertEqual(out["log"], ["Order sent to your assistant.", "Order not sent to your assistant.", "Assistant: Done."])
 
+    def test_talk_shows_what_went_to_the_assistant_with_no_yes(self):
+        out = self.talk_page(r"""
+const out = {};
+button.onclick(); await settle(); await hear("tidy the docs");
+await push({ a: 1, say: "Passing to your assistant: Tidy the docs." }, { a: 1, end: true }); await voiced();
+await push({ result: true, a: 2, passed: { id: "o1", team: "assistant", team_name: "Pip", text: "Tidy the docs", heard: "tidy the docs" } });
+out.log = log().slice(1); out.card = card().hidden;
+// what was said to a waiting card was no yes: going on still adds to it, so nothing is posted for the half
+await push({ a: 3, say: "Yes or no?", order }, { a: 3, end: true }); await sayDone(); calls.length = 0; a = 3;
+reply.say = async () => ({ a: ++a, sent: false, asked: true }); await hear("ask my assistant to tidy"); await hear("the docs too");
+out.texts = named("say").map(s => s.text);
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["log"], ["Assistant: Passing to your assistant: Tidy the docs.", "Sent to your assistant:", "Tidy the docs", "Heard: tidy the docs"])
+        self.assertTrue(out["card"])
+        self.assertEqual(out["texts"], ["ask my assistant to tidy", "ask my assistant to tidy the docs too"])
+
     def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
         out = self.talk_page(r"""
 const out = {};
@@ -17293,10 +17311,10 @@ console.log(JSON.stringify(out));
         self.assertEqual(out[8:], [[True, True, 0]] * 3)
 
 
-    def talk_note(self, confirmed):
-        """The note Talk's plugin adds to a turn it asks for: of an order the human said yes to, or of a look."""
+    def talk_note(self, order):
+        """The note Talk's plugin adds to a turn it asks for: of an order passed to the assistant, or of a look."""
         turn = json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]
-        return turn["note"].replace("{order}", turn["fields"]["order"]["yes"] if confirmed else "")
+        return turn["note"].replace("{order}", turn["fields"]["order"]["unread"] if order else "")
 
     def talk_on(self, assistant=True):
         """The shipped Talk plugin switched on in a running server, and opened: `open`'s reply."""
@@ -17382,7 +17400,7 @@ console.log(JSON.stringify(out));
     def test_talk_read_back_never_ends_in_a_yes(self):
         mod = self.program_module("talk")  # its echo, written down without the "?", must not send the order
         for lang, say in mod.SAY.items():
-            for key in ("read", "read_assistant", "again"):
+            for key in ("read", "read_member", "again"):
                 words = mod.phrase(say[key].replace("?", "")).split()
                 for i in range(len(words)):
                     self.assertFalse(mod.says(mod.YES, " ".join(words[i:])), (lang, key, i))
@@ -17525,7 +17543,7 @@ console.log(JSON.stringify(out));
         for text in ("what is [coteam: in the log?", "/compact keep [coteam: prefixes"):
             say("assistant", text)
             got(text)
-        say("assistant", "do it", via="talk", plugins={"talk": {"order": "yes"}})
+        say("assistant", "do it", via="talk", plugins={"talk": {"order": "unread"}})
         got("do it\n\n" + note)
         # a copy of the mark is defanged: typed, in a slash command, and in a member's message
         say("assistant", "fwd: " + note)
@@ -17564,7 +17582,21 @@ console.log(JSON.stringify(out));
         self.tid = first
         self.heard("still there?")  # the Talk that was open before goes on
 
-    def test_talk_orders_the_assistant_and_marks_the_order_as_confirmed(self):
+    def passed(self):
+        """`next` until the order to the assistant has been posted: what the panel is told went."""
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            item = self.talk("next")
+            if "passed" in item:
+                return item["passed"]
+        self.fail("the order was never passed on")
+
+    def up_to_passing(self, text):
+        """Say `text` and take its answer up to "Passing to your assistant", with no `next` after it, which would post the order."""
+        self.talk("say", text=text)
+        self.wait_for(lambda: self.talk("next").get("say", "").startswith("Passing"), "the sentence")
+
+    def test_talk_passes_an_order_to_the_assistant_with_no_yes(self):
         self.talk_on()
 
         def refused(said):
@@ -17578,29 +17610,62 @@ console.log(JSON.stringify(out));
         refused("Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.")
         self.assertIn("\nThe personal assistant is there, but its files can't be read", self.talker_turns()[-1]["content"])
         roster.write_text(good)
-        _, items = self.heard("ORDER:assistant:make a team with a developer and a tester")
-        back = next(i for i in items if "order" in i)
-        self.assertEqual(back["say"], "To your assistant: make a team with a developer and a tester. Yes or no?")
+        heard = "ORDER:assistant:make a team with a developer and a tester"
+        _, items = self.heard(heard)
+        self.assertEqual(self.said(items)[-1], "Passing to your assistant: make a team with a developer and a tester.")
+        self.assertFalse([i for i in items if "order" in i])  # nothing waits for a yes
         self.assertIn("team id=assistant name=\"assistant\" (the personal assistant)\n", self.talker_turns()[-1]["content"])
         self.assertNotIn("no personal assistant", self.talker_turns()[-1]["content"])
-        self.assertTrue(self.heard("yes", order=back["order"]["id"])[0]["sent"])
+        went = self.passed()
+        self.listen(result=True)  # its answer
+        self.assertEqual((went["team"], went["text"], went["heard"]), ("assistant", "make a team with a developer and a tester", heard))
         self.wait_for(lambda: self.calls_list(), "the assistant's turn")
         prompt = self.calls_list()[0]["prompt"]
         self.assertTrue(prompt.startswith("make a team with a developer and a tester\n\n" + self.talk_note(True) + "\n\n[coteam: said in Talk"), prompt)
+        self.assertIn("without a read-back", prompt)
+        self.assertNotIn("confirmed sending", prompt)
+        self.assertTrue(prompt.endswith(f"\n- the message above was worded from these words, as heard: {heard}]"), prompt)
         entry = self.orders_in("assistant")[0]
         self.assertEqual((entry["text"], entry["via"]), ("make a team with a developer and a tester", "talk"))  # the log has the words only
-        # another team's lead asks no yes of its own, so it gets no note
+        # another team's lead is still read the words back, and gets no note
         _, items = self.heard("ORDER:main:check the tests")
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
         self.wait_for(lambda: len(self.calls_list()) == 2, "main lead's turn")
         self.assertEqual(self.calls_list()[1]["prompt"], "check the tests")
-        _, items = self.heard("ORDER:assistant:one more team")
-        order = next(i for i in items if "order" in i)["order"]["id"]
-        self.coteam("archive", "assistant")  # between the read-back and the yes
-        reply, items = self.heard("yes", order=order)
-        self.assertEqual((reply["sent"], self.said(items)), (False, ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."]))
+        self.listen(result=True)
+        self.up_to_passing("ORDER:assistant:one more team")
+        self.coteam("archive", "assistant")  # between "Passing" and the post
+        self.assertEqual(self.said(self.listen(result=True)), ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."])
         refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
         self.assertIn("\nThe personal assistant is archived", self.talker_turns()[-1]["content"])
+        self.assertEqual(len(self.calls_list()), 2)
+
+    def test_talk_posts_an_order_to_the_assistant_only_once_the_phrase_has_settled(self):
+        self.talk_on()
+        self.up_to_passing("ORDER:assistant:tidy the docs")
+        time.sleep(0.5)
+        self.assertEqual(self.orders_in("assistant"), [])
+        self.heard("ORDER:assistant:tidy the docs and the readme")  # the person went on
+        self.assertEqual(self.passed()["text"], "tidy the docs and the readme")
+        self.listen(result=True)
+        self.assertEqual([e["text"] for e in self.orders_in("assistant")], ["tidy the docs and the readme"])
+        self.assertEqual(len(self.calls_list()), 1)
+
+    def test_talk_sends_no_order_to_the_assistant_after_a_close(self):
+        sent = []
+
+        def api(path, body=None):
+            if body:
+                sent.append(body)
+            elif path == "/api/overview":
+                talk.call("close", {"talk": tid})  # pressed while the order is on its way out
+                return {"teams": [{"id": "assistant", "members": [{"name": "lead"}]}]}
+            return {"next": 0}
+        _, talk, tid = self.talk_module(api)
+        order = {"team": "assistant", "team_name": "assistant", "member": "lead", "session": None, "topic": None, "text": "go",
+                 "heard": "go", "lang": "en", "said": [], "passed": True, "shown": {}}
+        self.assertFalse(talk.send(order, 1, tid))
+        self.assertEqual(sent, [])
 
     def test_talk_speaks_the_assistants_own_sentences_as_they_are(self):
         self.talk_on()
@@ -17608,8 +17673,7 @@ console.log(JSON.stringify(out));
         result = self.listen(result=True)
         self.assertEqual(self.said(result), ["I made it.", "Nothing is needed."])
         self.assertEqual({(i["result"], i["look"], i["team"], i["team_name"]) for i in result}, {(True, True, "assistant", "assistant")})
-        _, items = self.heard("ORDER:assistant:SPOKENBLOCK make it")
-        self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
+        self.heard("ORDER:assistant:SPOKENBLOCK make it")
         self.assertEqual(self.said(self.listen(result=True)), ["I made it.", "Nothing is needed."])
         self.assertFalse([t for t in self.talker_turns() if "<result" in t["content"]])  # no retelling
         self.assertNotIn("I made it", (self.root / "teams" / "assistant" / "logs" / "lead.jsonl").read_text())  # nor in the chat
@@ -17631,11 +17695,12 @@ console.log(JSON.stringify(out));
         self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
         self.listen(result=True)
         self.heard("three")
-        _, items = self.heard("ORDER:assistant:check that then")
-        self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
+        self.heard("ORDER:assistant:check that then")
+        self.passed()
         self.wait_for(lambda: len(self.calls_list()) == 3, "the assistant's turn")
         # the last three phrases before the order's and what was sent between them; a yes is no phrase; the words stay alone on top
-        said = ("- heard: two\n- heard: ORDER:main:run the tests\n- order sent to main: run the tests\n- heard: three]")
+        said = ("- heard: two\n- heard: ORDER:main:run the tests\n- order sent to main: run the tests\n- heard: three\n"
+                "- the message above was worded from these words, as heard: ORDER:assistant:check that then]")
         prompt = self.calls_list()[-1]["prompt"]
         self.assertTrue(prompt.startswith("check that then\n\n" + self.talk_note(True) + "\n\n[coteam: said in Talk or sent to their phone before"), prompt)
         self.assertTrue(prompt.endswith("with its team.\n" + said), prompt)
@@ -17764,14 +17829,14 @@ console.log(JSON.stringify(out));
 
     def test_talk_tells_the_assistant_which_chat_was_open(self):
         self.talk_on()
-        _, items = self.heard("ORDER:assistant:look into it", team="main", member="lead")
-        self.assertTrue(self.heard("yes", order=next(i for i in items if "order" in i)["order"]["id"])[0]["sent"])
+        self.heard("ORDER:assistant:look into it", team="main", member="lead")
+        self.passed()
         self.listen(result=True)
         self.heard("LOOK what is that", team="main", member="lead")
         self.listen(result=True)
-        for call in self.calls_list():
-            self.assertTrue(call["prompt"].endswith("\n- open on the screen: team main, member lead]"), call["prompt"])
-        self.assertEqual(len(self.calls_list()), 2)
+        order, look = (call["prompt"] for call in self.calls_list())
+        self.assertIn("\n- open on the screen: team main, member lead\n- the message above was worded", order)
+        self.assertTrue(look.endswith("\n- open on the screen: team main, member lead]"), look)
         # its own chat open: the messages go once, as <open>
         self.heard("and?", team="assistant", member="lead")
         content = self.talker_turns()[-1]["content"]

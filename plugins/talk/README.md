@@ -25,7 +25,8 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - To cut an answer short, speak (louder than the loudspeakers, for about a third of a second), or press **Stop and listen** or Escape. If Talk
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something across teams or a plan, and Talk offers to
-  pass it to the assistant: "To your assistant: … Yes or no?".
+  passes it to the assistant at once: "Passing to your assistant: …". There is no yes to say; the assistant still shows you a new team,
+  and a new order to a team, and waits for your yes in its chat.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the panel shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
@@ -37,7 +38,9 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
   answer to the order is told; of a lead, what it answers from then on.
 - It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
-- An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
+- **What is for your assistant isn't read back.** Talk says what it passes on, and the panel then shows the words that went and what was
+  heard. Go on speaking while it says them, and your whole sentence takes their place; once it has said them, they are sent.
+- An order to a team's lead or a member shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
   A yes is “да”, “да, отправляй”, “согласен”, “подтверждаю”, “yes”, “send it” and the like, with nothing else in it.
 - A yes that comes at the wrong moment or isn't clear loses nothing: one begun over the reading, even over its last word, or so close
   after it that the mic heard no quiet first, or “да, согласен, отправь это уже”, “хорошо”, “да?”. Nothing is sent, the order stays, and
@@ -61,7 +64,8 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   Where it says it has a tool anyway, it is ended and not used.
 - It has two ways out, an order and a look. An **order** is words for one team's lead (the assistant is the lead of the team `assistant`), or
   for the member whose chat is open (code checks that it is that one). Only an answer to something you said can make one (never the telling of a
-  result), one at a time, only for a live team. The exact words are read back to you; only a clear yes or the Send button sends them.
+  result), one at a time, only for a live team. To a team's lead or a member the exact words are read back to you; only a clear yes or
+  the Send button sends them. To the assistant they go with no yes (below).
   A clear yes is a whole phrase made of yes words (`да`, `ага`, `угу`, `конечно`, `давай`, `давайте`, `отправляй`, `отправляйте`,
   `отправь`, `отправьте`, `отправить`, `отправляем`, `подтверждаю`, `yes`, `yeah`, `yep`, `sure`, `ok`, `okay`, `ок`, `окей`, `send`,
   `confirm`) and, if you like, `ну`, `пожалуйста`, `it`, `please`: "Ну да.", "Yes, send it." One other word, a "не" or "no", a question
@@ -69,17 +73,22 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
   heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
   order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
+- An **order to the assistant** takes no yes either: its words, the model's, are said ("Passing to your assistant: …") and posted as a
+  look is, below. Code still holds that it comes only from an answer to something you said, one at a time, as printable words of at most
+  500 characters that aren't a command. **That the words are what you said, and not something the talker read in a chat or a status, is
+  up to its instructions alone**, where before your yes was the guard. The assistant is told the words weren't read back, and by its own
+  instructions asks before it sends a team a new order or does what is hard to undo.
 - A look goes **once the phrase has settled**: "Let me look" (or that your question waits) is said first, and the look is posted when the
   page's following `next` comes, once it can be heard (15 s at most for a slow voice). Go on speaking before that, and the whole sentence takes its place: the assistant gets one question.
 - A look's turn is **look only**: the assistant is told to read and search, change nothing and run no tests, and `coteam` refuses every command
   in that turn that sends, creates or changes something. The rest is its word: it still has its shell and file tools, with the rights of the
   team (the assistant's sandbox is off).
-- Whom it is for gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose lead or member is a new one by
+- A team's lead or member gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose lead or member is a new one by
   then (archived and restored, or made anew under the same id) is not sent.
-- An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): you heard or saw
-  these exact words read back and confirmed them. So it doesn't ask you again for what the order says, such as before it creates a team and
-  sends its new lead the work.
-- **What the assistant is told of the talk:** with an order or a look, your last three phrases before it and the orders sent meanwhile (not
+- An order to the assistant also carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): passed on by voice
+  without a read-back, so it may be misheard; the phrase as heard goes with it, as data. So it does its own work at once, takes it as your
+  answer where it or a team had asked, and asks where the words don't fit.
+- **What the assistant is told of the talk:** with an order to it or a look, your last three phrases before it and the orders sent meanwhile (not
   what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
   them. Small talk you never followed up doesn't reach it.
 - **What the talker is told of the chats:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
@@ -90,7 +99,8 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
   plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
   other leads' are.
-- A member's answer is data to it. It can make the talker say something untrue; it can't make it send anything you did not see or hear and confirm.
+- A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything you did not see or
+  hear and confirm. To the assistant there is no confirmation: see above.
 - The talk itself is saved nowhere. Orders, looks and answers are in the chats of those they went to (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
@@ -101,7 +111,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | Call | Args | Reply |
 |---|---|---|
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
-| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?}` | `{"a": n, "sent"?: bool, "kept"?: true}` |
+| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?}` | `{"a": n, "sent"?: bool, "kept"?: true, "asked"?: true}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `words` | `{"talk", "team"?, "member"?, "topic"?}` | `{"words": "a, b, c"}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -132,11 +142,13 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   was sent and the order still waits, because the phrase was close to a yes (`YES` or `AGREE` words and nothing that changes it) but
   can't count: no `order` with it, or not a clean yes. The next items are its question again, with the same `order` (show the card anew):
   `"Отправить или нет?"` / `"Send it or not?"` once any `say` has carried `read` for it, else the whole read-back. Its two minutes start
-  anew with that question. Every other phrase that isn't the yes ends the order.
+  anew with that question. Every other phrase that isn't the yes ends the order; `asked`: it went on as a question, so what the person
+  adds before a voice answers it goes with it, as for any phrase (it may lead to an order to the assistant, which waits for no yes).
 - **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
-  **The `next` after the one that gave a look's sentence posts the look**, so don't call it while the person goes on with what they just
-  said: a newer `say` then drops the unposted look. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
+  **The `next` after the one that gave a look's sentence posts the look**, and the same goes for an order to the assistant and its
+  "Passing to your assistant: …", so don't call it while the person goes on with what they just said: a newer `say` then drops the
+  unposted one. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
   for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
   result with `"look": true`.
 - **`close`**: when the panel closes. The talker ends; what a lead answers later waits in its chat.
@@ -149,11 +161,12 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
 | `{"looking": "<ISO time, UTC>"}` | nothing yet, and a look is out: since then (the oldest one, if several) |
 | `{"a", "say": "…"}` | one sentence: show it and speak it |
 | `{"a", "say": "…", "order": {"id", "team", "team_name", "text", "heard", "member"?, "member_name"?, "topic_name"?}}` | the read-back (an `end` follows; then listen for the yes): show `text` (exactly what will be sent) and whom it goes to, with Send and Don't send, and speak `say`. `heard` is what the order was made from, to show beside it; it is not sent. `member`, `member_name`: only where it goes to a member who isn't the lead. `topic_name`: only where it goes into a topic; show it with whom. Keep `id` for `say`/`order` |
+| `{"a", "result": true, "passed": {"id", "team": "assistant", "team_name", "text", "heard", "topic_name"?}}` | coteam has taken an order to the assistant: show `text` (exactly what went) and `heard` |
 | `{"a", "say": "…", "done": "<order id>"}` | that order was dropped on its own (no answer in two minutes) |
 | `{"a", "error": "…"}` | Talk's model failed or hung: show it (and speak it if you like). The next `say` starts a new one |
 | `{"a", "end": true}` | answer `a` is finished: listen again |
 | any of these with `"result": true, "team": "<id>", "team_name": "…"` | a lead's answer being told, not an answer to you; with `"member_name"`, a member's to the order it was given |
-| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted |
+| a result with `"look": true` too | it answers a look (with its answer, or a changed `Needs you:` line); also what Talk says when a look got neither (stopped, failed, removed from the queue) or couldn't be posted; also what it says when an order to the assistant couldn't be posted |
 
 - Every `next` reply, whatever else it holds, has `looking` while a look is out, and no such field otherwise. It changes only with a `next`
   reply, so it can be up to 25 s late when `next` isn't being called.

@@ -1,11 +1,11 @@
 {
   "api": 1,
   "name": "Talk",
-  "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. It orders a lead, or the member whose chat is open, only after your yes to the words it reads back. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
+  "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. An order waits for your yes to the words it reads back; one to your assistant goes at once. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
   "run": true,
   "turn": {
     "note": "{order}[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
-    "fields": {"order": {"yes": "[coteam: sent by Talk. These exact words were read back to the human, who confirmed sending them.]\n\n"}},
+    "fields": {"order": {"unread": "[coteam: sent by Talk. Passed on by voice without a read-back, so it may be misheard; what was heard is in the note of what was said, below.]\n\n"}},
     "cut": "spoken"
   },
   "events": ["answer", "needs"],

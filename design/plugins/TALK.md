@@ -3,7 +3,7 @@
 Nothing here is built yet. Base: main at 0e9ebe4. The plugin contract is in [PLAN.md](PLAN.md), section 2.
 
 **In short.** You speak; a small fast model (Haiku) answers at once from what coteam already knows. Real work goes to a team's lead, after the order
-was read back and you said yes; when the lead answers, the talker tells you. Hearing (Whisper) and speaking (Silero) stay on this Mac;
+was read back and you said yes (to the personal assistant at once, marked as not read back); when the lead answers, the talker tells you. Hearing (Whisper) and speaking (Silero) stay on this Mac;
 only text goes to Claude, through the same Claude Code login the members use.
 
 ## 1. Measured
@@ -68,6 +68,10 @@ as a staying program's has; the two then talk over a private socket there (0.025
 3. **It answers** in one to three short sentences, spoken as each is finished, or says that it doesn't know.
 4. **An order** is a tag at the end of its answer, with the team and the words. The program takes it only from a turn that your voice started, one at a time, for a live team's lead.
    It reads **the words it will send** aloud: "To the lead of Website: check why the tests fail. Yes or no?"
+   - **Except to the personal assistant** (the human's decision, after real use): no read-back and no yes. "Passing to your assistant: …",
+     posted once the phrase has settled, as a look is; the assistant is told it may be misheard and gets the phrase as heard. There code
+     can't tell the talker's words from ones it read in a chat or status: its instructions do, and the assistant's own ask before a
+     team gets a new order.
    - Code, not the model, looks for the yes: the whole next phrase must be one of a short list ("да", "отправляй", "yes", "send"), or you press Send. A phrase that is near a yes but can't count (too early, "да, согласен, отправь это уже") sends nothing and Talk asks again;
      anything else, also Whisper's inventions out of noise, drops the order, and it says so.
    - It goes through `/api/say` with `via: "talk"`, so the lead's chat marks it, with what Whisper heard below it. Then: "Passed on, I'll tell you."
@@ -78,7 +82,7 @@ as a staying program's has; the two then talk over a private socket there (0.025
 
 **What the talker may not do.** Claude Code runs with `--tools ""`, no MCP, no settings, hooks or slash commands, no saved session, in an empty folder (checked: it lists no tools). It can't read files, run
 anything, hire, stop a turn or change settings; its only way out is the order above. Members' text goes in marked as data, with `<` escaped, so it can't close the mark. What can still happen: a member's
-answer makes the talker say something untrue. It can't make it send anything that you did not hear and confirm.
+answer makes the talker say something untrue. It can't make it send a team anything that you did not hear and confirm (the assistant: see 4).
 
 **Cost.** Claude Code's own figure: 0.0025 $ for ten questions. By that, an hour with two questions a minute is about 0.04 $, more with more teams; on a subscription it counts towards the plan's limits (how much: not
 measured). The work handed to the leads costs what it costs today. Each spoken result is one more question.
