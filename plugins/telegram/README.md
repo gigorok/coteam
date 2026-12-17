@@ -48,8 +48,9 @@ comes back as a normal message.
 - **👀 on your message** means coteam has it. Not that the assistant has read it: a busy one takes it next, and over its spend cap keeps it
   until the cap is raised. **No 👀 doesn't always mean it wasn't sent** (the mark is tried once): look in the assistant's chat before you send
   it again.
-- **To answer a team's question, just write** (`yes, merge`). The teams' needs you got since you last wrote (at most 5) go to the assistant
-  with your next message, as data beside your words, and if you use Telegram's Reply on one of the bot's messages, that message goes too. The
+- **To answer a team's question, just write** (`yes, merge`). With your next message the assistant gets, as data beside your words, what
+  teams needed from you since you last wrote: the latest of each team, of at most 5 teams, and only what reached your phone before you
+  wrote. If you use Telegram's Reply on one of the bot's messages, that message goes too. The
   assistant sends your answer to that team's lead without asking again, and asks first where it isn't clear which question you mean. A new
   order it still shows you first. After a restart of coteam it has only the teams' status files to go by.
 - **Plain text only.** For a photo, voice, sticker, file or a message with formatting only Telegram's rich editor makes, the bot answers

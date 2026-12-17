@@ -11,6 +11,7 @@ import errno
 import fcntl
 import io
 import importlib.util
+import itertools
 import select
 import signal
 import socket
@@ -280,6 +281,7 @@ class FakeTelegram:
         self.calls, self.sent, self.answers, self.updates, self.items = [], [], [], [], []  # calls: (method, params, token, time)
         self.says, self.say_answers = [], []  # what was taken by /api/say; answers to give first, None: the connection drops
         self.polled = self.redirected = 0
+        self.ids = itertools.count(100)  # one chat numbers both sides' messages; an update's id is its message's here
         self.other = {}  # answers of the other methods
         self.slow, self.closed = False, threading.Event()
         self.hang = ""  # a method that is not answered
@@ -338,7 +340,7 @@ class FakeTelegram:
                     result = True
                     if method == "sendMessage":
                         fake.sent.append(params)
-                        result = {}
+                        result = {"message_id": next(fake.ids)}
                     return self.reply(200, {"ok": True, "result": result})
                 self.reply(*answer, headers=[("Location", "/elsewhere")] if answer[0] == 302 else [])
 
@@ -355,7 +357,7 @@ class FakeTelegram:
 
     def write(self, text=None, thread=None, user=42, chat=None, group=False, age=0, key="message", **more):
         """A message written to the bot, as getUpdates gives it. Returns its id (the update's and the message's)."""
-        n = self.updates[-1]["update_id"] + 1 if self.updates else 100
+        n = next(self.ids)
         message = {"message_id": n, "date": int(time.time()) - age, "chat": {"id": chat or user, "type": "group" if group else "private"},
                    "from": {"id": user, "first_name": "Ann"}, **({} if text is None else {"text": text}), **({"message_thread_id": thread} if thread else {}), **more}
         self.updates.append({"update_id": n, key: message})
@@ -11679,35 +11681,62 @@ exec(compile(code, "silero", "exec"), {})
         data = self.root / "tg-data"
         p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
         self.wait_for(lambda: tg.polled > 1 and (data / "offset").is_file(), "started")
-        for n in range(6):
-            tg.add("needs", f"question {n}", team="web")
-        tg.add("needs", "its own")
-        tg.add("answer", "done", team="web")
-        self.wait_for(lambda: len(tg.sent) == 7, "sent")
-        self.assertEqual([x["text"] for x in tg.sent[5:]], ["Web needs you: question 5", "Needs you: its own"])
-        need = [f"team web (Web) needs you: question {n}" for n in range(1, 6)]  # the last five of the others'
+        def need(*items):
+            """Each (team, text) as a need, waited until it was sent."""
+            n = len(tg.method("sendMessage"))
+            for team, text in items:
+                tg.add("needs", text, team=team)
+            self.wait_for(lambda: len(tg.method("sendMessage")) == n + len(items), "sent")
+
+        def line(team, text):
+            return f"team {team} ({team.title()}) needs you: {text}"
 
         def write(text, **more):
             """The `said` of what was posted for it: None for a post without, [] for no post."""
             del tg.says[:]
-            n = tg.write(text, **{"user": 42, **more})
+            n = next(tg.ids)
+            tg.updates.append({"update_id": n, "message": {"message_id": n, "date": int(time.time()), "chat": {"id": 42, "type": "private"},
+                                                           "from": {"id": 42}, "text": text, **more}})
             self.wait_for(lambda: json.loads((data / "offset").read_text())["next"] == n + 1, text)
             return [x.get("said") for x in tg.says]
 
         def quoting(who):
             return {"message_id": 1, "from": {"id": who}, "text": "Web needs you: question 0"}
 
-        self.assertEqual(write("do it", user=7), [])  # someone else's takes nothing
+        # the latest of each team, the last 5 teams; the assistant's own need and another team's answer are not taken along
+        need(*[(t, "q") for t in "abcdef"], *[("b", f"again {n}") for n in range(5)])
+        need(("assistant", "its own"))
+        tg.add("answer", "done", team="web")
+        last5 = [line(t, "q") for t in "cdef"] + [line("b", "again 4")]
+        self.assertEqual(write("do it", chat={"id": 7, "type": "private"}), [])  # someone else's takes nothing
         self.assertEqual(write("/compact"), [None])  # nor does a command
         tg.say_answers = [(400, {"error": "no"})]
         self.assertEqual(write("yes"), [])  # not taken by coteam: they stay
         quote = "they are replying to this message of yours: Web needs you: question 0"
-        self.assertEqual(write("yes, merge", reply_to_message=quoting(123)), [need + [quote]])
-        self.assertEqual(write("and again"), [None])
+        self.assertEqual(write("yes, merge", reply_to_message=quoting(123)), [last5 + [quote]])
+        from coteam_lib.messages import said_lines
+        self.assertEqual(said_lines(last5 + [quote]), last5 + [quote])  # coteam keeps them all
+        self.assertEqual(write("and again"), [None])  # the older ones of those teams went with it
         self.assertEqual(write("no", reply_to_message=quoting(123)), [[quote]])
         self.assertEqual(write("my own", reply_to_message=quoting(42)), [None])  # only a message of the bot's is quoted
-        from coteam_lib.messages import said_lines
-        self.assertEqual(said_lines(need + [quote]), need + [quote])  # coteam keeps them all
+
+        # a "yes" that waited in Telegram answers only what was on the phone when it was written, and drops only that
+        need(("web", "merge?"))
+        written = next(tg.ids)
+        need(("web", "merge?"), ("web", "delete?"))
+        self.assertEqual(write("yes", message_id=written), [[line("web", "merge?")]])
+        self.assertEqual(write("yes"), [[line("web", "delete?")]])
+        need(("web", "merge?"))
+        written = next(tg.ids)
+        need(("web", "merge?"))  # the same words again, after it was written
+        self.assertEqual(write("yes", message_id=written), [[line("web", "merge?")]])
+        self.assertEqual(write("and that"), [[line("web", "merge?")]])
+
+        # what Telegram refused never reached the phone, and without its id there is no telling when it did: neither goes along
+        tg.answers = [(400, {"ok": False, "description": "Bad Request: no"}), (200, {"ok": True, "result": True})]
+        need(("ops", "refused"), ("ops", "no id"))
+        need(("web", "arrived"))
+        self.assertEqual(write("yes"), [[line("web", "arrived")]])
         self.stop_program(p)
 
     def test_the_telegram_program_keeps_reading_what_you_write(self):
@@ -11922,7 +11951,7 @@ exec(compile(code, "silero", "exec"), {})
         self.assertEqual((m.hold(m.Failed(429, "no", 7), 40), said[-1]), (40, "Telegram asks to wait 7 s"))  # the growing wait is left as it was
         del said[:]
         with unittest.mock.patch.object(m, "call", side_effect=[m.Failed(429, "no", 7), None]):
-            self.assertTrue(m.send(self.TG_TOKEN, 42, "x"))
+            self.assertEqual(m.send(self.TG_TOKEN, 42, "x"), 0)  # taken, with no id to go by
         self.assertEqual(said, ["Telegram asks to wait 7 s", "Telegram takes messages again."])  # the page's last line isn't left waiting
         for code in (401, 404):
             with self.assertRaises(Parked):

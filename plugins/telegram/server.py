@@ -35,9 +35,10 @@ NO_ASSISTANT = {
     f"no team named {ASSISTANT} ": "Not sent: there is no assistant yet, so press Set up assistant on coteam's Teams page and send it again.",
     f"team {ASSISTANT} is archived": "Not sent: your assistant is archived, so press Restore for it on coteam's Teams page and send it again.",
 }
-# The other teams' needs sent since the human last wrote, which go with what they write next, so the assistant knows what a "yes"
-# answers. shortcut: kept in memory; after a restart the assistant has the teams' status files
-asked = collections.deque(maxlen=5)
+# The other teams' needs that reached the phone since the human last wrote, as (Telegram's message id, team, line), which go with what
+# they write next, so the assistant knows what a "yes" answers. shortcut: kept in memory, after a restart the assistant has the teams'
+# status files; 50 notices of one team push the others out
+asked = collections.deque(maxlen=50)
 SLASH = re.compile(r"/[\w:-]+(\s|$)")  # as coteam knows a slash command: it takes nothing along
 ONLY_TEXT = "Only plain text can be sent to coteam for now."
 TOO_OLD = "Too old, so it was not sent to the assistant. Send it again."
@@ -290,24 +291,26 @@ def topics_off(token):
 
 
 def send(token, chat, text, too_old=lambda: False, reply_to=None):
-    """One message, tried until Telegram takes or refuses it; False if it grew too old while waiting."""
+    """One message, tried until Telegram takes or refuses it. Returns Telegram's id of it; 0 if there is none (refused, so left out,
+    or an answer without one); None if it grew too old while waiting."""
     delay, held = 0, False
     params = {"chat_id": chat, "text": fit(text), "link_preview_options": {"is_disabled": True}}
     if reply_to:
         params["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
     while not too_old():
         try:
-            call(token, "sendMessage", params, 30)
+            sent = call(token, "sendMessage", params, 30)
         except Failed as e:
             if refused(e):
                 say(f"Telegram refused a message, so it is left out: {e.why}")
-                return True
+                return 0
             delay, held = hold(e, delay), True
             continue
         if held:
             say("Telegram takes messages again.")
-        return True
-    return False
+        n = sent.get("message_id") if isinstance(sent, dict) else None
+        return n if isinstance(n, int) else 0
+    return None
 
 
 def feed(url, after=None):
@@ -367,7 +370,13 @@ def take(token, chat, url, msg, taken):
     if (text.split() or [""])[0].split("@")[0] == "/start":
         answer(HELLO)
     else:
-        given = [] if SLASH.match(text) else list(asked)
+        # only what was on the phone when this was written: it may have waited in Telegram
+        older = [] if SLASH.match(text) else [x for x in list(asked) if x[0] < msg["message_id"]]
+        latest = {}
+        for _, team, line in older:
+            latest.pop(team, None)  # so the order is of each team's latest
+            latest[team] = line
+        given = list(latest.values())[-5:]
         quoted = msg.get("reply_to_message") or {}
         mine = str((quoted.get("from") or {}).get("id")) == token.split(":")[0] and isinstance(quoted.get("text"), str)
         # the quote last: coteam keeps the last lines
@@ -375,9 +384,9 @@ def take(token, chat, url, msg, taken):
         if why:
             answer(why)  # the place is saved after this: stopped before, the message is tried again, not lost without a word
         else:
-            for line in given:
+            for x in older:
                 with contextlib.suppress(ValueError):  # pushed out meanwhile
-                    asked.remove(line)
+                    asked.remove(x)
             taken()
             try:  # the sign that coteam has it; tried once
                 call(token, "setMessageReaction", {"chat_id": chat, "message_id": msg["message_id"], "reaction": [{"type": "emoji", "emoji": "👀"}]}, 30)
@@ -474,9 +483,10 @@ def tell(token, chat, data, url):
             wanted = message(item) is not None
             if wanted and not stale(item):
                 tell_old()
-                if send(token, chat, message(item), lambda: stale(item)):
-                    if item.get("team") != ASSISTANT:
-                        asked.append(f"team {item.get('team')} ({item.get('team_name')}) needs you: {item.get('text')}")
+                sent = send(token, chat, message(item), lambda: stale(item))
+                if sent is not None:
+                    if sent and item.get("team") != ASSISTANT:
+                        asked.append((sent, item.get("team"), f"team {item.get('team')} ({item.get('team_name')}) needs you: {item.get('text')}"))
                     after = item["id"]
                     save()
                     continue
