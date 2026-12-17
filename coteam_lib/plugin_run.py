@@ -17,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 
 from . import core
 from .core import *
-from .roster import *
 from .plugins import *
 from .plugins import _entry, _found, _is_on, _line, _setting_value, _settings_of, _value_kind, _value_ok
 

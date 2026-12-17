@@ -11,10 +11,9 @@ import time
 
 from . import core
 from .core import *
-from .settings import *
 from .roster import *
+from .topics import *
 from .messages import *
-from .clis import *
 
 
 def kill_grace(default):

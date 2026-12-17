@@ -12,7 +12,9 @@ from pathlib import Path
 
 from . import core
 from .core import *
+from .settings import *
 from .roster import *
+from .topics import *
 from .messages import *
 from .plugin_turn import *
 from .clis import *

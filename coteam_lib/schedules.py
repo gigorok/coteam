@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from . import core
 from .core import *
 from .roster import *
+from .topics import *
 from .messages import *
 
 

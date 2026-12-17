@@ -7,6 +7,7 @@ from collections import Counter, deque
 
 from .core import *
 from .roster import *
+from .topics import *
 from .messages import *
 from .stop import turn_topic
 

@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 from . import core
 from .core import *
-from .roster import *
 
 
 PLUGIN_API = 1  # rises only when something that exists changes its meaning, not when something is added

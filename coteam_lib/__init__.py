@@ -1,6 +1,7 @@
 from .core import *
 from .settings import *
 from .roster import *
+from .topics import *
 from .messages import *
 from .plugins import *
 from .plugin_run import *

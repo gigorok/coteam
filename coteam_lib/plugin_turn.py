@@ -9,7 +9,6 @@ import time
 
 from . import core
 from .core import *
-from .roster import *
 from .plugins import *
 
 

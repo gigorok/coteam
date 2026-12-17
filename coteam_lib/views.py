@@ -15,10 +15,10 @@ from . import core
 from .core import *
 from .settings import *
 from .roster import *
+from .topics import *
 from .messages import *
 from .clis import *
 from .usage import *
-from .plugins import *
 from .teams import *
 from .stop import bg_tasks, turn_state
 from .appconfig import *

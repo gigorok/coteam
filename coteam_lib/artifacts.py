@@ -7,8 +7,6 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from .core import *
-from .roster import *
-from .messages import *
 
 
 def named_files(workdir, paths, text):
