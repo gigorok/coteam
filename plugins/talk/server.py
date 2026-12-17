@@ -810,7 +810,8 @@ class Talk:
         if m:
             topic = args.get("topic")  # it goes into an address: an id's shape only
             topic = topic if isinstance(topic, str) and re.fullmatch("[0-9a-f]{8}", topic) else None
-            got = [m.get("display"), team.get("name"), *said(team["id"], m["name"], topic)]
+            # its members before its terms: the team names alone can fill WORDS_MAX
+            got = [m.get("display"), team.get("name"), *(x.get("display") for x in team["members"]), *said(team["id"], m["name"], topic)]
         got += [t.get("name") or tid for tid, t in teams.items()]
         got += [x.get("display") for t in ([team] if team else []) + list(teams.values()) for x in t["members"]]
         if ASSISTANT in teams and (not m or (team["id"], m["name"]) != (ASSISTANT, "lead")):

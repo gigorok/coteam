@@ -134,7 +134,8 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   read-back, or the short question after it, was spoken to its end, whether or not this speech may send it. Returns at once; the answer
   comes through `next`.
 - **`words`**: names and terms for Whisper to spell by, at most 440 characters, best first: the chat on the screen (the ids `say`
-  takes), then the teams' names, the members', and the terms of the assistant's chat. Call it as speech begins and hand what it gave to
+  takes: its member, team, that team's members, its terms), then the teams' names, the other members', and the terms of the
+  assistant's chat. Call it as speech begins and hand what it gave to
   voice-input's `record({prompt})`, in a sentence of the speech's language (Whisper follows its prompt's style and language); don't
   wait for it before recording.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.

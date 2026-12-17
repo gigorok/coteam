@@ -17457,7 +17457,7 @@ console.log(JSON.stringify(out));
             self.assertEqual(self.web("/api/say", {"team": team, "name": name, "text": text})[0], 200)
             self.wait_idle(name, self.root / "teams" / team)
         got = self.talk("words", team="web-dev", member="rita", topic="../x")["words"].split(", ")
-        for first, then in (("rita", "ABC"), ("ABC", "main"), ("main", "QRS")):  # the screen, the teams, the assistant's chat
+        for first, then in (("rita", "lead"), ("lead", "ABC"), ("ABC", "main"), ("main", "QRS")):  # the screen, the teams, the assistant's chat
             self.assertLess(got.index(first), got.index(then), got)
         self.assertIn("Gizmo", got)
         got = self.talk("words", team="nobody", member=["x"])["words"].split(", ")
