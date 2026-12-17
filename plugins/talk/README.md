@@ -27,7 +27,8 @@ assistant's chat), opens and listens. Without an assistant it shows one line say
 - It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - An order shows with its exact words and whom it goes to. Say yes once it has been read to its end, or press **Send** or **Don't send**.
-  A yes begun over the reading, even over its last word, sends nothing. Neither does one that follows something you said which came to no
+  A yes begun over the reading, even over its last word, sends nothing, and so does one so close after it that the mic heard no quiet
+  first (the browser's recognition can't tell: it judges only by what it hears after the reading). Neither does one that follows something you said which came to no
   words (a cough, noise, a failed transcription): what follows may be only the end of it.
 - After hearing nothing twice the mic goes off; a lead's answer to an order is still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
@@ -94,7 +95,8 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   listen for, and a Talk open elsewhere is left as it is.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`: the id of the team whose chat is
   open (it is described in full). `order`: the id of the order on screen, **only if, for this very order, the
-  read-back was spoken to its end before the recording of that speech began**, and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
+  read-back was spoken to its end before the recording of that speech began**, that recording heard quiet before the speech (Whisper's;
+  the browser's recognition can't tell), and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
 - A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was

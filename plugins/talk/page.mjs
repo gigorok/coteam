@@ -171,15 +171,19 @@ export default function (coteam) {
     mic.record({ pause: pauseS(), signal: r.ctl.signal, keep: true,
       aside: () => s.sound > 0 && !s.parts.length,  // Talk's own voice isn't held until speech begins
       onset: () => voice()?.audible?.() ? OVER : undefined,
-      onSpeech: () => { if (s.rec === r) spoke(s, r); },
+      onSpeech: quiet => { if (s.rec === r) spoke(s, r, quiet); },
       onTaken: () => { if (s.rec === r) { s.rec = null; s.parts.push(r); click(); draw(); resume(s); } },
     }).then(text => heard(s, r, text), e => unheard(s, r, e));
     draw();
   }
   // Speech began in r: what Talk was doing then decides what it is.
-  function spoke(s, r) {
+  function spoke(s, r, quiet) {
     const v = voice(), loud = !!v?.audible?.();
     r.spoken = true;
+    // already going as the recording began: it may be the end of what was said over the read-back, never a yes
+    // shortcut: the browser's recognition can't tell (no `quiet`) and hears only from when it started, so speech already going then counts
+    // as new; refuse a spoken yes there if the end of something else ever sends an order
+    if (quiet === false) r.order = undefined;
     if (loud && s.sound) s.said = null;
     if (s.said || s.parts.length) { if (loud) v.hush(); return draw(); }  // no voice for it yet: the same sentence goes on (flush() joins it)
     // interrupting: the rest of the answer is dropped; a card stays, its read-back not heard

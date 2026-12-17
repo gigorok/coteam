@@ -24,6 +24,8 @@ const HEAR_WAIT = 2 * LONGEST;
 // record({keep}), the mic left open: cancel the page's own sound, not the person's; deaf at the start (another plugin's click as it takes a phrase);
 // and of what was heard before speech began, only the last LEAD seconds go to Whisper (the first word whole, the quiet and any echo before it not).
 const OPEN_MIC = { echoCancellation: true, noiseSuppression: true }, DEAF = 200, LEAD = 0.5;
+// this many looks in a row at LOUD or under are quiet (one is a gap between words): onSpeech says whether the recording heard it first
+const STILL = 2;
 const saved = k => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const fault = (name, message) => Object.assign(new Error(message), { name });
 const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -81,10 +83,10 @@ export default function (coteam) {
     micbtn.setAttribute("aria-pressed", String(!!mic && !mic.lent)); note.textContent = mic?.lent ? "" : text;
     hold();
   }
-  function speech(me) {
+  function speech(me, quiet) {  // quiet: heard before it began; the browser's recognition can't tell
     if (me.spoken) return;
     me.spoken = true; if (holds() !== holding) hold();
-    me.lent?.onSpeech?.();
+    me.lent?.onSpeech?.(quiet);
   }
   function drawTalk() { talkbtn.setAttribute("aria-pressed", String(!!talk)); }
   function endTalk(only) { if (talk && (!only || talk === only)) { talk = null; drawTalk(); } }
@@ -144,9 +146,11 @@ export default function (coteam) {
   // Listen until a pause, then ask for the words, and meanwhile for those so far. Every cancel is unmic: it lets the mic go, and what comes later is dropped.
   async function tape(lent) {
     wake();
-    let stream, source, timer;
+    let stream, source, timer, rec;
     const end = () => { clearInterval(timer); source?.disconnect(); if (stream !== kept) stop(stream); };
-    const me = { r: { abort: () => { me.off = true; end(); } }, before: coteam.text(), capturing: true, lent };
+    // given up: a recorder left running would go on recording a kept stream; its data is dropped
+    const abort = () => { me.off = true; end(); if (rec?.state === "recording") { rec.ondataavailable = rec.onstop = null; rec.stop(); } };
+    const me = { r: { abort }, before: coteam.text(), capturing: true, lent };
     const lost = () => { if (mic === me) { if (stream === kept) release(); micFail("The recording broke off: nothing was sent."); } };
     mic = me; drawMic("Listening…");
     try {
@@ -157,10 +161,12 @@ export default function (coteam) {
       if (lent?.keep && got !== kept) { release(); kept = got; }
       me.lent?.arm();
       const meter = ears.createAnalyser(), samples = new Float32Array(meter.fftSize);
-      const rec = new MediaRecorder(stream), chunks = [], began = Date.now();
+      const chunks = [], began = Date.now();
+      rec = new MediaRecorder(stream);
       // loud: when it was last; asked: when words were last asked for (before the first time: when speech began);
       // run, first: the loud looks in a row and when they began; wanted: whether the meter stopped the recording, as any other end would send half a dictation
       let loud = 0, asked = 0, wanted = false, run = 0, first = 0;
+      let low = 0, still = false;  // the quiet looks in a row; whether there has been quiet (not when speech was going as this recording began)
       const words = async () => {  // of all that is recorded so far
         const audio = await wav16k(new Blob(chunks, { type: rec.mimeType }), lent?.keep ? Math.max(0, (first - began) / 1000 - LEAD) : 0);
         if (me.off) return "";  // cancelled: not sent
@@ -210,9 +216,10 @@ export default function (coteam) {
         // speech begins once the level has held for a few looks in a row (record()'s onset), and goes on at LOUD
         const need = !loud && lent?.onset?.() || { level: LOUD, ticks: 1 };
         const level = Math.hypot(...samples) / Math.sqrt(samples.length);
+        if (level > LOUD) low = 0; else if (++low >= STILL) still = true;
         if (level > need.level && now - began > (lent?.keep ? DEAF : 0)) {
           if (!run++) first = loud ? first : now;
-          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me); }
+          if (loud || run >= need.ticks) { asked ||= now; loud = now; speech(me, still); }
         } else run = 0;
         if (lent?.aside && holds() !== holding) hold();
         if (loud ? now - loud > (lent?.ms ?? PAUSE) || now - began > LONGEST : !run && now - began > NOBODY) { clearInterval(timer); wanted = true; rec.stop(); }
@@ -292,7 +299,8 @@ export default function (coteam) {
   micbtn.onclick = guard(() => { if (dictating()) return unmic(); used(); return listen(); });
   // For another plugin: listen once and resolve with the words; nothing is written in the box or sent. pause: seconds of quiet after speech that
   // end it (none: the mic button's). signal: aborting it lets the mic go. onTaken: the pause after speech was reached, the words are being written
-  // (the next record() may start already). onSpeech: speech has begun. keep: leave the mic open for the next one, with echo cancelling, until release();
+  // (the next record() may start already). onSpeech(quiet): speech has begun; quiet false: it was
+  // going as the recording began (no value with the browser's recognition, which can't tell). keep: leave the mic open for the next one, with echo cancelling, until release();
   // aside(): don't hold what is read until speech begins; onset(): {level, ticks} speech must reach to begin, asked anew at each look (none: any sound).
   // Rejects with an Error whose name says why: NothingHeard, NotAllowedError (the mic was refused), AbortError (cancelled, or another recording took
   // the mic), NotSupportedError, else Error.

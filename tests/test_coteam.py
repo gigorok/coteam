@@ -8582,7 +8582,7 @@ globalThis.AudioContext = class { resume() {} close() { closed.n++; if (closed.t
 globalThis.OfflineAudioContext = class { constructor(...a) { made.push(a); } createBufferSource() { return { connect() {}, start() {} }; }
   async startRendering() { return { getChannelData: () => new Float32Array([0, 1, -1, 2]) }; } };
 globalThis.MediaRecorder = class { constructor() { recs.push(this); this.mimeType = "audio/webm"; }
-  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable({ data: new Blob(["sound"]) }); this.done = this.onstop(); } };
+  start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["sound"]) }); this.done = this.onstop?.(); } };
 const chat = { team: "t", member: "lead", topic: "", shown: true, busy: false, queued: 0, at: 1 };
 const names = ["lead", "QA Bot"], coteam = {
   h, el, poll: f => async () => { try { await f(); } catch (e) { errNode.textContent = e.message; } },
@@ -8872,6 +8872,40 @@ console.log(JSON.stringify(out));
         self.assertEqual(out["sent"], [[[0, 0.8]], 147200])
         self.assertEqual((out["cancelled"], out["turns"], out["four"]), ("AbortError", 2, ["four", 1]))
         self.assertEqual((out["released"], out["again"], out["off"]), (1, 2, ["AbortError", 2]))
+
+    def test_voice_input_record_says_whether_it_heard_quiet_first(self):
+        # speech going as a recording begins may be the end of something: onSpeech says so, two quiet looks make it new speech
+        out = self.voice_page(r"""
+const out = [];
+const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
+nav.mediaDevices = { getUserMedia: () => gum() };
+for (const [looks, ms] of [[[], 0], [[0], 100], [[0], 200]]) {  // at once, after one quiet look, after two
+  const stop = new AbortController(); let got = "none";
+  api.record({ keep: true, signal: stop.signal, onSpeech: quiet => got = quiet }).catch(() => {}); await settle();
+  for (const level of looks) run(level, ms);
+  run(0.5, 500); out.push(got); stop.abort(); await settle();
+}
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, [False, False, True])
+
+    def test_voice_input_record_given_up_leaves_no_recorder(self):
+        # an aborted record({keep}) stops its recorder, or they would pile up on the open stream; what it recorded is dropped
+        out = self.voice_page(r"""
+const out = {}, running = () => recs.filter(r => r.state === "recording").length;
+const api = fresh({ MediaRecorder, speechSynthesis: synth }, { "spoken-summaries": stub() }); emit("plugins");
+nav.mediaDevices = { getUserMedia: () => gum() };
+let stop;
+const next = () => { stop = new AbortController(); api.record({ keep: true, signal: stop.signal }).catch(() => {}); return settle(); };
+await next();
+for (let i = 0; i < 3; i++) { run(0.5, 500); stop.abort(); await next(); }  // as Talk does at the end of each read-back
+out.after = [recs.length, running(), track.stopped, calls.length];
+api.record({ keep: true }).catch(() => {}); await settle(); out.later = running();  // a later record() takes the mic
+recs.at(-1).onerror(); await settle(); out.broke = running();
+await next(); emit("off"); await settle(); out.off = [running(), calls.length];
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(out, {"after": [4, 1, 0, 0], "later": 1, "broke": 0, "off": [0, 0]})
 
     def test_voice_input_record_turned_off_while_writing(self):
         # the plugin turned off: words still being written are not delivered, with the mic kept open or not
@@ -9317,10 +9351,16 @@ await push({ a: 1, say: "Yes or no?", order: { ...order } }, { a: 1, end: true }
 const during = rec(); sound.audible = false; await sayDone(); out.dropped = [during.signal.aborted, rec() !== during, live()];
 during.onSpeech(); during.onTaken(); during.resolve("yes"); await settle(); out.old = named("say").length;
 await hear("yes"); out.fresh = named("say").at(-1).order ?? null;
+// speech going across the end of the read-back: the new recording hears it from its first look, and its tail is no yes
+reply.say = async () => ({ a: ++a, sent: false });
+const offer = async () => { await push({ a, say: "Yes or no?", order: { ...order } }, { a, end: true }); await sayDone(); says.length = 0; };
+const yes = async quiet => { const r = rec(); r.spoke = true; r.onSpeech(quiet); await words(await taken(), "yes"); await settle(); return named("say").at(-1).order ?? null; };
+await push({ a: 1, end: true }); await fire(); await hear("tell them"); await offer(); out.going = await yes(false);
+await push({ a, end: true }); await fire(); await hear("tell them"); await offer(); out.quiet = await yes(true);
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out, {"dropped": [True, True, 1], "old": 1, "fresh": "o1"})
+        self.assertEqual(out, {"dropped": [True, True, 1], "old": 1, "fresh": "o1", "going": None, "quiet": "o1"})
 
     def test_talk_browser_recognition_lets_go_for_the_answer(self):
         # it can't listen over the voice, and one already open would hold the reading: let go as the answer is handed to say()
