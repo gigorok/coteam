@@ -161,17 +161,31 @@ def last_worked(name, entries):
     return next((e["ts"] for e in reversed(entries) if e["from"] == name and e["kind"] in ("msg", "tool", "result") and not e.get("incoming")), None)
 
 
+def member_base(name, m, role, bg=None):
+    """What the chat's list, the overview and its fired rows say of a member in the same way. bg (their background tasks):
+    a full row, with what runs read for an active member only; None: just who it is."""
+    cli = m.get("cli", "claude")
+    who = {"name": name, "display": m.get("display", name), "cli": cli, "icon": icon_of(name, m, role), "hue": m["hue"]}
+    if bg is None:
+        return who
+    on = m["state"] == "active"
+    return {**who, "model": m.get("model") or m.get("last_model") or default_model(cli), "ran": m.get("last_model"), "effort": m.get("effort"),
+            "permanent": bool(m.get("permanent")), "status_ts": status_mtime(name), "plan": plan(name) if on else [],
+            "out_tokens": out_tokens(name, m) if on else None, "compacting": compacting(name, m) if on else None, "subagents": subagents(bg)}
+
+
 def members():
     """Everyone the team has had, fired ones too (state, fired_at), so their chats stay readable; the page filters."""
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     topics = read_topics()
-    return [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"),
-             "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
-             "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"], "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg, "draft": draft(n) if on else None, "plan": plan(n) if on else [], "out_tokens": out_tokens(n, m) if on else None, "compacting": compacting(n, m) if on else None, "subagents": subagents(bg), "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n), "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": read("roles", f"{n}.md"),
-             "status": read("status", f"{n}.md"), "status_ts": status_mtime(n), "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"),
-             "suggestion": m.get("suggestion", ""), "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
+    return [{**member_base(n, m, role, bg), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg,
+             "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n),
+             "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": role, "status": read("status", f"{n}.md"),
+             "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"), "suggestion": m.get("suggestion", ""),
+             "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
              "worked": last_worked(n, tail(path("logs", f"{n}.jsonl"))) if gone else None}
-            for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]]  # a fired member is only read: skip the costly per-member reads
+            for n, m in r.items() for on in [m["state"] == "active"] for bg in [background(n) if on else []]  # a fired member is only read: skip the costly per-member reads
+            for role in [read("roles", f"{n}.md")]]
 
 
 # --- overview: everything the dashboard, the teams list and the rail show, for all teams at once ----------
@@ -252,18 +266,16 @@ def member_view(name, m, now):
         # who it answered: going on back, the first incoming entry. A turn's own earlier texts are "msg" from name.
         # shortcut: null when that entry is older than the log tail, so the page takes it as for the human (a very long turn's peer reply gets a dot); save the asker with the turn if that happens
         answer["to"] = next((e["from"] for e in older if starts_turn(e, name)), None)
-    bg = background(name)
-    return {"name": name, "display": m.get("display", name), "cli": m.get("cli", "claude"),
-            "model": m.get("model") or m.get("last_model") or default_model(m.get("cli", "claude")), "model_set": m.get("model"), "ran": m.get("last_model"), "effort": m.get("effort"), "permanent": bool(m.get("permanent")),
+    bg, role = background(name), read("roles", f"{name}.md")
+    return {**member_base(name, m, role, bg), "model_set": m.get("model"),
             "session": session_token(m),  # the page ties a pending CLI switch to it
-            "icon": icon_of(name, m, read("roles", f"{name}.md")), "hue": m["hue"], "role": first_line(read("roles", f"{name}.md")), "status": status, "state": state,
+            "role": first_line(role), "status": status, "state": state,
             # the page reads the lead's "Needs you:" line from this. shortcut: a line past 2000 characters is missed; send the parsed line if that happens
-            "status_text": status_text[:2000] if name == "lead" else "", "status_ts": status_mtime(name),
-            "queued": waiting, "subagents": subagents(bg), "bg_running": bool(bg), "bg": sum(not t.get("agent") for t in bg),
+            "status_text": status_text[:2000] if name == "lead" else "",
+            "queued": waiting, "bg_running": bool(bg), "bg": sum(not t.get("agent") for t in bg),
             # the id of the turn whose CLI is on record ("": not one the human started), null with none: Talk's looks
             "running": turn_state(name)[1] or "" if working and read_pid(run_file(f"{name}.pid")) else None,
             "step": last_step(name, entries) if working else None,
-            "plan": plan(name), "out_tokens": out_tokens(name, m), "compacting": compacting(name, m),
             "since": pick(lambda e: e["kind"] in ("msg", "reply") and e["from"] != name) if working else None,
             "answer": answer,
             "error": pick(lambda e: e["kind"] == "error"),
@@ -388,8 +400,7 @@ def overview():
             info, use = team_info(core.HOME), usage()
             roster = hued_roster()
             mem = [member_view(n, m, now) for n, m in roster.items() if m["state"] == "active"]
-            fired = [{"name": n, "display": m.get("display", n), "cli": m.get("cli", "claude"), "icon": icon_of(n, m, read("roles", f"{n}.md")), "hue": m["hue"]}
-                     for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them under the team
+            fired = [member_base(n, m, read("roles", f"{n}.md")) for n, m in roster.items() if m["state"] != "active"]  # the page's tree lists them
             rows = list(usage_rows())
         except (ValueError, OSError, KeyError, TypeError, AttributeError):  # AttributeError: valid JSON of the wrong shape
             out.append({**t, "unreadable": True, "context": "", "repo": None, "base": None, "folder": None, "favorite": False, "cap_usd": None, "cap_tokens": None,
