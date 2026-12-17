@@ -48,8 +48,12 @@ CHAT_CHARS = 500
 # shortcut: log lines read for them, tool calls too; a turn with more calls than this hides what was asked, raise it then
 CHAT_LINES = 500
 
-YES = {"да", "отправляй", "отправь", "отправить", "да отправляй", "да отправь", "yes", "send", "send it", "yes send", "yes send it"}
-NO = {"нет", "не надо", "не отправляй", "отмена", "отмени", "no", "cancel", "don't send"}
+# A spoken yes is a whole phrase of YES words and FILLERS with a yes word among them: one word of anything else, or a "?", and it isn't.
+YES = {"да", "ага", "угу", "конечно", "давай", "давайте", "отправляй", "отправляйте", "отправь", "отправьте", "отправить", "отправляем",
+       "подтверждаю", "yes", "yeah", "yep", "sure", "ok", "okay", "ок", "окей", "send", "confirm"}
+NO = {"нет", "отмена", "отмени", "no", "cancel"}
+FILLERS = {"ну", "пожалуйста", "it", "please"}
+NOT = re.compile(r"\b(?:не (?:надо|отправляй(?:те)?|отправляем|отправь(?:те)?|отправить)|don't send)\b")  # each is a no word
 SAY = {
     "ru": {"read": "Лиду команды «{team}»: {words} Да или нет?", "sent": "Передал, расскажу.", "not": "Не отправил.",
            "late": "Не отправил: не дождался ответа.", "gone": "Не отправил: такой команды больше нет.", "fail": "Не отправил: {why}",
@@ -122,8 +126,16 @@ def lang_of(text):
 
 
 def phrase(text):
-    """What was said, to hold against YES and NO: the whole of it, small letters, no punctuation but a question mark."""
-    return " ".join(re.sub(r"[.,!…«»\"]", " ", text.lower().replace("ё", "е")).split())
+    """What was said, to hold against YES and NO: the whole of it, small letters, no punctuation but a question mark
+    and a dash at the end: the person was going on, so it stays, and the phrase is neither."""
+    said = " ".join(re.sub(r"[.,!…«»\"\-–—]", " ", text.lower().replace("ё", "е").replace("’", "'")).split())
+    return said + " —" if re.search(r"[-–—][.,!…«»\"\s]*$", text) else said
+
+
+def says(words, said):
+    """Whether the whole of `said`, a phrase(), is some of `words` and nothing else but FILLERS."""
+    got = set(said.split())
+    return bool(got & words) and got <= words | FILLERS
 
 
 def clip(v, n):
@@ -469,11 +481,13 @@ class Talk:
             talk, said, self.lang = self.id, phrase(text), lang_of(text)
             order, a = self.take_order()
             # a spoken yes counts only for an order whose read-back you have heard to its end: the page says so by naming it
-            yes = bool(order) and said in YES and args.get("order") == order["id"] and bool(order["until"]) and time.monotonic() <= order["until"]
+            named = bool(order) and args.get("order") == order["id"]
+            agreed, refused = says(YES, said), says(NO, NOT.sub("нет", said))
+            yes = named and agreed and bool(order["until"]) and time.monotonic() <= order["until"]
             if not yes:
                 if order:
                     self.not_sent(order)
-                if order and (said in YES or said in NO):
+                if order and (agreed or refused):
                     self.answer(a, talk, "not")
                 else:
                     if order:
@@ -483,7 +497,7 @@ class Talk:
                                      "before": [x for _, x in self.talked]}
                     self.remember(True, f"heard: {clip(text, 300)}")
                     self.cv.notify_all()
-                return {"a": a, **({"sent": False} if order else {})}
+                return {"a": a, **({"sent": False} if order else {}), **({"unclear": True} if named and not (agreed or refused) else {})}
         return {"a": a, "sent": self.send(order, a, talk)}
 
     def press(self, args):

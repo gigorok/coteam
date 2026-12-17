@@ -47,9 +47,11 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - Claude Code runs with no tools, no MCP servers, no settings, hooks or slash commands, saves no session, and starts in an empty folder.
   Where it says it has a tool anyway, it is ended and not used.
 - It has two ways out, an order and a look. An **order** is words for one team's lead (the assistant is the lead of the team `assistant`). Only an answer to something you said can make one (never the telling of a
-  result), one at a time, only for a live team. The exact words are read back to you; only a whole phrase from a short list
-  (`да`, `отправляй`, `отправь`, `отправить`, `да отправляй`, `да отправь`, `yes`, `send`, `send it`, `yes send`, `yes send it`) or
-  the Send button sends them. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
+  result), one at a time, only for a live team. The exact words are read back to you; only a clear yes or the Send button sends them.
+  A clear yes is a whole phrase made of yes words (`да`, `ага`, `угу`, `конечно`, `давай`, `давайте`, `отправляй`, `отправляйте`,
+  `отправь`, `отправьте`, `отправить`, `отправляем`, `подтверждаю`, `yes`, `yeah`, `yep`, `sure`, `ok`, `okay`, `ок`, `окей`, `send`,
+  `confirm`) and, if you like, `ну`, `пожалуйста`, `it`, `please`: "Ну да.", "Yes, send it." One other word, a "не" or "no", a question
+  mark, or a dash at the end (you were going on), and it isn't one. Anything else drops the order, and so do two minutes without an answer. Code decides this, not the model.
 - A **look** takes no yes. The model only decides that there is one (`<look/>`, a tag with no words): what goes is your phrase as it was
   heard, to the assistant and nobody else, marked `via` Talk. One look for a phrase; never from the telling of a result, never together with an
   order. So a misheard phrase, or somebody else's in the room, can reach the assistant as a question.
@@ -82,7 +84,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | Call | Args | Reply |
 |---|---|---|
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
-| `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool}` |
+| `say` | `{"talk", "text", "team"?, "order"?}` | `{"a": n, "sent"?: bool, "unclear"?: true}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `next` | `{"talk"}` | one item, or `{}` |
 | `close` | `{"talk"}` | `{}` |
@@ -101,7 +103,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   the browser's recognition can't tell), and no speech has been lost since. Words only on screen don't count (a long order can be cut by its
   scroll box): the Send button is the way then. A yes without `order` sends nothing. Returns at once; the answer comes through `next`.
 - **`order`**: the Send button (`send: true`) and a Don't send button (`false`). An order that is no longer waiting is an error.
-- A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `sent` is there when an order was
+- A `say` or `order` call always ends the waiting order, one way or the other: hide its buttons then. `unclear` says that `order` named it and the phrase was neither a yes nor a no. `sent` is there when an order was
   waiting.
 - **`next`**: call it in a loop, one at a time, all the while the panel is open. It waits up to 25 s. Results from leads are only looked
   for while a `next` is waiting.
