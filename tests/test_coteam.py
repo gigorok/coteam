@@ -16046,12 +16046,12 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
         # servers the user's settings know: an allowlist alone wouldn't hold (Claude merges them), so the unchosen are denied
         (self.tmp / "claude").mkdir(exist_ok=True)
-        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"mattermost": {}, "zeplin": {}, " pad": {}},
+        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"chat": {}, "design": {}, " pad": {}},
                                                                       "claudeAiMcpEverConnected": ["claude.ai Docs"]}))
-        self.coteam("settings", "--mcp", "didww-errtrack, mattermost\ndidww-errtrack")
-        self.assertIn("mcp: didww-errtrack, mattermost", self.coteam("settings").stdout)
-        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "didww-errtrack"}, {"serverName": "mattermost"}],
-                                       "deniedMcpServers": [{"serverName": "zeplin"}, {"serverName": "claude.ai Docs"}],
+        self.coteam("settings", "--mcp", "acme-errtrack, chat\nacme-errtrack")
+        self.assertIn("mcp: acme-errtrack, chat", self.coteam("settings").stdout)
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "acme-errtrack"}, {"serverName": "chat"}],
+                                       "deniedMcpServers": [{"serverName": "design"}, {"serverName": "claude.ai Docs"}],
                                        "disableClaudeAiConnectors": True})
         self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
         self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off: nothing to deny
@@ -16074,8 +16074,8 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             self.assertEqual(code, 400, bad)
             self.assertIn("mcp", res["error"].lower())
         self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
-        self.assertEqual(self.post("/api/settings", {"mcp": "zeplin"})[0], 200)
-        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "zeplin")
+        self.assertEqual(self.post("/api/settings", {"mcp": "design"})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "design")
 
     def test_mcp_config_files_and_managed(self):
         mod, _ = self.in_process()
@@ -16129,7 +16129,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
         cfg.mkdir(exist_ok=True)
         (cfg / ".claude.json").write_text(json.dumps({
             "mcpServers": {"errtrack": {"command": "x", "env": {"TOKEN": "sekret1"}}},
-            "projects": {str(self.home.resolve()): {"mcpServers": {"zeplin": {"headers": {"Authorization": "sekret2"}}}},
+            "projects": {str(self.home.resolve()): {"mcpServers": {"design": {"headers": {"Authorization": "sekret2"}}}},
                          str(self.home.resolve() / "worktrees" / "ann"): {"mcpServers": {"errtrack": {}, "wt": {}}},
                          str(self.home.resolve()) + "-other": {"mcpServers": {"nope": {}}}, "/elsewhere": {"mcpServers": {"nope": {}}}},
             "claudeAiMcpEverConnected": ["claude.ai Docs", "plain"]}))
@@ -16144,7 +16144,7 @@ console.log(JSON.stringify([hidden(undefined, {}), hidden({state: "active"}, {})
             raw = r.read().decode()
         self.assertNotIn("sekret", raw)
         # local wins over user for errtrack, as in the CLI; a member's own worktree .mcp.json counts
-        self.assertEqual(json.loads(raw), [{"name": "zeplin", "source": "local"}, {"name": "errtrack", "source": "local"},
+        self.assertEqual(json.loads(raw), [{"name": "design", "source": "local"}, {"name": "errtrack", "source": "local"},
                                            {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
                                            {"name": "mine", "source": "project"},
                                            {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
