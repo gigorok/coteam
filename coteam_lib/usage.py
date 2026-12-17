@@ -72,6 +72,22 @@ def read_usage(strict=False):
     return {"total": total, "members": by}
 
 
+def over_cap():
+    """Why the team may not start new turns, or None."""
+    info = team_info(core.HOME)
+    if info.get("cap_usd") is None and info.get("cap_tokens") is None:
+        return None
+    try:
+        t = read_usage(strict=True)["total"]
+    except Err as e:  # fail closed: a ledger a member broke mustn't lift the cap
+        return f"spend unknown ({e})"
+    if info.get("cap_usd") is not None and t["cost_usd"] >= info["cap_usd"]:
+        return f"${t['cost_usd']:.2f} of ${info['cap_usd']:.2f}"
+    if info.get("cap_tokens") is not None and t["tokens_in"] + t["tokens_out"] >= info["cap_tokens"]:
+        return f"{t['tokens_in'] + t['tokens_out']:,} of {info['cap_tokens']:,} tokens"
+    return None
+
+
 def print_usage():
     u = usage()
     for n, t in sorted(u["members"].items()) + [("TOTAL", u["total"])]:
