@@ -110,6 +110,18 @@ console.log(JSON.stringify([out, seen, on]));"""
         # in CSS px; 0 with no box (another view) or with the box below the window (a narrow page not scrolled to it)
         self.assertEqual(json.loads(res.stdout), [["--saytop 153px", "--saytop 160px", "--saytop 0px", "--saytop 0px"], ["say", "body"], ["scroll", "resize"]])
 
+    def test_talk_buttons_stay_in_reach_in_a_low_window(self):
+        css = (ROOT / "plugins" / "talk" / "page.css").read_text()
+        rule = lambda sel: re.search(r"^" + re.escape(sel) + r" \{ ([^}]*) \}", css, re.M).group(1)
+        for sel in (".talk-head", ".talk-foot"):
+            self.assertIn("flex: none", rule(sel))
+        for sel in (".talk-log", ".talk-note", ".talk-order"):  # what gives way: it shrinks and scrolls
+            self.assertTrue("min-height:" in rule(sel) and "overflow-y: auto" in rule(sel) and "flex: none" not in rule(sel), sel)
+        self.assertIn("flex: 0 1 auto; min-height: 54px;", rule(".talk-order"))  # never less than its buttons
+        self.assertIn("position: sticky; bottom: -8px;", rule(".talk-acts"))  # which stay while a long order scrolls
+        self.assertIn("max-height: fit-content;", rule(".talk-panel.mini"))  # the card alone: as tall as it, or as the room
+        self.assertNotIn("top: auto", rule(".talk-panel.mini"))  # so its top still bounds the card
+
     def test_talk_button_says_the_state_by_word_shape_and_ring(self):
         out = self.talk_page(r"""
 const out = {}; const face = () => [button.attrs.class.replace("talk-btn ", ""), textOf(button), all(button).find(n => n.tag === "path").attrs.d];

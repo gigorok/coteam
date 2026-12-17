@@ -24,7 +24,7 @@
    (--saytop, app.js), wherever it is put. Beside the open Details it keeps to the chat's column, and reaches over them only where the
    column is narrower than itself. With top and bottom both set, max-height leaves the rest to the auto margin. */
 #logbox { anchor-name: --chat-log; }
-.talk-panel { position: fixed; top: 52px; right: max(8px, min(calc(anchor(--chat-log right, 0px) + 8px), calc(anchor(--chat-log left, 100vw) - 312px))); bottom: max(calc(anchor(--chat-log bottom, calc(var(--limh, 0px) + 124px)) + 8px), calc(var(--saytop, 0px) + 8px)); margin-top: auto; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: 460px; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
+.talk-panel { position: fixed; top: clamp(8px, calc(100 * var(--vh) - 540px), 52px); right: max(8px, min(calc(anchor(--chat-log right, 0px) + 8px), calc(anchor(--chat-log left, 100vw) - 312px))); bottom: max(calc(anchor(--chat-log bottom, calc(var(--limh, 0px) + 124px)) + 8px), calc(var(--saytop, 0px) + 8px)); margin-top: auto; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: 460px; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
 /* there the page scrolls, and the log with it: by the message box alone, above the status bar while the box is out of view */
 @media (max-width: 1000px) { .talk-panel { bottom: max(calc(var(--limh, 0px) + 8px), calc(var(--saytop, 0px) + 8px)); } }
 /* moved by hand (--r, --b: from the right and bottom edges): kept inside the page, also one made smaller since */
@@ -40,17 +40,19 @@
 .talk-now { order: 1; flex: 0 0 100%; display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 12px; color: var(--muted); }
 .talk-now:not(:has(.talk-state:not(:empty))) { display: none; }  /* no assistant: no state to say */
 .talk-looking { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.talk-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; padding: 8px 0; }
+/* in a low window the log gives way first, then the card and the note scroll; the head, the foot and the card's buttons stay */
+.talk-log { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.talk-log > :first-child { margin-top: 8px; }
 .talk-log p { margin: 0 0 8px; }
 .talk-log b { font-weight: 600; }
 .talk-you, .talk-sys { color: var(--muted); }
 .talk-err { color: var(--block); }
-.talk-order { flex: none; max-height: calc(35 * var(--vh)); overflow-y: auto; margin-block: 2px 10px; padding: 8px 10px; border: 2px solid var(--work); border-radius: 8px; overflow-wrap: anywhere; }
+.talk-order { flex: 0 1 auto; min-height: 54px; max-height: calc(35 * var(--vh)); overflow-y: auto; margin-block: 2px 10px; padding: 8px 10px; border: 2px solid var(--work); border-radius: 8px; overflow-wrap: anywhere; }
 .talk-order p { margin: 0; }
 .talk-words { margin: 6px 0; font-weight: 600; white-space: pre-wrap; }
 .talk-heard { font-size: 12px; color: var(--muted); }
-.talk-acts { display: flex; gap: 8px; margin-top: 8px; }
-.talk-note { margin-block: 0; }
+.talk-acts { display: flex; gap: 8px; position: sticky; bottom: -8px; margin: 0 -10px -8px; padding: 8px 10px; background: var(--panel); }
+.talk-note { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-block: 0; }
 .talk-note:not(:empty) { margin-block: 2px 10px; }  /* never display:none, or its first text isn't read out */
 .talk-note a { text-decoration: underline; }
 .talk-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); }
@@ -61,7 +63,7 @@
 .talk-panel.none .talk-log { display: none; }
 .talk-panel.none .talk-note { margin-block: 10px; }
 /* minimised: while an order waits, its card alone stands in the window's place */
-.talk-panel.mini { top: auto; height: auto; border: 0; border-radius: 8px; }
+.talk-panel.mini { height: auto; max-height: fit-content; border: 0; border-radius: 8px; }  /* as tall as the card, or as the room */
 .talk-panel.mini > :not(.talk-order) { display: none; }
-.talk-panel.mini > .talk-order { margin: 0; padding: 10px 12px; }
+.talk-panel.mini > .talk-order { margin: 0; }
 .talk-interrupt, .talk-model { margin-top: 12px; }  /* a plugin's settings have no gap between them */
