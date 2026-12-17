@@ -1,14 +1,13 @@
 {
   "api": 1,
   "name": "Telegram",
-  "about": "Your own Telegram bot tells your phone when a lead needs you or a member answered, in a topic per team; what you write there goes to that lead. Whoever holds your unlocked phone or Telegram account can so order agents that run commands here. Telegram reads it all. Costs some tokens.",
+  "about": "Your own Telegram bot brings your personal assistant to your phone: its answers, and what it or a team needs from you; what you write goes to it. It can order every team, so whoever holds your unlocked phone or Telegram account can have agents run commands here. Telegram reads it all. Costs tokens.",
   "settings": [
     {"key": "token", "label": "Bot token", "type": "secret", "hint": "From @BotFather."},
-    {"key": "chat", "label": "Your Telegram id", "type": "text", "hint": "A positive number. Empty: write to your bot, and your id shows here."},
-    {"key": "skip", "label": "Leave out teams", "type": "text", "hint": "Team names or ids, comma separated."}
+    {"key": "chat", "label": "Your Telegram id", "type": "text", "hint": "A positive number. Empty: write to your bot, and your id shows here."}
   ],
   "turn": {
-    "always": true,
+    "always": "assistant",
     "note": "[coteam: the human also gets a short summary of this answer on the phone. Write the answer as usual, then as the very last thing, after any choice block, add <phone>...</phone>: 1-3 short plain sentences in the answer's language: what was done or found, and what is needed from the human, if anything. No code, paths, ids, lists or markdown.]",
     "cut": "phone"
   },
