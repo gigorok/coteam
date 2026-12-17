@@ -53,8 +53,9 @@ class FakeTelegram:
                         fake.says.append(params)
                     return self.reply(*answer)
                 _, token, method = self.path.split("/", 2)
+                hung = method == fake.hang  # read before the call is recorded: a test may set it on seeing the call
                 fake.calls.append((method, params, token[3:], time.monotonic()))
-                if method == fake.hang:
+                if hung:
                     fake.closed.wait(20)
                 if method == "getUpdates":
                     fake.closed.wait(20 if fake.slow else 0.05)
@@ -106,12 +107,13 @@ class TelegramTest(CoteamTest):
         self.addCleanup(tg.close)
         return tg
 
-    def telegram_program(self, tg, **settings):
-        """plugins/telegram's program as coteam runs it, its feed and Telegram both the fake's. Returns (process, its stderr lines)."""
+    def telegram_program(self, tg, unit="0.05", **settings):
+        """plugins/telegram's program as coteam runs it, its feed and Telegram both the fake's. Returns (process, its stderr lines).
+        unit: what one of its seconds takes; shorter where a test sits out its back-off of minutes."""
         data = self.root / "tg-data"
         data.mkdir(exist_ok=True)
         p = subprocess.Popen([sys.executable, "-I", str(ROOT / "plugins" / "telegram" / "server.py"), "run"], stdin=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env={**self.env, "COTEAM_TELEGRAM_API": tg.url, "COTEAM_RUN_SECOND": "0.05"}, encoding="utf-8")
+                             env={**self.env, "COTEAM_TELEGRAM_API": tg.url, "COTEAM_RUN_SECOND": unit}, encoding="utf-8")
         lines = []
 
         def read():
@@ -328,7 +330,7 @@ class TelegramTest(CoteamTest):
     def test_the_telegram_program_waits_retries_passes_over_and_counts(self):
         tg = self.fake_telegram()
         tg.add("needs", "from before the start")
-        p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42", skip="ops")  # a setting that is gone does no harm
+        p, lines = self.telegram_program(tg, "0.01", token=self.TG_TOKEN, chat="42", skip="ops")  # a setting that is gone does no harm
         self.wait_for(lambda: tg.polled > 1, "polling")
         # busy, then down, then one message Telegram won't have, then fine
         tg.answers = [(429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 10}}),
@@ -344,7 +346,7 @@ class TelegramTest(CoteamTest):
         self.assertEqual([x["text"] for x in tg.sent], ["Needs you: first", "Needs you: third", "Web needs you: another team's"])
         tries = tg.method("sendMessage")
         self.assertEqual([c[1]["text"].split()[-1] for c in tries], ["first"] * 4 + ["refused", "third", "team's"])
-        self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.45)  # retry_after 10, a second being 50 ms here
+        self.assertGreaterEqual(tries[1][3] - tries[0][3], 0.09)  # retry_after 10, a second being 10 ms here
         self.assertIn("Telegram refused a message, so it is left out: Bad Request: no ••• here", lines)
         self.assertIn("Telegram asks to wait 10 s", lines)
         self.assertNotIn("SeCrEt", "".join(lines))
@@ -418,7 +420,9 @@ class TelegramTest(CoteamTest):
         tg.add("needs", "one")
         self.wait_for(lambda: tg.sent, "sent")
         tg.write("hello")
-        self.wait_for(lambda: tg.says, "read")
+        # the last things it does with the two, the mark and the saved cursor: stopped sooner, its request can arrive after
+        # the list below is cleared, or the next start sends one of them again
+        self.wait_for(lambda: tg.method("setMessageReaction") and (data / "cursor").read_text() == "1", "read, and both kept")
         self.assertEqual([c[1] for c in tg.method("setMySettings")], [{"has_topics_enabled": False}])  # that one setting
         self.stop_program(p)
         # a failure is one line, and it is not asked again
@@ -438,10 +442,12 @@ class TelegramTest(CoteamTest):
         data = self.root / "tg-data"
         tg.write("waited from before")
 
-        def run():
+        def run(unit="0.05"):
             n = tg.polled
-            p, lines = self.telegram_program(tg, token=self.TG_TOKEN, chat="42")
-            self.wait_for(lambda: tg.polled > n + 1 and (data / "offset").is_file(), "started")
+            p, lines = self.telegram_program(tg, unit, token=self.TG_TOKEN, chat="42")
+            # its own place in the file: after another bot's there is one before it has read anything, and what was written
+            # until then is passed over
+            self.wait_for(lambda: tg.polled > n + 1 and (data / "offset").is_file() and json.loads((data / "offset").read_text())["bot"] == "123", "started")
             return p, lines
 
         def handled(n):
@@ -528,7 +534,7 @@ class TelegramTest(CoteamTest):
         # another bot's place means nothing to this one: it starts anew
         (data / "offset").write_text(json.dumps({"bot": "999", "next": 1, "at": time.time()}))
         del tg.says[:]
-        p, lines = run()
+        p, lines = run("0.01")  # a minute of back-off after the 409
         self.assertEqual(write("new")[0], [to("new")])
         # another reader of the bot, then a token Telegram no longer knows: said, and the sending is not held up by it
         tg.other["getUpdates"] = [(409, {"ok": False, "description": "Conflict"}), (401, {"ok": False, "description": "Unauthorized"})]
@@ -643,9 +649,13 @@ class TelegramTest(CoteamTest):
         for line in ("can't save how far", "couldn't be handled", "without a number"):
             self.assertTrue([x for x in lines if line in x], (line, lines))
         # stopped while the mark is being set: coteam has it, so it is not sent again
-        tg.hang, marks = "setMessageReaction", len(tg.method("setMessageReaction"))
+        def marked(n):
+            self.wait_for(lambda: any(c[1]["message_id"] == n for c in tg.method("setMessageReaction")), "the mark")
+
+        marked(last)  # the one before: arriving after `hang` is set, it would hold the program up
+        tg.hang = "setMessageReaction"
         last = tg.write("once", thread=1)
-        self.wait_for(lambda: len(tg.method("setMessageReaction")) > marks, "the mark")
+        marked(last)
         self.assertEqual(saved(), last + 1)
         self.stop_program(p)
         # stopped while a refusal is being answered: tried again, so it isn't lost without a word
