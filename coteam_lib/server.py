@@ -22,7 +22,8 @@ from .roster import *
 from .messages import *
 from .plugin_run import *
 from .plugin_turn import *
-from .turns import *
+from .artifacts import *
+from .stop import *
 from .schedules import *
 from .teams import *
 from .views import *

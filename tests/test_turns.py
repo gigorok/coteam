@@ -240,7 +240,7 @@ class TurnsTest(CoteamTest):
                 yield got
             if name == "lead.queue":  # a drainer that waited for the run lock records its turn as soon as halt() lets go
                 pidfile.write_text(record)
-        with unittest.mock.patch.object(turns, "locked", locked), contextlib.redirect_stderr(None):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "locked", locked), contextlib.redirect_stderr(None):
             mod.halt("lead")
         self.assertEqual(pidfile.read_text() if pidfile.exists() else None, record)  # Stop can still find it
 
@@ -266,7 +266,7 @@ class TurnsTest(CoteamTest):
             while not pidfile.exists() and time.monotonic() < end:  # it records now, if nothing holds it off
                 time.sleep(0.01)
             return got
-        with unittest.mock.patch.object(turns, "read_turn", read_turn):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "read_turn", read_turn):
             mod.halt("lead")
         drainer.wait(timeout=5)
         self.wait_for(self.calls_list, "the CLI's exit")
@@ -805,7 +805,7 @@ class TurnsTest(CoteamTest):
             real(name, text, kind, **extra)
         for end in (turns.stop, turns.halt):
             self.slow_turn(self.home)
-            with unittest.mock.patch.object(turns, "log_quietly", spy):
+            with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "log_quietly", spy):
                 end("lead")
             self.wait_idle("lead")
         self.assertEqual(seen, [("stopped", True), ("stopped:", True)])
@@ -878,7 +878,7 @@ class TurnsTest(CoteamTest):
             if p not in groups:
                 raise ProcessLookupError(p)  # 12 exited while we looked
             return next(groups[p])
-        with unittest.mock.patch.object(turns, "tool_out", lambda cmd: res[cmd[0]]), unittest.mock.patch.object(turns.os, "getpgid", getpgid):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "tool_out", lambda cmd: res[cmd[0]]), unittest.mock.patch.object(turns.os, "getpgid", getpgid):
             # 11 leads its own group: the group; 13 is in the CLI's group: itself alone; 12 gone, 14 only reads, 10 is the CLI
             self.assertEqual(turns.task_procs(10, f), {(os.killpg, 11), (os.kill, 13)})
         res = 'Command running in background with ID: x. Output is being written to: /a "b" \\c/tasks/x.output. You will be notified'
@@ -961,7 +961,7 @@ class TurnsTest(CoteamTest):
                      teams=lambda: [{"id": "t"}], team_members=lambda t: ["a"], lingering=lambda seen: [])
         for value in (None, "abc"):
             with unittest.mock.patch.dict(os.environ), unittest.mock.patch.object(core, "ROOT", self.tmp), \
-                    unittest.mock.patch.multiple(turns, **fakes), unittest.mock.patch.object(threading, "Thread", Now), \
+                    unittest.mock.patch.multiple(sys.modules["coteam_lib.stop"], **fakes), unittest.mock.patch.object(threading, "Thread", Now), \
                     unittest.mock.patch.object(time, "sleep", sleep), unittest.mock.patch.object(time, "time", lambda: clock[0]), \
                     contextlib.redirect_stdout(None):
                 os.environ.pop("COTEAM_KILL_GRACE", None)
@@ -1158,7 +1158,7 @@ class TurnsTest(CoteamTest):
 
         def timeout():
             raise mod.Err("ps timed out; try again")
-        with unittest.mock.patch.object(turns, "ps_table", timeout):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "ps_table", timeout):
             mod.halt("lead")
         self.assertEqual(cli.wait(timeout=5), -signal.SIGTERM)  # not left running with its pid file gone
 
@@ -1172,7 +1172,7 @@ class TurnsTest(CoteamTest):
         def late(pid, start):  # the CLI finishes its answer between Stop's check and its TERM
             time.sleep(2)
             return None
-        with unittest.mock.patch.object(turns, "stop_turn", late), self.assertRaisesRegex(mod.Err, "lead isn't working"):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "stop_turn", late), self.assertRaisesRegex(mod.Err, "lead isn't working"):
             mod.stop("lead")
         self.wait_for(lambda: any(e["text"] == "echo: [from bob]\nNAP" for e in self.log("bob")), "the reply to bob")
         self.wait_for(lambda: not pidfile.exists(), "lead's pid file to go")
@@ -1261,7 +1261,7 @@ class TurnsTest(CoteamTest):
         mod.use_team("main")
         f = self.home / "logs" / "lead.background.json"
         f.parent.mkdir(exist_ok=True)
-        with unittest.mock.patch.object(mod.turns, "busy", lambda name: True), unittest.mock.patch.object(mod.turns, "read_pid", lambda p: 1):
+        with unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "busy", lambda name: True), unittest.mock.patch.object(sys.modules["coteam_lib.stop"], "read_pid", lambda p: 1):
             for text in ("[" * 100000, '[{"id": "bg1", "out": "x"}]', "{}"):
                 f.write_text(text)
                 with self.assertRaisesRegex(mod.Err, "can't be stopped"):

@@ -8,7 +8,7 @@ from collections import Counter, deque
 from .core import *
 from .roster import *
 from .messages import *
-from .turns import turn_topic
+from .stop import turn_topic
 
 
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's

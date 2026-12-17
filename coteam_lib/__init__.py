@@ -7,6 +7,8 @@ from .plugin_run import *
 from .plugin_turn import *
 from .clis import *
 from .usage import *
+from .artifacts import *
+from .stop import *
 from .turns import *
 from .schedules import *
 from .teams import *

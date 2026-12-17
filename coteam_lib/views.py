@@ -20,7 +20,7 @@ from .clis import *
 from .usage import *
 from .plugins import *
 from .teams import *
-from .turns import bg_tasks, turn_state
+from .stop import bg_tasks, turn_state
 from .appconfig import *
 from .logs import *
 
