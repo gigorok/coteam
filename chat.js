@@ -278,7 +278,7 @@ function pipHead(state) {
 }
 const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? asstName(teamOf(team)) : nameOf(from);  // the log's and header's name for it
 // What a Reply writes and reads back stays "Assistant" for the assistant's lead, so a rename breaks no match; shownAs is it on the page.
-const sentName = from => from === "lead" && isAssistant(teamOf(team)) ? "Assistant" : nameOf(from);
+const sentName = from => from === "lead" && team === ASSISTANT ? "Assistant" : nameOf(from);  // by id: the overview may not be in yet
 const shownAs = who => who === sentName("lead") ? whoOf("lead") : who;
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
@@ -291,8 +291,9 @@ function render() {
   $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("title").title = m ? whoOf(m.name) : "";  // truncated in a narrow header
   if (isAssistant(ot)) {  // renamed since drawn
-    for (const n of $("log").querySelectorAll('.who[data-from="lead"]')) n.firstChild.textContent = whoOf("lead");
-    for (const n of $("log").querySelectorAll(".quote[data-lead]")) n.textContent = `${whoOf("lead")}: ${n.getAttribute("data-lead")}`;
+    const put = (n, text) => { if (n.textContent !== text) n.textContent = text; };  // only a change: a write drops a selection
+    for (const n of $("log").querySelectorAll('.who[data-from="lead"]')) put(n.firstChild, whoOf("lead"));
+    for (const n of $("log").querySelectorAll(".quote[data-lead]")) put(n, `${whoOf("lead")}: ${n.getAttribute("data-lead")}`);
   }
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);

@@ -1709,7 +1709,8 @@ console.log(JSON.stringify([first, read()]));"""
 const els = {}, $ = id => els[id] ??= { value: "", dataset: {}, textContent: "", kids: [], hidden: id !== "set-asst", isConnected: true, closest: () => null,
   button: { disabled: true }, querySelector() { return this.button; }, replaceChildren(...k) { this.kids = k; } };
 const h = (tag, p, ...kids) => ({ tag, p, kids }), guard = f => f, poll = f => f, setTimeout = () => {}, loadOverview = () => {}, setupAssistant = () => {};
-const ASSISTANT = "assistant", view = "settings", teamOf = id => over?.teams.find(t => t.id === id);
+let view = "settings";
+const ASSISTANT = "assistant", teamOf = id => over?.teams.find(t => t.id === id);
 let over = null;
 const held = [], api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, t, ok, no }));
 """ + settings[settings.index("function saveFailed("):settings.index("// \"Your models\"")] \
@@ -1727,11 +1728,13 @@ const save = () => $("asst-form").onsubmit({ preventDefault() {} });
   // reopened, the character edited, the older of two answers last
   $("as-character").value = "Dry."; drawAsst(true); drawAsst(true); const [old, fresh] = held.splice(0);
   fresh.ok({ name: "Sam", character: "Calm." }); await tick(); old.ok({ name: "Old", character: "Old." }); await tick(); out.push(form());
-  // only the changed field goes; what is typed while it is on its way stays
-  let done = save(); out.push(take.length, held.map(c => [c.body, c.t])); $("as-name").value = "Pip"; held.shift().ok({}); await done;
+  // only the changed field goes; what is typed while it is on its way stays, the value from before the save too
+  let done = save(); out.push(take.length, held.map(c => [c.body, c.t])); $("as-name").value = "Pip"; $("as-character").value = "Calm."; held.shift().ok({}); await done;
   held.shift().ok({ name: "Sam", character: "Dry." }); await tick(); out.push(form());
   done = save(); const sent = held.shift(); out.push(sent.body); sent.no(new Error("name taken")); await done; out.push([$("as-err").textContent, form(), held.length]);
-  $("as-name").value = "Sam"; await save(); out.push(held.length);  // nothing changed: nothing sent
+  done = save(); view = "team"; held.shift().no(new Error("disk full")); await done;  // left meanwhile: the page's error line
+  out.push([$("err").textContent, $("as-err").textContent]); view = "settings";
+  $("as-name").value = "Sam"; $("as-character").value = "Dry."; await save(); out.push(held.length);  // nothing changed: nothing sent
   for (const teams of [[], [{ id: "assistant", archived: "1" }], [{ id: "assistant", unreadable: true }]]) {
     over = { teams }; drawAsst(); const line = $("asst-off");
     out.push([$("asst-form").hidden, line.hidden, line.kids.map(k => typeof k === "string" ? k : [k.tag, k.kids.join(""), k.p.href ?? k.p.onclick === setupAssistant])]);
@@ -1743,7 +1746,8 @@ const save = () => $("asst-form").onsubmit({ preventDefault() {} });
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out, [
             0, 0, [["/api/settings", "assistant"]], ["Assistant", "Calm.", False], 0, ["Sam", "Dry.", False],
-            0, [[{"character": "Dry."}, "assistant"]], ["Pip", "Dry.", False], {"name": "Pip"}, ["name taken", ["Pip", "Dry.", False], 0], 0,
+            0, [[{"character": "Dry."}, "assistant"]], ["Pip", "Calm.", False], {"name": "Pip", "character": "Calm."}, ["name taken", ["Pip", "Calm.", False], 0],
+            ["Couldn't save the assistant: disk full", ""], 0,
             [True, False, ["There is no assistant yet. ", ["button", "Set up assistant", True]]],
             [True, False, ["The assistant is archived. To restore it, ", ["a", "open its chat", "#/teams/assistant"], " and press Restore."]],
             [True, False, ["The assistant's files can't be read."]], [False, True, 1]])
@@ -16913,7 +16917,7 @@ const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
 let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
 const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
-const isAssistant = t => !!t.asst, asstName = t => t.name, nameOf = s => s;
+const ASSISTANT = "assistant", isAssistant = t => !!t?.asst, asstName = t => t.name, nameOf = s => s;
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
 const topicOf = id => members[0].topics?.find(x => x.id === id);
 """ + cut("const whoOf", "function render()") + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
@@ -16967,19 +16971,20 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
   console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
   // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
-  ot = { asst: true, name: "Sam" }; members[0].topics = undefined; sent = [];
+  team = ASSISTANT; ot = undefined; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
+  const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
   await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
-  ot.name = "Pip"; const again = entry(one, sentName("lead")); log = [again]; queuedMine = [mine(sent[0][2])]; fields.splice(0); settleChoices();
+  ot = { asst: true, name: "Pip" }; const again = entry(one, sentName("lead")); log = [again]; queuedMine = [mine(sent[0][2])]; fields.splice(0); settleChoices();
   const [quote, rest] = quoteParts(sent[0][2]);
   // and render() rewrites a quote already on screen
   const shown = text(quote).split(":")[0]; ot.name = "Vimes"; quote.getAttribute = k => quote.attrs[k];
   (($) => { """ + cut("  if (isAssistant(ot)) {  // renamed since drawn", "  const o = m && state(m.name)") + """ })(() => ({ querySelectorAll: s => s.startsWith(".quote") ? [quote] : [] }));
-  console.log(JSON.stringify([sent[0][2].split("\\n")[0], state(again), quote.className, shown, quote.textContent.split(":")[0], rest]));
+  console.log(JSON.stringify([sent[0][2].split("\\n")[0], state(again), quote.className, shown, quote.textContent.split(":")[0], rest, early]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
         parsed, answered, settled, picked, queued, topics, renamed = out
-        self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute"])
+        self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
             self.assertIn(call, src)
         self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic

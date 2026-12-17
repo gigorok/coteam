@@ -297,7 +297,7 @@ async function saveCfg(k, what, v, field, err) {  // the form stays as the human
   if (k === "terminal") return;
   cliState(k); hireClis();
 }
-function saveFailed(err, what, e) { if (err.isConnected && !err.closest("[inert]")) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its form is gone or inert (another tab's load is under way): the page's error line
+function saveFailed(err, what, e) { if (view === "settings" && err.isConnected && !err.closest("[inert]")) err.textContent = e.message; else $("err").textContent = `Couldn't save ${what}: ${e.message}`; }  // its page was left, or its form is gone or inert (another tab): the page's error line
 // "Your models": ids offered besides the built-in ones (config.json). Saves go one at a time: each starts from the list the last one left.
 let ownQ = Promise.resolve();
 function ownModels(k) {
@@ -365,8 +365,7 @@ $("asst-form").onsubmit = async ev => {
   if (Object.keys(sent).length) {
     try { await api("/api/settings", sent, ASSISTANT); }
     catch (e) { saveFailed(err, "the assistant", e); return; }
-    const now = asstValues();
-    for (const k in sent) if (now[k] === sent[k]) asstWas[k] = sent[k];  // saved; typed since: still an edit
+    Object.assign(asstWas, sent);  // what the field differs from now is an edit, typed back to the old value too
     poll(loadOverview)(); poll(fillAsst)();  // drops a load from before the save
   }
   const b = $("asst-form").querySelector(".primary");
