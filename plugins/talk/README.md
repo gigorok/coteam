@@ -9,8 +9,8 @@ once, with no yes. Off until you switch it on on the Plugins page.
 
 Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
 works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** at the top of the Teams
-tree (an archived one: **Restore** under Archived). Then press **◉ Talk** in the bottom bar. The panel, titled **Assistant** (a link to the
-assistant's chat), opens and listens. Without an assistant it shows one line saying what to press, with the mic off; open Talk again after that.
+tree (an archived one: **Restore** under Archived). Then press **◉ Talk** in the bottom bar. The panel, titled with the assistant's name (a link
+to its chat), opens and listens. Without an assistant it shows one line saying what to press, with the mic off; open Talk again after that.
 
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.

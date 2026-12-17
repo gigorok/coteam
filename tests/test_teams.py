@@ -125,6 +125,56 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
+    def test_the_assistants_name_and_character_reach_its_leads_prompt_only(self):
+        self.coteam("new-team", "assistant")  # its name is its id, so it is called Assistant
+        self.coteam("--team", "assistant", "hire", "rita", "--role", "x")
+        def prompt(team="assistant", name="lead"):
+            n = len(self.calls_list())
+            self.coteam("--team", team, "say", name, "hi")
+            self.wait_for(lambda: len(self.calls_list()) > n, f"{team} {name}'s turn")
+            self.wait_idle(name, self.root / "teams" / team)
+            argv = self.calls_list()[n]["argv"]
+            return argv[argv.index("--append-system-prompt") + 1]
+        plain = prompt()
+        self.assertIn("\n\nYour name is Assistant.", plain)
+        self.assertNotIn("Your character", plain)
+        self.coteam("--team", "assistant", "settings", "--name", "Sam Vimes", "--character", "  Calm, a bit ironic.\nOne joke at most.  ")
+        self.assertIn("character: Calm, a bit ironic., One joke at most.", self.coteam("--team", "assistant", "settings").stdout)
+        lead = prompt()
+        self.assertIn("Your name is Sam Vimes.", lead)
+        self.assertIn("Your character, as the human wrote it:\nCalm, a bit ironic.\nOne joke at most.\nIt sets only your tone", lead)
+        self.assertTrue(lead.endswith("Write messages to teams and their leads plainly, with no character."), lead[-300:])
+        for other in (prompt(name="rita"), prompt(team="main")):
+            self.assertNotIn("Your name is", other)
+            self.assertNotIn("Calm, a bit ironic", other)
+        # no other team has one, not even to clear; it has a length; the API says the same
+        for args in (("--character", "Calm."), ("--character", "")):
+            self.assertIn("only for the personal assistant", self.coteam("--team", "main", "settings", *args, ok=False).stderr)
+        self.assertNotIn("character", self.coteam("--team", "main", "settings").stdout)
+        self.assertIn("at most 1000", self.coteam("--team", "assistant", "settings", "--character", "x" * 1001, ok=False).stderr)
+        self.background_api()
+        self.assertEqual(self.post("/api/settings", {"character": "Calm."}), (400, {"error": "character is only for the personal assistant (team assistant)"}))
+        self.assertEqual(self.post("/api/teams", {"name": "Web", "character": "Calm."})[0], 400)
+        self.assertFalse((self.root / "teams" / "web").exists())  # refused before anything was made
+        self.assertEqual(self.post("/api/settings", {"team": "assistant", "character": "y" * 1000})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=assistant")["character"], "y" * 1000)
+        self.assertNotIn("character", self.get_json("/api/settings?team=main"))
+        for key in ("character", "context"):  # half an emoji can't go into a prompt: refused, nothing saved
+            self.assertEqual(self.post("/api/settings", {"team": "assistant", key: "Calm \ud83d"}),
+                             (400, {"error": f"{key} has a broken character (half an emoji?): paste it again"}))
+        self.assertEqual(self.get_json("/api/settings?team=assistant")["character"], "y" * 1000)
+        # a template is for any team, so it takes none, and one written by hand gives none
+        self.coteam("--team", "assistant", "template-save", "pal", "--members", "")
+        saved = self.root / "templates" / "pal.json"
+        self.assertNotIn("character", json.loads(saved.read_text())["settings"])
+        saved.write_text(json.dumps({"settings": {"character": "Calm."}, "members": []}))
+        self.coteam("new-team", "Web", "--template", "pal")
+        self.assertNotIn("character", json.loads((self.root / "teams" / "web" / "team.json").read_text()))
+        self.assertEqual(self.post("/api/template-put", {"name": "pal", "old_name": "pal", "settings": {"character": "Calm."}, "members": []})[0], 200)
+        self.assertEqual(json.loads(saved.read_text())["settings"], {})
+        self.coteam("--team", "assistant", "settings", "--character", "")
+        self.assertNotIn("Your character", prompt())
+
     def test_fire_cleanup_spares_a_quick_rehire(self):
         from contextlib import contextmanager
         mod = load_coteam("coteam_mod_refire")

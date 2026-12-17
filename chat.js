@@ -277,7 +277,10 @@ function pipHead(state) {
   if (wave) wave.style.animationDelay = `-${Date.now() % 6000}ms`;
   return h("span", { class: "pipbox", role: "img", title: label, "aria-label": label }, art);
 }
-const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? "Assistant" : nameOf(from);  // the log's and header's name for it
+const whoOf = from => from === "lead" && isAssistant(teamOf(team)) ? asstName(teamOf(team)) : nameOf(from);  // the log's and header's name for it
+// What a Reply writes and reads back stays "Assistant" for the assistant's lead, so a rename breaks no match; shownAs is it on the page.
+const sentName = from => from === "lead" && team === ASSISTANT ? "Assistant" : nameOf(from);  // by id: the overview may not be in yet
+const shownAs = who => who === sentName("lead") ? whoOf("lead") : who;
 function render() {
   const ot = teamOf(team), state = n => ot?.members.find(m => m.name === n);
   const m = members.find(m => m.name === current), u = m && ot?.by_member[m.name];
@@ -288,6 +291,11 @@ function render() {
   $("conv-head").classList.toggle("asst", !!pet);  // its name stands alone, with no team before it (app.css)
   $("title").replaceChildren(...(m ? [pet ? pipHead(pet) : avatar(m), whoOf(m.name), ...(noComposer ? [" ", badge(m, shownModel(m, state(m.name)))] : []), m.state === "fired" ? el("span", "muted", ` fired${m.fired_at ? " " + time(m.fired_at) : ""}`) : ""] : ["No members"]));
   $("title").title = m ? whoOf(m.name) : "";  // truncated in a narrow header
+  if (isAssistant(ot)) {  // renamed since drawn
+    const put = (n, text) => { if (n.textContent !== text) n.textContent = text; };  // only a change: a write drops a selection
+    for (const n of $("log").querySelectorAll('.who[data-from="lead"]')) put(n.firstChild, whoOf("lead"));
+    for (const n of $("log").querySelectorAll(".quote[data-lead]")) put(n, `${whoOf("lead")}: ${n.getAttribute("data-lead")}`);
+  }
   const o = m && state(m.name), now = m && m.state !== "fired" && !ot?.archived ? liveState(m, o) : "";
   drawState(now, o, m);
   $("say").closest(".conv").classList.toggle("ro", m?.state === "fired");  // a fired member's chat is read-only
@@ -792,13 +800,13 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     if (report) report.asks = asks;
     const via = viaMark(e);
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
-      h("div", { class: "meta" }, h("span", { class: "who" }, who, via && " ", via), time(e.ts)),
-      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(who, e.text, e.topic) }, "Reply"),
+      h("div", { class: "meta" }, h("span", { class: "who", "data-from": e.from }, who, via && " ", via), time(e.ts)),
+      ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(sentName(e.from), e.text, e.topic) }, "Reply"),
         e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a topic", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       e.filed && e.kind === "msg" && h("div", { class: "filed" }, filedMark(e.filed)),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
-    if (asks.length) wireChoices(box, asks, who, e.text, name, t);
+    if (asks.length) wireChoices(box, asks, sentName(e.from), e.text, name, t);
     if (e.from === "you" && e.kind === "msg") box._mine = parts[parts.length - 1];  // without the quote, which repeats the options
     if (from === " peer" && ["msg", "reply"].includes(e.kind)) { foldPeer(box, log); if (name === "lead") box.classList.add("quiet"); }  // the lead reads member reports and summarises them; entries are drawn once, so the open state stays
     if (e.kind === "msg" && (name === "lead" ? e.from === "you" : e.from !== name && e.from !== "coteam")) {
@@ -1204,7 +1212,7 @@ function setReply(who, text, id) {  // id: the entry's topic, where the answer t
   if (who || replyTo) plugLeave();  // a plugin's work was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
   const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
-  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${who}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
+  $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${shownAs(who)}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   drawShut();
   if (replyTo) $($("say").classList.contains("shut") ? "tp-reopen" : "msg").focus();
@@ -1342,7 +1350,7 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
   const lines = text.split("\n"); let n = 0;
   while (n < lines.length && lines[n].startsWith("> ")) n++;
   if (!n) return [text];
-  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", whoOf("lead"), ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
+  const q = lines.slice(0, n).map(l => l.slice(2)), who = ["you", "coteam", sentName("lead"), ...members.map(m => m.display)].find(w => q[0] === `[${w}]`);
   // your quoted message keeps its attachment list: its lines aren't shown, nor the one quoted() cut short with "…"
   const listed = (l, i) => l !== undefined && (UPLOAD.test(l) || i === q.length - 1 && l.endsWith("…") && (l.startsWith("- /") || "- /".startsWith(l.slice(0, -1))));
   const at = who === "you" ? q.findIndex((l, i) => l === "Attached files:" && listed(q[i + 1], i + 1)) : -1;
@@ -1353,7 +1361,9 @@ function quoteParts(text) {  // [quote block, rest] for a message that starts wi
     if (!q.slice(1).some(l => l)) q.push("(files)");
   }
   const words = q.slice(1).filter(l => l && !l.startsWith("> ") && !l.startsWith("```"));  // a reply to a reply: its own words, not what it had quoted; no ``` lines
-  const quote = el("div", who ? "quote reply" : "quote", who ? `${who}: ${(words.length ? words : q.slice(1)).join(" ")}` : q.join("\n"));
+  const said = (words.length ? words : q.slice(1)).join(" ");
+  const quote = el("div", who ? "quote reply" : "quote", who ? `${shownAs(who)}: ${said}` : q.join("\n"));
+  if (who === "Assistant") quote.setAttribute("data-lead", said);  // for a rename (render)
   if (who) quote.title = q.slice(1).join("\n");  // the line is cut with an ellipsis
   return [quote, lines.slice(n).join("\n").replace(/^\n/, "")];
 }

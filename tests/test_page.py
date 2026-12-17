@@ -204,6 +204,60 @@ console.log(JSON.stringify([first, read()]));"""
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
+    def test_page_assistant_tab_has_its_name_and_character_and_saves_what_changed(self):
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+        settings, html = (ROOT / "settings.js").read_text(), (ROOT / "index.html").read_text()
+        self.assertIn('<a role="tab" href="#/settings/assistant">Assistant</a>', html)
+        self.assertIn("if (asst) drawAsst(true);", settings)
+        self.assertIn('if (view === "settings") drawAsst();', (ROOT / "rail.js").read_text())  # the first overview, and later changes
+        js = r"""
+const els = {}, $ = id => els[id] ??= { value: "", dataset: {}, textContent: "", kids: [], hidden: id !== "set-asst", isConnected: true, closest: () => null,
+  button: { disabled: true }, querySelector() { return this.button; }, replaceChildren(...k) { this.kids = k; } };
+const h = (tag, p, ...kids) => ({ tag, p, kids }), guard = f => f, poll = f => f, setTimeout = () => {}, loadOverview = () => {}, setupAssistant = () => {};
+let view = "settings";
+const ASSISTANT = "assistant", teamOf = id => over?.teams.find(t => t.id === id);
+let over = null;
+const held = [], api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, t, ok, no }));
+""" + settings[settings.index("function saveFailed("):settings.index("// \"Your models\"")] \
+    + settings[settings.index("// ---------- the Assistant tab"):settings.index("// ---------- Plugins")] + r"""
+const tick = () => new Promise(r => queueMicrotask(() => setImmediate(r)));
+const take = () => held.splice(0).map(c => [c.url, c.body ?? null, c.t]);
+const form = () => [$("as-name").value, $("as-character").value, $("asst-form").querySelector().disabled];
+const save = () => $("asst-form").onsubmit({ preventDefault() {} });
+(async () => {
+  const out = [];
+  drawAsst(true); out.push(held.length);  // no overview yet
+  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push(take.length, held.map(c => [c.url, c.t]));
+  held.shift().ok({ name: "assistant", character: "Calm." }); await tick(); out.push(form());
+  drawAsst(); out.push(held.length);  // a later overview changes nothing
+  // reopened, the character edited, the older of two answers last
+  $("as-character").value = "Dry."; drawAsst(true); drawAsst(true); const [old, fresh] = held.splice(0);
+  fresh.ok({ name: "Sam", character: "Calm." }); await tick(); old.ok({ name: "Old", character: "Old." }); await tick(); out.push(form());
+  // only the changed field goes; what is typed while it is on its way stays, the value from before the save too
+  let done = save(); out.push(take.length, held.map(c => [c.body, c.t])); $("as-name").value = "Pip"; $("as-character").value = "Calm."; held.shift().ok({}); await done;
+  held.shift().ok({ name: "Sam", character: "Dry." }); await tick(); out.push(form());
+  done = save(); const sent = held.shift(); out.push(sent.body); sent.no(new Error("name taken")); await done; out.push([$("as-err").textContent, form(), held.length]);
+  done = save(); view = "team"; held.shift().no(new Error("disk full")); await done;  // left meanwhile: the page's error line
+  out.push([$("err").textContent, $("as-err").textContent]); view = "settings";
+  $("as-name").value = "Sam"; $("as-character").value = "Dry."; await save(); out.push(held.length);  // nothing changed: nothing sent
+  for (const teams of [[], [{ id: "assistant", archived: "1" }], [{ id: "assistant", unreadable: true }]]) {
+    over = { teams }; drawAsst(); const line = $("asst-off");
+    out.push([$("asst-form").hidden, line.hidden, line.kids.map(k => typeof k === "string" ? k : [k.tag, k.kids.join(""), k.p.href ?? k.p.onclick === setupAssistant])]);
+  }
+  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push([$("asst-form").hidden, $("asst-off").hidden, held.length]);  // back: read again
+  console.log(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [
+            0, 0, [["/api/settings", "assistant"]], ["Assistant", "Calm.", False], 0, ["Sam", "Dry.", False],
+            0, [[{"character": "Dry."}, "assistant"]], ["Pip", "Calm.", False], {"name": "Pip", "character": "Calm."}, ["name taken", ["Pip", "Calm.", False], 0],
+            ["Couldn't save the assistant: disk full", ""], 0,
+            [True, False, ["There is no assistant yet. ", ["button", "Set up assistant", True]]],
+            [True, False, ["The assistant is archived. To restore it, ", ["a", "open its chat", "#/teams/assistant"], " and press Restore."]],
+            [True, False, ["The assistant's files can't be read."]], [False, True, 1]])
+
     def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
         import shutil
         if not shutil.which("node"):
@@ -526,7 +580,8 @@ const finish = async ctx => { await answer(take("/api/settings"), { context: ctx
         js = """
 const els = {}, $ = id => els[id] ??= { value: "main", querySelector: () => ({}) }, guard = f => f, poll = () => () => {};
 const loadOverview = () => {}, fillSettings = () => {}, setTimeout = () => {}, team = "a", posts = [];
-const api = async (url, body) => { posts.push(body); };
+let during;  // typed while the save is on its way
+const api = async (url, body) => { posts.push(body); during?.(); };
 const filled = { cap_usd: "10", folder: "", repo: "/r", base: "main", name: "N" };
 let was, form;
 const formValues = () => ({ ...form });
@@ -536,12 +591,15 @@ const formValues = () => ({ ...form });
     was = { ...filled }; form = { ...filled, ...edit };
     await $("settings-form").onsubmit({ preventDefault() {} });
   }
-  console.log(JSON.stringify(posts));
+  was = { ...filled }; form = { ...filled, folder: "Apps" }; during = () => { form.folder = ""; };
+  await $("settings-form").onsubmit({ preventDefault() {} });
+  console.log(JSON.stringify([posts.slice(0, 3), was.folder]));
 })();
 """
-        posts = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        posts, baseline = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         # a stale cap isn't written back; "" still clears; a new repo takes the base along, for the server to check
         self.assertEqual(posts, [{"folder": "Apps"}, {"cap_usd": ""}, {"repo": "/s", "base": "main"}])
+        self.assertEqual(baseline, "Apps")  # so the old value typed back meanwhile is an edit, not refilled over
 
     def test_page_a_missing_team_that_appears_loads_the_open_panel(self):
         page = page_text()
@@ -811,7 +869,7 @@ console.log(JSON.stringify(out));"""
 let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
 const $ = () => ({replaceChildren: (...k) => tree = k}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
 const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
-""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
+""" + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + cut(app, "const ASSISTANT", "\n") + cut(app, "const isAssistant", "\n") + cut(app, "const asstName", "\n") + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
 const teamOf = id => over?.teams.find(t => t.id === id), nameOf = id => id, guard = f => f, location = {hash: ""}, poll = f => async () => { try { await f(); } catch (e) {} };
@@ -836,6 +894,8 @@ asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; d
 over = {teams: [T("a")]}; drawRail(); out.push(shown());
 folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
 over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
+asst.name = "Sam Vimes"; team = "assistant"; drawRail(); const named = [tree[0].a.title, tree[0].kids[1].kids, whoOf("lead")];
+asst.name = "Assistant"; drawRail(); named.push(tree[0].kids[1].kids, asstName({id: "assistant", name: "assistant"}), asstName(undefined)); asst.name = "assistant"; out.push(named);
 over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
 over = {teams: []}; drawRail(); const setup = tree[0];
 Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
@@ -844,7 +904,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
   console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        held, says, shown, row, elsewhere, awake, without, archived, names, loading, setup, offline = out[8:]
+        held, says, shown, row, elsewhere, awake, without, archived, names, named, loading, setup, offline = out[8:]
+        self.assertEqual(named, ["Sam Vimes: working", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
         unknown = "spend unknown, messages held"
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
@@ -1000,6 +1061,7 @@ let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
 const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, plugLeave = noop, composerCheck = noop;
+let gone; const ASSISTANT = "assistant", teamOf = id => ({id, archived: gone});
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -1014,6 +1076,9 @@ const cancel = () => { at("#/teams/t/hire"); document.activeElement = $("hire-ca
 delete links['[data-k="h:t"]']; out.push(cancel());  // the team was folded meanwhile
 chevron.shown = false; out.push(cancel());  // the whole tree is
 at("#/artifacts"); out.push($("main").classList.chat);
+// the assistant's chat: the gear, and the panel's Settings link, lead to the app's Assistant tab; archived, to its own settings
+const gear = p => { at("#/teams/assistant/" + p); return [$("t-gear").href, $("insp-set").href, $("t-gear").attrs["aria-label"]]; };
+out.push(gear("chat"), gear("settings")); gone = "1"; out.push(gear("chat"));
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1021,7 +1086,8 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [
             chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings", "t-head"], ["hire", "hire", False, False, "false", "#/teams/t/settings", "t-head"],
             chat_view, chat_view,  # old tab names are just the chat
-            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
+            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False,
+            ["#/settings/assistant"] * 2 + ["Assistant settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"]])
         css = (ROOT / "app.css").read_text()
         self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
         self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
@@ -1525,7 +1591,7 @@ $("h-cli").value = "claude";
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
         # the tabs; the editor has a route and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>', html)
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/assistant">Assistant</a></div>', html)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)

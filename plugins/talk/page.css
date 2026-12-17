@@ -2,6 +2,7 @@
 .talk-panel { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; box-sizing: border-box; width: 304px; max-width: calc(100% - 16px); max-height: calc(70 * var(--vh)); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .3); }
 .talk-panel[hidden], .talk-order[hidden] { display: none; }
 .talk-head { display: flex; align-items: center; gap: 10px; }
+.talk-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* the assistant's name can be long */
 .talk-head a { text-decoration: underline; }
 .talk-head a:not([href]) { text-decoration: none; }
 .talk-now { flex: 1; display: flex; flex-wrap: wrap; column-gap: 8px; color: var(--muted); }

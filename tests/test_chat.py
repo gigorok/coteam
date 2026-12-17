@@ -124,7 +124,7 @@ const show = () => [box.value, pending.map(f => f.name)];
         self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
         self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
-        self.assertIn("setReply(who, e.text, e.topic)", src)
+        self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
 
@@ -1477,10 +1477,10 @@ const ser = n => typeof n === "string" ? n.replace(/</g, "&lt;") : "<" + n.tag +
 function h(tag, props, ...kids) { const e = document.createElement(tag); e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")); return e; }
 const el = (tag, cls, text) => Object.assign(h(tag, null, text), { className: cls || "" });
 const brief = s => s, up = "/t/uploads/lead/20261210-120000-0a1b2c-";
-const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Assistant" : s;
+const members = ["qa", "lead", "web-dev"].map(name => ({ name, display: name })), select = () => {}, whoOf = s => s === "lead" ? "Pip" : s, sentName = s => s === "lead" ? "Assistant" : s;
 let replyTo, chip; const drawShut = () => {}, $ = () => ({ replaceChildren(k) { chip = k; }, focus() {}, classList: { contains: () => false } }), first = s => s.split("\\n")[0];
 const topic = "", topicOf = id => id === "d" ? { id, name: "Design" } : undefined, plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
-""" + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
+""" + src[src.index("const shownAs"):src.index("function render()")] + src[src.index("const UPLOAD"):src.index("function attached(")] + src[start:end] + src[src.index("function setReply"):src.index("function quoted")] + """
 const t = s => md(s).map(ser).join("");
 console.log(JSON.stringify([
   t("a **b** `c`"), t("| a | b |\\n|---|:-:|\\n| `x|y` | **z** |\\nend"), t("# H\\n- one\\n  - two\\n1. n"),
@@ -1494,7 +1494,8 @@ console.log(JSON.stringify([
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> - " + up + "b\\n> then this\\n\\nok",
    "> [you]\\n> look\\n> Attached files:\\n> - " + up + "a\\n> -…\\n\\nok",
    "> [you]\\n> mine\\n> Attached files:\\n> - /etc/hosts\\n> keep\\n\\nok"].map(s => quoteParts(s)[0]).map(q => [ser(q), q.title]),
-  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)]))]));
+  [undefined, "d"].map(id => (setReply("lead", "hi", id), [replyTo.topic || "", ser(chip)])),
+  (setReply("Assistant", "hi"), [replyTo.who, ser(chip)])]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[0], "a <b>b</b> <code>c</code>")
@@ -1508,13 +1509,14 @@ console.log(JSON.stringify([
         self.assertEqual(out[7], [[["<div>lead: one two</div>", "one\ntwo"], "ok"], [["<div>npm test\njest</div>", ""], ""],
                                   [["<div>[!NOTE]\ncareful</div>", ""], ""],  # not a name Reply writes
                                   [["<div>lead: new</div>", "> [qa]\n> old\n\nnew"], "x"],  # a reply to a reply: its own words
-                                  [["<div>Assistant: hi</div>", "hi"], "ok"]])  # the assistant's lead, as its chat names it
+                                  [["<div>Pip: hi</div>", "hi"], "ok"]])  # the assistant's lead: written "Assistant", drawn with its name
         self.assertEqual(out[8], ["new", "> hand\n\ntyped", "> [qa]\n> only a quote"])  # Reply leaves the older quote behind
         # your quote: only the upload list's lines go (the last may be cut short), never what follows or a list typed by hand
         self.assertEqual(out[9], [["<div>you: look</div>", "look\n"], ["<div>you: (files)</div>", "\n\n(files)"],
                                   ["<div>you: look then this</div>", "look\nthen this"], ["<div>you: look</div>", "look"],
                                   ["<div>you: mine Attached files: - /etc/hosts keep</div>", "mine\nAttached files:\n- /etc/hosts\nkeep"]])
         self.assertEqual(out[10], [["", "<span>Replying to lead: hi</span>"], ["d", "<span>Replying to lead in Design: hi</span>"]])
+        self.assertEqual(out[11], ["Assistant", "<span>Replying to Pip: hi</span>"])
 
     def test_page_choices(self):
         # an agent's ```choice blocks (chat.js) under node with a tiny fake DOM: parsing, answering with a click, closing once you wrote
@@ -1532,9 +1534,10 @@ const text = n => typeof n === "string" ? n : n.kids.map(text).join("");
 const members = [{ name: "lead", display: "lead" }], guard = fn => fn;
 let team = "t", current = "lead", pinned = false, sent = [], fail = false, log = [], queuedMine = [], ot = {};
 const fields = [{}], teamOf = () => ot, $ = () => ({ children: log, querySelectorAll: () => fields }), toBottom = () => {}, loadLog = () => {}, loadMembers = () => {};
+const ASSISTANT = "assistant", isAssistant = t => !!t?.asst, asstName = t => t.name, nameOf = s => s;
 const sendTo = async (...a) => { if (fail) throw new Error("no"); sent.push(a); };
 const topicOf = id => members[0].topics?.find(x => x.id === id);
-""" + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
+""" + cut("const whoOf", "function render()") + cut("// @name of a team member", "// The composer's tool row") + cut("function replyRef", "// md(text)") + cut("// Which options your", "// Consecutive tool entries") + """
 const one = "```choice\\n\\nWhich limit?\\n- 60 a minute (recommended)\\n- 120 a minute\\n```";
 const two = "Two things.\\n```choice\\nShip?\\n- Yes\\n- Yes, with logs\\n```\\nand\\n```choice\\nTag?\\n- Yes\\n- No\\n```";
 const bad = ["Two?\\n- a (recommended)\\n- b (recommended)", "- a\\n- b", "Only one?\\n- a", "Prose?\\n- a\\n- b\\nmore", "", "Empty?\\n- \\n- b"].map(b => "```choice\\n" + b + "\\n```")
@@ -1584,10 +1587,23 @@ const state = box => box._choices.map(a => a.buttons.map(b => `${b.disabled ? "o
   const two_ = ["aaaaaaaa", "cccccccc"].map(topic => Object.assign(entry(one), { _e: { topic } }));
   members[0].topics.push({ id: "cccccccc" }); queuedMine = [mine(two_[0]._quote + "120 a minute", "cccccccc")]; log = two_; fields.splice(0); settleChoices();
   console.log(JSON.stringify([open, sent[0].slice(3), two_.map(state)]));
+  // the assistant renamed: the answer it got is still queued for the rebuilt question, and reads with the new name
+  team = ASSISTANT; ot = undefined; members[0].topics = undefined; sent = [];  // answered on a direct load: no overview yet
+  const early = quoteParts("> [Assistant]\\n> hi\\n\\nok")[0].className;
+  await entry(one, sentName("lead"))._choices[0].buttons[1].onclick();
+  ot = { asst: true, name: "Pip" }; const again = entry(one, sentName("lead")); log = [again]; queuedMine = [mine(sent[0][2])]; fields.splice(0); settleChoices();
+  const [quote, rest] = quoteParts(sent[0][2]);
+  // and render() rewrites a quote already on screen
+  const shown = text(quote).split(":")[0]; ot.name = "Vimes"; quote.getAttribute = k => quote.attrs[k];
+  (($) => { """ + cut("  if (isAssistant(ot)) {  // renamed since drawn", "  const o = m && state(m.name)") + """ })(() => ({ querySelectorAll: s => s.startsWith(".quote") ? [quote] : [] }));
+  console.log(JSON.stringify([sent[0][2].split("\\n")[0], state(again), quote.className, shown, quote.textContent.split(":")[0], rest, early]));
 })();
 """
         out = [json.loads(l) for l in subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout.splitlines()]
-        parsed, answered, settled, picked, queued, topics = out
+        parsed, answered, settled, picked, queued, topics, renamed = out
+        self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
+        for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
+            self.assertIn(call, src)
         self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])

@@ -30,6 +30,7 @@ async function loadOverview() {
   if (view === "teams") drawTeams();
   if (view === "live") drawLive();  // who is stuck now comes from the overview
   if (view === "team") drawTeamHead();
+  if (view === "settings") drawAsst();
 }
 
 // Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.
@@ -188,9 +189,9 @@ function teamRows(t) {
 // The assistant's own row, above folders and teams: Pip is awake while its lead works.
 function asstRow(t) {
   const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
-  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: awake ? "Assistant: working" : "Assistant: not working",
+  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${awake ? "" : "not "}working`,
     "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
-    pipArt(awake ? "av" : "av idle"), el("span", "nm", "Assistant"), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
+    pipArt(awake ? "av" : "av idle"), el("span", "nm", asstName(t)), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
     el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
 }
 // One team per press: a poll redraws the button while the request is out. The id the name gives (ASSISTANT) is what hands its lead the assistant's rules.
@@ -503,7 +504,7 @@ function drawTeamHead() {
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
   drawFacts();
   const old = !!t.archived;
-  if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
+  if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); setGear(); render(); }  // the chat list depends on it
   const fav = $("t-fav"), starred = !!t.favorite;
   fav.hidden = old || !!t.unreadable; fav.textContent = starred ? "★" : "☆"; fav.title = favLabel(starred);
   fav.setAttribute("aria-pressed", String(starred)); fav.setAttribute("aria-label", `Favorite ${t.name}`);
@@ -561,10 +562,16 @@ window.addEventListener("hashchange", e => { if (!history.state) history.replace
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 // The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
+// The assistant's name and character are in the app's Settings: its chat's gear (the panel's link when docked) goes there.
+function setGear() {
+  const own = tab === "chat" && team === ASSISTANT && !teamOf(team)?.archived, gear = $("t-gear");
+  gear.href = $("insp-set").href = own ? "#/settings/assistant" : `#/teams/${team}/settings`;
+  gear.title = own ? "Assistant settings" : "Team settings"; gear.setAttribute("aria-label", gear.title);
+}
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
   const from = document.activeElement, was = $("v-team").dataset.tab;
-  $("t-gear").href = $("insp-set").href = `#/teams/${team}/settings`;
+  setGear();
   $("c-team").href = `#/teams/${team}/chat/lead`;
   $("t-gear").setAttribute("aria-current", tab === "settings" ? "page" : "false");
   back.href = chat; back.hidden = tab === "chat";

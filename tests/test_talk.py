@@ -50,6 +50,8 @@ const coteam = { h, el, add: (place, node) => { placed.push([place, node]); retu
   call: (name, args, signal) => { calls.push([name, args]); if (signal && name === "next") signal.addEventListener("abort", () => takers.length = 0); return (reply[name] || fake[name])(args, signal); },
   chat: () => ({ ...onScreen }), get: id => mods[id] };
 let onScreen = { team: "website", member: "lead", shown: true };
+coteam.assistant = () => assistantName;
+let assistantName = "Assistant";
 const emit = e => (handlers[e] || []).forEach(f => f());
 mods["voice-input"] = { onUse: f => uses.push(f), beside: () => mic.beside, release: () => mic.released++, wake: () => mic.woken++, record: opts => { const r = { ...opts };
   records.push(r); const p = new Promise((resolve, reject) => Object.assign(r, { resolve, reject })); return Promise.race([p, abortable(opts.signal)]); } };
@@ -648,6 +650,8 @@ await push({ looking: since(34) }); out.one = [looking(), state()];
 await hear("and you?"); await push({ a: 1, say: "Fine.", looking: since(75) }, { a: 1, end: true, looking: since(75) }); out.meanwhile = [looking(), log().at(-1)]; await voiced();
 await sayDone();
 await push({ result: true, look: true, a: 2, team: "assistant", team_name: "Pip", say: "It is done." }); out.result = [looking(), log().at(-1)];
+assistantName = "Sam"; await fire(); const link = all(panel).find(n => n.tag === "a"); out.named = [textOf(link), panel.attrs["aria-label"]];  // by the clock alone
+await push({ result: true, look: true, a: 3, team: "assistant", team_name: "Sam", say: "And that." }); out.named.push(log().at(-1));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
@@ -656,6 +660,7 @@ process.exit(0);
         self.assertEqual(out["one"], ["looking, 0:34", "Listening…"])
         self.assertEqual(out["meanwhile"], ["looking, 1:15", "Assistant: Fine."])
         self.assertEqual(out["result"], ["", "Assistant: It is done."])
+        self.assertEqual(out["named"], ["Sam", "Sam", "Sam: And that."])
 
     def test_talk_quiet_while_the_assistant_looks_keeps_the_mic_on(self):
         out = self.talk_page(r"""

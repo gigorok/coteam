@@ -64,9 +64,11 @@ export default function (coteam) {
     main.hidden = listening(s);
     foot.hidden = s.none;  // no assistant: nothing to listen with, and no chat of one to open
     if (s.none) title.removeAttribute("href"); else title.setAttribute("href", CHAT);
-    clock(s);
+    called(); clock(s);
     set(main, busy(s) ? "Stop and listen" : "Listen");
   }
+  // the assistant's name, which may be changed while the panel is open
+  function called() { const name = coteam.assistant(); set(title, name); panel.setAttribute("aria-label", name); }
   // since when the assistant has been looking, as the last `next` said it
   function clock(s) {
     const t = Math.floor((Date.now() - Date.parse(s.looking)) / 1000);
@@ -87,7 +89,7 @@ export default function (coteam) {
       sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
-    s.timer = setInterval(() => { if (live(s)) clock(s); resume(s); }, 200);
+    s.timer = setInterval(() => { if (live(s)) { called(); clock(s); } resume(s); }, 200);
     listen(s);  // still in the click: WebKit wants the first recording there
     follow(s);
     draw(); end.focus();
@@ -363,7 +365,7 @@ export default function (coteam) {
     if (!it.result && (it.a < s.min || s.told !== s.turn && [...s.flying].some(t => t !== s.turn))) return;
     if (!it.result) s.max = Math.max(s.max, it.a);  // a result has a number of its own, above the answer that is on
     const who = it.member_name ? `${it.member_name} in ${it.team_name || it.team}:`
-      : !it.result || it.look || it.team === "assistant" ? "Assistant:" : `${it.team_name || it.team}:`;
+      : !it.result || it.look || it.team === "assistant" ? `${coteam.assistant()}:` : `${it.team_name || it.team}:`;
     if (it.order) { it.order.say = it.say; setOrder(s, it.order); }
     if (it.passed) {  // gone to the assistant with no read-back: the words that went, and what was heard
       line("sys", "", `Sent to ${whom(it.passed)}:`); line("words", "", it.passed.text); line("heard", "", `Heard: ${it.passed.heard}`);

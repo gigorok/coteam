@@ -102,9 +102,20 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
     </div>
   </section>
   <section id="v-settings" hidden>
-    <div class="head"><div><h1>Settings</h1><p class="lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
-    <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>
+    <div class="head"><div><h1>Settings</h1><p class="lede" id="set-lede">For every team.<span id="set-auto"> Changes save as you make them.</span></p></div></div>
+    <div class="tabs set-tabs" role="tablist" id="set-tabs"><a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/assistant">Assistant</a></div>
     <form class="grid" id="app-form"></form>
+    <div id="set-asst" hidden>
+      <p id="asst-off" hidden></p>
+      <form class="grid" id="asst-form" hidden>
+        <div class="grp"><div class="body">
+          <label>Name <small>Shown in the tree, the chat and Talk.</small><input id="as-name" required maxlength="60"></label>
+          <label>Character <small>e.g. Calm, a bit ironic, speaks of itself as she. One joke at most. It changes only the tone.</small><textarea id="as-character" rows="4" maxlength="1000"></textarea></label>
+        </div></div>
+        <div class="actions"><button class="primary" disabled>Save</button><span class="ferr" id="as-err" role="alert"></span></div>
+        <p class="asst-more"><a href="#/teams/assistant/settings">Other settings: instructions, spend cap, sandbox</a></p>
+      </form>
+    </div>
     <div id="set-tpl" hidden>
       <div id="tpl-edhead" hidden><a href="#/settings/templates">← Templates</a><h2 id="tpl-title"></h2></div>
     </div>
