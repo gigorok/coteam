@@ -1,0 +1,765 @@
+"""claude and codex: command lines, events, models, limits, MCP servers: python3 tests/par.py -k test_clis."""
+# Before you change this, read docs/dev/tests.md and docs/dev/clis.md.
+from base import *
+
+
+def has_locale(name):
+    r = subprocess.run([sys.executable, "-c", "import locale, sys; locale.setlocale(locale.LC_ALL, sys.argv[1])", name], capture_output=True)
+    return r.returncode == 0
+
+
+class ClisTest(CoteamTest):
+    def test_toml_inline(self):
+        # codex parses -c values as TOML: emoji must not become JSON's surrogate pairs, DEL must be escaped
+        try:
+            import tomllib
+        except ImportError:
+            self.skipTest("tomllib needs Python 3.11")
+        m = load_coteam("coteam_mod")
+        v = {"/tmp/😀 ü\x7f\"\\x": "write", "net": {"on": True, "off": False, "d": {"é.example": "allow"}}}
+        self.assertEqual(tomllib.loads("v = " + m.toml_inline(v))["v"], v)
+
+    def test_context_use_after_compact(self):
+        mod = load_coteam("coteam_mod2")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.core.CLAUDE_DIR = self.tmp / "claude2"
+        d = mod.core.CLAUDE_DIR / "projects" / "p"
+        d.mkdir(parents=True)
+        use = {"type": "assistant", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 483000}}}
+        cut = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual", "preTokens": 483005, "postTokens": 20000}}
+        m = {"session_id": "s1", "window": 1000000}
+        for lines, want in (([use, cut], 20000), ([cut, use], 483005)):
+            (d / "s1.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+            self.assertEqual(mod.context_use(m), {"tokens": want, "window": 1000000, "limit": 400000})
+            self.assertEqual(mod.context_use({"session_id": "s1", "window": 10000})["limit"], 10000)  # a small window caps it
+            self.assertEqual(mod.context_use({"session_id": "s1"})["limit"], 400000)  # unknown window: the flag applies
+        mod.core.HOME = self.tmp / "team2"  # the team's autocompact is the limit
+        mod.core.HOME.mkdir()
+        (mod.core.HOME / "team.json").write_text('{"autocompact": 120000}')
+        self.assertEqual(mod.context_use(m)["limit"], 120000)
+
+    def test_hire_codex_needs_the_binary(self):
+        res = self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex", ok=False, COTEAM_CODEX="/nonexistent/codex")
+        self.assertIn("codex CLI not found", res.stderr)
+        self.assertNotIn("cx", self.coteam("ls").stdout)
+        self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+
+    def test_models_table_env_override_and_own_models(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env.update(ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-1-0", ANTHROPIC_DEFAULT_HAIKU_MODEL="vendor.haiku:1")
+        self.background_api()
+        m = lambda mid, alias, name: {"id": mid, "alias": alias, "name": name}  # noqa: E731
+        sonnet, fable = m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5"), m("claude-fable-5-2", "fable", "Fable 5.2")
+        haiku = m("vendor.haiku:1", "haiku", "vendor.haiku:1")  # the shell's override; an id that says no version stays as it is
+        names = lambda x: {k: x[k] for k in ("id", "alias", "name")} if x else x  # noqa: E731 (effort has its own test)
+
+        def models_now():
+            got = self.get_json("/api/models")
+            got["cli"] = {c: {"models": [names(x) for x in v["models"]], "default": names(v["default"])} for c, v in got["cli"].items()}
+            return got
+
+        got = models_now()["cli"]
+        self.assertEqual(got["claude"], {"models": [m("claude-opus-1-0", "opus", "Opus 1.0"), sonnet, haiku, fable], "default": None})
+        self.assertEqual(got["codex"], {"models": [], "default": None})
+
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "settings.json").write_text(json.dumps(
+            {"model": "opus[1m]", "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6"}}))  # wins over the shell's
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-a", "display_name": "GPT-A", "visibility": "list"}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        status, body = self.post("/api/config", {"models": {"claude": ["claude-opus-5-7", "claude-new-9-1-20270101[1m]", "sonnet", "claude-opus-5-7"],
+                                                            "codex": ["gpt-z", "gpt-a"]}})
+        self.assertEqual((status, body["models"]["codex"]), (200, ["gpt-z", "gpt-a"]))
+        got = models_now()
+        opus = m("claude-opus-5-6", "opus", "Opus 5.6")
+        self.assertEqual(got["cli"]["claude"]["models"], [opus, sonnet, haiku, fable, m("claude-opus-5-7", None, "Opus 5.7"),
+                                                          m("claude-new-9-1-20270101[1m]", None, "New 9.1[1m]")])  # own ones last, none twice
+        self.assertEqual(got["cli"]["claude"]["default"], m("claude-opus-5-6[1m]", "opus[1m]", "Opus 5.6[1m]"))
+        self.assertEqual(got["cli"]["codex"], {"models": [m("gpt-a", None, "GPT-A"), m("gpt-z", None, "gpt-z")],
+                                               "default": m("gpt-old", None, "GPT Old")})  # a hidden model still has its name
+        self.assertEqual(list(got), ["cli"])
+
+        before = (self.root / "config.json").read_text()
+        for bad in (["claude-x"], {"gemini": []}, {"claude": "claude-x"}, {"claude": ["a b"]}, {"claude": [5]}, {"codex": ["x" * 81]}, None):
+            self.assertEqual(self.post("/api/config", {"models": bad, "awake": "on"})[0], 400, bad)
+        self.assertEqual((self.root / "config.json").read_text(), before)  # nothing of a refused save is kept
+        self.assertEqual(self.post("/api/config", {"claude": {"model": "claude-opus-5-7"}})[1]["models"]["codex"], ["gpt-z", "gpt-a"])  # other saves keep them
+        self.assertEqual(self.post("/api/config", {"models": {"claude": []}})[1]["models"], {"claude": [], "codex": ["gpt-z", "gpt-a"]})
+        # an exact id stays beside the alias that means it today: it pins, the alias moves
+        self.post("/api/config", {"models": {"claude": ["claude-sonnet-5-5"]}})
+        self.assertEqual([x["alias"] or x["id"] for x in self.get_json("/api/models")["cli"]["claude"]["models"]], ["opus", "sonnet", "haiku", "fable", "claude-sonnet-5-5"])
+        self.assertEqual(self.post("/api/config", {"models": {"codex": ["default"]}})[0], 400)  # reserved: it clears the model
+        (self.root / "config.json").write_text(json.dumps({"models": {"claude": ["ok-1", "a b", 3, "default"], "codex": "x"}}))  # hand-edited
+        self.assertEqual(self.get_json("/api/config")["models"], {"claude": ["ok-1"], "codex": []})
+
+    def test_models_claude_default_order_and_a_bad_codex_row(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_")]:
+            del self.env[k]
+        self.env["ANTHROPIC_DEFAULT_MODEL"] = "sonnet"
+        self.background_api()
+        default = lambda cli="claude": (self.get_json("/api/models")["cli"][cli]["default"] or {}).get("id")  # noqa: E731
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        settings = lambda **s: (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))  # noqa: E731
+        self.assertEqual(default(), "claude-sonnet-5-5")  # nothing else chooses
+        settings(env={"ANTHROPIC_DEFAULT_MODEL": "fable"})
+        self.assertEqual(default(), "claude-fable-5-2")
+        settings(model="default", env={"ANTHROPIC_DEFAULT_MODEL": "opus[1m]"})
+        self.assertEqual(default(), "claude-opus-5-5[1m]")
+        for ignored in ("haiku", "opusplan", "inherit", "default"):
+            settings(env={"ANTHROPIC_DEFAULT_MODEL": ignored})
+            self.assertIsNone(default(), ignored)
+        settings(model="opus")  # the settings' model beats ANTHROPIC_DEFAULT_MODEL
+        self.assertEqual(default(), "claude-opus-5-5")
+        settings(model="opus", env={"ANTHROPIC_MODEL": "claude-x-1"})  # and ANTHROPIC_MODEL beats both
+        self.assertEqual(default(), "claude-x-1")
+        settings(model="opus", env={"ANTHROPIC_MODEL": "default"})  # it beats the settings' model too
+        self.assertIsNone(default())
+
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            {"visibility": "hide"}, "junk", {"slug": ["x"]}, {"slug": "gpt-b", "visibility": "list", "priority": "first"},
+            {"slug": "gpt-a", "visibility": "list", "priority": 1}, {"slug": "gpt-old", "display_name": "GPT Old", "visibility": "hide"}]}))
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-old"\n')
+        got = self.get_json("/api/models")["cli"]["codex"]
+        self.assertEqual(([x["id"] for x in got["models"]], got["default"]["name"]), (["gpt-a", "gpt-b"], "GPT Old"))
+
+    def test_models_effective_effort(self):
+        for k in [k for k in self.env if k.startswith("ANTHROPIC_") or k == "CLAUDE_CODE_EFFORT_LEVEL"]:
+            del self.env[k]
+        self.background_api()
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        self.post("/api/config", {"claude": {"effort": "max"}, "codex": {"effort": "max"},  # for new hires: not what an unset member runs at
+                                  "models": {"claude": ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-9"]}})
+
+        def got(cli="claude"):
+            return {x["alias"] or x["id"]: (x["effort"], x["efforts"]) for x in self.get_json("/api/models")["cli"][cli]["models"]}
+
+        def settings(**s):
+            (self.tmp / "claude" / "settings.json").write_text(json.dumps(s))
+
+        efforts = lambda: {k: v[0] for k, v in got().items()}  # noqa: E731
+        every = ["low", "medium", "high", "xhigh", "max"]
+        # the documented defaults; a model the docs don't have is unknown
+        self.assertEqual(got(), {"opus": ("medium", every), "sonnet": ("medium", every), "haiku": ("medium", every), "fable": ("medium", every),
+                                 "claude-opus-4-6": ("high", ["low", "medium", "high", "max"]), "claude-opus-4-7": ("xhigh", every),
+                                 "claude-opus-9": (None, None)})
+        settings(effortLevel="low")  # the top-level key doesn't reach 5.5 and newer, and an unknown model may be one
+        self.assertEqual(efforts(), {"opus": "medium", "sonnet": "medium", "haiku": "medium", "fable": "medium",
+                                     "claude-opus-4-6": "low", "claude-opus-4-7": "low", "claude-opus-9": None})
+        settings(effortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-sonnet-5-5-20261101": {"effortLevel": "xhigh"},
+                                                   "claude-opus-4-6": {"effortLevel": "xhigh"}, "claude-opus-9": {"effortLevel": "high"},
+                                                   "claude-haiku-5-5": {"effortLevel": "max"}, "junk": 3})
+        self.assertEqual(efforts(), {"opus": "high", "sonnet": "xhigh", "haiku": "medium", "fable": "medium",  # settings take no "max"
+                                     "claude-opus-4-6": "high", "claude-opus-4-7": "low", "claude-opus-9": "high"})  # no xhigh on 4.6
+        settings(maxEffortLevel="low", modelSettings={"opus": {"effortLevel": "high"}, "claude-opus-5-5": {"maxEffortLevel": "max"}})
+        self.assertEqual((efforts()["opus"], efforts()["sonnet"]), ("high", "low"))  # a model's own cap replaces the top one
+        settings(maxEffortLevel="high", env={"CLAUDE_CODE_EFFORT_LEVEL": "max"}, modelSettings={"opus": {"effortLevel": "low"}})
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-9"]), ("high", "high"))  # the env var beats the settings, not the cap
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "auto"}, maxEffortLevel="max")
+        self.assertEqual(set(efforts().values()), {None})
+        settings(env={"CLAUDE_CODE_EFFORT_LEVEL": "unset"}, maxEffortLevel="high", effortLevel="low")  # a cap: the default, lowered to it
+        self.assertEqual((efforts()["opus"], efforts()["claude-opus-4-7"], efforts()["claude-opus-9"]), ("medium", "high", None))
+        settings(model="opus")
+        self.assertEqual(self.get_json("/api/models")["cli"]["claude"]["default"]["effort"], "medium")
+
+        row = lambda slug, **kw: {"slug": slug, "visibility": "list", **kw}  # noqa: E731
+        levels = [{"effort": e, "description": ""} for e in ("low", "medium", "ultra")] + ["junk"]
+        (self.tmp / "codex" / "models_cache.json").write_text(json.dumps({"models": [
+            row("gpt-a", default_reasoning_level="low", supported_reasoning_levels=levels), row("gpt-b", default_reasoning_level=7)]}))
+        toml = self.tmp / "codex" / "config.toml"
+        toml.write_text('model = "gpt-a"\n  [profiles.x]\n  model_reasoning_effort = "xhigh"\n')  # not a top-level key
+        self.assertEqual(got("codex"), {"gpt-a": ("low", ["low", "medium"]), "gpt-b": (None, None)})  # the model's own default
+        toml.write_text('[profiles.x]\nmodel_reasoning_effort = "xhigh"\n')  # a header on the first line
+        self.assertEqual(got("codex")["gpt-a"][0], "low")
+        toml.write_text('  model_reasoning_effort = "medium"\n')
+        self.assertEqual(got("codex")["gpt-b"][0], "medium")
+        toml.write_text("model = 'gpt-a'\nmodel_reasoning_effort = 'high'  # mine\n")  # config.toml beats it
+        self.assertEqual(got("codex"), {"gpt-a": ("high", ["low", "medium"]), "gpt-b": ("high", None)})
+        self.assertEqual(self.get_json("/api/models")["cli"]["codex"]["default"]["effort"], "high")
+
+    def test_hire_codex_found_in_checkout(self):
+        # turns put the coteam checkout on PATH, so a bare `codex` there counts as installed
+        codex = ROOT / "codex"
+        self.assertFalse(codex.exists())
+        codex.symlink_to(ROOT / "tests" / "fake_codex.py")
+        try:
+            self.coteam("hire", "cx", "--role", "x", "--repo", str(self.repo), "--cli", "codex", COTEAM_CODEX="codex",
+                         PATH=os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if not (Path(d) / "codex").exists()))
+        finally:
+            codex.unlink()
+
+    def test_claude_events_turn_text_deltas_into_a_draft(self):
+        mod = load_coteam("coteam_mod3")
+        delta = lambda d, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": d}}  # noqa: E731
+        ev = lambda e: [x for x in mod.claude_events(e) if x[0] == "draft"]  # noqa: E731
+        self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start", "message": {}}}), [("draft", None)])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "Hel"})), [("draft", "Hel")])
+        self.assertEqual(ev(delta({"type": "text_delta", "text": "x"}, "fg1")), [])  # a subagent's
+        self.assertEqual(ev(delta({"type": "thinking_delta", "thinking": "hm"})), [])
+        self.assertEqual(ev(delta({"type": "input_json_delta", "partial_json": "{"})), [])
+        self.assertEqual(ev({"type": "stream_event", "event": 3}), [])
+        self.assertEqual(ev({"type": "stream_event", "event": {"type": "content_block_delta", "delta": 3}}), [])
+        self.assertEqual(ev({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_stop"}}), [("draft", None)])  # the message is over
+
+    def test_claude_events_count_output_tokens(self):
+        mod = load_coteam("coteam_mod3")
+        tokens = lambda e: [v for k, v in mod.claude_events(e) if k == "tokens"]  # noqa: E731
+        stream = lambda ev, parent=None: {"type": "stream_event", "parent_tool_use_id": parent, "event": ev}  # noqa: E731
+        delta = lambda **d: stream({"type": "content_block_delta", "index": 0, "delta": d})  # noqa: E731
+        self.assertEqual(tokens(stream({"type": "message_start", "message": {"usage": {"output_tokens": 1}}})), [("start", 0)])
+        self.assertEqual(tokens(delta(type="thinking_delta", thinking="hmm")), [("think_chars", 3)])
+        self.assertEqual(tokens(delta(type="input_json_delta", partial_json="{}")), [("chars", 2)])
+        self.assertEqual(tokens(delta(type="signature_delta", signature="abc")), [])
+        self.assertEqual(tokens(stream({"type": "message_delta", "usage": {"output_tokens": 9}})), [("exact", 9)])
+        self.assertEqual(tokens(stream({"type": "message_delta", "usage": {"output_tokens": 9}}, "fg1")), [])  # a subagent's
+        for usage in (None, 3, {}, {"output_tokens": "9"}):
+            self.assertEqual(tokens(stream({"type": "message_delta", "usage": usage})), [])
+        self.assertEqual(tokens({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50, "estimated_tokens_delta": 20}), [("think_tokens", 20)])
+        self.assertEqual(tokens({"type": "system", "subtype": "thinking_tokens"}), [])
+
+    def test_codex_member(self):
+        self.coteam("hire", "bob", "--role", "Codex coder", "--repo", str(self.repo), "--cli", "codex")
+        self.coteam("hire", "eve", "--role", "x", "--cli", "gpt", ok=False)
+        self.assertIn("codex", self.coteam("ls").stdout)
+        self.coteam("say", "bob", "hello")
+        self.wait_idle("bob")
+        self.assertEqual(len(self.calls_list()), 1)
+        self.coteam("say", "bob", "again")
+        self.wait_for(lambda: any(e["text"] == "codex: again" for e in self.log("bob")), "turn 2")
+        self.wait_idle("bob")  # the usage row comes after the answer
+        # codex context use: size and window both come from the rollout file
+        mod = load_coteam("coteam_mod")
+        mod.core.ROOT, mod.core.HOME = self.root, self.home
+        mod.core.CODEX_DIR = self.tmp / "codex"
+        self.assertEqual(mod.context_use({"cli": "codex", "session_id": "thread-1"}), {"tokens": 2500, "window": 10000, "limit": 10000})
+        c1, c2 = self.calls_list()
+        self.assertEqual(c1["argv"][:2], ["exec", "-"])
+        self.assertEqual(c2["argv"][:4], ["exec", "resume", "thread-1", "-"])
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["session_id"], "thread-1")
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
+        self.assertEqual([r["tokens_cached"] for r in rows], [1500, 3000])  # running totals, like tokens_in
+        self.assertEqual({r["model"] for r in rows}, {"codex-default"})  # the model the turn's rollout shows, never null
+        self.assertFalse(any(r.get("model_guess") for r in rows))
+        self.assertEqual(Path(c1["cwd"]).resolve(), (self.home / "worktrees" / "bob").resolve())
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", c1["argv"])  # sandbox setting off: members can commit
+        self.assertNotIn("-c", [a for a in c1["argv"] if "sandbox" in a or "permissions" in a])
+        # instructions go into the first message, and again only when they change
+        self.assertIn("<coteam-instructions>", c1["prompt"])
+        self.assertIn("Codex coder", c1["prompt"])
+        self.assertNotIn("can't commit", c1["prompt"])
+        self.assertNotIn("You run in a sandbox", c1["prompt"])
+        self.assertEqual(c2["prompt"], "again")
+        (self.home / "shared.md").write_text("New shared fact.")
+        self.coteam("say", "bob", "third")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "turn 3")
+        self.assertIn("New shared fact.", self.calls_list()[2]["prompt"])
+        self.wait_idle("bob")  # the call is recorded before the turn logs its steps
+        self.assertEqual([e["text"] for e in self.log("bob") if e["kind"] == "tool"],
+                         ["shell: ls"] * sum("exec" in c["argv"][:1] for c in self.calls_list()))  # once a turn, not again at its end
+
+        # a sandboxed `coteam say` waits for the turn to end, then lead runs and bob gets the reply
+        self.coteam("say", "bob", "PING")
+        self.wait_for(lambda: len(self.calls_list()) == 6, "bob's turn, lead's turn, bob's reply turn")
+        bob, lead, reply = self.calls_list()[3:]
+        self.assertEqual((lead["member"], lead["prompt"]), ("lead", "[from bob]\nping"))
+        self.assertEqual((reply["member"], reply["prompt"]), ("bob", "[reply from lead]\necho: [from bob]\nping"))
+
+    def test_switch_cli(self):
+        (self.root / "config.json").write_text(json.dumps({"claude": {"model": "sonnet"}, "codex": {"effort": "high"}}))
+        self.coteam("hire", "bob", "--role", "x", "--model", "opus", "--effort", "max", "--groups", "backend")
+        one = lambda: json.loads((self.home / "roster.json").read_text())["bob"]  # noqa: E731
+        self.coteam("say", "bob", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 1 and one().get("last_model"), "claude turn")
+        self.wait_idle("bob")
+        old = one()
+        commands = self.home / "logs" / "bob.commands.json"
+        self.assertTrue(commands.exists())
+
+        mod, _ = self.in_process()
+        with mod.locked("bob.run"):
+            self.assertIn("bob is working", self.coteam("cli", "bob", "codex", ok=False).stderr)
+        self.assertEqual(one(), old)
+
+        self.assertIn("new session", self.coteam("cli", "bob", "codex").stdout)
+        new = one()
+        self.assertEqual({k: new[k] for k in ("cli", "model", "effort", "last_model", "session_id", "started")},
+                         {"cli": "codex", "model": None, "effort": "high", "last_model": "", "session_id": None, "started": False})
+        self.assertNotIn("window", new)
+        for k in ("workdir", "branch", "groups", "hue", "hired_at", "state"):
+            self.assertEqual(new[k], old[k], k)
+        self.assertFalse(commands.exists())
+        self.assertIn("cli set to codex by you; starts a new session", [e["text"] for e in self.log("bob")])
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: one().get("context_hash") and one()["session_id"], "codex turn")
+        call = self.calls_list()[-1]
+        self.assertNotIn("resume", call["argv"])
+        self.assertIn("<coteam-instructions>", call["prompt"])
+        self.wait_idle("bob")
+
+        self.background_api()
+        # the page's confirmation names the session it was for: another one (a rehire, a first turn since) is refused
+        before = (self.home / "roster.json").read_text()
+        for session in ("not-this-one", ""):
+            self.assertEqual(self.post("/api/cli", {"name": "bob", "cli": "claude", "session": session}),
+                             (400, {"error": "bob has a new session since you confirmed; nothing was switched"}))
+        self.assertEqual((self.home / "roster.json").read_text(), before)
+        request = {"name": "bob", "cli": "claude", "session": mod.session_token(one())}
+        self.wait_for(lambda: self.post("/api/cli", request)[0] == 200, "switch back")
+        back = one()
+        self.assertEqual((back["cli"], back["model"], back["effort"], back["started"]), ("claude", "sonnet", None, False))
+        self.assertNotIn(back["session_id"], (None, old["session_id"]))
+        self.assertNotIn("context_hash", back)
+        self.coteam("say", "bob", "three")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "claude again")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--session-id") + 1], back["session_id"])
+
+    def test_switch_cli_of_an_unstarted_codex_member(self):  # no session id to tell two hires apart
+        hire = lambda: self.coteam("hire", "bob", "--role", "x", "--cli", "codex")  # noqa: E731
+        bob = lambda: json.loads((self.home / "roster.json").read_text())["bob"]  # noqa: E731
+        hire()
+        mod, _ = self.in_process()
+        confirmed = mod.session_token(bob())
+        self.coteam("fire", "bob")
+        hire()
+        with self.assertRaisesRegex(mod.Err, "new session"):
+            mod.set_cli("bob", "claude", confirmed)
+        self.assertEqual(bob()["cli"], "codex")
+        now = bob()
+        self.assertNotEqual(mod.session_token({**now, "session_id": "thread-1"}), mod.session_token(now))  # its first turn
+        old = {"session_id": None, "hired_at": "2026-01-01T00:00:00"}  # hired before "gen"
+        self.assertNotEqual(mod.session_token(old), mod.session_token({**old, "hired_at": "2026-01-02T00:00:00"}))
+        mod.set_cli("bob", "claude", mod.session_token(now))
+        self.assertEqual(bob()["cli"], "claude")
+        self.assertNotIn(bob()["session_id"], mod.session_token(bob()))
+
+    def test_switch_cli_refused(self):
+        self.env["COTEAM_CODEX"] = str(self.root / "no-codex")  # turned on but not installed
+        conf = self.root / "config.json"
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("hire", "eve", "--role", "x")
+        self.coteam("fire", "eve")
+        before = (self.home / "roster.json").read_text()
+        self.background_api()
+        for on, name, cli, err in ((True, "bob", "claude", "bob already runs on claude"), (True, "bob", "gemini", "cli must be one of"),
+                                   (True, "bob", "codex", "codex CLI not found"), (False, "bob", "codex", "codex is turned off"),
+                                   (True, "eve", "claude", "no active member"), (True, "nobody", "claude", "no active member")):
+            conf.write_text(json.dumps({"codex": {"on": on}}))
+            self.assertIn(err, self.coteam("cli", name, cli, ok=False).stderr)
+            status, body = self.post("/api/cli", {"name": name, "cli": cli})
+            self.assertEqual(status, 400)
+            self.assertIn(err, body["error"])
+        self.assertEqual(self.post("/api/cli", {"name": "bob"})[1]["error"], "no cli given")
+        self.assertEqual((self.home / "roster.json").read_text(), before)
+
+    def test_switch_cli_keeps_the_price_of_old_codex_spend(self):
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex", "--model", "gpt-6-astra")
+        # a row from before turns recorded a model: priced by the roster. $10 in + $10 out
+        row = {"member": "bob", "cli": "codex", "tokens_in": 1000000, "tokens_cached": 0, "tokens_out": 200000}
+        (self.home / "usage.jsonl").write_text(json.dumps(row) + "\n")
+        mod, _ = self.in_process()
+        for cli in (None, "claude", "codex"):
+            if cli:
+                self.coteam("cli", "bob", cli)
+            self.assertEqual(mod.read_usage()["total"]["cost_usd"], 20, cli)
+
+    def test_switch_cli_is_done_once_saved(self):
+        self.coteam("hire", "bob", "--role", "x")
+        run = self.root / "teams" / ".run-main"
+        run.mkdir(exist_ok=True)
+        for f in ("drain", "pid"):  # left by an old turn: shutdown would take our run lock for their drainer and TERM that pid
+            (run / f"bob.{f}").write_text("999999")
+        (self.home / "logs" / "bob.commands.json").mkdir()
+        (self.home / "logs" / "bob.jsonl").unlink()
+        (self.home / "logs" / "bob.jsonl").mkdir()
+        self.coteam("cli", "bob", "codex")
+        self.assertEqual(json.loads((self.home / "roster.json").read_text())["bob"]["cli"], "codex")
+        self.assertEqual([f for f in ("drain", "pid") if (run / f"bob.{f}").exists()], [])
+
+    def test_switch_cli_leaves_a_parked_queue(self):
+        self.coteam("hire", "bob", "--role", "x")
+        self.coteam("say", "bob", "parked", CODEX_SANDBOX="1")
+        self.coteam("shutdown")
+        self.coteam("cli", "bob", "codex")
+        time.sleep(0.5)  # no drainer
+        self.assertEqual(self.calls_list(), [])
+        self.assertIn("parked", (self.home / "queue" / "bob.jsonl").read_text())
+
+    def test_switch_cli_starts_what_was_sent_meanwhile(self):
+        self.coteam("hire", "bob", "--role", "x")
+        mod, _ = self.in_process()
+        # a message sent while the switch holds the run lock: its drainer may give up
+        send = lambda n: self.coteam("say", n, "meanwhile", CODEX_SANDBOX="1")  # noqa: E731
+        with unittest.mock.patch.object(sys.modules["coteam_lib.roster"], "drop_run_files", send), \
+             unittest.mock.patch.object(sys.modules["coteam_lib.messages"], "kick") as kick:
+            mod.set_cli("bob", "codex")
+        kick.assert_called_once_with("bob")
+
+    def test_effort(self):
+        self.coteam("hire", "bob", "--role", "x", "--effort", "low")
+        self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--effort", "high")
+        self.coteam("hire", "eve", "--role", "x", "--effort", "huge", ok=False)
+        self.coteam("hire", "dot", "--role", "x", "--effort", "default")  # the same word `coteam effort` takes
+        self.assertIsNone(json.loads((self.home / "roster.json").read_text())["dot"]["effort"])
+        self.coteam("hire", "ned", "--role", "x")
+        roster = lambda: json.loads((self.home / "roster.json").read_text())  # noqa: E731
+        self.assertEqual((roster()["bob"]["effort"], roster()["harry"]["effort"], roster()["ned"]["effort"]), ("low", "high", None))
+        for who in ("bob", "harry", "ned"):
+            self.coteam("say", who, "one")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "three turns")
+        by = {c["member"]: c["argv"] for c in self.calls_list()}
+        self.assertEqual(by["bob"][by["bob"].index("--effort") + 1], "low")
+        self.assertIn("model_reasoning_effort=high", by["harry"])
+        self.assertEqual(by["harry"][by["harry"].index("model_reasoning_effort=high") - 1], "-c")
+        self.assertNotIn("--effort", by["ned"])
+        # change it: applies from the next turn; "default" clears it; levels are checked per member
+        self.coteam("effort", "bob", "max")
+        self.coteam("effort", "bob", "minimal", ok=False)
+        self.coteam("effort", "nobody", "low", ok=False)
+        self.assertEqual(roster()["bob"]["effort"], "max")
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "bob's turn on max")
+        argv = self.calls_list()[3]["argv"]
+        self.assertEqual(argv[argv.index("--effort") + 1], "max")
+        self.coteam("effort", "harry", "default")
+        self.assertIsNone(roster()["harry"]["effort"])
+        self.coteam("say", "harry", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "harry's turn on the default")
+        self.assertFalse([a for a in self.calls_list()[4]["argv"] if str(a).startswith("model_reasoning_effort")])
+        self.assertIn("effort set to max", (self.home / "logs" / "bob.jsonl").read_text())
+
+    def test_prompt_reaches_the_cli_as_utf8_whatever_the_locale(self):
+        # macOS encodes argv as UTF-8 whatever the locale; Linux uses the locale's charset, where a ✓ can't go at all
+        if sys.platform != "darwin" or not has_locale("en_US.ISO8859-1"):
+            self.skipTest("needs macOS with the en_US.ISO8859-1 locale: elsewhere argv takes the locale's charset")
+        latin1 = {"LC_ALL": "en_US.ISO8859-1", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # the drainer inherits it
+        self.coteam("hire", "bob", "--role", "caf\u00e9 \u2713")
+        self.coteam("say", "bob", "caf\u00e9 \u2713", **latin1)
+        self.wait_for(lambda: self.calls_list(), "bob's turn")
+        call = self.calls_list()[0]
+        self.assertEqual(call["prompt"], "caf\u00e9 \u2713")
+        self.assertIn("Your role:\ncaf\u00e9 \u2713\n", call["argv"][call["argv"].index("--append-system-prompt") + 1])
+        self.wait_idle("bob")
+
+    def test_argv_keeps_the_fs_encoding(self):
+        # stands in for a non-UTF-8 path on Linux (APFS refuses such names): a str that isn't valid UTF-8 still launches
+        r = json.loads((self.home / "roster.json").read_text())
+        r["lead"]["model"] = "m\udcff"
+        (self.home / "roster.json").write_text(json.dumps(r))
+        self.coteam("say", "lead", "hi")
+        self.wait_for(lambda: self.calls_list(), "the turn")
+        self.wait_idle("lead")
+        argv = self.calls_list()[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "m\udcff")
+
+    def test_models(self):
+        self.coteam("hire", "bob", "--role", "x", "--model", "sonnet")
+        self.coteam("hire", "harry", "--role", "x", "--cli", "codex", "--model", "gpt-5-codex")
+        self.coteam("hire", "eve", "--role", "x", "--model", "so net", ok=False)
+        self.assertIn("claude:sonnet", self.coteam("ls").stdout)
+        self.coteam("say", "bob", "one")
+        self.coteam("say", "harry", "one")
+        self.wait_for(lambda: len(self.calls_list()) == 2, "both turns")
+        self.coteam("say", "bob", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 3, "bob's second turn")
+        by = {}
+        for c in self.calls_list():
+            by.setdefault(c["member"], []).append(c["argv"])
+        for argv in by["bob"]:  # on the first turn and on every resume
+            self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.assertEqual(by["harry"][0][by["harry"][0].index("-m") + 1], "gpt-5-codex")
+        self.assertNotIn("--model", by.get("lead", [[]])[0])
+
+        # change the model of an existing member: it applies from the next turn, "default" removes it
+        self.coteam("model", "bob", "opus")
+        self.assertIn("claude:opus", self.coteam("ls").stdout)
+        self.coteam("model", "bob", "bad model", ok=False)
+        self.coteam("say", "bob", "three")
+        self.wait_for(lambda: len(self.calls_list()) == 4, "bob's turn on opus")
+        argv = self.calls_list()[3]["argv"]
+        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--resume") + 1]),
+                         ("opus", json.loads((self.home / "roster.json").read_text())["bob"]["session_id"]))
+        self.coteam("model", "harry", "default")
+        self.coteam("say", "harry", "two")
+        self.wait_for(lambda: len(self.calls_list()) == 5, "harry's turn on the default")
+        self.assertNotIn("-m", self.calls_list()[4]["argv"])
+        self.assertIn("model set to opus", (self.home / "logs" / "bob.jsonl").read_text())
+
+        # spend: claude turns cost $0.25 and 1060 tokens each, codex turns 2030 tokens and no cost
+        self.wait_idle("harry")
+        self.coteam("fire", "harry")  # fired members still count in the team total
+        out = self.coteam("usage").stdout
+        self.assertRegex(out, r"bob +\$ +0\.75 +3,030 in +150 out +3 turns")
+        self.assertRegex(out, r"harry +\$ +0\.00 +4,000 in +60 out +2 turns")
+        self.assertRegex(out, r"TOTAL +\$ +0\.75 +7,030 in +210 out +5 turns")
+
+        # members without a chosen model show the one their last turn ran on
+        self.coteam("hire", "kim", "--role", "x")
+        self.coteam("hire", "cody", "--role", "x", "--cli", "codex")
+        self.assertRegex(self.coteam("ls").stdout, r"kim +kim +claude:default +idle")  # no turn, no config
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / "settings.json").write_text(json.dumps({"model": "opus"}))
+        (self.tmp / "codex").mkdir(exist_ok=True)
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-x"\n[profiles.fast]\nmodel = "gpt-y"\n')
+        self.assertRegex(self.coteam("ls").stdout, r"kim +kim +claude:opus +idle")  # the CLI's configured default
+        self.assertRegex(self.coteam("ls").stdout, r"cody +cody +codex:gpt-x +idle")
+        self.coteam("say", "kim", "hi")
+        self.coteam("say", "cody", "hi")
+        self.wait_idle("kim")
+        self.wait_idle("cody")
+        out = self.coteam("ls").stdout  # the models seen in session files
+        self.assertIn("claude:claude-default", out)
+        self.assertIn("codex:codex-default", out)
+
+
+    def test_subagent_text_is_not_the_members(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("say", "rita", "NESTED", COTEAM_MEMBER="lead", FAKE_WRITE="sub.txt")  # written by the "subagent"
+        self.wait_for(lambda: self.rita_replies() and not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "the reply")
+        self.assertIn("sub.txt", (self.root / "teams" / ".run-main" / "files.json").read_text())  # its file is the member's work
+        self.assertEqual(self.rita_replies(), ["echo: [from lead]\nNESTED"])
+        self.assertFalse(any("subagent says hi" in e["text"] for e in self.log("rita")))
+
+    def test_model_changed_during_a_turn_keeps_no_old_last_model(self):
+        gate = self.bg_turn(model="haiku")  # rita has answered; the turn runs until the gate opens
+        self.coteam("model", "rita", "default")
+        mine = lambda: json.loads((self.home / "roster.json").read_text())["rita"]
+        gate.write_text("")
+        self.wait_idle("rita")
+        self.assertEqual(mine()["last_model"], "")  # the old model's, so the page would show it as the default
+        self.coteam("say", "rita", "again")  # an undisturbed turn still records what it ran on
+        self.wait_for(lambda: mine()["last_model"] == "claude-default", "the next turn's model")
+
+    def test_subagents_counted_while_running(self):
+        self.env["FAKE_BG_TYPE"] = "local_agent"  # one background subagent, plus a foreground one the CLI doesn't list
+        gate = self.bg_turn()
+        background = self.background_api()
+        self.wait_for(lambda: len(background()) == 2, "both subagents")
+        self.assertEqual([t["agent"] for t in background()], [True, True])
+        self.assertFalse(any("id" in t for t in background()))  # subagents run inside the CLI: no Stop of their own
+        self.assertEqual(self.api_member()["subagents"], 2)
+        # each row shows its subagent's latest tool call: the background one's through task_started's tool_use_id
+        self.wait_for(lambda: [t.get("step") for t in background()] == ["Bash: npm test", "Read: app.js"], "the subagents' steps")
+        gate.write_text("")
+        self.wait_for(lambda: not (self.root / "teams" / ".run-main" / "rita.pid").exists(), "exit")
+        self.assertEqual(background(), [])
+
+    def test_plan_events(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import claude_events, codex_events
+        plans = lambda ev: [v for k, v in ev if k == "plan"]  # noqa: E731
+        todos = [{"content": "a", "status": "completed", "activeForm": "A-ing"}, {"content": "b", "status": "in_progress", "activeForm": "B-ing"},
+                 {"content": "c", "status": "nope"}, {"content": 3, "status": "pending"}, "junk"]
+        call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": todos}}]}}
+        self.assertEqual(plans(claude_events(call)), [[{"text": "a", "status": "completed"}, {"text": "B-ing", "status": "in_progress"},
+                                                       {"text": "c", "status": "pending"}]])
+        self.assertEqual(plans(claude_events({**call, "parent_tool_use_id": "t1"})), [])  # a subagent's list isn't the member's
+        long = [{"content": "x" * 999, "status": "pending"}] * 150
+        call["message"]["content"][0]["input"] = {"todos": long}
+        self.assertEqual([len(plans(claude_events(call))[0]), len(plans(claude_events(call))[0][0]["text"])], [100, 200])
+        item = {"type": "todo_list", "items": [{"text": "a", "completed": True}, {"text": "b", "completed": False}]}
+        want = [[{"text": "a", "status": "completed"}, {"text": "b", "status": "pending"}]]
+        for t in ("item.started", "item.updated", "item.completed"):
+            self.assertEqual(plans(codex_events({"type": t, "item": item})), want)
+        self.assertEqual([k for k, _ in codex_events({"type": "item.updated", "item": item})], ["plan"])  # no log line until it ends
+        for items in (True, 3, "ab", {"a": 1}, None):  # not a list: no plan, and no failed turn
+            for t in ("item.started", "item.updated", "item.completed"):
+                self.assertEqual(plans(codex_events({"type": t, "item": {"type": "todo_list", "items": items}})), [])
+
+    def test_a_shared_task_list_keeps_the_task_tools(self):
+        self.env.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)
+        self.env.pop("CLAUDE_CODE_ENABLE_TASKS", None)
+        self.env.pop("CLAUDE_CODE_TASK_LIST_ID", None)
+        self.env["FAKE_GATE"] = str(self.tmp / "gate")
+        (self.tmp / "gate").write_text("")
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+
+        def todo_writes(text, **env):  # the fake CLI writes a todo list only when asked for TodoWrite, like the real one
+            self.coteam("say", "rita", text, COTEAM_MEMBER="lead", **env)
+            self.wait_for(lambda: any(e["kind"] == "msg" and e["text"].startswith("echo:") and text in e["text"] for e in self.log("rita")), text)
+            self.wait_idle("rita")
+            return sum(e["kind"] == "tool" and e["text"].startswith("TodoWrite") for e in self.log("rita"))
+
+        self.assertEqual(todo_writes("TODOS one"), 1)
+        self.assertEqual(todo_writes("TODOS two", CLAUDE_CODE_TASK_LIST_ID="shared"), 1)
+        settings = Path(self.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"env": {"CLAUDE_CODE_TASK_LIST_ID": "shared"}}')
+        self.assertEqual(todo_writes("TODOS three"), 1)
+
+    def test_codex_command_is_a_step_from_its_start(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import codex_events
+        item = {"type": "command_execution", "command": "npm test", "exit_code": None, "status": "in_progress"}
+        self.assertEqual(list(codex_events({"type": "item.started", "item": item})), [("tool", "shell: npm test")])
+        done = {**item, "exit_code": 0, "status": "completed"}
+        self.assertEqual(list(codex_events({"type": "item.completed", "item": done})), [("ran", "shell: npm test")])
+        self.assertEqual(list(codex_events({"type": "item.started", "item": {"type": "file_change", "changes": []}})), [])
+
+    def test_a_notebook_step_is_its_file_name_without_the_cell_source(self):
+        sys.path.insert(0, str(ROOT))
+        from coteam_lib.clis import claude_events
+        from coteam_lib.views import last_step
+        call = {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": "/w t/nb/a.ipynb", "new_source": "SECRET = 1"}}
+        text = dict(claude_events({"type": "assistant", "message": {"content": [call]}}))["tool"]
+        self.assertEqual(last_step("rita", [{"kind": "tool", "from": "rita", "text": text}]), "NotebookEdit: a.ipynb")
+
+    def test_subagent_step_events(self):
+        load_coteam("coteam_mod_se")
+        ev = lambda e: list(sys.modules["coteam_lib.clis"].claude_events(e))  # noqa: E731
+        self.assertEqual(ev({"type": "system", "subtype": "task_started", "task_id": "a1", "tool_use_id": "tu1", "task_type": "local_agent"}), [("task_tool", ("a1", "tu1"))])
+        e = {"type": "assistant", "parent_tool_use_id": "tu1", "message": {"content": [{"type": "text", "text": "hm"},
+             {"type": "tool_use", "id": "x", "name": "Read", "input": {"file_path": "/a/" + "b" * 300}}, {"type": "tool_use", "id": "y", "name": "Bash", "input": {"command": "npm test"}}]}}
+        got = ev(e)
+        self.assertEqual(got[0], ("agent_step", ("tu1", ("Read: /a/" + "b" * 300)[:200])))  # truncated
+        self.assertEqual(got[1:], [("bash_cmd", ("y", "npm test")), ("agent_step", ("tu1", "Bash: npm test"))])  # and nothing as the member's own tool
+        self.assertEqual(ev({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "z", "name": "Grep", "input": {"pattern": "x"}}]}})[:1], [("started", None)])  # the member's own: no step
+
+    def test_codex_row_records_the_model_the_turn_ran_on(self):
+        # a profile or project override: the config default says sol, the turn ran on astra; the next turn runs on sol again
+        (self.tmp / "codex").mkdir()
+        (self.tmp / "codex" / "config.toml").write_text('model = "gpt-6.1-sol"\n')
+        self.coteam("hire", "bob", "--role", "x", "--cli", "codex")
+        for n, model in enumerate(["gpt-6-astra", "gpt-6.1-sol"], 1):
+            self.coteam("say", "bob", f"turn {n}", FAKE_CODEX_MODEL=model)
+            self.wait_for(lambda: (self.home / "usage.jsonl").exists() and len([x for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]) == n, f"turn {n}")
+            self.wait_idle("bob")  # or its drainer, with this FAKE_CODEX_MODEL, takes the next message too
+        rows = [json.loads(x) for x in (self.home / "usage.jsonl").read_text().splitlines() if '"bob"' in x]
+        self.assertEqual([r["model"] for r in rows], ["gpt-6-astra", "gpt-6.1-sol"])  # not the previous turn's or the default
+        self.assertFalse(any(r.get("model_guess") for r in rows))
+        self.assertNotIn("~", self.coteam("usage").stdout.split("bob")[1].split("\n")[0])
+
+    def test_mcp_setting(self):
+        def last(text):
+            n = len(self.calls_list())
+            self.coteam("say", "ann", text)
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, "ann's turn")
+            argv = self.calls_list()[-1]["argv"]
+            return json.loads(argv[argv.index("--settings") + 1]) if "--settings" in argv else None
+        self.coteam("hire", "ann", "--role", "x")
+        self.assertIn("mcp: -", self.coteam("settings").stdout)
+        self.assertIsNone(last("one"))  # no choice: every server, nothing new on the command line
+        # servers the user's settings know: an allowlist alone wouldn't hold (Claude merges them), so the unchosen are denied
+        (self.tmp / "claude").mkdir(exist_ok=True)
+        (self.tmp / "claude" / ".claude.json").write_text(json.dumps({"mcpServers": {"chat": {}, "design": {}, " pad": {}},
+                                                                      "claudeAiMcpEverConnected": ["claude.ai Docs"]}))
+        self.coteam("settings", "--mcp", "acme-errtrack, chat\nacme-errtrack")
+        self.assertIn("mcp: acme-errtrack, chat", self.coteam("settings").stdout)
+        self.assertEqual(last("two"), {"allowedMcpServers": [{"serverName": "acme-errtrack"}, {"serverName": "chat"}],
+                                       "deniedMcpServers": [{"serverName": "design"}, {"serverName": "claude.ai Docs"}],
+                                       "disableClaudeAiConnectors": True})
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        self.coteam("settings", "--mcp", "none")  # no MCP config loads at all, connectors off: nothing to deny
+        self.assertEqual(last("three"), {"allowedMcpServers": [], "disableClaudeAiConnectors": True})
+        self.assertIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        self.coteam("settings", "--sandbox", "on")  # one --settings carries both
+        cfg = last("four")
+        self.assertEqual((cfg["allowedMcpServers"], cfg["disableClaudeAiConnectors"], cfg["sandbox"]["enabled"]), ([], True, True))
+        self.coteam("settings", "--sandbox", "off", "--mcp", "")
+        self.assertIsNone(last("five"))
+        self.assertNotIn("--strict-mcp-config", self.calls_list()[-1]["argv"])
+        # only what Claude takes as a serverName: no spaces, dots or connector names
+        for bad in ("a;rm -rf", "x\x01", "y" * 101, "my server", "a.b", "claude.ai Docs"):
+            self.assertIn("MCP server name", self.coteam("settings", "--mcp", bad, ok=False).stderr)
+        self.assertIn("no MCP server names", self.coteam("settings", "--mcp", ",", ok=False).stderr)
+        self.coteam("settings", "--mcp", "Zep_lin-2")
+        self.background_api()
+        for bad in (False, None, 0, [], ",", " \n, "):  # nothing that isn't a list of names lifts the restriction
+            code, res = self.post("/api/settings", {"mcp": bad})
+            self.assertEqual(code, 400, bad)
+            self.assertIn("mcp", res["error"].lower())
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "Zep_lin-2")
+        self.assertEqual(self.post("/api/settings", {"mcp": "design"})[0], 200)
+        self.assertEqual(self.get_json("/api/settings?team=main")["mcp"], "design")
+
+    def test_mcp_config_files_and_managed(self):
+        mod, _ = self.in_process()
+        clis = sys.modules["coteam_lib.clis"]
+        self.coteam("hire", "ann", "--role", "x")
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        patch = unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def cmd():
+            argv = clis.claude_cmd("ann", mod.roster()["ann"], "hi")[0]
+            return argv, json.loads(argv[argv.index("--settings") + 1])
+
+        def errors():
+            return [e["text"] for e in map(json.loads, (self.home / "logs" / "ann.jsonl").read_text().splitlines()) if e.get("kind") == "error"]
+        # the CLI's own file is read whole, however big: cutting it short would drop names from the denylist
+        (cfg / ".claude.json").write_text(json.dumps({"pad": "x" * (clis.MCP_FILE_MAX + 10), "mcpServers": {"big": {}, "keep": {}}}))
+        mod.apply_settings({"mcp": "keep"})
+        argv, extra = cmd()
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(errors(), [])
+        # an unreadable one (bad JSON, too deep) is logged: the choice may not hold
+        for text in ("{nope", "[" * 100000 + "]" * 100000):
+            (cfg / ".claude.json").write_text(text)
+            self.assertEqual(cmd()[1]["deniedMcpServers"], [])
+            self.assertIn(f"can't read {cfg / '.claude.json'}", errors()[-1])
+        n = len(errors())
+        # "none" reads no config at all: --strict-mcp-config loads none
+        mod.apply_settings({"mcp": "none"})
+        argv, extra = cmd()
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual((extra, len(errors())), ({"allowedMcpServers": [], "disableClaudeAiConnectors": True}, n))
+        # but with a managed-mcp.json Claude won't start strict: the allow and deny lists instead
+        (cfg / ".claude.json").write_text(json.dumps({"mcpServers": {"big": {}}}))
+        managed = self.tmp / "managed-mcp.json"
+        managed.write_text("{}")
+        with unittest.mock.patch.object(clis, "MANAGED_MCP", managed):
+            argv, extra = cmd()
+        self.assertNotIn("--strict-mcp-config", argv)
+        self.assertEqual(extra["deniedMcpServers"], [{"serverName": "big"}])
+        # a file a member can plant under ROOT is still capped
+        (self.home / ".mcp.json").write_text(json.dumps({"pad": "x" * clis.MCP_FILE_MAX, "mcpServers": {"planted": {}}}))
+        self.assertEqual(clis.mcp_known([], bad := []), [("big", "user")])
+        self.assertEqual(bad, [str(self.home / ".mcp.json")])
+
+    def test_mcp_listing_has_names_only(self):
+        cfg = self.tmp / "claude"
+        cfg.mkdir(exist_ok=True)
+        (cfg / ".claude.json").write_text(json.dumps({
+            "mcpServers": {"errtrack": {"command": "x", "env": {"TOKEN": "sekret1"}}},
+            "projects": {str(self.home.resolve()): {"mcpServers": {"design": {"headers": {"Authorization": "sekret2"}}}},
+                         str(self.home.resolve() / "worktrees" / "ann"): {"mcpServers": {"errtrack": {}, "wt": {}}},
+                         str(self.home.resolve()) + "-other": {"mcpServers": {"nope": {}}}, "/elsewhere": {"mcpServers": {"nope": {}}}},
+            "claudeAiMcpEverConnected": ["claude.ai Docs", "plain"]}))
+        (cfg / "mcp-needs-auth-cache.json").write_text(json.dumps({"claude.ai Staging": {"token": "sekret3"}}))
+        (self.repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"proj": {"env": {"K": "sekret4"}}}}))
+        (self.home / ".mcp.json").write_text("not json")  # a broken file lists nothing
+        self.coteam("settings", "--repo", str(self.repo))
+        self.coteam("hire", "ann", "--role", "x")
+        (self.home / "worktrees" / "ann" / ".mcp.json").write_text(json.dumps({"mcpServers": {"mine": {}, "proj": {}}}))
+        self.background_api()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/mcp?team=main") as r:
+            raw = r.read().decode()
+        self.assertNotIn("sekret", raw)
+        # local wins over user for errtrack, as in the CLI; a member's own worktree .mcp.json counts
+        self.assertEqual(json.loads(raw), [{"name": "design", "source": "local"}, {"name": "errtrack", "source": "local"},
+                                           {"name": "wt", "source": "local"}, {"name": "proj", "source": "project"},
+                                           {"name": "mine", "source": "project"},
+                                           {"name": "claude.ai Docs", "source": "claude.ai"}, {"name": "claude.ai Staging", "source": "claude.ai"}])
+        (cfg / ".claude.json").write_text("[]")
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "proj", "source": "project"}, {"name": "mine", "source": "project"},
+                                                               {"name": "claude.ai Staging", "source": "claude.ai"}])
+        # a fifo (in the repo, or the CLI's own files) reads as nothing instead of hanging the server; a symlink in the team too
+        (self.repo / ".mcp.json").unlink()
+        os.mkfifo(self.repo / ".mcp.json")
+        (cfg / ".claude.json").unlink()
+        os.mkfifo(cfg / ".claude.json")
+        (self.home / "worktrees" / "ann" / ".mcp.json").unlink()
+        (self.home / "worktrees" / "ann" / ".mcp.json").symlink_to(self.repo / "x.json")
+        (self.repo / "x.json").write_text(json.dumps({"mcpServers": {"linked": {}}}))
+        self.assertEqual(self.get_json("/api/mcp?team=main"), [{"name": "claude.ai Staging", "source": "claude.ai"}])
+
+
+if __name__ == "__main__":
+    unittest.main()
