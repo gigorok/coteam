@@ -234,8 +234,8 @@ def check_manifest(m):
                 raise Err("turn.cut must be a tag name: a-z, 0-9 and '-', starting with a letter, and not one core uses")
             turn["cut"] = t["cut"]
         if "always" in t:
-            if not isinstance(t["always"], bool):
-                raise Err("turn.always must be true or false")
+            if not (isinstance(t["always"], bool) or t["always"] == "assistant"):
+                raise Err('turn.always must be true, false or "assistant"')
             turn["always"] = t["always"]
         out["turn"] = turn
     events = m.get("events", [])
@@ -679,7 +679,7 @@ def plugin_page(pid, name):
 
 
 # What a plugin's `turn` part does to a turn (design/plugins/PLAN.md, section 2): a note added to the prompt of a page message
-# that asked for it (with `always`: of every turn that answers the human), a tag whose block is cut from the answer, and a feed the block's text goes to. Nothing here may fail or delay a turn.
+# that asked for it (with `always`: of every turn that answers the human, or only the personal assistant's), a tag whose block is cut from the answer, and a feed the block's text goes to. Nothing here may fail or delay a turn.
 FEED_MAX = 1024 * 1024  # bytes of a feed: the newest half stays when it grows past this
 FEED_PAGE = 50  # items a read gives at most
 FEED_WAIT = 1.0  # seconds a turn waits for a feed's lock before it gives its item up
@@ -722,14 +722,14 @@ def asked_plugins(raw, parts):
     return out
 
 
-def with_always(asked, parts):
-    """`asked` and the plugins whose turn part says `always`, by id. One summary per answer: one of them with a `cut` is left out
-    where the turn already asks for a block."""
+def with_always(asked, parts, assistant=False):
+    """`asked` and the plugins whose turn part says `always`, by id; `"assistant"` counts only for the personal assistant's lead
+    (assistant). One summary per answer: one of them with a `cut` is left out where the turn already asks for a block."""
     out = dict(asked)
     cut = any("cut" in parts[p] for p in out)
     for pid in sorted(parts):
         t = parts[pid]
-        if pid not in out and t.get("always") and not (cut and "cut" in t):
+        if pid not in out and (t.get("always") is True or assistant and t.get("always") == "assistant") and not (cut and "cut" in t):
             out[pid] = {}
             cut = cut or "cut" in t
     return out

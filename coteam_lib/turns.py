@@ -270,7 +270,7 @@ def run_turn(name, msg):
     # from itself (after a `coteam say` to itself) is the member's own business
     to = reply_to(name, msg) or (name if msg["kind"] == "reply" and msg["from"] == name else "you")
     # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
-    # turn that answers the human has the `always` ones too; each adds its note, and the tags the member was ever asked for
+    # turn that answers the human has the `always` ones too (`"assistant"`: the assistant lead's only); each adds its note, and the tags the member was ever asked for
     # (`cuts`) stay cut from every answer, as its session may go on writing them (a later message from the lead, the plugin
     # turned off or gone).
     parts, asked = {}, {}
@@ -282,7 +282,7 @@ def run_turn(name, msg):
             if msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg":  # only what page_say writes
                 asked = asked_plugins(msg.get("plugins"), parts)
             if to == "you":
-                asked = with_always(asked, parts)
+                asked = with_always(asked, parts, name == "lead" and core.TEAM == "assistant")
         except Exception:  # nothing in a plugin may fail a turn
             parts, asked = {}, {}
     new = [parts[p]["cut"] for p in asked if "cut" in parts[p]]
