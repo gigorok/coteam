@@ -423,6 +423,7 @@ class TelegramTest(CoteamTest):
         # the last things it does with the two, the mark and the saved cursor: stopped sooner, its request can arrive after
         # the list below is cleared, or the next start sends one of them again
         self.wait_for(lambda: tg.method("setMessageReaction") and (data / "cursor").read_text() == "1", "read, and both kept")
+        self.assertEqual([x["text"] for x in tg.says], ["hello"])
         self.assertEqual([c[1] for c in tg.method("setMySettings")], [{"has_topics_enabled": False}])  # that one setting
         self.stop_program(p)
         # a failure is one line, and it is not asked again
