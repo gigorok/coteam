@@ -9296,7 +9296,7 @@ await speech(); const one = await taken(); one.reject(Object.assign(new Error("n
 await hear("yes"); out.alone = [last(), named("say").at(-1).text]; await next();
 // and after it
 await speech(); const two = await taken(); await speech(); const yes = await taken(); two.reject(Object.assign(new Error("no"), { name: "NothingHeard" })); await settle();
-await words(yes, "yes"); out.together = last(); await next();
+await words(yes, "yes"); out.together = last(); await settle(); out.said = log().at(-1); await next();
 // the writing failed: Talk pauses; Listen, then yes
 await speech(); const bad = await taken(); bad.reject(new Error("whisper died")); await settle(); out.paused = [state(), card().hidden];
 btn("Listen").onclick(); await settle(); await fire(); await hear("yes"); out.failed = last(); await next();
@@ -9305,7 +9305,8 @@ await hear("yes"); out.fresh = last();
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
-        self.assertEqual(out, {"alone": [None, "yes"], "together": None, "paused": ["Paused", False], "failed": None, "fresh": "o1"})
+        said = "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
+        self.assertEqual(out, {"alone": [None, "yes"], "together": None, "said": said, "paused": ["Paused", False], "failed": None, "fresh": "o1"})
 
     def test_talk_yes_only_from_a_recording_begun_after_the_read_back(self):
         # one that heard from before may hold the voice itself, under the level that counts as speech over it

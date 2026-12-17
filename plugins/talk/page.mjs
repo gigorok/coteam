@@ -240,13 +240,15 @@ export default function (coteam) {
     return r;
   }
   async function send(s, text, order) {
-    const to = s.order && whom(s.order), c = coteam.chat();
+    const to = s.order && whom(s.order), lost = s.order?.lost, c = coteam.chat();
     const said = line("you", "You:", text); setOrder(s, null);
     s.said = order ? null : { text, order: undefined, line: said };  // a yes that may send an order is never added to
     const turn = s.turn + 1;
     try {
       const r = await ask(s, "say", { text, team: c.shown ? c.team : undefined, order });
-      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : order ? "Order not sent: it was dropped." : "Order not sent: a spoken yes counts only after it is read to its end.");
+      if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : order ? "Order not sent: it was dropped."
+        : lost ? "Order not sent: something before your yes wasn't understood. Ask again, or press Send next time."
+        : "Order not sent: a spoken yes counts only after it is read to its end.");
     } catch (e) {
       if (!live(s) || turn !== s.turn) return;
       if (to) line("sys", "", "The order's answer didn't come: look in the lead's chat.");
