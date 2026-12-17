@@ -271,7 +271,7 @@ const saved = new Map(), location = { hash: "" }, history = { replaceState() {} 
 const plugEmit = () => {}, plugFields = () => ({});  // no plugin here
 let sayGate = {}, logGate; const sentBodies = [], inRunQ = send => send(), cfg = {}; let replyTo = null;
 const noop = () => {}, quoted = (r, t) => t, showChips = noop, setReply = who => { if (who || replyTo) plugLeave(); },  // as the real one begins
-   disarm = noop, render = noop, setTitle = noop, fit = noop, teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
+   disarm = noop, render = noop, setTitle = noop, fit = noop, ASSISTANT = "assistant", teamOf = () => null, loadMembers = noop, loadCommands = noop, loadJournal = noop, fillSettings = noop, closePanels = noop, drawRail = noop;
 let topic = "", naming = null, tpStore = {}; const TOPICS = "k", localStorage = { setItem() {}, getItem: () => null }, st = s => s, drawTopics = () => {}, urls = [];
 const api = async (url, body) => {  // the server's slicing: after, or `limit` lines before `before`
   if (url === "/api/say") { sentBodies.push(body); return sayGate; }
@@ -1698,27 +1698,55 @@ console.log(JSON.stringify([first, read()]));"""
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
-    def test_page_settings_put_the_assistants_name_and_character_on_top(self):
+    def test_page_assistant_tab_has_its_name_and_character_and_saves_what_changed(self):
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        page = page_text()
+        settings, html = (ROOT / "settings.js").read_text(), (ROOT / "index.html").read_text()
+        self.assertIn('<a role="tab" href="#/settings/assistant">Assistant</a>', html)
+        self.assertIn("if (asst) drawAsst(true);", settings)
+        self.assertIn('if (view === "settings") drawAsst();', (ROOT / "rail.js").read_text())  # the first overview, and later changes
         js = r"""
-const mk = (tag, props, ...kids) => { const n = { tag, props: props || {}, kids: [], hidden: !!props?.hidden, textContent: "", value: "",
-  prepend(k) { if (k.parentNode) k.parentNode.kids.splice(k.parentNode.kids.indexOf(k), 1); k.parentNode = this; this.kids.unshift(k); },
-  querySelector(t) { return this.kids.find(k => k.tag === t); }, get firstChild() { return this.kids[0]; } };
-  for (const k of kids.reverse()) n.prepend(typeof k === "string" ? { textContent: k } : k); return n; };
-const h = mk, el = (tag, cls, text) => mk(tag, { class: cls }, text ?? ""), ASSISTANT = "assistant", refresh = () => {};
-const input = mk("input"), label = mk("label", null, "Team name", mk("small"), input), general = mk("div", null, label), form = mk("form", null, general);
-const els = { "s-name": input, "settings-form": form, "new-form": mk("form") }, $ = id => els[id] ??= mk("x");
-""" + page[page.index("const nameLabel = "):page.index('for (const f of [$("settings-form"), $("new-form")])')] + r"""
-const at = () => [asstGrp.hidden, form.kids[0] === asstGrp, asstBody.kids[0] === label, general.kids[0] === label, label.kids[0].textContent];
-const out = [(placeName("a"), at()), (placeName("assistant"), at()), (placeName("web"), at()), asstBody.kids.length + general.kids.length];
-$("s-name").value = "Sam"; $("s-character").value = " "; asstGrp.refresh(); out.push(asstSum.textContent);
-console.log(JSON.stringify(out));
+const els = {}, $ = id => els[id] ??= { value: "", dataset: {}, textContent: "", kids: [], hidden: id !== "set-asst", isConnected: true, closest: () => null,
+  button: { disabled: true }, querySelector() { return this.button; }, replaceChildren(...k) { this.kids = k; } };
+const h = (tag, p, ...kids) => ({ tag, p, kids }), guard = f => f, poll = f => f, setTimeout = () => {}, loadOverview = () => {}, setupAssistant = () => {};
+const ASSISTANT = "assistant", view = "settings", teamOf = id => over?.teams.find(t => t.id === id);
+let over = null;
+const held = [], api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, t, ok, no }));
+""" + settings[settings.index("function saveFailed("):settings.index("// \"Your models\"")] \
+    + settings[settings.index("// ---------- the Assistant tab"):settings.index("// ---------- Plugins")] + r"""
+const tick = () => new Promise(r => queueMicrotask(() => setImmediate(r)));
+const take = () => held.splice(0).map(c => [c.url, c.body ?? null, c.t]);
+const form = () => [$("as-name").value, $("as-character").value, $("asst-form").querySelector().disabled];
+const save = () => $("asst-form").onsubmit({ preventDefault() {} });
+(async () => {
+  const out = [];
+  drawAsst(true); out.push(held.length);  // no overview yet
+  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push(take.length, held.map(c => [c.url, c.t]));
+  held.shift().ok({ name: "assistant", character: "Calm." }); await tick(); out.push(form());
+  drawAsst(); out.push(held.length);  // a later overview changes nothing
+  // reopened, the character edited, the older of two answers last
+  $("as-character").value = "Dry."; drawAsst(true); drawAsst(true); const [old, fresh] = held.splice(0);
+  fresh.ok({ name: "Sam", character: "Calm." }); await tick(); old.ok({ name: "Old", character: "Old." }); await tick(); out.push(form());
+  // only the changed field goes; what is typed while it is on its way stays
+  let done = save(); out.push(take.length, held.map(c => [c.body, c.t])); $("as-name").value = "Pip"; held.shift().ok({}); await done;
+  held.shift().ok({ name: "Sam", character: "Dry." }); await tick(); out.push(form());
+  done = save(); const sent = held.shift(); out.push(sent.body); sent.no(new Error("name taken")); await done; out.push([$("as-err").textContent, form(), held.length]);
+  $("as-name").value = "Sam"; await save(); out.push(held.length);  // nothing changed: nothing sent
+  for (const teams of [[], [{ id: "assistant", archived: "1" }], [{ id: "assistant", unreadable: true }]]) {
+    over = { teams }; drawAsst(); const line = $("asst-off");
+    out.push([$("asst-form").hidden, line.hidden, line.kids.map(k => typeof k === "string" ? k : [k.tag, k.kids.join(""), k.p.href ?? k.p.onclick === setupAssistant])]);
+  }
+  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push([$("asst-form").hidden, $("asst-off").hidden, held.length]);  // back: read again
+  console.log(JSON.stringify(out));
+})();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[True, True, False, True, "Team name"], [False, True, True, False, "Name"], [True, True, False, True, "Team name"],
-                               2, "Sam · no character"])
+        self.assertEqual(out, [
+            0, 0, [["/api/settings", "assistant"]], ["Assistant", "Calm.", False], 0, ["Sam", "Dry.", False],
+            0, [[{"character": "Dry."}, "assistant"]], ["Pip", "Dry.", False], {"name": "Pip"}, ["name taken", ["Pip", "Dry.", False], 0], 0,
+            [True, False, ["There is no assistant yet. ", ["button", "Set up assistant", True]]],
+            [True, False, ["The assistant is archived. To restore it, ", ["a", "open its chat", "#/teams/assistant"], " and press Restore."]],
+            [True, False, ["The assistant's files can't be read."]], [False, True, 1]])
 
     def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
         import shutil
@@ -1954,7 +1982,6 @@ const resets = { "settings-form": ["s-context", "s-name"], "mg-new": [] };
 for (const [f, ids] of Object.entries(resets)) $(f).reset = () => ids.forEach(i => $(i).value = "");
 const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
 const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = (tag, p, ...k) => k, el = h, permTag = () => "", guard = f => f, poll = f => f, loadOverview = () => {};
-const placeName = () => {};
 const mgForm = g => "new " + g.name, mgMembers = () => "", mgCount = () => {}, held = [];
 let team = "a", tplNames = [], mcpList = [];
 const api = (url, body, t) => new Promise((ok, no) => held.push({ url, t, ok, no }));
@@ -2505,7 +2532,7 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         js = """
 const els = {}, $ = id => els[id] ??= { value: "", button: { disabled: false }, querySelector() { return this.button; }, querySelectorAll: () => [], reset() { this.value = ""; }, replaceChildren() {} };
 const values = () => ({ context: $("s-context").value }), setField = (id, v) => { $(id).value = v ?? ""; }, FIELDS = [["context"]];
-const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {}, placeName = () => {};
+const refresh = () => {}, tplLabel = () => {}, mgSum = {}, members = [], h = () => 0, permTag = h, guard = f => f, loadOverview = async () => {};
 const fillMemberGroups = () => {}, errors = [], held = [];
 const poll = fn => () => fn().catch(e => errors.push(e.message));
 let team = "a", tplNames = [];
@@ -3213,6 +3240,7 @@ let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, fit = noop, restoreScroll = noop, poll = f => f, fillSettings = noop;
 const listed = m => !m.fired, drawNewTeam = noop, openAppSettings = noop, render = noop, drawInsp = noop, plugLeave = noop, composerCheck = noop;
+let gone; const ASSISTANT = "assistant", teamOf = id => ({id, archived: gone});
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + \
             rail[rail.index("// The team page shows one of these"):rail.index("function switchTeam")] + \
             r"""
@@ -3227,6 +3255,9 @@ const cancel = () => { at("#/teams/t/hire"); document.activeElement = $("hire-ca
 delete links['[data-k="h:t"]']; out.push(cancel());  // the team was folded meanwhile
 chevron.shown = false; out.push(cancel());  // the whole tree is
 at("#/artifacts"); out.push($("main").classList.chat);
+// the assistant's chat: the gear, and the panel's Settings link, lead to the app's Assistant tab; archived, to its own settings
+const gear = p => { at("#/teams/assistant/" + p); return [$("t-gear").href, $("insp-set").href, $("t-gear").attrs["aria-label"]]; };
+out.push(gear("chat"), gear("settings")); gone = "1"; out.push(gear("chat"));
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -3234,7 +3265,8 @@ console.log(JSON.stringify(out));
         self.assertEqual(out, [
             chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings", "t-head"], ["hire", "hire", False, False, "false", "#/teams/t/settings", "t-head"],
             chat_view, chat_view,  # old tab names are just the chat
-            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False])
+            "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False,
+            ["#/settings/assistant"] * 2 + ["Assistant settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"]])
         css = (ROOT / "app.css").read_text()
         self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
         self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
@@ -4031,7 +4063,7 @@ $("h-cli").value = "claude";
         self.assertIn('page === "settings" ? "settings"', page_text())
         self.assertIn('if (view === "settings") openAppSettings(id, id === "templates" && hash.split("/").length > 3 ? tb : null);', page_text())
         # the tabs; the editor has a route and a way back to the list
-        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a></div>', html)
+        self.assertIn('<a role="tab" href="#/settings">General</a><a role="tab" href="#/settings/templates">Templates</a><a role="tab" href="#/settings/assistant">Assistant</a></div>', html)
         self.assertIn('<a href="#/settings/templates">← Templates</a>', html)
         self.assertIn('For every team.<span id="set-auto"> Changes save as you make them.</span>', html)  # only General saves as you go
         self.assertIn('"#/settings/templates/+new"', settings)

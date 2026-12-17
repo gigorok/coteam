@@ -849,7 +849,7 @@
   :is(.atable, .aprev) .jteam { font-size: inherit; font-weight: 400; color: var(--text); }
   .journal li.day { padding: 18px 0 6px; border-top: 0; } .journal .day h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
   form.grid { display: grid; gap: 16px; }
-  :is(#app-form, #new-form, #tab-hire, #tab-settings, #tpl-ed) { max-width: 760px; }  /* fields as wide as the window are hard to scan */
+  :is(#app-form, #set-asst, #new-form, #tab-hire, #tab-settings, #tpl-ed) { max-width: 760px; }  /* fields as wide as the window are hard to scan */
   form.grid label { display: grid; gap: 6px; font-weight: 500; }
   form.grid label.check { display: flex; align-items: center; gap: 8px; }
   form.grid label.check.hint { align-items: flex-start; }
@@ -872,7 +872,8 @@
   .grp > summary b { font-weight: 600; font-size: 13px; white-space: nowrap; }
   .grp > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .grp > .body { display: grid; gap: 16px; padding: 4px 18px 18px; }
-  #app-form > div.grp > .body { padding-top: 16px; }  /* a tool's tab: no summary above it */
+  :is(#app-form, #asst-form) > div.grp > .body { padding-top: 16px; }  /* a tool's tab, the assistant's: no summary above it */
+  .asst-more { margin: 0; font-size: 13px; } .asst-more a { color: var(--muted); text-decoration: underline; }
   #app-form { transition: opacity .15s .3s; } #app-form[inert] { opacity: .5; }  /* the form of the tab left, while this one's config loads; a fast load never gets there */
   .ownbox { display: grid; gap: 6px; }
   .own { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

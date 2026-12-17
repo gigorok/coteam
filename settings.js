@@ -32,7 +32,7 @@ function fields(prefix, name) {
   return GROUPS.map(([title, open, keys, sum]) => {
     const span = el("span", "muted", ""), d = h("details", { class: "grp", open }, h("summary", null, el("b", "", title), span),
       h("div", { class: "body" }, keys.map(k => Array.isArray(k) ? h("div", { class: "two" }, k.map(x => by[x])) : by[k])));
-    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: d.contains($(prefix + "name")) && $(prefix + "name").value }); };  // the assistant's name has a group of its own
+    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: $(prefix + "name").value }); };
     return d;
   });
 }
@@ -80,20 +80,6 @@ const foldForm = (form, title, sum) => { const span = el("span", "muted", sum); 
 $("settings-form").append(...fields("s-", h("label", null, "Team name", el("small", "", "Shown in the lists and header. The team's id and folders don't change."),
     h("input", { id: "s-name", required: true, maxlength: 60 }))), h("div", { class: "actions savebar" }, h("button", { class: "primary" }, "Save settings")));
 $("new-form").append(...fields("n-", $("n-name").parentNode), h("div", { class: "actions" }, h("button", { class: "primary" }, "Create team"), h("a", { class: "btn", href: "#/teams" }, "Cancel")));
-// The personal assistant's team has its name, with a character, in a group of its own on top; the one name field moves there.
-const nameLabel = $("s-name").parentNode, nameHome = nameLabel.parentNode;
-const asstSum = el("span", "muted", ""), asstBody = h("div", { class: "body" }, h("label", null, "Character", h("textarea", { id: "s-character", rows: 4, maxlength: 1000 }),
-  el("small", "", "e.g. Calm, a bit ironic, speaks of itself as she. One joke at most. It changes only the tone.")));
-const asstGrp = h("details", { class: "grp", open: true, hidden: true }, h("summary", null, el("b", "", "Name and character"), asstSum), asstBody);
-asstGrp.refresh = () => { asstSum.textContent = `${$("s-name").value} · ${$("s-character").value.trim() ? "with a character" : "no character"}`; };
-$("settings-form").prepend(asstGrp);
-function placeName(t) {
-  const asst = t === ASSISTANT;
-  asstGrp.hidden = !asst;
-  (asst ? asstBody : nameHome).prepend(nameLabel);
-  nameLabel.firstChild.textContent = asst ? "Name" : "Team name";
-  nameLabel.querySelector("small").textContent = asst ? `Shown in the tree, the chat and Talk. The team's id stays ${ASSISTANT}.` : "Shown in the lists and header. The team's id and folders don't change.";
-}
 for (const f of [$("settings-form"), $("new-form")]) { f.oninput = () => refresh(f); refresh(f); }
 // a required field in a folded group can't be focused: open the group so the browser can show its message
 document.addEventListener("invalid", e => e.target.closest("details")?.setAttribute("open", ""), true);
@@ -167,7 +153,7 @@ function showCap() {
 }
 let setFor = null;  // the team whose values the settings forms hold
 let setSeq = 0, was = {};  // was: the values last filled (or saved); a field that differs holds an unsaved edit
-const formValues = () => ({ ...values("s-"), name: $("s-name").value, character: $("s-character").value });
+const formValues = () => ({ ...values("s-"), name: $("s-name").value });
 // A disabled submit button stops Enter too; unlike inert (drawTeamHead's) it leaves the fields focusable for showCap.
 const lock = (on, ...ids) => ids.forEach(id => { $(id).querySelector(".primary").disabled = on; });
 async function fillSettings() {
@@ -180,7 +166,6 @@ async function drawSettings(t, stale) {
   if (setFor !== t) {  // another team's values: gone and unsavable until this team's are in
     setFor = t; lock(true, "settings-form", "tpl-form");
     for (const id of ["settings-form", "tpl-form", "mg-new"]) $(id).reset();
-    placeName(t);
     mcpList = []; setField("s-mcp", "");  // not the last team's servers while this team's load
     refresh($("settings-form"));
     for (const id of ["tpl-members", "mg-list"]) $(id).replaceChildren();
@@ -192,7 +177,7 @@ async function drawSettings(t, stale) {
   const cur = await api("/api/settings", undefined, t);
   if (stale()) return;
   const now = formValues();
-  for (const k of ["name", "character", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
+  for (const k of ["name", ...FIELDS.map(f => f[0])]) if (now[k] === was[k]) { setField("s-" + k, cur[k]); was[k] = formValues()[k]; }
   refresh($("settings-form"));
   lock(false, "settings-form");
   // its own member list: the page's may not have loaded for this team yet, and a template saved without it has no members
@@ -279,15 +264,19 @@ $("new-form").onsubmit = guard(async ev => {
 
 // ---------- app settings (#/settings): the theme (this browser) and each CLI (/api/config, every team) ----------
 $("app-form").onsubmit = e => e.preventDefault();  // each field saves on its own
-// #/settings: General; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
+// #/settings: General; #/settings/assistant: its name and character; #/settings/templates: the list; #/settings/templates/<name>: its editor (+new: a new one; "+" is never in a name)
 let setOpen = 0;  // opening number: a load that finds a newer opening draws nothing
 async function openAppSettings(sub, name) {  // on opening only: nothing here changes behind the page's back
   const n = ++setOpen;
-  const tpls = sub === "templates", editing = tpls && name != null;
-  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === (tpls ? "#/settings/templates" : "#/settings"))));
-  $("app-form").hidden = tpls; $("set-auto").hidden = tpls; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
+  const tpls = sub === "templates", asst = sub === "assistant", editing = tpls && name != null;
+  const at = tpls ? "#/settings/templates" : asst ? "#/settings/assistant" : "#/settings";
+  $("set-tabs").querySelectorAll("a").forEach(a => a.setAttribute("aria-selected", String(a.getAttribute("href") === at)));
+  $("set-lede").hidden = asst;
+  $("set-asst").hidden = $("set-asst").inert = !asst;  // inert: a save that fails after its tab was left says so on the page's line
+  $("app-form").hidden = tpls || asst; $("set-auto").hidden = tpls || asst; $("set-tpl").hidden = !tpls; $("tpl-lists").hidden = editing; $("tpl-edhead").hidden = !editing;
   if (!editing) tplClose();
-  if (!tpls) {
+  if (asst) drawAsst(true);
+  else if (!tpls) {
     $("app-form").inert = true;  // the previous tab's form can't be used under this tab's name while its config loads (app.css dims it after a moment, so a fast load shows no flash)
     await loadCfg();
     if (n !== setOpen || view !== "settings") return;  // another tab or page was opened meanwhile
@@ -345,6 +334,45 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
+// ---------- the Assistant tab: its name and character, kept in its team.json (/api/settings, team=assistant) ----------
+let asstWas = { name: "", character: "" }, asstSeq = 0;  // as `was` above: a field that differs holds an unsaved edit
+const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value });
+async function fillAsst() {
+  const n = ++asstSeq, cur = await api("/api/settings", undefined, ASSISTANT);
+  if (n !== asstSeq) return;  // a newer load, or a save, since
+  const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "" };
+  for (const k in got) if (now[k] === asstWas[k]) { $("as-" + k).value = got[k]; asstWas[k] = $("as-" + k).value; }
+  $("asst-form").querySelector(".primary").disabled = false;
+}
+// On opening, and when the overview changes: the form, or one line on why there is none.
+function drawAsst(opened) {
+  if (!over || $("set-asst").hidden) return;  // the first overview calls again
+  const t = teamOf(ASSISTANT), state = !t ? "none" : t.archived ? "archived" : t.unreadable ? "unreadable" : "";
+  const form = $("asst-form"), line = $("asst-off"), appeared = !state && form.hidden;
+  form.hidden = !!state; line.hidden = !state;
+  if (line.dataset.state !== state) {  // only on a change: a redraw would take the button's focus
+    line.dataset.state = state;
+    line.replaceChildren(...state === "none" ? ["There is no assistant yet. ", h("button", { class: "small", type: "button", onclick: guard(setupAssistant) }, "Set up assistant")]
+      : state === "archived" ? ["The assistant is archived. To restore it, ", h("a", { href: `#/teams/${ASSISTANT}` }, "open its chat"), " and press Restore."]
+      : state ? ["The assistant's files can't be read."] : []);
+  }
+  if (!state && (opened || appeared)) poll(fillAsst)();
+}
+$("asst-form").onsubmit = async ev => {
+  ev.preventDefault();
+  const err = $("as-err"), sent = Object.fromEntries(Object.entries(asstValues()).filter(([k, v]) => v !== asstWas[k]));
+  err.textContent = "";
+  if (Object.keys(sent).length) {
+    try { await api("/api/settings", sent, ASSISTANT); }
+    catch (e) { saveFailed(err, "the assistant", e); return; }
+    const now = asstValues();
+    for (const k in sent) if (now[k] === sent[k]) asstWas[k] = sent[k];  // saved; typed since: still an edit
+    poll(loadOverview)(); poll(fillAsst)();  // drops a load from before the save
+  }
+  const b = $("asst-form").querySelector(".primary");
+  b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save"; }, 1500);
+};
+
 // ---------- Plugins (#/plugins): a row per plugin that opens on its details, from GET /api/plugins; core's side is app.js ----------
 const PLUG_TRUST = "A plugin can do everything you can: its page part runs inside coteam's page and can call every API, starting agents included, and its program runs as your user. Turn on only plugins you trust.";
 const PLUG_COLOURS = "Only colours, checked by coteam: a theme runs no code.";

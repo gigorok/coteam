@@ -29,6 +29,7 @@ async function loadOverview() {
   if (view === "teams") drawTeams();
   if (view === "live") drawLive();  // who is stuck now comes from the overview
   if (view === "team") drawTeamHead();
+  if (view === "settings") drawAsst();
 }
 
 // Teams by folder: no folder first, then folders in the dragged order (the rest by name), archived teams last. Folded folders and the order are remembered in this browser.
@@ -502,7 +503,7 @@ function drawTeamHead() {
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
   drawFacts();
   const old = !!t.archived;
-  if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); render(); }  // the chat list depends on it
+  if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); setGear(); render(); }  // the chat list depends on it
   const fav = $("t-fav"), starred = !!t.favorite;
   fav.hidden = old || !!t.unreadable; fav.textContent = starred ? "★" : "☆"; fav.title = favLabel(starred);
   fav.setAttribute("aria-pressed", String(starred)); fav.setAttribute("aria-label", `Favorite ${t.name}`);
@@ -560,10 +561,16 @@ window.addEventListener("hashchange", e => { if (!history.state) history.replace
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 // The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
+// The assistant's name and character are in the app's Settings: its chat's gear (the panel's link when docked) goes there.
+function setGear() {
+  const own = tab === "chat" && team === ASSISTANT && !teamOf(team)?.archived, gear = $("t-gear");
+  gear.href = $("insp-set").href = own ? "#/settings/assistant" : `#/teams/${team}/settings`;
+  gear.title = own ? "Assistant settings" : "Team settings"; gear.setAttribute("aria-label", gear.title);
+}
 function drawPanel() {
   const chat = `#/teams/${team}/chat`, back = $("t-back");
   const from = document.activeElement, was = $("v-team").dataset.tab;
-  $("t-gear").href = $("insp-set").href = `#/teams/${team}/settings`;
+  setGear();
   $("c-team").href = `#/teams/${team}/chat/lead`;
   $("t-gear").setAttribute("aria-current", tab === "settings" ? "page" : "false");
   back.href = chat; back.hidden = tab === "chat";

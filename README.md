@@ -343,8 +343,8 @@ it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant at the top of the Teams tree, or `./coteam new-team assistant`. It then has its own
   row there, and in its chat Pip, the pet in the header, shows what all your teams are doing.
-- Give it a name and a character in its team settings (the header's gear), or `coteam --team assistant settings --name … --character …`;
-  the character changes only its tone.
+- Give it a name and a character in Settings > Assistant (the gear in its chat opens it), or
+  `coteam --team assistant settings --name … --character …`; the character changes only its tone.
 - Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or
   `./coteam restore assistant`) brings it back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
