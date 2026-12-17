@@ -17,6 +17,10 @@ needs its method. Stop, shutdown and the page count on the order of these steps 
 - Who a turn's answer goes to is one rule, `reply_to` (messages.py), used by `tell_sender` and for the result mark's
   `to`: the sender of a `msg`; for a `reply` only this team's lead, so a report on work the lead gave in a reply reaches
   it.
+- A turn fails when its CLI reports an error and no good result follows, or ends with no result. A result after the
+  error is good when it has text of its own, or a text event came between the two (Codex's result is always empty); the
+  error is then one `event` line, `an error before the answer: …`, and nothing else reacts to it. An error after a result
+  is `a later result failed`, and the turn fails after its answer.
 - The lead's turn on a member's reply, and a member's turn on another member's (or another team's) reply, send nothing.
 - `running` on every member of `/api/overview` is the id of the turn whose CLI is on record (`""` for one the human
   didn't start), `null` with no CLI on record; `turn` on `/api/members` is its pid.

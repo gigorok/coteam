@@ -189,6 +189,7 @@ class Turn:
         # shortcut: cmds and steps keep every id for the turn (small strings); prune them if turns ever run thousands of calls
         self.usages, self.window = 0, None
         self.answer, self.results, self.done, self.error, self.suggestion, self.written = "", [], False, None, "", []
+        self.said = False  # a text event came after the error
         self.pending = {}  # tag -> the last block a text event had since the last result: what a result with none of its own gives the feed
         self.last = {}  # the last text event's blocks: the summary of an empty result (Codex's) is its, never an earlier message's
         self.hit, self.last_tool = set(), ""  # blocked domains already told; the tool call they are told with
@@ -282,7 +283,7 @@ class Turn:
                 return
         text, said = split_cuts(text, self.cuts)
         self.log(self.name, text)
-        self.answer = text
+        self.answer, self.said = text, True
         self.last = {t: v for t, v in said.items() if v}
         self.pending.update(self.last)
 
@@ -301,6 +302,9 @@ class Turn:
         if text in self.results or self.stopped():  # a result still in the pipe after a Stop stays undelivered
             return
         self.results.append(text)
+        error = None  # an earlier one the CLI got over, which is no failure: this result has text of its own, or followed some
+        if self.error and (value.strip() or self.said):
+            error, self.error = self.error, None
         if value.strip() and value.strip() != self.answer.strip():  # the text events logged the rest
             self.log(self.name, value)
         # A feed gets a block's text only here, once per result that is delivered: a turn that fails or is stopped
@@ -311,6 +315,8 @@ class Turn:
                 feed_cut(pid, self.name, self.m, self.msg, feed[cut], until)
         record_files(self.name, self.m["workdir"], self.written, text)
         self.reply(text or "(no answer)")
+        if error:
+            log_quietly(self.name, f"an error before the answer: {error}", **topic_tag(self.topic), **turn_tag(self.msg))
         if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
             try:
                 self.log(self.name, first_line(text.strip())[:200], "result", to=self.to)
@@ -327,7 +333,7 @@ class Turn:
         if self.done:  # a later result failing must not lose the report already written
             self.log("coteam", f"a later result failed: {text}", "error", outcome="failed-after")
         else:
-            self.error = text
+            self.error, self.said = text, False
 
     def on_suggestion(self, text):
         self.suggestion = text

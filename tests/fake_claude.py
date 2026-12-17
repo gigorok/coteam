@@ -177,7 +177,7 @@ for event in (
     *([{"type": "assistant", "parent_tool_use_id": "fg1", "message": {"content": [
         {"type": "text", "text": "subagent says hi"}, {"type": "tool_use", "name": "Write", "input": {"file_path": write}}]}}]
       if "NESTED" in prompt else []),
-    result("" if prompt == "/compact" else final, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt or "VOICEFAIL" in prompt),  # like the real /compact: no text at all
+    result("" if prompt == "/compact" else final, prompt.split("\n")[-1] == "FAIL" or "STREAMERR" in prompt or "VOICEFAIL" in prompt or "ERRFIRST" in prompt),  # like the real /compact: no text at all
     # a background command ending after the first result wakes the model: the same process emits another result
     # (event shapes as the real CLI prints them; background_tasks_changed always carries the whole live list)
     *([{"type": "system", "subtype": "background_tasks_changed", "tasks": [TASK]},
@@ -205,7 +205,7 @@ for event in (
     *([{"type": "assistant", "message": {"content": [{"type": "text", "text": "late note" + ("\n\n<aside>Earlier.</aside>" if "ASIDELOST" in prompt else "") + ("\n\n<voice>Lost.</voice>" if "VOICELOST" in prompt else "")}]}},
        result(("echo: " + prompt if "SAME" in prompt else "second report") + ("\n\n<voice>Later.</voice>" if "VOICELATER" in prompt else ""), "LATERFAIL" in prompt),
        *([result("third report", False)] if "VOICELOST" in prompt else [])]
-      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER", "VOICELOST")) else []),
+      if bg or any(k in prompt for k in ("TWO", "SAME", "LATERFAIL", "VOICELATER", "VOICELOST", "ERRFIRST")) else []),
     {"type": "prompt_suggestion", "suggestion": "run the tests"},
 ):
     if event["type"] == "die":

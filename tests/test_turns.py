@@ -643,6 +643,26 @@ class TurnsTest(CoteamTest):
         self.assertEqual(sum(r["turns"] for r in rows if r["member"] == "rita"), 4)  # four messages, six results
         self.assertEqual(sum(e["text"] == "second report" and e["kind"] != "result" for e in self.log("rita")), 1)  # logged, though no text event said it
 
+    def test_an_error_before_a_good_answer_does_not_fail_the_turn(self):
+        self.coteam("hire", "rita", "--role", "x", "--repo", str(self.repo))
+        self.coteam("hire", "cody", "--role", "x", "--repo", str(self.repo), "--cli", "codex")
+        mod = load_coteam("coteam_mod_err")
+        replies = lambda who: [e["text"] for e in self.log("lead") if e["from"] == who and e["kind"] == "reply"]  # noqa: E731
+        for who, text, answer, error in [("cody", "RECONNECT", "codex: RECONNECT", "Reconnecting... 1/5"),
+                                         ("rita", "ERRFIRST", "second report", "echo: [from lead]\nERRFIRST")]:
+            self.coteam("say", who, text, COTEAM_MEMBER="lead")
+            self.wait_for(lambda: replies(who), f"{who}'s reply")
+            self.wait_idle(who)
+            log = self.log(who)
+            self.assertEqual(replies(who), [answer])
+            self.assertEqual([e for e in log if e["kind"] == "error"], [])
+            self.assertEqual([e["text"] for e in log if e["from"] == "coteam" and e["kind"] == "event"][1:], [f"an error before the answer: {error}"])  # the first: hired by
+            self.assertEqual(mod.log_turns(who, log, False)[-1]["outcome"], "done")
+        self.coteam("say", "cody", "GAVEUP", COTEAM_MEMBER="lead")  # nothing good after the error
+        self.wait_for(lambda: any("(turn failed: model at capacity)" == r for r in replies("cody")), "the failure reply")
+        self.wait_idle("cody")
+        self.assertEqual(mod.log_turns("cody", self.log("cody"), False)[-1]["outcome"], "failed")
+
     def test_reply_arrives_before_the_process_ends(self):
         gate = self.bg_turn()
         self.assertTrue(self.alive(int((self.root / "teams" / ".run-main" / "rita.pid").read_text().split()[0])))
