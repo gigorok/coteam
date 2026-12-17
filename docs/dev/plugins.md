@@ -57,8 +57,8 @@
 - Events (`"events": ["answer", "needs"]`): `feed_event` (turns.py) writes feed items of those kinds only for plugins
   that are on and ask, both with the turn's `topic` and `turn`, an `answer` with its cut block (any tag, the first with
   words; only the result's own; where the result is empty, as Codex's is, those of the last text event, never an earlier
-  one's) as `summary`, no key without one; `needs_line` reads the lead's `Needs you:` as app.js `needsOf` does, so
-  change both together.
+  one's) as `summary`, no key without one; `needs_line` reads the lead's `Needs you:` as app.js `needsOf` and Talk's `needs`
+  do (test_plugins runs all three on `NEEDS`), so change them together.
 
 ## Programs that stay
 

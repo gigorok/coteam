@@ -3,6 +3,44 @@
 from base import *
 
 
+# The lead's `Needs you:` line: (status file, what it asks for; "" for nothing). One rule with three copies (needs_line in
+# turns.py, needs in plugins/talk/server.py, needsOf in app.js), which all run this list.
+NEEDS = [
+    ("done\nNeeds you: merge it", "merge it"), ("idle\n**Now:** x\n**Needs you:** pick the layout.\n**Open:** y", "pick the layout."),
+    # bold, a dash bullet, backticks, any case, an indented line, spaces around the colon
+    ("- Needs you: dash", "dash"), ("- **Needs you:** x", "x"), ("- **Needs you**: both", "both"), ("**Needs you**: `x`", "x"),
+    ("**Needs you:** a `b` **c**", "a b c"), ("NEEDS YOU: upper", "upper"), ("needs you: lower", "lower"), ("done\n  NEEDS YOU : pick one", "pick one"),
+    ("needs you : **now**", "now"), ("Needs you\t: approve", "approve"), ("Needs you:approve", "approve"), ("Needs you:\tapprove", "approve"),
+    # nothing is asked
+    ("**Needs you:** none", ""), ("**Needs you:** none.", ""), ("Needs you: None.", ""), ("Needs you: `none`", ""), ("Needs you: none (all done)", ""),
+    ("Needs you: none right now (waiting for concept)", ""), ("Needs you: none (optional: ...)", ""), ("Needs you: nothing", ""),
+    ("needs you: Nothing right now.", ""), ("Needs you: nothing for now", ""), ("Needs you: -", ""), ("Needs you: —", ""), ("Needs you: —.", ""), ("Needs you: .", ""),
+    # an empty value, or no line at all; the next line is not the value
+    ("Needs you:", ""), ("**Needs you:**", ""), ("Needs you:\nOpen: x", ""), ("idle\n**Now:** x", ""), ("idle", ""), ("", ""),
+    # words that only start like "none", and a value with a dash of its own
+    ("Needs you: merge X", "merge X"), ("Needs you: nonesuch", "nonesuch"), ("Needs you: nonessential files", "nonessential files"),
+    ("Needs you: nonexistent file fix", "nonexistent file fix"), ("Needs you: nonetheless merge X", "nonetheless merge X"),
+    ("Needs you: nothingness review", "nothingness review"), ("Needs you: - merge X", "- merge X"),
+    # not the label: inside a sentence or backticks, no colon, two spaces, another bullet or a quote
+    ("we Needs you: mid-line", ""), ("It needs you: no", ""), ("Nobody needs you: x", ""), ("`Needs you:` x", ""), ("Needs you to merge", ""),
+    ("Needs  you: x", ""), ("* Needs you: x", ""), ("> Needs you: x", ""),
+    # code blocks are not told apart
+    ("```\nNeeds you: in a block\n```", "in a block"),
+    # several lines: the first one counts
+    ("Needs you: first\nNeeds you: second", "first"), ("Needs you: none\nNeeds you: second", ""),
+    # other languages: after the label as written (only the English "none" and "nothing" are nothing); the label itself is English
+    ("Needs you: выбрать вариант", "выбрать вариант"), ("Needs you: нет", "нет"), ("Нужно от тебя: x", ""),
+    # a long line comes whole. (The page is only served the first 2000 characters of a lead's status: views.py member_view.)
+    ("Needs you: " + "x" * 5000, "x" * 5000),
+]
+# Where the page's copy differs from the two Python ones today: (status, Python's, the page's)
+NEEDS_DIFFERS = [
+    ("Needs you: x\u2028", "x", ""), ("Needs you: a\u2028b", "a\u2028b", ""),  # JavaScript's "." stops at U+2028, Python's doesn't
+    ("\ufeffNeeds you: x", "", "x"),  # a byte order mark is a space to JavaScript's \s, not to Python's
+    ("Needs you: x\r", "x", ""),  # not met in use: files are read with "\r\n" turned into "\n"
+]
+
+
 class PluginsTest(CoteamTest):
     def test_plugins_are_found_checked_and_listed(self):
         good = {"api": 1, "name": "Good", "about": "does it", "settings": [
@@ -1673,13 +1711,18 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         # a lone surrogate, from a secrets file edited by hand, breaks nothing
         self.assertEqual(_line("got ab\\ud800!", {"token": "ab\ud800"}), "got •••!")
 
-    def test_needs_line_is_read_as_the_page_reads_it(self):
+    def test_needs_you_is_read_the_same_by_the_server_talk_and_the_page(self):
         from coteam_lib.turns import needs_line
-        for status, want in (("done\nNeeds you: merge it", "merge it"), ("needs you : **now**", "now"), ("- **Needs you:** a `b`", "a b"),
-                             ("Needs you: none", ""), ("Needs you: Nothing right now", ""), ("Needs you: -", ""), ("Needs you: —.", ""),
-                             ("Needs you:", ""), ("Needs you: nonesuch", "nonesuch"), ("It needs you: no", ""), ("idle", ""),
-                             ("Needs you: none\nNeeds you: second", "")):
-            self.assertEqual(needs_line(status), want, status)
+        talk = self.program_module("talk")
+        cases = [(status, want, want) for status, want in NEEDS] + NEEDS_DIFFERS
+        for status, python, _ in cases:
+            self.assertEqual((needs_line(status), talk.needs(status)), (python, python), repr(status))
+        self.assertEqual(talk.needs(None), "")  # a member with no status
+        got = self.page(f"return {json.dumps([status for status, *_ in cases])}.map(needsOf).concat(needsOf(undefined));")
+        self.assertEqual(got.pop(), "")
+        self.assertEqual(len(got), len(cases))
+        for (status, _, page), g in zip(cases, got):
+            self.assertEqual(g, page, repr(status))
 
     def run_plugin(self):
         """The fixture plugin whose program stays, on in no home yet; the supervisor's second is 50 ms."""
