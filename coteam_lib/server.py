@@ -358,8 +358,10 @@ def serve(port):
                 route = GET_GLOBAL.get(u.path) or (get_plugin_file if u.path.startswith("/plugins/") else None)
                 if not route:
                     use_team(self.q.get("team") or no_team(), archived_ok=True)
-                    m = re.fullmatch(r"(/api/[a-z]+/)([a-z0-9-]+)", u.path)
-                    route, self.name = (GET_MEMBER.get(m[1]), m[2]) if m else (GET_TEAM.get(u.path), None)
+                    route = GET_TEAM.get(u.path)
+                    if not route:
+                        prefix, _, self.name = u.path.rpartition("/")
+                        route = GET_MEMBER.get(prefix + "/") if re.fullmatch(r"[a-z0-9-]+", self.name) else None
                 self.answer(route(self) if route else NOT_FOUND)
             except (Err, ValueError) as e:
                 self.reply(400, {"error": str(e)})
