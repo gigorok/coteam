@@ -1109,10 +1109,11 @@ class TurnsTest(CoteamTest):
         self.coteam("hire", "bob", "--role", "x")
         self.coteam("say", "lead", "first", COTEAM_MEMBER="bob", CODEX_SANDBOX="1")
         q, bob = self.home / "queue" / "lead.jsonl", self.home / "queue" / "bob.jsonl"
-        before, log, waits = q.read_text(), turns.log, []
+        before, log, waits, failed = q.read_text(), mod.messages.log, [], []
 
         def broken(name, who, text, *a, **kw):  # a log the member broke
             if "back in the queue" in text:
+                failed.append(text)
                 raise OSError(errno.EISDIR, "Is a directory")
             return log(name, who, text, *a, **kw)
 
@@ -1122,9 +1123,9 @@ class TurnsTest(CoteamTest):
                 raise SystemExit
             raise subprocess.TimeoutExpired(cmd, kw["timeout"])
         with unittest.mock.patch.dict(os.environ, self.env), self.fake_ps(turns, slow), \
-                unittest.mock.patch.object(turns, "log", broken), self.assertRaises(SystemExit):
-            mod.drain("lead")
-        self.assertEqual(len(waits), 1)
+                unittest.mock.patch.object(mod.messages, "log", broken), self.assertRaises(SystemExit):
+            mod.drain("lead")  # the note goes through log_quietly, in messages
+        self.assertEqual((len(waits), len(failed)), (1, 1))
         self.assertEqual(q.read_text(), before)
         self.assertNotIn("turn failed", bob.read_text() if bob.exists() else "")
 
