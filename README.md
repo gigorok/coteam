@@ -283,7 +283,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
   label leaves the row, its messages stay in All, and the Closed menu after the labels reopens it.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
-  belongs to one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
+  belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
   quiet line by it says "Filed in X automatically" in All. Wrong anyway? Move on your message offers No label and the
   open labels; moving back is one more choice.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is

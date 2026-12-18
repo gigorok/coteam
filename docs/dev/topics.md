@@ -28,7 +28,7 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
 - Filing (automatic topics): a page message into a chat with open topics is filed by the member itself, in the turn that
   answers it, no extra call.
 - `build_prompt` adds `TOPIC_NOTE` to the prompt (not the log) when the message is a plain one from the page (`from` you,
-  `page: true`, no `topic` (a Reply or a choice's answer has its entry's), not a slash command), has a queue id and the
+  `page: true`, no `topic` (a Reply or a choice's answer to a labelled entry has that label; to an unlabelled one it has none, so it is offered like any plain message), not a slash command), has a queue id and the
   member has an open label: "the human sorts this chat by labels", the open labels' ids and names, and a request to begin
   the answer with `<topic>id</topic>` before any tool call if the message clearly belongs to one, else no tag. A message
   with a label gets no note and its answer's tag isn't read (`offered`).
@@ -72,8 +72,8 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
   · from X" or "Moved here by you · …" under the label it went to; "Filed in X automatically" or "Moved to X by you" in
   All). Where it was sent there is nothing: a message is under one label.
 - The human's own sent messages that have a `turn`, in a chat with topics (`#log.has-topics`), have a Move button
-  (`.mv-btn`, the Reply and Pin ones' kind) opening the topics popover with No topic and the open topics (`moveRows`; ✓
-  where it is; a closed topic only where it already is) and `POST /api/move` from `moveTurn`; a move back is one more
+  (`.mv-btn`, the Reply and Pin ones' kind) opening the topics popover with No label and the open topics (`moveRows`; ✓
+  where it is; closed topics after them, marked "(closed)") and `POST /api/move` from `moveTurn`; a move back is one more
   choice.
 - `sendTo` posts the entry's `topic` (`topicOf`: one of this chat's, closed or not; its banner (`setReply`) names it, and
   a choice's answer there is enabled) for a Reply (`replyTo`) and for a choice's answer, nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member

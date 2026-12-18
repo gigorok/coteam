@@ -238,8 +238,8 @@ const out = {};
         # the mark: in the topic it went to, and in All where it names both
         self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Filed here automatically · from Design"])
         self.assertEqual([x for x in out["all"][0] if x], ["Moved to No label by you · from Design", "Filed in Bugs automatically · from Design"])
-        # the Move menu: No label and the open topics (the closed one hidden), a check where it is; a move to where it is posts nothing
-        self.assertEqual(out["menu"], ["Move to", "No label", "✓Design", "Bugs"])
+        # the Move menu: No label, the open topics, then the closed ones marked so, a check where it is; a move to where it is posts nothing
+        self.assertEqual(out["menu"], ["Move to", "No label", "✓Design", "Bugs", "Done (closed)"])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
         self.assertEqual(out["say"], [["plain", None], ["reply", "a"]])  # a filter doesn't label what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", "a", False]])  # a Reply with a file only is labelled too; no `fixed` is posted
