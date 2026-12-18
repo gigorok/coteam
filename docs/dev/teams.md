@@ -15,8 +15,8 @@
   resumes the conversation, Claude's or Codex's. `fire()` clears neither the session nor the entry. An assistant
   archived before the mark has none: it gets a new lead, as every team does. A message to it while off is refused as
   to any archived team (`team assistant is archived`), whose words Telegram and Talk read.
-  Its queue is kept too (`archive()` passes `keep_queue` to `fire()`; `resume()` skips archived teams, so nothing runs
-  while it is off) and `restore()` kicks the lead's drainer, so what was waiting runs after Turn on. The overview's
+  Its lead's queue is kept too (`archive()` passes `keep_queue` to `fire()` for the lead only; `drain()` and its kick of other members skip a fired member; `resume()` skips archived teams, so nothing runs
+  while it is off) and `restore()` kicks the lead's drainer, so what was waiting runs after Turn on (a failed kick is only logged: Turn on still succeeds). The overview's
   team entry has `turned_off: true` while it is off with the mark (the page words Turn on by it).
 - Archived teams (`archived`, or `disbanded` from older code, in `team.json`) are read-only: `use_team` refuses them
   unless the caller passes `archived_ok`, which only GETs, `/api/overview` and restore do.

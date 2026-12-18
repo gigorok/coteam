@@ -371,7 +371,7 @@ asstWas = asstValues();  // every field empty: the first load fills them all
 // The effort menu for the model picked (its levels and its default differ): the pick stays if the new menu has it.
 function drawAsstEfforts(row, model, want) {
   const e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, model, row.ran, row.effort);
-  e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.filter(x => x !== dflt).map(x => h("option", { value: x }, x)));
+  e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.map(x => h("option", { value: x }, x)));  // "" follows the model's default; a level is a pick, the default's too
   e.value = [...e.options].some(o => o.value === want) ? want : "";
   return dflt;
 }
@@ -383,7 +383,7 @@ function drawAsstRuns() {
   const sig = JSON.stringify([row.cli, row.model_set, row.ran, row.effort, dflt, levels, modelChoices(row.cli, row.model_set)]);
   if (sig === asstSig) return;  // a redraw would close an open menu
   asstSig = sig;
-  const setE = row.effort && row.effort !== dflt ? row.effort : "", same = !asstRun || asstRun.cli === row.cli;  // another CLI's menus: an unsaved pick is of the other's, so it goes
+  const setE = row.effort || "", same = !asstRun || asstRun.cli === row.cli;  // another CLI's menus: an unsaved pick is of the other's, so it goes
   asstRun = { ...row };  // a copy: the overview may mutate its row in place
   const mv = same && m.value !== asstWas.model ? m.value : row.model_set || "", ev = same && e.value !== asstWas.effort ? e.value : setE;
   m.replaceChildren(...modelOptions(row.cli, mv, `Default${dm ? ` (${modelLabel(row.cli, dm)})` : ""}`)); m.value = mv;
@@ -430,13 +430,14 @@ $("asst-offbtn").onclick = guard(async () => {
 $("asst-form").onsubmit = async ev => {
   ev.preventDefault();
   const err = $("as-err"), sent = Object.fromEntries(Object.entries(asstValues()).filter(([k, v]) => v !== asstWas[k])), runs = ["model", "effort"].filter(k => k in sent);
+  const cli = asstRun?.cli;  // the CLI these menus were for when Save was pressed: saveRun refuses if it is another by the time it asks
   err.textContent = "";
   if (Object.keys(sent).length) {
     try {
       const { model, effort, ...rest } = sent;
       if (Object.keys(rest).length) await api("/api/settings", rest, ASSISTANT);
       Object.assign(asstWas, rest);  // what the field differs from now is an edit, typed back to the old value too
-      for (const k of runs) { await saveRun(k, "lead", k === "effort" ? sent[k] || "default" : sent[k], ASSISTANT, asstRun.cli); asstWas[k] = sent[k]; }
+      for (const k of runs) { await saveRun(k, "lead", k === "effort" ? sent[k] || "default" : sent[k], ASSISTANT, cli); asstWas[k] = sent[k]; }
     } catch (e) { saveFailed(err, "the assistant", e); return; }
     poll(loadOverview)(); poll(fillAsst)();  // drops a load from before the save
   }

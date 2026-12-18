@@ -212,12 +212,19 @@ class TeamsTest(CoteamTest):
     def test_the_assistants_queue_waits_while_it_is_off_and_runs_after_turn_on(self):
         for team in ("assistant", "web"):
             self.coteam("new-team", team)
-            (self.root / "teams" / team / "queue" / "lead.jsonl").write_text(json.dumps(
-                {"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": f"waiting in {team}"}) + "\n")
+            line = json.dumps({"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": f"waiting in {team}"}) + "\n"
+            (self.root / "teams" / team / "queue" / "lead.jsonl").write_text(line)
+            if team == "assistant":  # an old assistant's other member, with a queue of its own
+                r = self.root / "teams" / team / "roster.json"
+                roster = json.loads(r.read_text())
+                roster["bob"] = {**roster["lead"], "session_id": "b" * 8}
+                r.write_text(json.dumps(roster))
+                (self.root / "teams" / team / "queue" / "bob.jsonl").write_text(line)
             self.coteam("archive", team)
         queue = lambda team: self.root / "teams" / team / "queue" / "lead.jsonl"  # noqa: E731
         self.assertIn("waiting in assistant", queue("assistant").read_text())  # kept; any other team's is dropped as before
         self.assertFalse(queue("web").exists())
+        self.assertFalse((self.root / "teams" / "assistant" / "queue" / "bob.jsonl").exists())  # only the lead's queue is kept
         self.coteam("resume")  # it starts queued members, archived teams aside
         time.sleep(0.5)
         self.assertEqual(self.calls_list(), [])
@@ -225,6 +232,18 @@ class TeamsTest(CoteamTest):
         self.wait_for(lambda: len(self.calls_list()) == 1, "the queued message after Turn on")
         self.wait_idle("lead", self.root / "teams" / "assistant")
         self.assertFalse(queue("assistant").exists() and queue("assistant").read_text())
+
+    def test_turn_on_succeeds_when_starting_the_waiting_messages_fails(self):
+        self.coteam("new-team", "assistant")
+        home = self.root / "teams" / "assistant"
+        (home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "waiting"}) + "\n")
+        self.coteam("archive", "assistant")
+        (home / "logs" / "lead.stderr").unlink(missing_ok=True)
+        (home / "logs" / "lead.stderr").mkdir()  # the drainer's stderr can't be opened: the kick fails
+        self.assertIn("lead and conversation", self.coteam("restore", "assistant").stdout)
+        self.assertEqual(json.loads((home / "roster.json").read_text())["lead"]["state"], "active")
+        self.assertIn("waiting", (home / "queue" / "lead.jsonl").read_text())  # it stays for the next resume or message
+        self.assertTrue([e for e in self.log_of("assistant", "lead") if e["text"].startswith("couldn't start its waiting messages")])
 
     def log_of(self, team, name):
         return [json.loads(x) for x in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]

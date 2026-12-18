@@ -245,7 +245,7 @@ return out;""")
         self.assertEqual(out["missing"], [])
         self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "40", "", ""])
         self.assertTrue(out["context"])  # the default text only: not shown
-        self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low"]])
+        self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low", "high"]])
         self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions", "as-context"])
         self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits$40 · no token cap", "Sandboxoff", "MCP serversall servers"])
         self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_usd": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
@@ -261,18 +261,36 @@ out.start = efforts();
 $("as-model").value = "sonnet"; $("as-model").onchange(); out.sonnet = [efforts(), $("as-effort").value];  // its levels and its default
 $("as-effort").value = "low"; $("as-model").value = "opus"; $("as-model").onchange(); out.kept = [efforts(), $("as-effort").value];  // low is in both menus: kept
 $("as-effort").value = "low"; $("as-model").value = "sonnet"; $("as-model").onchange(); $("as-effort").value = "medium"; $("as-model").value = "opus"; $("as-model").onchange(); out.dropped = $("as-effort").value;  // medium is no level of opus (its default)
+$("as-effort").value = "high"; $("as-model").value = "sonnet"; $("as-model").onchange(); const hi = $("as-effort").value;
+$("as-model").value = "opus"; $("as-model").onchange(); const back = $("as-effort").value;
+$("as-effort").value = ""; $("as-model").value = "sonnet"; $("as-model").onchange();
+out.explicit = [hi, back, $("as-effort").value, $("as-effort").options[0].textContent];
 // another window switches the CLI: the pending Claude picks are gone, the menus are Codex's, and a save sends nothing
 $("as-model").value = "sonnet"; $("as-effort").value = "low";
 teamOf("assistant").members[0].cli = "codex"; drawAsst();
 out.codex = [opts("as-model"), efforts(), $("as-model").value, $("as-effort").value];
 fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.sent = fake.asked.filter(a => a[1]);
 return out;""")
-        self.assertEqual(out["start"], ["Default (high)", "low"])
-        self.assertEqual(out["sonnet"], [["Default (medium)", "low", "high"], ""])
-        self.assertEqual(out["kept"], [["Default (high)", "low"], "low"])
+        self.assertEqual(out["start"], ["Default (high)", "low", "high"])
+        self.assertEqual(out["sonnet"], [["Default (medium)", "low", "medium", "high"], ""])
+        self.assertEqual(out["kept"], [["Default (high)", "low", "high"], "low"])
+        self.assertEqual(out["explicit"], ["high", "high", "", "Default (medium)"])  # an explicit level stays across models; a default one follows the model
         self.assertEqual(out["dropped"], "")
-        self.assertEqual(out["codex"], [["Default (GPT A)", "GPT A"], ["Default (low)", "xhigh"], "", ""])
+        self.assertEqual(out["codex"], [["Default (GPT A)", "GPT A"], ["Default (low)", "low", "xhigh"], "", ""])
         self.assertEqual(out["sent"], [])
+
+    def test_page_assistant_save_pressed_before_a_cli_switch_never_saves_the_model_onto_the_new_cli(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+modelList.cli.codex = { default: { id: "gpt-a", name: "GPT A" }, models: [{ id: "gpt-a", name: "GPT A" }] };
+let serverCli = "claude"; const was = fake.answer;
+fake.answer = (url, body) => url.startsWith("/api/members") && !body ? [{ ...sams(), cli: serverCli }] : was(url, body);
+await open("#/settings/assistant");
+$("as-cap_usd").value = "50"; $("as-model").value = "sonnet";
+const done = form().onsubmit({ preventDefault() {} });  // the settings go first: the CLI is switched while they are on their way
+serverCli = "codex"; teamOf("assistant").members = [{ ...teamOf("assistant").members[0], cli: "codex" }]; drawAsst();
+await done; await fake.settle();
+return [posted.filter(p => p[0] === "/api/model"), $("as-err").textContent];""")
+        self.assertEqual(out, [[], "lead switched to Codex: nothing was saved"])
 
     def test_page_assistant_turns_off_and_on_from_its_tab_and_is_listed_nowhere_while_off(self):
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
