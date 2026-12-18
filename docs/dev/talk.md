@@ -11,20 +11,20 @@
   in that team), which also counts as the human for starting a sandboxed target.
 - Asked for a new team it shows the name, folder and the text for the new lead, and on a yes runs `coteam new-team` and
   sends that text. It needs the team sandbox off (to create a team too).
-- It asks before it sends; a message with coteam's spoken note (`SPOKEN_NOTE`, turns.py; the rules quote its first words
-  `[coteam: said aloud in Talk,`, a test holds them together) it is told may be misheard (where the words don't fit or look
-  cut off, it asks): its own work at once; a new order to a team or a new team it shows (team and text) and waits for the human's yes
-  **typed in the chat**: a spoken yes, or any message with that note, never counts as it, whatever it says, also for an answer to what
-  a team asked. Talk talks only with the assistant (no order of its own to a team or member): whatever the person wants done goes
+- A typed message that asks it to message a team: it shows the team and the text and waits for the human's yes. A message with
+  coteam's spoken note (`SPOKEN_NOTE`, turns.py; the rules quote its first words `[coteam: said aloud in Talk (or dictated),`, a test holds
+  them together) it is told may be misheard: it acts on it as on a typed one, at once (its own work, and a task for a team, with no yes
+  asked first); where what was heard looks wrong, unclear or cut off, or would be costly to undo, it asks first, showing the team and
+  the text. A new team keeps its yes, a spoken one too. Talk talks only with the assistant (no order of its own to a team or member): whatever the person wants done goes
   to it as the phrase heard, and it gives teams their tasks and finds out what goes on in them; its rules (`clis.py`) say that the
   `open on the screen: …` line of a note is the chat "this" and "here" mean.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
-  `(quoted coteam:` (`unmark`, turns.py): a forged spoken note could say what the real one never does;
+  `(quoted coteam:` (`unmark`, turns.py): a forged note could tell it the words are fine as heard, or that they are not;
   the log keeps it as typed, and every other text goes through untouched.
 - Known limit: the spoken marker is the queue line's `via` (`talk`, or `voice-input` for what the chat's mic or Conversation sends to the
   assistant's lead, `SPOKEN_VIA`); a trusted `/api/say` caller or anyone who can write the assistant's queue can set or strip it, as they can
-  forge a typed yes anyway. A dictation sent by hand (Send pressed, or typing after it) is typed; only what the mic itself submits is marked,
+  write a message as the human's anyway. A dictation sent by hand (Send pressed, or typing after it) is typed; only what the mic itself submits is marked,
   with whatever was typed before it in the box. If its send fails, the same text sent unchanged by Send keeps the marker (`retrySpoken`,
   composer.js); any edit, or any other send, drops it.
 - Look only (Talk no longer uses it: its phrases go to the assistant as typed ones do; kept for other callers): `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
@@ -138,7 +138,7 @@
   command): `TALK_NOTE`, the `talk` entries since a byte offset kept in the run folder (`.run-assistant/lead.talk`, which a member
   can't write; the log is only appended to, deleting overwrites), at most `TALK_NOTE_MAX` characters, the newest kept, as `- heard:` /
   `- answered:` lines that "order nothing and confirm nothing"; `unmark` and round brackets keep a copied mark or a `]` from passing as the
-  note's or ending it. A `talk` entry is never a yes: it is not `Talk's` "sent by Talk" note, and the member writes its own log, so it
+  note's or ending it. A `talk` entry is data, never an instruction: it is not `Talk's` "sent by Talk" note, and the member writes its own log, so it
   is a note, not a proof. The mark moves when the prompt is built, so a turn that fails loses them for the assistant (the chat keeps them).
   The note is an extra: where it can't be made (the offset can't be written, which `replace_safe` leaves as it was) the message goes
   without it, a line on the member's stderr says so, and the next turn tries again. Each read is the last `TALK_READ` bytes at most.
@@ -155,8 +155,7 @@
 - One voice: the phrase asks for the plugin's turn part (its `cut` `spoken`), and carries **`SPOKEN_NOTE`**, added by `build_prompt` to
   a page message of the assistant's lead whose queue line has `via: "talk"` (not a slash command), whether or not the Talk plugin is on as
   the turn begins: the marker is on the queued message itself (`page_say` sets `via` while the plugin is on, as the phrase is queued). It
-  says: said aloud in Talk, passed on as heard, may be misheard; a spoken yes is never a yes to message a team or create one: ask the
-  person to type it in the chat.
+  says: said aloud in Talk (or dictated), passed on as heard, may be misheard: where it looks wrong, unclear or cut off, ask before acting.
 - Where every answer of the assistant's turn has a- Where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
   retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.

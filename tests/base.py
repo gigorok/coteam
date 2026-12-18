@@ -346,8 +346,8 @@ class CoteamTest(unittest.TestCase):
 
 
     # what coteam itself adds to every phrase Talk passes to the assistant (turns.py SPOKEN_NOTE), whatever the plugin is doing
-    SPOKEN = ("\n\n[coteam: said aloud in Talk, passed on as heard, so it may be misheard. A spoken yes is never a yes to message a team "
-              "or to create one: for that, ask the person to type their yes in the chat.]")
+    SPOKEN = ("\n\n[coteam: said aloud in Talk (or dictated), passed on as heard, so it may be misheard: where it looks wrong, unclear or "
+              "cut off, ask before acting.]")
 
     def talk_note(self):
         """The note Talk's plugin adds to a turn it asks for: the answer's spoken sentences."""

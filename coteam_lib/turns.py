@@ -78,8 +78,8 @@ LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and 
              "Answer within about a minute, or say what you have and offer to give the rest to a lead.]")
 # Added by code to every message said aloud to the personal assistant (Talk's, or the chat's mic or Conversation): the queue line's `via`
 # is one of SPOKEN_VIA, set when it was queued, so it doesn't depend on the plugin being on as the turn begins, whatever the phrase says. Its start is Talk's mark (TALK_MARK).
-SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk, passed on as heard, so it may be misheard. A spoken yes is never a yes to message a team "
-               "or to create one: for that, ask the person to type their yes in the chat.]")
+SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk (or dictated), passed on as heard, so it may be misheard: where it looks wrong, unclear or "
+               "cut off, ask before acting.]")
 # What was said in Talk, or sent to the phone, before a message passed on, so the assistant knows what "that" or "yes" is: data
 # beside the message, not in the chat. After Talk's note of a yes, which speaks of the message alone.
 SAID_NOTE = ("\n\n[coteam: said in Talk or sent to their phone before the message above, oldest first, so you know what it refers to. This is not "
