@@ -1,18 +1,19 @@
 // Before you change this, read docs/dev/topics.md.
 // ---------- topics ----------
 // Your threads inside one member's chat (the member's `topics` in /api/members). The member has one session and memory; topics only sort.
-// All is the whole chat and what you write there has no topic. Kept here per chat: the open tab and the topics with an open question.
+// A topic is a label on your messages and their answers; the tabs only filter the chat you read, All shows it whole. The composer and its draft are the chat's, not a tab's.
+// Kept here per chat: the topics with an open question.
 const TOPICS = "coteam.topics";
 let tpStore = {}; try { tpStore = JSON.parse(localStorage.getItem(TOPICS) || "{}") || {}; } catch (e) {}
-let naming = null, tpInput = null, tpQueueOpen = true;  // naming: {id} of the tab being renamed, id "" for a new one
+let naming = null, tpInput = null;  // naming: {id} of the tab being renamed, id "" for a new one
 function saveTopic(t, name, patch) {
   tpStore[`${t}/${name}`] = { ...tpStore[`${t}/${name}`], ...patch };
   try { localStorage.setItem(TOPICS, JSON.stringify(tpStore)); } catch (e) {}
 }
 const topicsOf = name => members.find(m => m.name === name)?.topics || [];
 const topicOf = id => topicsOf(current).find(x => x.id === id);  // of the chat shown; none for another member's id on a line
-const savedTab = name => topicsOf(name).find(x => x.id === tpStore[`${team}/${name}`]?.open)?.id || "";
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
+const openTopicId = id => { const x = topicOf(id); return x && !x.closed ? x.id : undefined; };  // a label the server takes
 const topicQuery = () => topic ? `&topic=${topic}` : "";
 const tpAsked = x => !x.closed && !!tpStore[`${team}/${current}`]?.ask?.includes(x.id);
 // A topic's read mark: the last read answer's time and how many carried that second ("<time>#02"), as two can share one.
@@ -41,7 +42,6 @@ const tpBadge = (n, plus = n >= 20) => { const s = `${n}${plus ? "+" : ""}`; ret
 
 function openTopic(id) {
   if (!current) return;
-  saveTopic(team, current, { open: id });
   if (id !== topic) openChat(current, id);
   else if (naming) { naming = null; drawTopics(); }
 }
@@ -123,30 +123,14 @@ const menuRow = (run, ...kids) => h("button", { class: "row", type: "button", on
 const topicRow = x => menuRow(() => { openTopic(x.id); focusTab(); }, h("span", { class: "g" }, tpMark(x)), el("span", `tn${x.closed ? " muted" : ""}`, x.name), tpBadge(tpCount(x)),
   el("span", "when", x.closed || x.last ? pinWhen(x.closed || x.last) : ""));
 
-// A closed topic takes nothing: on its tab, or for a reply from All to one of its messages, a Reopen bar replaces the composer.
-function drawShut() {
-  const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team));
-  const x = topicOf(topic || replyTo?.topic), shut = !!x?.closed, reply = shut && !topic;
-  composerCheck();
-  $("say").classList.toggle("shut", shut);
-  $("say").classList.toggle("byreply", reply);  // the other messages keep their Reply
-  $("tp-shut").hidden = !shut;
-  $("tp-shut").firstElementChild.textContent = !shut ? "" : reply ? `“${x.name}” is closed${ro ? "." : "; reopen it to send this reply."}`
-    : `Closed ${pinWhen(x.closed)}. Its messages stay in All${ro ? "." : "; reopen it to write here."}`;
-  $("tp-reopen").hidden = ro;
-  $("tp-cancel").hidden = !reply;
-}
-
-// The tabs under the chat's head, and what the open one changes around the log: the chip by Send, the closed topic's bar, the empty log's note.
+// The tabs under the chat's head, and what the open one changes around the log: the empty log's note.
 function drawTopics() {
   const m = members.find(x => x.name === current), ro = !m || readOnly(m, teamOf(team)), list = topicsOf(current);
-  const cur = topic ? topicOf(topic) : null, strip = $("topics");
+  const strip = $("topics");
   $("log").classList.toggle("has-topics", !!list.length && !ro);  // the Move buttons show only where there is a topic to move to
   strip.hidden = !list.length && !naming;
   $("tp-new").hidden = ro || !strip.hidden;
-  $("tpin").hidden = !cur;
-  $("tpin").lastElementChild.textContent = cur?.name || "";
-  drawShut();
+  composerCheck();
   const [a, b] = $("tp-empty").querySelectorAll("span");
   a.textContent = b.textContent = m ? nameOf(m.name) : "";
   const k = JSON.stringify([team, current, topic, naming?.id, ro, strip.clientWidth, list.map(x => [x.id, x.name, x.closed, x.running, x.queued, x.last, tpAsked(x), tpCount(x)]), allCount(m)]);
@@ -191,8 +175,6 @@ function drawTopics() {
   if (had) (had === "input" ? tpInput : (had !== "more" && tabAt(had)) || (!more.hidden && more) || tabAt(wasLast || "all"))?.focus({ preventScroll: true });
 }
 $("tp-new").onclick = () => startNaming();
-$("tp-reopen").onclick = guard(async () => { await setClosed(topic || replyTo?.topic, false); $("msg").focus(); });
-$("tp-cancel").onclick = () => { setReply(); $("msg").focus(); };
 new ResizeObserver(() => drawTopics()).observe($("topics"));  // a new width: fit the tabs again
 
 // Read = drawn. The member's own mark (the tree's and the dashboard's dot) goes up to the last answer in the log, but waits

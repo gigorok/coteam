@@ -6,7 +6,7 @@
 let composerWas = false;
 function plugLeave() { if (composerWas) plugEmit("leave"); composerWas = false; }
 function composerCheck() {
-  const m = members.find(x => x.name === current), open = view === "team" && tab === "chat" && !!m && !readOnly(m, teamOf(team)) && !topicOf(topic || replyTo?.topic)?.closed;
+  const m = members.find(x => x.name === current), open = view === "team" && tab === "chat" && !!m && !readOnly(m, teamOf(team));
   if (open) composerWas = true; else plugLeave();
 }
 // Unsent text and files stay with the member they were written for. draftKey: whose are in the composer now.
@@ -38,7 +38,7 @@ async function postSay(by, body, t) {
   plugEmit("sent", { ...info, ok: true });
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
-// fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
+// topic, fixed: only a Reply or a choice's answer has them: it is labelled like the entry it answers; the others are filed by the member.
 // spoken: the plugin that sent it from what it heard (coteam.submit()); the personal assistant's lead gets it as `via`, which makes its prompt say so.
 async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", spoken = null) {
   await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
@@ -68,8 +68,9 @@ async function sendMessage() {
   const edits = inputs.get(key) || 0;
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
-  // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
-  const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
+  // the composer writes to the chat, whatever filter is on; a reply is labelled like its entry (a command quotes nothing, so isn't one)
+  // shortcut: a reply to a closed topic's entry goes without its label, the server refuses a closed topic; until it stops (back, step 4)
+  const into = !text.startsWith("/") && openTopicId(reply?.topic);
   const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
   if (fixed && text) text = quoted(replyTo, text);
   let files;
@@ -89,7 +90,9 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  loadLog(); loadMembers();
+  if (topic && current === name && team === t) openChat(name, "");  // a filter shows only some of the chat: your message is in All
+  else loadLog();
+  loadMembers();
 }
 
 // Reply: the original travels as leading "> " lines of the message text; there is no thread model.
@@ -97,11 +100,10 @@ let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
   if (who || replyTo) plugLeave();  // a plugin's work was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
-  const into = who && !topic && topicOf(id)?.name;  // a topic's own tab already says where you write
+  const into = who && topicOf(id)?.name;  // the label the answer will carry
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${shownAs(who)}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
-  drawShut();
-  if (replyTo) $($("say").classList.contains("shut") ? "tp-reopen" : "msg").focus();
+  if (replyTo) $("msg").focus();
 }
 function replyRef(who, text) {  // a reply to a reply quotes its own words, not the older quote
   const [old, own] = quoteParts(text);
@@ -320,9 +322,9 @@ function pickCmd(c) {
 let ghost;
 const hint = () => {
   if (suggestion) return suggestion;
-  const short = $("msg").clientWidth < 480, own = isAssistant(teamOf(team)), in_ = topic && topicOf(topic);  // the hint has a short form when narrow
+  const short = $("msg").clientWidth < 480, own = isAssistant(teamOf(team));  // the hint has a short form when narrow
   const base = (short ? MSG_SHORT : MSG_HINT).replace(own ? ", @ members" : "", "");  // it has no members to mention
-  return in_ ? base.replace(/^Message/, `Message in ${in_.name}`) : base;
+  return base;
 };
 function fit() {
   const m = $("msg");

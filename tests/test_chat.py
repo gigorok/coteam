@@ -78,21 +78,23 @@ await send(() => go("t", "b"));  // switched while the files are being read
 out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
 await send();
 go("t", "a"); go("t", "b"); out.push(show());
-// a topic of a chat has its own draft, and what it sends goes into the topic
-type("plain"); swapDraft("t/b/0badcafe"); out.push(show()); type("in the topic");
+// a topic filter is not another draft: the box keeps its text, what it sends carries no topic, and the view goes back to All
+const opened = []; openChat = (n, id) => { opened.push([n, id]); topic = id; };
+type("plain"); topic = "0badcafe"; out.push(show()); type("in the topic");
 await send();
-swapDraft("t/b"); out.push(show());
-// from All a reply goes into its entry's topic; a command quotes nothing, so doesn't; a topic's tab wins
+out.push(show(), opened.splice(0), topic);
+// a reply goes into its entry's topic (a command quotes nothing, so doesn't), a filter or not; a closed topic's label is left off, the server refuses it
 replyTo = { who: "lead", text: "q", topic: "0c0ffee0" };
-for (const [key, text] of [["t/b", "yes"], ["t/b", "/compact"], ["t/b/0badcafe", "here"]]) { swapDraft(key); type(text); await send(); }
+for (const text of ["yes", "/compact", "here"]) { type(text); await send(); }
+members[1].topics[0].closed = "x"; replyTo = { who: "lead", text: "q", topic: "0c0ffee0" }; type("late"); await send();
 return [out, sent.slice(0, 3), into];""")
-        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["plain", []], ["", []], [["b", ""]], ""])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
-        self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
+        self.assertEqual(into, [None, None, None, "0c0ffee0", None, None, None])
         src = page_text()
         self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
-        self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
+        self.assertIn("stash(); swapDraft(name && chatKey(team, name)); current = name;", src)  # the draft is the chat's, whichever filter is open
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         out = self.page("""
@@ -912,7 +914,7 @@ const out = {};
         self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No topic", "after"])
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
-        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
+        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "", "plain", ""])  # back in the chat it left in a topic: it opens whole
         self.assertEqual(out["read_"], [[None, None], ["t100#01", "t100"], ["t100#01", "t399"], "t100#01", "t100#01", "t100#01", "t500#01"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
@@ -958,23 +960,22 @@ return out;""")
         self.assertEqual(out, [0, 1, 2, 3, 3])
 
     def test_page_leave_fires_once_when_the_composer_closes(self):
-        # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them
+        # a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them. A closed topic doesn't close it
         out = self.page("""
-let left = 0, shut = false, state = "active"; const out = [];
+let left = 0, state = "active"; const out = [];
 plugEmit = ev => { if (ev === "leave") left++; };
 team = "t"; current = "a"; view = "team"; tab = "chat"; topic = "x";
-members = [{ name: "a", get state() { return state; }, topics: [{ id: "x", get closed() { return shut ? "x" : null; } }] }];
+members = [{ name: "a", get state() { return state; }, topics: [{ id: "x", closed: "x" }] }];
 const draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
-draw(2);                       // open: nothing
-shut = true; draw(3);          // a closed topic: once
-shut = false; draw(1); shut = true; draw(2);  // reopened and closed again: once more
-shut = false; draw(1); plugLeave(); shut = true; draw(2);  // a leave already fired by plugLeave: not twice
-shut = false; draw(1); state = "fired"; draw(3);  // the member fired, composer gone: once
-state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (swapDraft, setReply): one event
+draw(2);                       // open, even in a closed topic: nothing
+state = "fired"; draw(3);      // the member fired, composer gone: once
+state = "active"; draw(1); state = "fired"; draw(2);  // back and gone again: once more
+state = "active"; draw(1); plugLeave(); state = "fired"; draw(2);  // a leave already fired by plugLeave: not twice
+state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a team switch with a reply (swapDraft, setReply): one event
 composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(); plugLeave(); plugLeave(); out.push(left);  // the chat goes: once; polls and Settings tabs after it: none
 view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
 return out;""")
-        self.assertEqual(out, [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
+        self.assertEqual(out, [0, 1, 1, 2, 2, 3, 4, 5, 6])  # after each run of draws
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,

@@ -86,8 +86,10 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   (`.mv-btn`, the Reply and Pin ones' kind) opening the topics popover with No topic and the open topics (`moveRows`; ✓
   where it is; a closed topic only where it already is) and `POST /api/move` from `moveTurn`; a move back is one more
   choice.
-- `sendTo` posts `fixed: true` for a Reply (`replyTo`) and for a choice's answer, nothing else; the page never switches
-  topic by itself.
+- `sendTo` posts `fixed: true` and the entry's `topic` (`openTopicId`: only an open one, the server still refuses a
+  closed one, so that reply goes unlabelled until back's step 4) for a Reply (`replyTo`) and for a choice's answer,
+  nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member
+  files it).
 - A different `moves` (the open member's, from `/api/members`) than the one the drawn log was read at (`movesSeen`, per
   chat key) makes the next poll of the open chat read it from its first drawn line (`rereadable`, `cut`:
   `after=<oldest>`), draw again only from the first line that differs (`sigOf`) and put the reader's place back, so the
@@ -101,12 +103,14 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
 
 ## The page: tabs
 
-- A chat's topics (topics.js; see Topics above) are tabs under its head: All (the whole chat; what you
-  write there has no topic, except a Reply or choice answer to a topic's entry, which goes into that topic (for a closed
-  one the Reopen bar replaces the composer), and a line marks each change of topic) and one per open topic, with what
-  doesn't fit and the closed ones in a `popover` menu; with no topics there is only + New topic in the head.
-- A tab is a chat of its own on the page: log (`?topic=`), kept nodes, scroll place, draft (`chatKey`), and its draft's
-  key names the topic a message is sent into.
+- A chat's topics (topics.js; see Topics above) are a filter row under its head: All (the whole chat; a line marks
+  each change of topic) and one tab per open topic, with what doesn't fit and the closed ones in a `popover` menu; with
+  no topics there is only + New topic in the head. A tab only changes what you read (log `?topic=`, kept nodes, scroll
+  place, `chatKey(team, name, id)`).
+- The composer, its draft (`chatKey(team, name)`), and the queue panel are the chat's, not a tab's: a message sent
+  with a tab open carries no topic, and `sendMessage` then opens the chat on All (`openChat(name, "")`), where it is; a
+  chat always opens on All (no tab is remembered; the old `open` in `coteam.topics` is ignored); a closed topic has no
+  Reopen bar (its menu entry reopens it); the queue panel lists every queued message and says nothing of topics.
 - A tab's unread count is the `answers` times newer than its `seen` mark (`t/name/<topic>`: a time plus how many answers
   carried that second; `20+` when all 20 are), which `loadLog` (`readTopics`) writes once it has drawn a log asked for
   after they were known, on the topic's tab, or in All when every unread one is inside the drawn window.
