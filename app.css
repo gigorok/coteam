@@ -102,9 +102,9 @@
   #tree a.m.asst:hover { background: color-mix(in srgb, var(--focus) 12%, var(--panel)); }
   #tree a.m.asst .pet { width: 28px; height: 28px; color: var(--focus); --petbg: color-mix(in srgb, var(--focus) 6%, var(--panel)); }
   #tree a.m.asst[aria-current] { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 18%, var(--panel)); box-shadow: 0 0 0 1px var(--focus); }
-  #tree a.m.asst .a2 { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-  #tree a.m.asst .nm { font-size: 14px; font-weight: 600; color: var(--text); }
-  #tree a.m.asst small { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 11.5px; line-height: 1.3; color: var(--muted); }
+  #tree a.m.asst .a2 { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; flex-direction: column; line-height: 1.25; }
+  #tree a.m.asst .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--text); }  /* a long name stops at the card's edge, in the turned-off card too */
+  #tree a.m.asst small { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 11.5px; line-height: 1.3; color: var(--muted); }
   #tree a.m.asst .attn { margin-left: auto; }
   #tree a.m.asst.un .pet { color: var(--work); }
   #tree a.m.asst.un small { color: var(--work); font-weight: 600; }

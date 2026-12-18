@@ -189,8 +189,8 @@ function teamRows(t) {
 // The assistant's own card, above folders and teams: Pip (awake while its lead works or it needs you) and its state in words.
 function asstRow(t) {
   const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
-  const words = mark ? "Needs you" : awake ? ["Working", lead.since && `, ${span(lead.since.ts)}`] : "Personal assistant";
-  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${awake ? "" : "not "}working`,
+  const words = mark ? "Needs you" : awake ? `Working${lead.since ? `, ${span(lead.since.ts)}` : ""}` : "Personal assistant";
+  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${words}`,
     "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
     pipArt(awake || mark ? "av" : "av idle"), h("span", { class: "a2" }, el("span", "nm", asstName(t)), h("small", null, !mark && awake && el("span", "st working", ""), words)),
     mark, t.members.some(m => openBlocks(t, m).length) && bdot());

@@ -1169,11 +1169,12 @@ over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead
 asst.name = "Sam Vimes"; team = "assistant"; drawRail(); const named = [tree[0].a.title, tree[0].kids[1].kids[0].kids, whoOf("lead")];
 asst.name = "Assistant"; drawRail(); named.push(tree[0].kids[1].kids[0].kids, asstName({id: "assistant", name: "assistant"}), asstName(undefined)); asst.name = "assistant"; out.push(named);
 // the card's states: Pip's face, the class, the words, the badge after them
-const card = () => [tree[0].a.class, tree[0].kids[0].a.class, said(), tree[0].kids[1].kids[1].kids[0]?.a?.class || null, tree[0].kids.length];
+const card = () => [tree[0].a.class, tree[0].kids[0].a.class, said(), tree[0].kids[1].kids[1].kids[0]?.a?.class || null, tree[0].kids.length, tree[0].a.title];
 asst.members = [m("lead")]; drawRail(); const cards = [card()];
 asst.members = [m("lead", {state: "working", since: {ts: 1}})]; drawRail(); cards.push(card());
 mark = h("i", {class: "attn amber"}, "1"); drawRail(); cards.push(card(), tree[0].kids.at(-1).a.class);  // needs you wins over working
-mark = null; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); cards.push(card()); over = {teams: [asst, T("a")]};
+mark = null; asst.name = "Igor's very long personal assistant"; drawRail(); cards.push(tree[0].kids[1].kids[0].kids, tree[0].a.title); asst.name = "assistant";  // the whole name is there: CSS cuts it
+over = {teams: [T("assistant", {archived: "1", name: "Igor's very long personal assistant"})]}; drawRail(); cards.push(card()); over = {teams: [asst, T("a")]};
 out.push(cards);
 over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
 over = {teams: []}; drawRail(); const setup = tree[0];
@@ -1184,10 +1185,15 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
         held, says, shown, row, elsewhere, awake, without, archived, names, named, cards, loading, setup, offline = out[8:]
-        self.assertEqual(named, ["Sam Vimes: working", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
+        self.assertEqual(named, ["Sam Vimes: Working, 4 min", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
         self.assertEqual(cards, [  # [row class, Pip, the second line, its mark, children]: idle, working, needs you (amber Pip and line, the count), turned off
-            ["m asst", "av idle", "Personal assistant", None, 2], ["m asst", "av", "Working, 4 min", "st working", 2],
-            ["m asst un", "av", "Needs you", None, 3], "attn amber", ["m asst off", "av idle", "Turned off", None, 2]])
+            ["m asst", "av idle", "Personal assistant", None, 2, "Assistant: Personal assistant"], ["m asst", "av", "Working, 4 min", "st working", 2, "Assistant: Working, 4 min"],
+            ["m asst un", "av", "Needs you", None, 3, "Assistant: Needs you"], "attn amber", ["Igor's very long personal assistant"], "Igor's very long personal assistant: Working, 4 min",
+            ["m asst off", "av idle", "Turned off", None, 2, "Turn it on in Settings"]])
+        css = (ROOT / "app.css").read_text()  # a long name ends in an ellipsis at the card's edge, in the turned-off card too (same rules)
+        self.assertRegex(css, r"#tree a\.m\.asst \.a2 \{[^}]*min-width: 0; overflow: hidden;")
+        self.assertRegex(css, r"#tree a\.m\.asst \.nm \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;")
+        self.assertRegex(css, r"#tree a\.m\.asst small \{[^}]*overflow: hidden;")
         unknown = "spend unknown, messages held"
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
