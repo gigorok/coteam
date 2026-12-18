@@ -52,6 +52,7 @@ def new_team(label, changes=None, template=None, members=None):
     clean = clean_settings(changes)  # before creating anything, so a bad repo leaves no half-made team
     tid = to_id(label, True)
     check_character(clean, tid)
+    check_assistant_sandbox(clean, tid)
     if tid == "assistant" and members:  # before anything is made: hire() would refuse with the team half there
         raise Err(NO_HIRING)
     if tid in (t["id"] for t in teams()):

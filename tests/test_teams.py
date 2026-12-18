@@ -135,31 +135,70 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
-    def test_the_assistants_context_is_folded_into_its_instructions_once_and_other_teams_keep_theirs(self):
+    def test_the_assistants_context_is_folded_into_its_instructions_by_a_save_never_by_a_read(self):
         self.coteam("new-team", "assistant")
         self.background_api()
         home, main = self.root / "teams" / "assistant", self.root / "teams" / "main"
-        shared = lambda h: (h / "shared.md").read_text()
+        shared, info = (lambda h: (h / "shared.md").read_text()), (lambda h: json.loads((h / "team.json").read_text()))
         default = "# Shared context for every member\n"
         settings = lambda team: self.get_api(f"/api/settings?team={team}")
-        self.assertEqual((settings("assistant")["context"], shared(home)), ("# Shared context for every member", default))  # nothing written: nothing moves
-        # text under the default heading, and instructions already there: appended after them, the heading is not text; the file is back to the default
+        save = lambda **kw: self.post("/api/settings", {"team": "assistant", **kw})
+        files = lambda: ((home / "shared.md").read_bytes(), (home / "team.json").read_bytes())
+        self.assertEqual(settings("assistant")["context"], "# Shared context for every member")  # nothing to fold: shown as it is
+        # text under the default heading, and instructions already there: a read shows them together and writes nothing
         self.coteam("--team", "assistant", "settings", "--lead-instructions", "Be brief.")
         (home / "shared.md").write_text(default + "\nThe human's name is Sam.\n")
+        before = files()
+        for _ in range(2):
+            got = settings("assistant")
+            self.assertEqual((got["lead_instructions"], got["context"]), ("Be brief.\n\nThe human's name is Sam.", ""))
+        self.assertEqual(files(), before)
+        # a save of anything else folds it, once: team.json first, then shared.md is back to the default
+        self.assertEqual(save(name="Sam")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be brief.\n\nThe human's name is Sam.", default))
+        self.assertEqual(save(name="Sam")[0], 200)
+        self.assertEqual(info(home)["lead_instructions"], "Be brief.\n\nThe human's name is Sam.")
+        # text with no heading, and no instructions yet
+        (home / "team.json").write_text(json.dumps({k: v for k, v in info(home).items() if k != "lead_instructions"}))
+        (home / "shared.md").write_text("Old text\n")
+        self.assertEqual(save(name="Sam")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Old text", default))
+        # instructions given with the save are what the form showed (the context with them): kept as they are, the context is not added again
+        (home / "shared.md").write_text("More text\n")
+        self.assertEqual(save(lead_instructions="Mine only.")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Mine only.", default))
+        # only a first line that is the whole heading is the heading
+        (home / "shared.md").write_text("# Shared context for every member, mine\nLine two\n")
+        self.assertEqual(save(name="Sam")[0], 200)
+        self.assertEqual(info(home)["lead_instructions"], "Mine only.\n\n# Shared context for every member, mine\nLine two")
+        # a team.json that can't be parsed: the save fails, and neither file is touched
+        (home / "shared.md").write_text("Keep me\n")
+        (home / "team.json").write_text("{broken")
+        before = files()
+        code, body = save(name="Sam")
+        self.assertEqual((code, "team.json can't be read" in body["error"], files()), (400, True, before))
+        self.assertEqual(settings("assistant")["lead_instructions"], "Keep me")  # a read of it writes nothing either
+        self.assertEqual(files(), before)
+        (home / "team.json").write_text(json.dumps({"name": "Assistant"}))
+        # a legacy assistant with another active member keeps its shared.md: only the lead gets instructions
+        self.assistant_member("old")
+        (home / "shared.md").write_text("Legacy text\n")
         got = settings("assistant")
-        self.assertEqual((got["lead_instructions"], got["context"], shared(home)), ("Be brief.\n\nThe human's name is Sam.", default.strip(), default))
-        self.assertEqual(settings("assistant")["lead_instructions"], "Be brief.\n\nThe human's name is Sam.")  # once
-        # no instructions yet, and text with no heading
-        (home / "team.json").write_text(json.dumps({k: v for k, v in json.loads((home / "team.json").read_text()).items() if k != "lead_instructions"}))
-        (home / "shared.md").write_text("Old text\n")
-        self.assertEqual((settings("assistant")["lead_instructions"], shared(home)), ("Old text", default))
-        # text already in the instructions (a crash between the two writes) is not added twice
-        (home / "shared.md").write_text("Old text\n")
-        self.assertEqual((settings("assistant")["lead_instructions"], shared(home)), ("Old text", default))
+        self.assertEqual((got["context"], got["lead_instructions"]), ("Legacy text", None))
+        self.assertEqual(save(name="Sam")[0], 200)
+        self.assertEqual((info(home).get("lead_instructions"), shared(home)), (None, "Legacy text\n"))
         # another team's context stays its own
         (main / "shared.md").write_text("Team text\n")
         got = settings("main")
         self.assertEqual((got["context"], got.get("lead_instructions"), shared(main)), ("Team text", None, "Team text\n"))
+
+    def test_new_team_assistant_with_a_sandbox_flag_creates_nothing(self):
+        r = self.coteam("new-team", "assistant", "--sandbox", "on", ok=False)
+        self.assertIn("the personal assistant has no sandbox", r.stderr)
+        self.assertFalse((self.root / "teams" / "assistant").exists())
+        self.assertIn("the personal assistant has no sandbox", self.coteam("new-team", "assistant", "--allow-domains", "a.com", ok=False).stderr)
+        self.assertFalse((self.root / "teams" / "assistant").exists())
+        self.coteam("new-team", "assistant", "--sandbox", "off")  # clearing is no refusal
 
     def test_the_assistant_is_never_sandboxed_and_other_teams_are(self):
         self.coteam("new-team", "assistant")

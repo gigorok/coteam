@@ -349,7 +349,6 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
   settings; nothing is deleted. One archived before Turn off existed comes back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
   team's status files and log.md, which may not have the exact answer.
-- Keep this team's sandbox off (the default): a sandboxed turn can't send to another team or create one.
 
 ### Templates
 

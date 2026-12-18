@@ -11,7 +11,7 @@
   in that team), which also counts as the human for starting a sandboxed target.
 - Asked for a new team it finds out what it can, asks only for what it can't (the project's folder), runs `coteam new-team` and
   sends the new lead its text at once, then tells the human the name, folder and text (it asks first only where what was heard looks
-  wrong, unclear or cut off). It needs the team sandbox off (to create a team too).
+  wrong, unclear or cut off).
 - What the human asks for it does at once, typed or spoken (its own work, a task for a team, a new team: no yes first) and then says
   which team got what; where what they ask is unclear, looks wrong or cut off, or would be costly to undo, it asks first. A message with
   coteam's spoken note (`SPOKEN_NOTE`, turns.py; the rules quote its first words `[coteam: said aloud in Talk (or dictated),`, a test holds
