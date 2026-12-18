@@ -46,8 +46,12 @@ async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", s
 
 let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
 const retrySpoken = new Map();  // draft key -> {text, by} of a spoken send that failed: sent again unchanged by hand, it is still spoken. Any edit or other send of that draft ends it
-// the draft's text changed (by hand): its failed spoken send is no longer what the box holds
-function spokenEdited() { const r = retrySpoken.get(draftKey); if (r && r.text !== $("msg").value.trim()) retrySpoken.delete(draftKey); }
+const inputs = new Map();  // draft key -> input events so far: a send that fails after one was made restores no spoken mark
+// the draft was edited by hand (the box's input event): a failed spoken send is no longer what the box holds
+function spokenEdited() {
+  inputs.set(draftKey, (inputs.get(draftKey) || 0) + 1);
+  const r = retrySpoken.get(draftKey); if (r && r.text !== $("msg").value.trim()) retrySpoken.delete(draftKey);
+}
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -61,7 +65,8 @@ async function sendMessage() {
   let text = $("msg").value.trim();
   const retry = retrySpoken.get(key); retrySpoken.delete(key);
   const spoken = spokenBy || (retry?.text === text ? retry.by : null);
-  const failed = e => { if (spoken) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
+  const edits = inputs.get(key) || 0;
+  const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
