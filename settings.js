@@ -368,18 +368,26 @@ asstBy.context.hidden = true;  // only while it has text: it was the team's, and
 }
 asstWas = asstValues();  // every field empty: the first load fills them all
 // The model and effort menus, from its lead's row: what it can run depends on its CLI. An edit stays; the rest follows the row.
+// The effort menu for the model picked (its levels and its default differ): the pick stays if the new menu has it.
+function drawAsstEfforts(row, model, want) {
+  const e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, model, row.ran, row.effort);
+  e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.filter(x => x !== dflt).map(x => h("option", { value: x }, x)));
+  e.value = [...e.options].some(o => o.value === want) ? want : "";
+  return dflt;
+}
+$("as-model").onchange = () => { if (asstRun) { drawAsstEfforts(asstRun, $("as-model").value, $("as-effort").value); refresh($("asst-form")); } };
 function drawAsstRuns() {
   const row = teamOf(ASSISTANT)?.members.find(m => m.name === "lead");
   if (!row) return;
-  asstRun = row;
   const m = $("as-model"), e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, row.model_set, row.ran, row.effort), dm = unsetModel(row.cli, row.ran);
   const sig = JSON.stringify([row.cli, row.model_set, row.ran, row.effort, dflt, levels, modelChoices(row.cli, row.model_set)]);
   if (sig === asstSig) return;  // a redraw would close an open menu
   asstSig = sig;
-  const setE = row.effort && row.effort !== dflt ? row.effort : "";
-  const mv = m.value !== asstWas.model ? m.value : row.model_set || "", ev = e.value !== asstWas.effort ? e.value : setE;
+  const setE = row.effort && row.effort !== dflt ? row.effort : "", same = !asstRun || asstRun.cli === row.cli;  // another CLI's menus: an unsaved pick is of the other's, so it goes
+  asstRun = { ...row };  // a copy: the overview may mutate its row in place
+  const mv = same && m.value !== asstWas.model ? m.value : row.model_set || "", ev = same && e.value !== asstWas.effort ? e.value : setE;
   m.replaceChildren(...modelOptions(row.cli, mv, `Default${dm ? ` (${modelLabel(row.cli, dm)})` : ""}`)); m.value = mv;
-  e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.filter(x => x !== dflt).map(x => h("option", { value: x }, x))); e.value = ev;
+  drawAsstEfforts(row, mv, ev);
   asstWas.model = row.model_set || ""; asstWas.effort = setE;
   refresh($("asst-form"));
 }
@@ -412,11 +420,12 @@ function drawAsst(opened) {
   if (!state && !appeared && !opened) drawAsstRuns();
   if (!state && (opened || appeared)) poll(fillAsst)();
 }
-const turnOnAssistant = async () => { await api("/api/restore", {}, ASSISTANT); await poll(loadOverview)(); await loadMembers(); };
+// While a request runs its button is off: a second press would be refused ("not archived") after the first one's success.
+const whileBusy = async (b, f) => { b.disabled = true; try { await f(); } finally { b.disabled = false; } };
+const turnOnAssistant = ev => whileBusy(ev.currentTarget, async () => { await api("/api/restore", {}, ASSISTANT); await poll(loadOverview)(); await loadMembers(); });
 $("asst-offbtn").onclick = guard(async () => {
   if (!arm("asst-offbtn", "Turn off? Click again")) return;
-  await api("/api/archive", { team: ASSISTANT }, null);
-  await poll(loadOverview)(); await loadMembers();
+  await whileBusy($("asst-offbtn"), async () => { await api("/api/archive", { team: ASSISTANT }, null); await poll(loadOverview)(); await loadMembers(); });
 });
 $("asst-form").onsubmit = async ev => {
   ev.preventDefault();

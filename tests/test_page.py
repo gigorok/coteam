@@ -252,18 +252,40 @@ return out;""")
         self.assertEqual(out["context2"], [False, "# Shared context for every member\n\nOld team text"])
         self.assertEqual(out["again"], [])
 
+    def test_page_assistant_tab_effort_menu_follows_the_model_and_a_cli_switch_drops_unsaved_picks(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+modelList.cli.codex = { default: { id: "gpt-a", name: "GPT A", effort: "low" }, models: [{ id: "gpt-a", name: "GPT A", effort: "low", efforts: ["low", "xhigh"] }] };
+const efforts = () => opts("as-effort");
+await open("#/settings/assistant");
+out.start = efforts();
+$("as-model").value = "sonnet"; $("as-model").onchange(); out.sonnet = [efforts(), $("as-effort").value];  // its levels and its default
+$("as-effort").value = "low"; $("as-model").value = "opus"; $("as-model").onchange(); out.kept = [efforts(), $("as-effort").value];  // low is in both menus: kept
+$("as-effort").value = "low"; $("as-model").value = "sonnet"; $("as-model").onchange(); $("as-effort").value = "medium"; $("as-model").value = "opus"; $("as-model").onchange(); out.dropped = $("as-effort").value;  // medium is no level of opus (its default)
+// another window switches the CLI: the pending Claude picks are gone, the menus are Codex's, and a save sends nothing
+$("as-model").value = "sonnet"; $("as-effort").value = "low";
+teamOf("assistant").members[0].cli = "codex"; drawAsst();
+out.codex = [opts("as-model"), efforts(), $("as-model").value, $("as-effort").value];
+fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.sent = fake.asked.filter(a => a[1]);
+return out;""")
+        self.assertEqual(out["start"], ["Default (high)", "low"])
+        self.assertEqual(out["sonnet"], [["Default (medium)", "low", "high"], ""])
+        self.assertEqual(out["kept"], [["Default (high)", "low"], "low"])
+        self.assertEqual(out["dropped"], "")
+        self.assertEqual(out["codex"], [["Default (GPT A)", "GPT A"], ["Default (low)", "xhigh"], "", ""])
+        self.assertEqual(out["sent"], [])
+
     def test_page_assistant_turns_off_and_on_from_its_tab_and_is_listed_nowhere_while_off(self):
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
 await open("#/settings/assistant");
 const zone = () => [$("asst-offzone").hidden, form().hidden, $("asst-off").hidden, $("asst-off").textContent];
 out.on = [zone(), $("asst-offbtn").textContent];
 $("asst-offbtn").click(); out.armed = [$("asst-offbtn").textContent, posted.length];  // the first press asks
-$("asst-offbtn").click(); await fake.settle();
+$("asst-offbtn").click(); $("asst-offbtn").click(); $("asst-offbtn").click(); await fake.settle();  // a double press sends one request
 out.off = [zone(), posted.splice(0), [...$("rail-asst").querySelectorAll("a")].map(a => [a.textContent, a.getAttribute("href")]), $("rail-teams").querySelectorAll(".archived").length];
 out.teams = (view = "teams", drawTeams(), $("v-teams").textContent.includes("Sam"));
 teamOf("assistant").turned_off = true; view = "settings"; drawAsst(); out.marked = $("asst-off").textContent; delete teamOf("assistant").turned_off;
 view = "settings";
-$("asst-on").click(); await fake.settle();
+$("asst-on").click(); $("asst-on").click(); await fake.settle();
 out.back = [zone(), posted.splice(0), $("rail-asst").querySelectorAll("a").length];
 return out;""")
         self.assertEqual(out["on"], [[False, False, True, ""], "Turn off"])
@@ -948,7 +970,7 @@ const overview = () => ({ now: TS(9), limits: {}, version: "v1", today: { turns:
 const schedules = [{ id: "1", team: "web", to: "lead", name: "Evening", text: "e", days: "daily", at: "17:00", next: "2026-12-15T17:00+00:00" },
   { id: "2", team: "assistant", to: "lead", name: "Morning", text: "m", days: "mon-fri", at: "08:30", next: "2026-12-15T08:30+00:00" }];
 const files = t => [{ path: `/h/${t}/drafts/a.md`, exists: true, size: 1, by: "lead", ts: TS(1) }];
-const live = () => ({ since: TS(0), now: TS(9), messages: [], teams: [T("web", "Web", [M("lead", { turns: [] })]), T("assistant", "Sam", [M("lead", { turns: [] })])] });
+const live = () => ({ since: TS(0), now: TS(9), messages: [], teams: [T("web", "Web", [M("lead", { turns: [] })]), T("assistant", "Sam", [M("lead", { turns: [] })], old ? { archived: true } : {})] });
 fake.answer = url => {
   const [path, q] = url.split("?"), t = new URLSearchParams(q).get("team");
   return path === "/api/overview" ? overview() : path === "/api/members" ? (t === "assistant" ? [sams()] : [M("lead"), M("assistant")])
@@ -1002,6 +1024,9 @@ view = "artifacts"; await loadArtifacts(); await fake.settle();
 out.arts = [texts("f-team", "option"), [...$("f-list").children].map(tr => [...tr.children].slice(1, 3).map(td => td.textContent))];
 view = "live"; await loadLive(); await fake.settle();
 out.live = [texts("lv-team", "option"), texts("lv-tl", ".lv-grp .lv-name"), [...$("lv-tl").querySelectorAll("[data-lane]")].map(r => r.dataset.lane), texts("lv-tl", "a.lv-name")];
+old = true; await loadOverview(); await loadLive(); await fake.settle();  // turned off: its lane goes with its place in the picker
+out.liveOff = [texts("lv-team", "option"), texts("lv-tl", ".lv-grp .lv-name"), [...$("lv-tl").querySelectorAll("[data-lane]")].map(r => r.dataset.lane)];
+old = false; await loadOverview(); await loadLive(); await fake.settle();
 view = "automations"; team = null; await drawAutomations();
 out.autos = [texts("v-automations", ".folder-h"), texts("v-automations", "li .muted").filter(t => !t.startsWith("next"))];
 openAutomation(asstFirst(over.teams));
@@ -1018,6 +1043,8 @@ return out;""")
         self.assertEqual(out["own"], [["All members", "Sam"], ["Sam: note from assistant"]])
         self.assertEqual(out["arts"][0], ["Everyone", "Sam", "Web"])
         self.assertEqual(sorted(out["arts"][1]), [["", "Sam"], ["Web", "lead"]])
+        self.assertIn("onclick: toCap(t.id)", (ROOT / "members.js").read_text())  # Live's cap link opens the tab on the field like the others
+        self.assertEqual(out["liveOff"], [["Everyone", "Web"], ["Web"], []])  # no lane for it, and no heading
         self.assertEqual(out["live"], [["Everyone", "Sam", "Web"], ["Web"], ["assistant/lead"], ["Sam"]])  # its lane first, no heading, never folded
         self.assertEqual(out["autos"], [["Sam", "Web"], ["mon-fri · 08:30", "Web · lead · daily · 17:00"]])
         self.assertEqual(out["form"], [["Sam", "Web"], [["To", False], ["Member", True]], [["To", False], ["Member", False]]])

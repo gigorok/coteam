@@ -519,7 +519,7 @@ function drawLive() {
   if (unchanged("live", working, lvTeam, lvAll, lvOnly, [...lvOpen], d.teams, d.messages, over.teams)) return;  // not `now`: with nobody working, once a minute is enough
   const w = $("lv-tl").clientWidth - 2, track = w - 150 - Math.min(320, Math.max(200, .26 * w));  // app.css's columns
   const X = lvScale(d), now = X(d.now), min = 800 / Math.max(100, track), ids = allTeams().map(t => t.id), lanes = {}, sections = [];
-  const listed = [...d.teams].sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team");
+  const listed = d.teams.filter(t => t.id !== ASSISTANT || !t.archived).sort((a, b) => ordAt(ids, a.id) - ordAt(ids, b.id)), pick = $("lv-team");
   const folders = byFolder(teamsOnly(over.teams).filter(t => !t.archived && listed.some(x => x.id === t.id))).map(g => g[0]).filter(Boolean);
   const sig = JSON.stringify([folders, listed.map(t => [t.id, teamName(t)])]);
   if (!(lvTeam.startsWith("f:") ? folders.includes(lvTeam.slice(2)) : listed.some(t => t.id === lvTeam))) lvTeam = "";  // gone from the page: all teams again
@@ -555,7 +555,7 @@ function drawLive() {
     });
     const head = own && list.length ? "" : name;  // the assistant's lane says who: a heading is only for its cap or bad files
     const rows = own && list.length && !note ? [] : [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: head }, lvName(head)), h("div", { class: "nw" }, h("span", {}, sums)),
-      h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: capHref(t.id), "data-k": `cap:${t.id}` }, note))))];
+      h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: capHref(t.id), "data-k": `cap:${t.id}`, onclick: toCap(t.id) }, note))))];
     y += 28 * rows.length;
     const lane = r => {
       const { m, s, kind } = r, state = kind === "answer" ? s.st : kind, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));

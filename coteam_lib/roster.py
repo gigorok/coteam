@@ -388,7 +388,7 @@ def drop_run_files(name):
         unlink_safe(run_file(f"{name}.{f}"))
 
 
-def fire(name, lead_ok=False, force=False):
+def fire(name, lead_ok=False, force=False, keep_queue=False):
     if name == "lead" and not lead_ok:
         raise Err("the lead can't be fired")
     with locked("roster"):  # not edit_roster: one save, before the cleanup, so a failing later save can't fail a done fire
@@ -406,7 +406,8 @@ def fire(name, lead_ok=False, force=False):
             write_json(path("roster.json"), r, indent=2)  # saved before the queue is cleared: a send after that sees fired
             # the cleanup stays under the roster lock: hire holds it too, so a quick rehire can't get its queue or worktree removed
             with locked(f"{name}.queue"):  # a racing drop() must not rewrite the file after it is gone
-                unlink_safe(path("queue", f"{name}.jsonl"))
+                if not keep_queue:  # the assistant turned off: what waits for it runs after Turn on
+                    unlink_safe(path("queue", f"{name}.jsonl"))
             note = ""
             if m["repo"] and sandbox_on():
                 # its clean check runs git status in the worktree and its submodules, whose config a sandboxed member wrote

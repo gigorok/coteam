@@ -214,7 +214,7 @@ def archive():
     working = [n for n in active if busy(n)]
     if working:
         raise Err(f"{', '.join(working)} {'is' if len(working) == 1 else 'are'} working; stop them first")
-    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, force=True))]
+    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, force=True, keep_queue=core.TEAM == "assistant"))]
     # the assistant is turned off, not archived: its lead's session stays, and restore() brings the same lead back
     edit_info(lambda info: info.update(archived=now(), **({"turned_off": True} if core.TEAM == "assistant" else {})))
     return notes
@@ -230,7 +230,7 @@ def restore():
     turned off gets its own lead back, with its session, model and effort: its next turn resumes the conversation."""
     if not archived(core.HOME):
         raise Err(f"team {core.TEAM} is not archived")
-    lead = roster().get("lead", {})
+    lead, again = roster().get("lead", {}), keeps_lead()
     if lead.get("state") != "active":  # a retry after a failure past the hire keeps that lead
         if keeps_lead() and lead.get("state") == "fired":
             with edit_roster() as r:
@@ -240,3 +240,5 @@ def restore():
         else:
             hire("lead", (APP / "lead.md").read_text())
     edit_info(lambda info: [info.pop(k, None) for k in ("archived", "disbanded", "turned_off")])  # disbanded: the mark of teams archived before the rename
+    if again and queued("lead"):  # what was waiting when it was turned off runs now (resume() skips archived teams)
+        kick("lead")

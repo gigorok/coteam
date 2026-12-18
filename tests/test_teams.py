@@ -209,6 +209,23 @@ class TeamsTest(CoteamTest):
             self.assertEqual({k: v for k, v in lead().items() if k != "state"}, kept)
         self.assertEqual([e["text"] for e in self.log_of("assistant", "lead") if e["text"].startswith("turned on")], ["turned on by you"] * 2)
 
+    def test_the_assistants_queue_waits_while_it_is_off_and_runs_after_turn_on(self):
+        for team in ("assistant", "web"):
+            self.coteam("new-team", team)
+            (self.root / "teams" / team / "queue" / "lead.jsonl").write_text(json.dumps(
+                {"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": f"waiting in {team}"}) + "\n")
+            self.coteam("archive", team)
+        queue = lambda team: self.root / "teams" / team / "queue" / "lead.jsonl"  # noqa: E731
+        self.assertIn("waiting in assistant", queue("assistant").read_text())  # kept; any other team's is dropped as before
+        self.assertFalse(queue("web").exists())
+        self.coteam("resume")  # it starts queued members, archived teams aside
+        time.sleep(0.5)
+        self.assertEqual(self.calls_list(), [])
+        self.coteam("restore", "assistant")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "the queued message after Turn on")
+        self.wait_idle("lead", self.root / "teams" / "assistant")
+        self.assertFalse(queue("assistant").exists() and queue("assistant").read_text())
+
     def log_of(self, team, name):
         return [json.loads(x) for x in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
 
