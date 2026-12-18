@@ -5,7 +5,7 @@ from base import *
 
 class TalkTest(CoteamTest):
     # talk's page.mjs under node: a fake `coteam` object, a fake of the program's calls (README.md of the plugin), of voice-input's record()
-    # and of spoken-summaries' say(); no sound, no mic
+    # and of the voice (its own part of page.mjs, test_talk_voice_page); no sound, no mic
     TALK_JS = r"""
 class N { constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.text = ""; this.hidden = false; }
   setAttribute(k, v) { this.attrs[k] = String(v); } append(...k) { this.kids.push(...k); for (const n of k) if (n instanceof N) n.parent = this; } replaceChildren(...k) { this.kids = []; this.text = ""; this.append(...k); }
@@ -55,10 +55,10 @@ let assistantName = "Assistant";
 const emit = e => (handlers[e] || []).forEach(f => f());
 mods["voice-input"] = { onUse: f => uses.push(f), beside: () => mic.beside, release: () => mic.released++, wake: () => mic.woken++, record: opts => { const r = { ...opts };
   records.push(r); const p = new Promise((resolve, reject) => Object.assign(r, { resolve, reject })); return Promise.race([p, abortable(opts.signal)]); } };
-mods["spoken-summaries"] = { busy: () => sound.busy, audible: () => sound.audible, hush() { sound.hushed++; sound.audible = false; for (const s of says) s.done(false); },
+const voiceStub = { busy: () => sound.busy, audible: () => sound.audible, hush() { sound.hushed++; sound.audible = false; for (const s of says) s.done(false); },
   say: text => new Promise(done => says.push({ text, done })) };
 const { default: boot } = await import(process.env.PAGE);
-boot(coteam);
+boot(coteam, () => voiceStub);
 const button = placed.find(p => p[0] === "rail")[1], panel = placed.find(p => p[0] === "status")[1];
 const part = cls => all(panel).find(n => n.attrs.class === cls);
 const state = () => part("talk-state").textContent, note = () => textOf(part("talk-note")), log = () => part("talk-log").kids.map(textOf);
@@ -472,7 +472,7 @@ process.exit(0);
 const out = {};
 mic.beside = false;
 button.onclick(); await settle(); const open = rec(); let at;
-const say = mods["spoken-summaries"].say; mods["spoken-summaries"].say = text => { at = [rec().signal.aborted, live()]; return say(text); };
+const say = voiceStub.say; voiceStub.say = text => { at = [rec().signal.aborted, live()]; return say(text); };
 await push({ a: 1, say: "Website has finished.", result: true, team: "website" }); out.idle = [open.signal.aborted, at];
 await fire(); out.queued = live(); await sayDone(); says.length = 0; out.after = [live(), state()];
 // the person is speaking: it stays
@@ -493,13 +493,12 @@ await way("button", () => button.onclick());
 await way("left", () => winOn.pagehide());
 await way("chat", () => uses[0]());
 await way("silence", async () => { await nothing(); await nothing(); });
-await way("spoken", async () => { const v = mods["spoken-summaries"]; delete mods["spoken-summaries"]; emit("plugins"); mods["spoken-summaries"] = v; });
 await way("off", () => emit("off"));
 console.log(JSON.stringify(out));
 process.exit(0);
 """)
         # the button only minimises: Talk goes on, the mic with it
-        self.assertEqual(out, {"button": [False, 1], **{k: [True, 0] for k in ("end", "left", "chat", "silence", "spoken", "off")}})
+        self.assertEqual(out, {"button": [False, 1], **{k: [True, 0] for k in ("end", "left", "chat", "silence", "off")}})
 
     def test_talk_keeps_the_answer_to_a_second_question_while_the_first_is_open(self):
         out = self.talk_page(r"""
@@ -673,9 +672,7 @@ await hear("still there"); await push({ a: ++a, error: "Talk's model hung" }); a
 // a plugin it needs is switched off
 all(panel).find(n => textOf(n) === "Listen").onclick(); await settle();
 const ears = mods["voice-input"]; delete mods["voice-input"]; emit("plugins"); await fire(); out.off = now();
-mods["voice-input"] = ears; const voice = mods["spoken-summaries"]; delete mods["spoken-summaries"];
-all(panel).find(n => textOf(n) === "Listen").onclick(); out.off2 = note();
-mods["spoken-summaries"] = voice; btn("End Talk").onclick();
+mods["voice-input"] = ears; btn("End Talk").onclick();
 // Talk doesn't start: a line, not a silent stop
 reply.open = async () => { throw new Error("talk couldn't start"); };
 button.onclick(); await fire(); out.open = now();
@@ -701,7 +698,6 @@ process.exit(0);
         self.assertEqual(out["restarted"], [3, "Talk's program started again: say that again.", 1])
         self.assertEqual(out["error"], ["Paused", "Talk couldn't answer. Press Listen to try again.", 0, "Assistant: Talk's model hung"])
         self.assertEqual(out["off"], ["Paused", "Talk needs the Voice input plugin: switch it on on the Plugins page. Open Plugins", 0])
-        self.assertIn("Spoken summaries", out["off2"])
         self.assertEqual(out["open"], ["Paused", "Talk didn't start: talk couldn't start", 0])
         self.assertEqual(out["pauses"], [["2", 2], ["1.5", 1.5], ["1.5", 1.5]])
 
@@ -1006,7 +1002,7 @@ process.exit(0);
         say("/compact", via="talk")  # a spoken message is never a command, and has its note
         say("/clear", via="voice-input")
         say("/compact")  # a typed one still is, and takes no note
-        say("from the chat's mic", via="voice-input")  # said into the chat's mic or Conversation: the same note
+        say("from the chat's mic", via="voice-input")  # said into the chat's mic: the same note
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)  # switched off while its request was on its way: the mark stays
         say("late from talk", via="talk")
         say("from a plugin that is off", via="telegram")  # any other mark is dropped with its plugin

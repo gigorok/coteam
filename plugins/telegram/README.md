@@ -27,8 +27,7 @@ Once the id is set, what is written to the bot is read as below. To see your id 
 - `Needs you: <line>`: the assistant's `Needs you:` line, as it is written.
 - `<team> needs you: <line>`: another team's lead's `Needs you:` line, when a turn changes it; it takes no model turn and no tokens. **So the
   words of every team's "Needs you" go to Telegram.** Nothing else of those teams is sent.
-- **A short summary of each of the assistant's answers** (up to 1,000 characters), which it writes for the phone. An answer to a message you
-  sent with [Spoken summaries](../spoken-summaries/README.md) reading aloud has the spoken one instead.
+- **A short summary of each of the assistant's answers** (up to 1,000 characters), which it writes for the phone.
 - Where an answer has no summary, **the beginning of the answer**, as one plain line of about 200 characters: its first prose, passing over a
   report's lines (`Branch:`, `Tests:`, …), code blocks, tables, quotes and images. With neither (only code, say) it is `answered`.
 

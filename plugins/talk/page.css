@@ -52,4 +52,4 @@
 .talk-panel.none { top: auto; height: auto; }
 .talk-panel.none .talk-log { display: none; }
 .talk-panel.none .talk-note { margin-block: 10px; }
-.talk-interrupt, .talk-model { margin-top: 12px; }  /* a plugin's settings have no gap between them */
+.talk-interrupt, .talk-model, .talk-voice { margin-top: 12px; }  /* a plugin's settings have no gap between them */

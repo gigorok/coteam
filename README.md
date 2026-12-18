@@ -151,14 +151,10 @@ can't run. For a plugin that runs code, the first press of On on a closed row on
 A plugin other than a colour theme runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
 trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), then turn that one off.
 
-- **[Spoken summaries](plugins/spoken-summaries/README.md)** reads a short summary of each answer aloud, wherever you are in coteam. It asks the
-  member to end its answer with one; the page cuts that out of the chat and speaks it with your browser's voice or, once set up, a
-  Russian Silero voice made on this computer.
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
-  recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer. With Spoken summaries on too, a
-  Conversation button talks, hears the answer and talks again.
+  recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer.
 - **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
-  knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on, and your [personal assistant](#personal-assistant). It knows which chat you have
+  knows what the teams are doing and answers aloud in a few seconds, with your browser's voice or, once set up, a Russian Silero voice made on this computer; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input on, and your [personal assistant](#personal-assistant). It knows which chat you have
   open, whose last messages go to Claude with what you say. Talk talks only with your personal assistant: whatever you ask for (a question, a look at the code, work for a team) goes to it at once, as you said it, with no read-back, and it gives the teams their tasks; it is told which chat is open, and the words may be misheard, so where they look wrong, unclear or cut off it asks before acting; otherwise it gives a team the task you spoke at once. What you say to Talk and what it answers is kept as text in the assistant's chat, until you delete it there; the sound isn't.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
   what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked

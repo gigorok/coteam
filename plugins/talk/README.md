@@ -7,7 +7,7 @@ switch it on on the Plugins page.
 
 ## Using it
 
-Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
+Switch on **Voice input** too: Talk hears with it and speaks with its own voice (below). Talk
 works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** above Teams in the
 tree (a turned-off one: **Turn on** in Settings > Assistant). Then press **Talk** on the left rail, under the logo. Its window, titled with the
 assistant's name (a link to its chat), opens at the bottom right, above the message box, and Talk listens. Without an assistant it shows one
@@ -21,6 +21,11 @@ line saying what to press, with the mic off; close it and press **Talk** again a
 - Speak. After 1.5 s of quiet what you said is taken (a short click) and answered aloud. The quiet is **Pause** (0.3 to 5 s) in Talk's row on
   the Plugins page.
 - **Model** there chooses which model answers, Sonnet (the default) or Haiku. A change is used from the next time you open Talk.
+- **Voice** there chooses what it speaks with: your browser's own voices, or Silero's (below). A voice that fails (Silero not set up, a render
+  that takes too long) falls back to the browser's, which is asked for a voice of the saved language. If the browser refuses to play Silero's
+  sound before you click the page, that is said once. A browser voice that is refused the same way (`not-allowed`) ends without a word and
+  without a message; click in the page, then it speaks. Turning Talk off stops the sound at once and drops what waited. Voice input's mic
+  language defaults to this voice's language. Nothing else is read aloud: not the chat's answers.
 - The mic stays open while Talk is on and not paused, so the system's mic sign stays lit. Go on speaking before the answer is heard and it
   is the same sentence: both parts are sent as one.
 - What you say is done, decided or not wanted counts over an older status: Talk doesn't bring it up again, nor remind you of things
@@ -46,7 +51,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   look" and passes it on, never its own words for it. The assistant answers as it does to what you type.
 - After hearing nothing twice the mic goes off; the assistant's answers are still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
-- The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
+- The chat's own mic button pauses Talk. Opening Talk in another window takes it over.
 - Only **End Talk** ends it: the window closes and the talk is forgotten.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
@@ -54,6 +59,33 @@ line saying what to press, with the mic off; close it and press **Talk** again a
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
 errors, the start of each member's last answer) and of your assistant's chat (its last 60,000 characters, sent once when Talk opens, then what is new) and of the chat you have open goes to Claude, on the same login your members use. In our check Sonnet was about twice as quick as Haiku and more exact; Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
+
+## Silero voices (optional)
+
+[Silero](https://github.com/snakers4/silero-models) Russian voices (xenia, baya, aidar, kseniya), made on this computer. Make a venv with
+PyTorch and download the model (about 150 MB):
+
+```sh
+python3 -m venv ~/silero/venv && ~/silero/venv/bin/pip install torch
+curl -o ~/silero/v5_6_ru.pt https://models.silero.ai/models/tts/ru/v5_6_ru.pt
+```
+
+Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Talk's card (Silero Python, Silero model). Saving either ends an open Talk (its program restarts), so set them once, before you talk. When both are
+found, the voices are listed under Voice there.
+
+- Loading the model runs the code inside the `.pt` file, so take it only from Silero, and keep it and the venv where members can't
+  write: outside their folders keeps sandboxed members out (an unsandboxed one can write anywhere you can).
+- **The model is licensed for non-commercial use only** (CC BY-NC-SA 4.0; see Silero's repository).
+- It speaks Russian: the program spells Latin words letter by letter in Russian and numbers, minus and % as words, and drops other signs,
+  so an English answer comes out badly.
+- The model stays loaded between answers. Talk's program starts your Silero Python with it at the first answer, not when coteam
+  starts, and frees it after 10 minutes without one. It holds about 0.7 GB (`v5_6_ru`). A sentence then takes about 0.1 s on an M4 Pro;
+  the first one, and the first after a rest, about 2 s as before. It goes when coteam quits or dies and when Talk is switched off.
+  Another Python or model takes effect at the next answer. Where the kept one doesn't start, crashes or hangs, the model is loaded for that
+  answer as before, and keeping it is left alone for 10 minutes unless the Python or the model changes.
+- macOS's own voices are not offered here; they are in the browser's list anyway.
+- The list of Silero voices is asked at the page's start and when Talk's settings are saved. A saved Silero voice stays while Silero is not set
+  up (the picker says "not set up", the browser's voice speaks); it is dropped only when the list has voices and not that one.
 
 ## What the talker can and can't do
 
@@ -84,8 +116,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
   with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. What goes to the assistant says which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
-  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
-  plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
+  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences. An answer without any is retold by the talker, as
   other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything: Talk has no way to. What goes to the assistant isn't confirmed: see above.
 - **What you say to Talk and what it answers is kept as text in the assistant's chat on this Mac, until you delete it there.** Every phrase as
@@ -109,8 +140,11 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | `words` | `{"talk", "team"?, "member"?, "topic"?}` | `{"words": "a, b, c"}` |
 | `next` | `{"talk"}` | one item, or `{}` |
 | `close` | `{"talk"}` | `{}` |
+| `voices` | `{}` | `[{"name", "lang"}]`: `Silero xenia` …, `[]` while Silero isn't set up |
+| `speak` | `{"voice", "text"}` | a WAV (`audio/wav`): up to 1000 characters, one render at a time |
 
-Any call with a `talk` that is no longer the current one replies `{"over": "taken"}` (another page opened Talk) or `{"over": "closed"}`
+`voices` and `speak` are the voice's, not the talk's (they are answered by the call, not by the program that stays, and ask it only for the loaded
+model). Any other call with a `talk` that is no longer the current one replies `{"over": "taken"}` (another page opened Talk) or `{"over": "closed"}`
 (closed, or the program was restarted). Stop the loop then; on `closed` while Talk is on, `open` again.
 
 - **`open`**: when Talk is started. It ends any Talk before it and starts the talker with the record (see above).
@@ -168,3 +202,27 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   stop calling `next` then: nothing is lost. Speak `result` items once nobody speaks.
 - To change what counts as speech: `OVER` in `page.mjs` (the level and the number of 100 ms looks in a row, while a voice is coming out),
   `PAUSE` there, and `LOUD`, `DEAF`, `LEAD` in voice-input's `page.mjs`.
+
+### The voice (for the page)
+
+- `speaker(coteam)`, the last function of `page.mjs`, is the voice; Talk's default function makes it (its second argument is for tests: a voice
+  that makes no sound) and returns it, so voice-input gets it from `coteam.get("talk")`: `busy()`, `audible()` (a sound is coming out now),
+  `say(text)`, `hush()` (stop what is spoken and all that `say` was given), `hold(bool)` (true while a microphone records: nothing starts
+  to sound; what is ready, a made Silero clip too, waits) and `lang()` (the picked voice's language). Without the speech API in the browser it
+  has no voices and `say` gives `false`. Browser storage keeps `coteam.voice` (a browser voice's `voiceURI`, or `say:Silero <name>`) and
+  `coteam.voicelang`.
+- `say(text)` is a promise: `true` once it has been played to its end, `false` if it was stopped (`hush()`, a pause such as a media key),
+  couldn't be played or reported no end (a Silero clip that gets no further for 5 to 10 s is given up too). Texts given one after another
+  play in that order, and Silero makes the next while one plays. `text` is at most 1000 characters for Silero (longer goes to the browser's voice).
+  Call it first after a click on the page, or the browser may refuse the sound.
+- `server.py`, the section "Silero voices": `voices` and `speak` run in the call; `silero_chunks` gives the model a sentence a line, 500
+  characters at most (it refuses much over 1000, and a line with no letter). Where the kept model can't answer, `speak` runs
+  `python -I -c SILERO_PY model speaker out.wav` as a child in the call's own process group, with no timeout of its own: core's timeout (80 s)
+  kills the whole group and removes the call's temp folder. Tests use a fake python and load the program as a module; never torch there.
+- `server.py run` also keeps `python -I -c SILERO_PY model` and answers one call at a time on `silero.sock` in the data folder (a thread of the
+  program; the folder and socket are the user's only; both ends use the name from inside the folder, as a socket's whole path must be under
+  ~104 bytes). A call sends `{python, model, speaker, lines}`; the program runs only what its own settings name, and replies the WAV or
+  closes. Between the program and that Python: a `[speaker, lines]` line in, a length (4 bytes) and a WAV out, over pipes, nothing on disk.
+  `START` 10 s to load, `RENDER` 10 s an answer, `SILERO_IDLE` and `RETRY` 600 s. The call gives all of it `SILERO_WAIT` = 20 s at most, which
+  is why `speak`'s `timeout` is 80: the old way keeps 60 whatever the kept one did (the page waits 100). The settings come from the start line,
+  so new Silero paths restart the program (and so end a Talk that is open).

@@ -4,9 +4,9 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/spoken-summaries/` and
-  `plugins/voice-input/` (each with a `plugin.json`, a `page.mjs` and a program `server.py` that holds the Silero and
-  the Whisper code), `plugins/talk/` (a program that stays, and a page part; see `talk.md`), `plugins/telegram/` (see
+- Plugins (contract: design/plugins/PLAN.md section 2; six plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+  a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
+  Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
   Telegram below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
@@ -78,7 +78,7 @@
 - A turn part with `"always": true` is added unasked to every turn whose answer goes to the human (`to == "you"`),
   whatever queue line started it (only manifest text goes in), never a slash command; `"always": "assistant"`
   (Telegram's) only to such turns of the personal assistant's lead; `with_always` leaves an `always` `cut` out where
-  another `cut` is already asked (Spoken summaries), and of two takes the first by id.
+  another `cut` is already asked, and of two takes the first by id.
 
 ## Cut blocks and feeds
 
@@ -152,17 +152,13 @@
   the queue line, in `/api/queue/<name>` and on the turn's incoming log entry in `/api/log`, only where `from` is `you`
   and only in a plugin id's shape (`via_tag`). Members write both files, so it is a note, not a proof.
 
-## Spoken summaries
+## Talk's voice
 
-- Spoken summaries: `plugins/spoken-summaries/` (shipped; its README.md has the page side, the `voices`/`speak` calls
-  and Silero's program, setup and limits).
-- Its `page.mjs` uses only the `coteam` object and is tested by `test_spoken_summaries_page`; its program that stays
-  keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
-  model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the
-  socket.
-- A call's `timeout` is 60 s plus the program's `WAIT`, and the page's deadline is over it: change them together; its
-  `plugin.json` turn part is the note `voice_plugin()` (tests) copies; the plugin is off until the human switches it on,
-  and the `voice` tag can't be shared with another plugin that is on.
+- Talk's voice (`speaker()` in `plugins/talk/page.mjs`, the Silero section of its `server.py`; Talk's README.md has the page side, the
+  `voices`/`speak` calls and Silero's program, setup and limits) is tested by `test_talk_voice_page` and `test_silero_*`; the program
+  that stays keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
+  model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the socket.
+- `speak`'s `timeout` is 60 s plus the program's `SILERO_WAIT`, and the page's deadline is over it: change them together.
 
 ## Voice input
 
