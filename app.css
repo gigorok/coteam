@@ -107,7 +107,7 @@
   #tree a.m.asst small { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 11.5px; line-height: 1.3; color: var(--muted); }
   #tree a.m.asst .attn { margin-left: auto; }
   #tree a.m.asst.un .pet { color: var(--work); }
-  #tree a.m.asst.un small { color: var(--work); font-weight: 600; }
+  #tree a.m.asst.un small { color: color-mix(in srgb, var(--work) 65%, var(--text)); font-weight: 600; }  /* the Details panel's amber text (75%) is 4.15:1 on the selected card in light; 65% is 4.87 */
   #tree a.m.asst.off { border-color: var(--line); background: none; }
   #tree a.m.asst.off .pet { color: var(--idle); --petbg: var(--panel); }
   #tree a.m.asst.off .nm { font-weight: 400; color: var(--muted); }

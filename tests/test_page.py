@@ -61,6 +61,11 @@ class PageTest(CoteamTest):
         self.assertIn(":is(#tab-settings, #asst-form > .grid) { display: grid; gap: 16px; }", css)
         self.assertIn('h("div", { class: "grid" }, gs)', (ROOT / "settings.js").read_text())
 
+    def test_the_assistant_cards_needs_you_line_reads_on_the_selected_card(self):
+        css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
+        # the bare light amber is 2.86:1 on the selected card's tint; mixed with the text colour (65%) it is 4.87:1
+        self.assertIn("#tree a.m.asst.un small { color: color-mix(in srgb, var(--work) 65%, var(--text));", css)
+
     def test_page_colours_are_variables_a_theme_can_set(self):
         css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
         dark = re.search(r"^\s*:root \{(.*?)\}", css, re.S | re.M)
