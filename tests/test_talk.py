@@ -308,6 +308,45 @@ process.exit(0);
         self.assertEqual(out["speaking"], [1, 0])
         self.assertEqual((out["slow"], out["off"]), ("slow", None))
 
+    def test_talk_mic_off_lets_the_mic_go_and_on_goes_on_in_the_same_talk(self):
+        out = self.talk_page(r"""
+const out = {}, mute = () => btn("Mic off"), shown = () => [mute().attrs["aria-pressed"], state(), button.attrs.class, live()];
+button.onclick(); await settle(); out.start = shown();
+// half heard when it is pressed: dropped, never sent
+await speech(); const r = rec(), freed = mic.released; mute().onclick(); await settle(); await words(r, "half a phrase");
+out.off = [...shown(), mic.released - freed, named("say").length, note(), r.signal.aborted, panel.hidden];
+await fire(); await fire(); out.quiet = [records.length, live()];
+// an answer that comes is still read, and nothing listens meanwhile; the voice may be cut by Escape, which doesn't turn the mic on
+await push({ a: 7, say: "Hello." }, { a: 7, end: true }); await voiced(); out.answer = [says.map(x => x.text), live(), shown()[0]];
+await sayDone(); out.after = [records.length, live()];
+await push({ a: 8, say: "Long story." }); await voiced(); const hushed = sound.hushed;
+out.esc = [esc(), sound.hushed - hushed, live(), shown()[0], btn("Stop").hidden, btn("Listen") === undefined];
+// the chat's mic and a page left only change the line; the mic stays off
+uses[0](); await settle(); pagehideAll(); await fire(); out.paused = [live(), shown()[0], state()];
+// on: the same talk, nothing closed or opened again; an answer being read is not cut
+await push({ a: 9, say: "Again." }); const cut = sound.hushed; mute().onclick(); await settle(); await fire(); await voiced();  // the chat's mic held `next` till now
+out.on = [...shown(), sound.hushed - cut, named("open").length, named("close").length, note(), says.at(-1).text];
+await sayDone(); await fire(); out.then = [live(), state()];
+await hear("I am back"); out.said = [named("say").at(-1).talk, named("say").at(-1).text];
+// closing resets it: the next Talk listens
+mute().onclick(); await settle(); btn("End Talk").onclick(); await settle(); button.onclick(); await settle();
+out.reset = shown();
+console.log(JSON.stringify(out));
+process.exit(0);
+""".replace("pagehideAll()", "winOn.pagehide()"))
+        self.assertEqual(out["start"], ["false", "Listening…", "talk-btn listening", 1])
+        self.assertEqual(out["off"], ["true", "Mic off", "talk-btn micoff", 0, 1, 0, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", True, False])
+        self.assertEqual(out["quiet"], [1, 0])  # no recording was begun again
+        self.assertEqual(out["answer"], [["Hello."], 0, "true"])
+        self.assertEqual(out["after"], [1, 0])
+        self.assertEqual(out["esc"], [True, 1, 0, "true", False, True])
+        self.assertEqual(out["paused"], [0, "true", "Mic off"])
+        self.assertEqual(out["on"], ["false", "Speaking: speak to interrupt", "talk-btn speaking", 1, 0, 1, 0, "", "Again."])
+        self.assertEqual(out["then"], [1, "Listening…"])
+        self.assertEqual(out["said"], ["T1", "I am back"])
+        self.assertEqual(out["reset"], ["false", "Listening…", "talk-btn listening", 1])
+        self.assertIn('.talk-foot button[aria-pressed="true"] {', (ROOT / "plugins" / "talk" / "page.css").read_text())  # the pressed button shows
+
     def test_talk_sends_the_chat_open_as_the_speech_began(self):
         out = self.talk_page(r"""
 const out = {};
