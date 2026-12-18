@@ -1208,11 +1208,11 @@ process.exit(0);
         del paths[:]
         got = look(team="website", member="rita", topic="abc")
         self.assertEqual(paths, ["/api/members?team=website", "/api/log/rita?team=website&limit=500&topic=abc"])
-        self.assertIn('member id=rita name="Rita", topic "Release"\n', got["data"])
-        self.assertEqual((got["topic"], got["line"]), ("abc", 'open on the screen: team website, member rita, topic id abc ("Release")'))
-        self.assertEqual(look(team="website", member="rita", topic="def")["line"], 'open on the screen: team website, member rita, topic id def ("Release")')  # told apart by the id
+        self.assertIn('member id=rita name="Rita", label "Release"\n', got["data"])
+        self.assertEqual((got["topic"], got["line"]), ("abc", 'open on the screen: team website, member rita, label id abc ("Release")'))
+        self.assertEqual(look(team="website", member="rita", topic="def")["line"], 'open on the screen: team website, member rita, label id def ("Release")')  # told apart by the id
         self.assertEqual(look(team="website", member="rita", topic="ghi")["line"],  # a title that looks like an id stays a quoted name, after the real one
-                         'open on the screen: team website, member rita, topic id ghi ("Release (topic id deadbeef) \\"x\\"")')
+                         'open on the screen: team website, member rita, label id ghi ("Release (topic id deadbeef) \\"x\\"")')
         for on in ({}, {"team": "website"}, {"team": "nope", "member": "lead"}, {"team": "website", "member": "bob"},
                    {"team": "old", "member": "lead"}, {"team": "website", "member": "rita", "topic": "zzz"}):
             self.assertIsNone(look(**on), on)
@@ -1266,6 +1266,22 @@ process.exit(0);
         entry = self.orders_in("assistant")[0]
         self.assertEqual((entry["text"], entry["via"]), ("LOOK where is the config, please HOLDTAG", "talk"))
         self.assertEqual(len(self.calls_list()), 1)
+
+    def test_talk_sends_its_look_to_the_chat_whatever_label_is_on_the_screen(self):
+        self.talk_on()
+        label = self.new_label_in_assistant()
+        _, items = self.heard("LOOK where is the config", team="assistant", member="lead", topic=label)
+        self.assertEqual(self.said(items), ["Let me look."])
+        self.listen(result=True)
+        self.quiet()
+        entry = self.orders_in("assistant")[0]
+        self.assertEqual((entry["text"], "topic" in entry), ("LOOK where is the config", False))  # to the chat, not into the label on the screen
+        self.assertEqual(self.calls_list()[0]["topic"], "")
+
+    def new_label_in_assistant(self):
+        status, _, body = self.web("/api/topic", {"team": "assistant", "member": "lead", "name": "Release"})
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["id"]
 
     def test_talk_posts_a_look_only_once_the_phrase_has_settled(self):
         self.talk_on()
@@ -1706,7 +1722,7 @@ process.exit(0);
         self.assertIn('team id=web name="We\\"b\\\\"\n  lead "Le\\"ad": idle, on "x\\" y"', out)
         _, talk, _ = self.talk_module(lambda path, body=None: [{"name": "lead", "topics": [{"id": "abc", "name": 'T"x'}]}] if path.startswith("/api/members") else {"entries": []})
         got = talk.opened({"teams": teams}, {"team": "web", "member": "lead", "topic": "abc"})
-        self.assertEqual(got["data"], 'team id=web name="We\\"b\\\\", member id=lead name="Le\\"ad", topic "T\\"x"')
+        self.assertEqual(got["data"], 'team id=web name="We\\"b\\\\", member id=lead name="Le\\"ad", label "T\\"x"')
 
     def test_talk_status_marks_the_assistant_and_always_takes_its_lead(self):
         m = self.program_module("talk")
@@ -1987,7 +2003,7 @@ process.exit(0);
         chat.append(msg(5, "lead", "Tidied.", b))
         got = self.said_to(talk, "yes", team="assistant", member="lead", topic=a)
         self.assertIn("<news>\nAssistant [Docs]: Tidied.\n</news>", got)
-        self.assertIn('"Assistant", topic "Release"\nPerson: merge it?\nAssistant: Merge the docs branch?\n</open>', got)
+        self.assertIn('"Assistant", label "Release"\nPerson: merge it?\nAssistant: Merge the docs branch?\n</open>', got)
         self.assertNotIn("tidy", got.split("<open>")[1].lower())
 
     # what was said in Talk, kept in the assistant's chat
