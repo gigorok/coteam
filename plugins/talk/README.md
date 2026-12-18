@@ -120,7 +120,7 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   listen for, and a Talk open elsewhere is left as it is.
 - **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic`: the chat on
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. It goes to the assistant with
-  each phrase, as a line `open on the screen: team <id>, member <name>, topic <name>`. Returns at once; the answer comes through `next`.
+  each phrase, as a line `open on the screen: team <id>, member <name>, topic id <id> ("<name>")`. Returns at once; the answer comes through `next`.
 - **`words`**: names and terms for Whisper to spell by, at most 440 characters, best first: the chat on the screen (the ids `say`
   takes: its member, team, that team's members, its terms), then the teams' names, the other members', and the terms of the
   assistant's chat. Call it as speech begins and hand what it gave to

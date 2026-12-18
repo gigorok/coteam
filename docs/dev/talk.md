@@ -75,7 +75,7 @@
   sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
   talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
   characters with its END kept, data through `clip` (the assistant's own chat too: its open topic's messages, as the record and `<news>` mark every message with its topic); `said` gets an
-  `open on the screen: …` line (`your own chat` for the assistant's), with `(topic id <id>)` after a topic's name, since two topics can share one.
+  `open on the screen: …` line (`your own chat` for the assistant's), with a topic as `topic id <id> ("<name>")`: the validated id first, the name quoted (two topics can share one, and a name can look like an id).
 ## Looks
 
 - One path to the assistant: whatever is for it (a question, a request, work for a team or member, a new team, an answer to what a lead asked) is a look (`<look/>`, no words of the model's; only

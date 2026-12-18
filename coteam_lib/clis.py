@@ -100,7 +100,7 @@ def system_prompt(name, m):
             "(teams/<id>/worktrees, and the workdirs in roster.json); then look in the folders beside those. If several fit, ask which "
             "one.\n"
             "- Talk (the human's voice) talks only with you: whatever they want a team or member to do reaches you, and a coteam note "
-            "may list `open on the screen: team <id>, member <name>, topic <name> (topic id <id>)`, the chat they have open; "
+            "may list `open on the screen: team <id>, member <name>, topic id <id> (\"<name>\")`, the chat they have open; "
             "topics can share a name, so go by the id. \"This\" and \"here\" "
             "mean that chat and its team: read that team's status/lead.md, log.md and the topic to see what they mean. You give teams "
             "their tasks yourself, in the form above, and find out what is going on there yourself.\n"

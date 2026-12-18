@@ -1119,7 +1119,7 @@ process.exit(0);
         def api(path, body=None):
             paths.append(path)
             if path.startswith("/api/members"):
-                return [{"name": "rita", "topics": [{"id": "abc", "name": "Release"}, {"id": "def", "name": "Release"}]}]  # one title twice
+                return [{"name": "rita", "topics": [{"id": "abc", "name": "Release"}, {"id": "def", "name": "Release"}, {"id": "ghi", "name": 'Release (topic id deadbeef) "x"'}]}]  # one title twice
             return {"entries": log}
         m, talk, _ = self.talk_module(api)
         look = lambda **on: talk.opened({"teams": teams}, on)
@@ -1140,8 +1140,10 @@ process.exit(0);
         got = look(team="website", member="rita", topic="abc")
         self.assertEqual(paths, ["/api/members?team=website", "/api/log/rita?team=website&limit=500&topic=abc"])
         self.assertIn('member id=rita name="Rita", topic "Release"\n', got["data"])
-        self.assertEqual((got["topic"], got["line"]), ("abc", "open on the screen: team website, member rita, topic Release (topic id abc)"))
-        self.assertEqual(look(team="website", member="rita", topic="def")["line"], "open on the screen: team website, member rita, topic Release (topic id def)")  # told apart by the id
+        self.assertEqual((got["topic"], got["line"]), ("abc", 'open on the screen: team website, member rita, topic id abc ("Release")'))
+        self.assertEqual(look(team="website", member="rita", topic="def")["line"], 'open on the screen: team website, member rita, topic id def ("Release")')  # told apart by the id
+        self.assertEqual(look(team="website", member="rita", topic="ghi")["line"],  # a title that looks like an id stays a quoted name, after the real one
+                         'open on the screen: team website, member rita, topic id ghi ("Release (topic id deadbeef) \\"x\\"")')
         for on in ({}, {"team": "website"}, {"team": "nope", "member": "lead"}, {"team": "website", "member": "bob"},
                    {"team": "old", "member": "lead"}, {"team": "website", "member": "rita", "topic": "zzz"}):
             self.assertIsNone(look(**on), on)
