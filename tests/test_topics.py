@@ -13,7 +13,7 @@ class TopicsTest(CoteamTest):
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = r"""
 let team = "t", current = "lead", topic = "", view = "team", tab = "chat", next = 1, loadingLog = true, seen = {}, sent = [], opened = [];  // a log poll in flight hides nothing
-const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answers: ["2"], queued: 0, running: false }, { id: "b", name: "Bugs", queued: 1, running: true }] }];
+const members = [{ name: "lead", busy: true, topics: [{ id: "a", name: "Design", answers: ["2"] }, { id: "b", name: "Bugs" }] }];
 const markSeen = (t, n, ts) => { if (ts && (seen[`${t}/${n}`] || "") < ts) seen[`${t}/${n}`] = ts; }, localStorage = { setItem() {}, getItem: () => null };
 const st = s => s, h = (tag, props, ...kids) => ({ tag, props, kids: kids.filter(Boolean), setAttribute() {} }), el = (tag, cls, text) => h(tag, { class: cls }, text);
 const log = { offsetParent: true, children: [] }, els = { log, msg: { focus() {} } };
@@ -22,14 +22,9 @@ const document = {}, guard = f => f, attached = s => [s, []], attachment = s => 
 const api = async (url, body) => { sent.push(body); return { id: "n" }; }, loadMembers = async () => {}, drawTopics = () => {};
 const openChat = (name, id) => { topic = id; opened.push(id); };
 let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settleChoices = () => {}, loadQueue = async () => {};
-""" + cut("const TOPICS", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
+""" + cut("let naming", "function startNaming") + cut("const focusTab", "// The menu is a popover") + cut("let queueOpen", "async function loadQueue") + r"""
 (async () => {
-  const [a, b] = members[0].topics, marks = () => [tpCount(a), tpCount(b), tpMark(a), tpMark(b)], out = [marks()];
-  // a question in Design (and an answered one in Bugs): needs-you on Design only; the members poll reads nothing
-  log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
-  noteAsks(); out.push(marks());
-  openTopic("b"); log.children = []; noteAsks(); out.push([marks()[2], Object.values(tpStore).some(v => "open" in v)]);  // a tab not loaded keeps its mark; no tab is remembered
-  openTopic("a"); noteAsks(); out.push(marks()[2]);  // loaded, and no open question any more
+  const [a] = members[0].topics, out = [];
   // the queue panel is the chat's: the same under All and under a filter
   queueOpen = true;
   const items = [{ from: "you", ts: "1", text: "x", topic: "a" }, { from: "you", ts: "2", text: "y", topic: "b" }, { from: "qa", ts: "3", text: "z" }];
@@ -54,68 +49,40 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
 })();
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        start, asked, elsewhere, loaded, in_all, in_topic, created, renamed, removed, left = out
+        in_all, in_topic, created, renamed, removed, left = out
         self.assertEqual([removed, left], [["b"], []])
-        self.assertEqual(start, [1, 0, None, "working"])
-        self.assertEqual(asked, [1, 0, "needs", "working"])
-        self.assertEqual(elsewhere, ["needs", False])
-        self.assertIsNone(loaded)
         self.assertEqual(in_all[0], "▾3 queued")
         self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
         self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
         self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
 
-    def test_page_chat_topics_unread_count(self):
-        # answers newer than what the tab or All has shown; a topic the page just made has none
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        src = page_text()
-        cut = lambda a, b: src[src.index(a):src.index(b)]
-        js = r"""
-const team = "t", current = "lead", h = (tag, props, text) => [props["aria-label"], text];
-let seen = { "t/lead/a": "05#01" };
-""" + cut("// A topic's read mark", "const tpMark = x") + cut("const tpBadge", "function openTopic") + r"""
-const times = n => Array.from({ length: n }, (_, i) => String(40 - i));
-const out = [tpCount({ id: "a", answers: ["07", "06", "05", "04"] }), tpCount({ id: "b", answers: ["07", "05"] }), tpCount({ id: "c" })];
-// two answers in one second are two: the mark says how many of that second were read
-out.push(tpCount({ id: "a", answers: ["05", "05", "04"] }), tpCount({ id: "a", answers: ["06", "05", "05"] }), tpMarkAt(["07", "07", "05"]), unreadTimes(["07", "07", "05"], "07#02").length);
-out.push(tpBadge(tpCount({ id: "a", answers: times(19) })), tpBadge(tpCount({ id: "a", answers: times(20) })), tpBadge(0));
-seen = null; out.push(tpCount({ id: "a", answers: ["9"] }));
-console.log(JSON.stringify(out));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [2, 2, 0, 1, 2, "07#02", 0, ["19 unread", "19"], ["20+ unread", "20+"], None, 0])
-
-    def test_page_chat_topics_unread_count_on_all(self):
-        # answers with no topic, seen from a topic tab; opening All reads them
+    def test_page_chat_topics_one_unread_mark_per_chat(self):
+        # the chat has one mark, `t/name`: a filter reads what it shows into it, and writes no mark of its own; the row has no counts or marks
         out = self.page("""
 const T = n => `2026-12-14T10:00:${String(n).padStart(2, "0")}+00:00`;
-const m = { name: "lead", state: "active", topics: [{ id: "a", answers: [] }], answers: [T(10), T(5)] };
-team = "t"; current = "lead"; view = "team"; tab = "chat"; topic = "a"; seen = { "t/lead": T(9) }; members = [m];
+const m = { name: "lead", state: "active", topics: [{ id: "a", name: "Design", answers: [T(40)], queued: 1, running: true }], answers: [T(41), T(10)], moves: 0 };
+team = "t"; current = "lead"; view = "team"; tab = "chat"; topic = "a"; seen = {}; members = [m];
 $("v-team").hidden = false; loadQueue = loadPins = showThumbs = () => {};
-// drawn: an entry from T(30) on, its answer at T(40). A poll that brings nothing new reads what is drawn
 $("log").append(Object.assign(el("div", "entry msg"), { _e: { ts: T(30) }, _answer: T(40) }));
 fake.answer = () => ({ entries: [], next: 1, start: 0 });
-const load = () => loadLog();
-const sec = v => v && v.replace(/2026-12-14T10:00:(\d\d)\+00:00/, "$1");
-const at = () => [allCount(m), sec(seen["t/lead/all"]), sec(seen["t/lead"])];
-const out = [at()];  // the first time: what the member's mark passed is read, its own result a second later too
-m.answers = [T(20), T(10), T(5)]; await load(); out.push(at());  // a topic tab reads neither, nor moves the member's mark past them
-seen["t/lead"] = T(25); out.push(at());  // the member's mark moving on anyway doesn't read it
-topic = ""; oldest = 1; await load(); out.push(at());  // All: not while it is above the drawn window
-oldest = 0; await load(); out.push(at());  // Show older got there
-seen = {}; out.push(at()[0]);  // never read: all of them
-// first seen with two unread answers, on a topic with a newer one: opening it hides neither
-seen = { "t/lead": T(9) }; topic = "a"; m.answers = [T(21), T(20), T(5)]; m.topics[0].answers = [T(30)]; await load(); out.push(at());
-seen = { "t/lead": T(9) }; m.answers = [T(11)]; out.push(at()[0]);  // two seconds after the read message: a later turn's
-seen = { "t/lead": T(9) }; m.answers = []; out.push(at()); m.answers = [T(50)]; out.push(at()[0]);
-seen = {}; m.state = "fired"; out.push(at()); m.state = "active"; m.topics = []; out.push(at());  // nothing to start a mark from
+await loadLog(); const out = [Object.keys(seen), seen["t/lead"] === T(40)];  // under a filter: the chat's mark, the drawn answer
+// the unread line of a chat opened under a filter goes by the chat's mark too
+seen = { "t/lead": T(35), "t/lead/a": T(5) }; since = null; catchUp($("log"));
+out.push(since === T(35), !!$("log").querySelector(":scope > .unread-line"));
 return out;""")
-        self.assertEqual(out, [[0, "10#01", "09"], [1, "10#01", "09"], [1, "10#01", "25"], [1, "10#01", "25"], [0, "20#01", "40"], 3,
-                               [2, "05#01", "09"], 1, [0, "0", "09"], 1, [0, None, None], [0, None, None]])
-        self.assertIn('"All", topic ? tpBadge(allCount(m)) : null)', page_text())
+        self.assertEqual(out, [["t/lead"], True, True, True])
+        src = page_text()
+        for gone in ("tpCount", "allCount", "tpBadge", "tpMark", "tpAsked", "readTopics", "noteAsks", "unreadTimes", "stubOf", "showMoved", "tpStore", "\"tp-n\"", ".tp-n {", ".entry.stub"):
+            self.assertNotIn(gone, src + (ROOT / "app.css").read_text(), gone)
+
+    def test_page_calls_topics_labels(self):
+        # the human's word is label, wherever the page shows one; the code and the API keep topic
+        src, html = page_text(), (ROOT / "index.html").read_text()
+        for word in ("+ New label", 'aria-label="Labels"', "Label name", "No label", "Close label", "Move to a label", 'lab("Label", tps)', "New label"):
+            self.assertIn(word, src, word)
+        for old in ("New topic", "No topic", "Close topic", "Topic name", "Move to a topic", 'lab("Topic"', 'aria-label="Topics"', "Missing topic", "load topics"):
+            self.assertNotIn(old, src, old)
 
     def test_page_chat_topics_focus_moves_to_more(self):
         # drawTopics under node with a strip 40 px a child: the focused tab moves into More on a narrower strip, More takes the focus
@@ -126,7 +93,7 @@ return out;""")
         cut = lambda a, b: src[src.index(a):src.index(b)]
         js = r"""
 let team = "t", current = "lead", topic = "", width = 1000, seen = {}, replyTo = null;
-const members = [{ name: "lead", topics: [{ id: "a", name: "A", last: "1" }, { id: "b", name: "B", last: "2" }] }];
+const members = [{ name: "lead", topics: [{ id: "a", name: "A", created: "1" }, { id: "b", name: "B", created: "2" }] }];
 const document = {}, CSS = { escape: s => s }, localStorage = { setItem() {}, getItem: () => null };
 const node = (props = {}) => ({ props, kids: [], dataset: { f: props["data-f"] }, classList: { toggle() {} }, firstElementChild: {}, lastElementChild: {},
   focus() { document.activeElement = this; }, remove() { strip.kids = strip.kids.filter(k => k !== this); }, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => [{}, {}] });
@@ -134,7 +101,7 @@ const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly =
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
-""" + cut("const TOPICS", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
+""" + cut("let naming", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
 const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
 drawTopics(); strip.querySelector('[data-f="a"]').focus();
 for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
@@ -163,7 +130,7 @@ console.log(JSON.stringify(out));
         self.assertIn("@media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }", css)
 
     def test_page_chat_moved_messages(self):
-        # a message filed into another topic (by the member, or moved by the human): the mark where it is now, a stub where it was sent, the
+        # a message filed into another topic (by the member, or moved by the human): the mark where it is now, no stub where it was sent, the
         # Move menu, `fixed` on a Reply, the log read again when /api/members' moves changes, and the voice answer of a turn that went elsewhere
         out = self.page(LOG_PAGE + r"""
 Object.assign($("tp-menu"), { matches: () => menuOpen, hidePopover() { menuOpen = false; } });
@@ -195,7 +162,7 @@ const you = (n, text, t) => ({ ts: "t" + n, from: "you", kind: "msg", text, turn
 const lead = (n, text, t, more = {}) => ({ ts: "t" + n + "b", from: "lead", kind: "msg", text, turn: "T" + n, topic: t, ...more });
 const tool = (n, t) => ({ ts: "t" + n + "a", from: "lead", kind: "tool", text: "Bash ls", turn: "T" + n, topic: t });
 members = [{ name: "lead", moves: 1, topics: [{ id: "a", name: "Design" }, { id: "b", name: "Bugs" }, { id: "c", name: "Done", closed: "x" }] }];
-const rows = () => boxes().map(b => b._stub ? "stub: " + b.textContent : b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
+const rows = () => boxes().map(b => b.cls.includes("tools") ? "tools" : b.cls.includes("older") ? "older" : b.querySelector(".who")?.textContent + ": " + b.kids.filter(k => typeof k !== "string" && !k.cls.match(/meta|acts|filed|thumbs/)).map(k => k.textContent).join(""));
 const open = async id => { topic = id; log.replaceChildren(); next = 0; oldest = 0; lastIn = null; pinned = true; unseen = false; logKey = id ? "t/lead/" + id : "t/lead"; movesSeen.clear(); heardSeq = -1; await loadLog(); };
 const out = {};
   RAW = [you(1, "old q", "a"), lead(1, "old a", "a"), you(2, "fix the login", "a"), tool(2, "a"), lead(2, "on it", "a")];
@@ -212,7 +179,7 @@ const out = {};
   picked = false; menuOpen = true; await loadLog(); out.menuOpen = [urls_.length, rows().length]; menuOpen = false;  // the Move menu open: not now
   await loadLog();
   const now = boxes();
-  out.stub = [rows(), urls_[0], now[0] === first[0] && now[1] === first[1], unseen, !now[2].querySelector(".acts"), !now[2].querySelector(".reply-btn"), now[2].querySelector(".link")?.textContent];
+  out.stub = [rows(), urls_[0], now[0] === first[0] && now[1] === first[1], unseen];
   urls_.length = 0; await loadLog(); out.settled = [urls_.slice(), rows().length];  // read once, then quiet until it changes again
   // the same message in Bugs, and in All
   await open("b"); out.bugs = [rows(), boxes()[0].querySelector(".filed").textContent];
@@ -258,16 +225,6 @@ const out = {};
     free = held(); const re = loadLog(); picked = hold_ === "pick"; menuOpen = hold_ === "menu"; free(); await re;
     out["held_" + hold_] = [rows()]; picked = menuOpen = false; await loadLog(); out["held_" + hold_].push(rows());
   }
-  // a reread blocked by a selection: an ordinary poll doesn't mark the answer moved into this topic as read before it is drawn
-  RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "b"), lead(2, "a2", "b")]; MOVES = {}; mem().moves = 1; members[0].topics[0].answers = []; delete seen["t/lead/a"]; await open("a");
-  MOVES.T2 = { topic: "a", by: "you" }; mem().moves++; members[0].topics[0].answers = ["t2b"];
-  next = 99;  // the server's line numbers: this turn's lines are older than the last one read, so the tail has nothing of them
-  picked = true; await loadLog(); out.unread = [seen["t/lead/a"] ?? null, rows().length]; picked = false; await loadLog(); out.unread.push(seen["t/lead/a"], rows().length);
-  // a stub clicked, another chat opened while the topic loads: the jump is the first chat's, so it stops
-  RAW = [you(1, "q1", "a"), lead(1, "a1", "a"), you(2, "q2", "a"), lead(2, "a2", "a")]; MOVES = { T2: { topic: "b", by: "auto" } }; mem().moves = 7; await open("a");
-  const stub = boxes().find(b => b._stub)._stub; urls_.length = 0; free = held(); const jump = showMoved(stub);
-  current = "other"; topic = "z"; openSeq++; next = 1; free(); await jump; log.replaceChildren();
-  out.jump = [topic, urls_.filter(u => u.includes("before=")).length]; current = "lead";
   return out;""")
         # Move on the human's own sent messages only; no mark on a message that was not moved
         self.assertEqual(out["drawn"][1:], [[True, False, True, False, False], [False] * 5])
@@ -275,29 +232,27 @@ const out = {};
         # an older server (no moves number) never reads again; a selection or the open Move menu defers it (an ordinary poll only)
         self.assertEqual(out["old"], [False, ["/api/log/lead?after=5&topic=a"]])
         self.assertEqual((out["selected"], out["menuOpen"]), ([1, 5], [2, 5]))
-        # then the log is read from its first line, the lines before the move stay the same nodes, the moved turn is one stub (no acts, no
-        # Reply) that names the topic it went to, with nothing counted unread, and the next poll goes back to after=
-        self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q", "stub: fix the login ↪ moved to Bugs"], "/api/log/lead?after=3&topic=a", True, False, True, True, "Bugs"])
-        self.assertEqual(out["settled"], [["/api/log/lead?after=3&topic=a"], 3])
+        # then the log is read from its first line, the lines before the move stay the same nodes, the moved turn is gone from this topic
+        # (the server's stub is dropped), with nothing counted unread, and the next poll goes back to after=
+        self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q"], "/api/log/lead?after=3&topic=a", True, False])
+        self.assertEqual(out["settled"], [["/api/log/lead?after=3&topic=a"], 2])
         # the mark: in the topic it went to, and in All where it names both
         self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Filed here automatically · from Design"])
-        self.assertEqual([x for x in out["all"][0] if x], ["Moved to No topic by you · from Design", "Filed in Bugs automatically · from Design"])
-        # the Move menu: No topic and the open topics (the closed one hidden), a check where it is; a move to where it is posts nothing
-        self.assertEqual(out["menu"], ["Move to", "No topic", "✓Design", "Bugs"])
+        self.assertEqual([x for x in out["all"][0] if x], ["Moved to No label by you · from Design", "Filed in Bugs automatically · from Design"])
+        # the Move menu: No label and the open topics (the closed one hidden), a check where it is; a move to where it is posts nothing
+        self.assertEqual(out["menu"], ["Move to", "No label", "✓Design", "Bugs"])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
         # only a Reply is `fixed`
         self.assertEqual(out["say"], [["plain", None, None], ["reply", "a", True]])  # a filter doesn't label what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", True]])  # a Reply with a file only is fixed too
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
-        self.assertEqual(out["late"], ["older", 201, 230, 230, "you: ", "/api/log/lead?limit=200&before=30&topic=a", 229, "stub: q114 ↪ moved to Bugs"])
-        self.assertEqual(out["back"], [["stub: q0 ↪ moved to Bugs", "you: "], 229, False, 2, True])
-        keep, drawn = ["you: ", "lead: ↳ you: q1", "you: ", "lead: ↳ you: q2"], ["you: ", "lead: ↳ you: q1", "stub: q2 ↪ moved to Bugs"]
+        self.assertEqual(out["late"], ["older", 201, 230, 230, "you: ", "/api/log/lead?limit=200&before=30&topic=a", 228, "lead: ↳ you: q113"])
+        self.assertEqual(out["back"], [["you: ", "lead: ↳ you: q1"], 228, False, 2, True])
+        keep, drawn = ["you: ", "lead: ↳ you: q1", "you: ", "lead: ↳ you: q2"], ["you: ", "lead: ↳ you: q1"]
         self.assertEqual((out["held_pick"], out["held_menu"]), ([keep, drawn], [keep, drawn]))
-        self.assertEqual(out["unread"], [None, 2, "t2b#01", 4])  # not marked read before the moved-in answer is drawn
-        self.assertEqual(out["jump"], ["z", 0])
-        # the reader's place: the message at the top stays there (here one line higher, as the answer above it went)
-        self.assertEqual(out["scroll"][:3], [50, False, False])
+        # the reader's place: the message at the top stays there (here two boxes higher: the moved turn is gone, no stub is left)
+        self.assertEqual(out["scroll"][:3], [0, False, False])
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
         # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar; the reply

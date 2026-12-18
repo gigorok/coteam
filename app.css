@@ -428,8 +428,6 @@
   .tp-open > .tp { border: 0; }
   @media (forced-colors: active) { .tp:not(.on) { border-bottom-color: Canvas; } }  /* or the clear underline is painted on every tab */
   .tp .tn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .tp .st { flex: none; }
-  .tp-n { flex: none; min-width: 16px; box-sizing: border-box; padding: 0 5px; font: 600 10.5px/16px var(--sans); text-align: center; color: var(--on-focus); background: var(--focus); border-radius: 8px; }
   .tp-dots { align-self: center; padding: 0 4px; border: 0; border-radius: 4px; }
   .tp-tag { flex: none; padding: 0 6px; font: 400 11px/16px var(--sans); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
   .tp:focus-visible, .tp-menu .row:focus-visible, .tsep button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -635,13 +633,8 @@
   .entry :is(.reply-btn, .pin-btn, .mv-btn):hover { color: var(--text); }
   .entry :is(.reply-btn, .pin-btn, .mv-btn):focus-visible { outline: 2px solid var(--focus); }
   #log:not(.has-topics) .mv-btn { display: none; }
-  /* a message that went to another topic: the line by it where it is now, and a one-line stub where it was sent */
+  /* a message that went to another label: the line by it where it is now */
   .entry .filed { margin: 1px 0 3px; font: 11px/1.4 var(--sans); color: var(--muted); }
-  .entry.stub { display: flex; gap: 8px; align-items: baseline; padding: 3px max(44px, 100% - 112px - 80ch) 3px 112px; font: 12px/1.5 var(--sans); color: var(--muted); }
-  .entry.stub .stub-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .entry.stub .stub-to { flex: none; }
-  .entry.stub .link { all: unset; cursor: pointer; color: var(--focus); text-decoration: underline; }
-  .entry.stub .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   #pinbtn { line-height: 1.2; height: 24px; padding-block: 0; }  /* the emoji must not make the header taller */
   #pins { position: absolute; top: 0; left: 0; right: 0; z-index: 2; max-height: calc(25 * var(--vh)); overflow: auto; padding: 4px 18px; background: var(--raise); border-bottom: 1px solid var(--line); border-left: 3px solid var(--focus); box-shadow: 0 2px 8px rgba(0,0,0,.25); overflow-wrap: anywhere; }  /* over the top of the log and its question bar */
   #pins ul { margin: 0; padding: 0; list-style: none; }

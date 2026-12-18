@@ -1,21 +1,20 @@
 # Topics and filing
 
-The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the tabs and moves in `topics.js`.
+The human's labels on a member's chat: `topics.py`, the pick in `turns.py`, the filter row and moves in `topics.js`. The page calls a
+topic a **label** (+ New label, No label, Move to a label, the automations' Label field); the code, the API and `topics.json` say topic.
 
 ## Topics
 
-- Topics: the human's threads inside one member's chat; the member keeps one session and context, topics only sort.
+- Topics: the human's labels on one member's chat; the member keeps one session and context, topics only sort.
 - The list is `topics.json` in the team's run folder (members can't write it), `{id, name, member, created, closed}`
   (`id` 8 hex, `closed` a time or null), written under a lock beside it (`topics.lock`, not in the member-writable
   `locks/`); `POST /api/topic` creates (`member`, `name`; replies `id`) or, with `id`, renames and/or closes/reopens
   (`name`, `closed` bool); `/api/members` serves each member's own as `topics`, adding `last`, `answered` (last result
-  for the human, null if none), `answers` (the times of the last 20 such results, newest first: the page counts those
-  newer than what it has seen), `queued`, `running` (`last` and the answers are cached by the log's inode, size and
-  mtime).
-- Each member also has `answers`, the same for answers with no topic (the All tab's count; `[]` for a fired member or an
-  archived team), counted as the tree's badge does: any of the lead's results, another member's only for a turn the
-  human's line started (a turn on a member's reply is marked `you` too, but the badge skips it; a member's turn on its
-  lead's reply is the lead's).
+  for the human, null if none), `answers` (the times of the last 20 such results, newest first), `queued`, `running` (`last`
+  and the answers are cached by the log's inode, size and mtime). The page reads none of these but `id`, `name`, `closed`
+  and `created`: one unread mark per chat, no counts or marks on the row (back's step 4 stops sending them).
+- Each member also has `answers`, the same for answers with no topic (`[]` for a fired member or an archived team); the
+  page doesn't read it.
 - A queue line and every log line of the turn it starts carry `topic` (absent, not null, for a plain message):
   `/api/say` takes `topic` (one of that chat's; a closed one is refused, "reopen the topic first"), the turn's env has
   `COTEAM_TOPIC` (empty without one, so an inherited value never sticks), a member's `coteam say` stamps it on its line
@@ -59,8 +58,8 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   the member's pick never replaces it, a move back to where it was sent too.
 - Served entries: a moved turn's lines say their current `topic`; the incoming one has `filed: {by, from, to}`
   (`from`/`to` a topic id or null) where it is not where it was sent; reading the topic it was sent in gives that
-  incoming entry alone, with `moved: {to, by}` instead of `filed` (a line pointing there, counted nowhere), and a move
-  back leaves neither; All has the whole turn.
+  incoming entry alone, with `moved: {to, by}` instead of `filed` (counted nowhere, and the page drops it: `unmoved` in
+  chat.js, until back's step 4), and a move back leaves neither; All has the whole turn.
 - `/api/members` has `moves` per member, a number that changes with every move in that chat (the page reads the open
   chat's log again).
 - A member's `coteam say` stays in the topic its turn is in now (`say_topic`: the run folder's `<name>.topic`, which
@@ -73,9 +72,8 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
 ## The page: moves
 
 - The page (topics.js): a moved message shows where it is now: a quiet line by it (`filedMark`: "Filed here automatically
-  · from X" or "Moved here by you · …" in the topic it went to; "Filed in X automatically" or "Moved to X by you" in
-  All), and where it was sent a one-line stub (`stubOf`: its start and "↪ moved to X", a link that opens that topic at
-  the message; no answer, Reply or Pin there).
+  · from X" or "Moved here by you · …" under the label it went to; "Filed in X automatically" or "Moved to X by you" in
+  All). Where it was sent there is nothing: a message is under one label.
 - The human's own sent messages that have a `turn`, in a chat with topics (`#log.has-topics`), have a Move button
   (`.mv-btn`, the Reply and Pin ones' kind) opening the topics popover with No topic and the open topics (`moveRows`; ✓
   where it is; a closed topic only where it already is) and `POST /api/move` from `moveTurn`; a move back is one more
@@ -91,27 +89,21 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   topics popover is open, and its answer is dropped (the next poll reads again) if one began, or Show older loaded
   lines, while it was out; a Show older whose answer came after a reread had drawn a move (`movesSeen` changed while it
   was out) is dropped and asked again from the same line, so a turn moved meanwhile is never drawn whole from it (it
-  covers the jumps that page older lines too: `entryOf`); while the drawn log is behind the moves nothing counts as read
-  (`readTopics`).
+  covers the jumps that page older lines too: `entryOf`).
 - An older server has no `moves` or `turn` and the page never reads again for it.
 
 ## The page: tabs
 
 - A chat's topics (topics.js; see Topics above) are a filter row under its head: All (the whole chat; a line marks
-  each change of topic) and one tab per open topic, with what doesn't fit and the closed ones in a `popover` menu; with
-  no topics there is only + New topic in the head. A tab only changes what you read (log `?topic=`, kept nodes, scroll
+  each change of topic) and one tab per open topic, with what doesn't fit (the oldest by `created` first) and the closed ones in a `popover` menu; with
+  no topics there is only + New label in the head. A tab only changes what you read (log `?topic=`, kept nodes, scroll
   place, `chatKey(team, name, id)`).
 - The composer, its draft (`chatKey(team, name)`), and the queue panel are the chat's, not a tab's: a message sent
   with a tab open carries no topic, and `sendMessage` then opens the chat on All (`openChat(name, "")`) pinned to its
-  bottom, where it is; a chat always opens on All (from the rail, from Settings' ← Chat; no tab is remembered, the old
-  `open` in `coteam.topics` is ignored); a tab click keeps a Reply being written (`openChat` clears it only for another chat); a closed topic has no
+  bottom, where it is; a chat always opens on All (from the rail, from Settings' ← Chat; no tab is remembered); a tab click keeps a Reply being written (`openChat` clears it only for another chat); a closed topic has no
   Reopen bar (its menu entry reopens it); the queue panel lists every queued message and says nothing of topics.
-- A tab's unread count is the `answers` times newer than its `seen` mark (`t/name/<topic>`: a time plus how many answers
-  carried that second; `20+` when all 20 are), which `loadLog` (`readTopics`) writes once it has drawn a log asked for
-  after they were known, on the topic's tab, or in All when every unread one is inside the drawn window.
-- All's tab counts the member's `answers` with no topic the same way, by a mark `t/name/all` that starts at what
-  `t/name` has passed, 1 s allowed for a result stamped after its message (`allCount`), and is written in All under the
-  same drawn-window rule.
-- The member's own mark `t/name` (the tree's and dashboard's dot) follows only drawn messages (`readLog`) and waits
-  while any topic or All is unread; needs-you comes only from a loaded log. The open tab and the topics with an open
-  question are in localStorage `coteam.topics`.
+- One unread mark per chat, `t/name` (the tree's and dashboard's dot, the "New" line): `readLog` moves it to the last
+  answer drawn, under a filter too, so a filter reads only what it shows (shortcut: an unread answer under another
+  label, older than the last one shown, is marked read with it). The row has no counts, no marks for needs-you,
+  working or queued, and All has none; a new answer is seen in All and in the tree's dot. The browser's old marks
+  (`t/name/<topic>`, `t/name/all`) and `coteam.topics` are no longer read or written.
