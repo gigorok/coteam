@@ -11,7 +11,7 @@ async function loadMembers() {
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);
   if (topic && !topicOf(topic)) openChat(current, "");  // gone from the list
   if (!unchanged("members", live, list, ot, team, current, tab, seen, blkGone, modelList, isAssistant(ot) && pipSays(pipState(over.teams), over.teams))) render();  // ot: rows show the overview's state too; Pip shows every team's
-  noteAsks(); drawTopics(); drawSeps();
+  drawTopics(); drawSeps();
   plugEmit("members");
   loadTails();
 }
@@ -424,7 +424,7 @@ function catchUp(l) {
   const answers = [...l.children].filter(n => n._answer);
   if (seen && since === null && !l.querySelector(":scope > .unread-line")) {
     // read before markSeen; the next load places the divider if no drawn answer is newer
-    since = (seen[logKey] || "").split("#")[0];  // a topic's mark carries a count too
+    since = seen[chatKey(team, current)] || "";  // the chat's one mark, in a filter too
     const box = answers.find(b => b._answer > since);
     if (box) box.before(lineWait = unreadLine());
   }
@@ -649,7 +649,7 @@ let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier 
 // entries have no mark, there it is anyone else's message. Its answer is the first thing the member says after it (_said).
 const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
 // What a drawn entry was drawn from, to tell what a later read of the log changes (reread).
-const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.filed ?? 0, e.moved ?? 0, e.text])}`;
+const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.filed ?? 0, e.text])}`;
 // Talk's phrases and answers, kept in the assistant's chat (docs/dev/talk.md): one folded row a talk, found again by its id as the talk goes on,
 // so a row that is open stays open and the lines are added where they belong by time. Not messages: no Reply, Pin, unread, answer tick or search hit.
 // shortcut: the phrase count and span are of the lines drawn (Show older may add earlier ones); after a move's reread the row stays above the redrawn messages.
@@ -697,7 +697,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
       log.append(box); paintBlock(box);
       continue;
     }
-    if (e.moved && e.kind === "msg") { const box = stubOf(e); box._sig = sigOf(e); box._core = coreOf(e); log.append(box); continue; }
     const thumbs = el("div", "thumbs");
     const report = from !== " you" && e.from !== "coteam" && ["msg", "reply"].includes(e.kind) && reportOf(e.text), told = report ? report.rest : e.text;  // the card shows its own screenshots
     if (from !== " you" && ["msg", "reply"].includes(e.kind) && /\.(png|jpe?g|gif|webp|bmp)\b/i.test(told)) thumbWait.push({ box: thumbs, text: told, ts: e.ts });
@@ -712,7 +711,7 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
     const box = h("div", { class: `entry ${e.kind}${from}`, style: author && `--hue: ${hueOf(author)}` },
       h("div", { class: "meta" }, h("span", { class: "who", "data-from": e.from }, who, via && " ", via), time(e.ts)),
       ["msg", "reply", "error"].includes(e.kind) && h("div", { class: "acts" }, h("button", { class: "reply-btn", type: "button", "aria-label": `Reply to ${who}`, onclick: () => setReply(sentName(e.from), e.text, e.topic) }, "Reply"),
-        e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a topic", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
+        e.from === "you" && e.kind === "msg" && e.incoming && e.turn && h("button", { class: "mv-btn", type: "button", popovertarget: "tp-menu", "aria-label": "Move to a label", onclick: ev => fillMenu(ev.currentTarget, moveRows(e)) }, "Move"),  // shown while the chat has topics (CSS)
         h("button", { class: "pin-btn", type: "button", onclick: ev => togglePin(ev.currentTarget, e) }, "Pin")),
       e.filed && e.kind === "msg" && h("div", { class: "filed" }, filedMark(e.filed)),
       ...report ? reportParts(report, e.text, e.ts) : parts.map(k => typeof k === "string" && ["msg", "reply", "error"].includes(e.kind) ? md(k, false, asking) : k), thumbs);
@@ -748,6 +747,9 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
 const WINDOW = 200;
+// The server still sends a stub ({moved: {to, by}}) where a message was sent, in a filtered read only; a label has no such place (until back's step 4).
+// shortcut: stubs count toward the page limit, so a label whose last 200 matches are all stubs opens blank with Show older; gone with step 4.
+const unmoved = (d, filtered) => { if (filtered) d.entries = d.entries.filter(e => !(e.moved && typeof e.moved === "object")); return d; };
 let oldest = 0, loadingOlder = null;  // oldest: the log line the first drawn entry starts at, 0 = nothing older; loadingOlder: the request in flight (a second caller waits for it)
 function older() {
   const k = chatKey(team, current, topic);
@@ -760,7 +762,8 @@ async function loadOlder() {
   let d, was;
   do {
     was = movesSeen.get(key);
-    d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`);
+    const q = topicQuery();  // before the await: the filter may change meanwhile
+    d = unmoved(await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${q}`), !!q);
     if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
   } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
@@ -823,11 +826,9 @@ async function loadLog() {
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest;
-  const all = { id: "all", answers: members.find(x => x.name === current)?.answers };  // those with no topic, drawn only in All
-  const known = (topic ? [topicOf(topic)] : [...topicsOf(current), all]).filter(Boolean).map(x => [x.id, x.answers || []]);  // before the request: its response holds these
+  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest, q = topicQuery();
   try {
-    const d = await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`);  // the first load: only the last WINDOW lines
+    const d = unmoved(await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${q}`), !!q);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
@@ -861,7 +862,7 @@ async function loadLog() {
       else if (stop) showFrom(stop);
     } else if (entries.some(e => e.kind !== "talk")) { unseen = true; drawJump(); }  // not pinned (a talk going on, in the assistant's chat, doesn't ask to be read): say so, leave the log alone
     drawDraft(d.draft);
-    if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
+    readLog();  // a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.
     log.toggleAttribute("data-nomsg", !topic && !log.querySelector(":scope > .msg") && !log.querySelector(":scope > .reply") && !log.querySelector(":scope > .older"));
     log.toggleAttribute("data-empty", !!topic && !log.firstElementChild);

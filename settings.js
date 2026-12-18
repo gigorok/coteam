@@ -926,14 +926,14 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
   const got = new Map(), latest = new Map();  // team id -> its /api/members; -> the only request for it whose answer counts
   let topic = edit?.topic ?? "";
   const newName = () => [...(name.value.trim() || autoName(text.value) || first(text.value.trim()))].slice(0, 80).join("");  // 80: the server's limit
-  const relabel = () => { fresh.textContent = ["New topic", newName()].filter(Boolean).join(": "); };
+  const relabel = () => { fresh.textContent = ["New label", newName()].filter(Boolean).join(": "); };
   const dropTopic = () => { if (topic !== "new") topic = ""; };  // another team's or member's chat
   const fillTopics = () => {
     const all = got.get(tsel.value), list = all?.find(m => m.name === msel.value)?.topics ?? [];
     const opts = list.filter(t => !t.closed || t.id === topic || t.id === edit?.topic).map(t => [t.id, t.closed ? `${t.name} (closed)` : t.name]);
     // not offered, or not loaded yet: it stays picked until the human picks another, so a Save can't quietly move it to All
-    if (topic && topic !== "new" && !opts.some(([v]) => v === topic)) opts.unshift([topic, all ? "Missing topic" : "Loading…"]);
-    tps.replaceChildren(h("option", { value: "" }, "No topic"), ...opts.map(([v, l]) => h("option", { value: v }, l)), fresh);
+    if (topic && topic !== "new" && !opts.some(([v]) => v === topic)) opts.unshift([topic, all ? "Missing label" : "Loading…"]);
+    tps.replaceChildren(h("option", { value: "" }, "No label"), ...opts.map(([v, l]) => h("option", { value: v }, l)), fresh);
     tps.value = topic;
   };
   const loadTopics = () => {
@@ -943,7 +943,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
     const req = api("/api/members", undefined, id);
     latest.set(id, req);
     req.then(list => { if (latest.get(id) === req) { got.set(id, list); fillTopics(); } },
-      e => { if (latest.get(id) === req && tsel.value === id) err.textContent = `Could not load topics: ${e.message}`; });
+      e => { if (latest.get(id) === req && tsel.value === id) err.textContent = `Could not load labels: ${e.message}`; });
   };
   tps.onchange = () => { topic = tps.value; };
   text.oninput = () => { if (!typed) name.value = autoName(text.value); relabel(); };
@@ -971,7 +971,7 @@ function openAutomation(teams, edit) {  // teams: the live ones; edit: an automa
     h("header", null, h("h2", { id: "auto-h" }, edit ? "Edit automation" : "Create automation"), h("button", { type: "button", class: "small", "aria-label": "Close", onclick: () => autoBox.close() }, "×")),
     h("div", { class: "autobody" },
       h("div", null, name, lab("Prompt", text), el("p", "muted", "Sent to the member as a message; skills and @members work like in the chat.")),
-      h("div", { class: "autoside" }, lab("To", tsel), mlab, lab("Topic", tps), lab("Schedule", [kind, days]), lab("Time", at))),
+      h("div", { class: "autoside" }, lab("To", tsel), mlab, lab("Label", tps), lab("Schedule", [kind, days]), lab("Time", at))),
     err,
     h("footer", null, el("span", "muted", "Once saved, it runs at that time until paused or removed."),
       h("div", { class: "actions" }, h("button", { type: "button", onclick: () => autoBox.close() }, "Cancel"), save)));

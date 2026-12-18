@@ -276,15 +276,16 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
-- A chat can have topics (+ New topic at the top of the chat): tabs that filter it, each with its own unread count.
-  The chat has one message box and one draft; what you write has no topic (the member files it), except a reply to
-  a topic's message, which goes into that topic. Sending from a tab shows All again, with your message at the bottom.
-  The member stays one session with one memory and one queue; topics only sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
-  reopen it from the Closed menu after the tabs. With a topic open, the All tab counts the unread answers for you that have no topic.
-  In a chat with open topics the member files a message you send into the right topic itself, when it clearly
+- A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
+  chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
+  one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
+  message, which keeps that label (for now a reply into a closed label goes without one). Sending while a label is open shows All again, with your message at the bottom.
+  The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
+  label leaves the row, its messages stay in All, and the Closed menu after the labels reopens it.
+  In a chat with open labels the member files a message you send under the right label itself, when it clearly
   belongs to one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
-  quiet line by it says "Filed here automatically · from X", and where you sent it a one-line stub links to it. Wrong
-  anyway? Move on your message offers No topic and the open topics; moving back is one more choice.
+  quiet line by it says "Filed in X automatically" in All. Wrong anyway? Move on your message offers No label and the
+  open labels; moving back is one more choice.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
   done, and the chat shows the plan: a section in the Details panel, or, with it folded, a line above the message box
   that opens to the list.
@@ -383,19 +384,19 @@ live in one file, `automations.json` in the coteam home; the team is one of a sc
 archived or gone, or whose member was fired, isn't sent and is kept.
 
 The Automations page (`#/automations`) lists every team's schedules with their next run (or why one won't run), and
-creates, edits, moves, pauses, resumes and removes them. Its Topic field sends the runs into a topic of the member's
+creates, edits, moves, pauses, resumes and removes them. Its Label field sends the runs under a label of the member's
 chat: an open one, or a new one named after the automation. The dashboard shows the next five runs
 across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
-- `schedule add` and `edit` take `--topic ID`: runs go into that topic of the member's chat (reopened if closed);
+- `schedule add` and `edit` take `--topic ID`: runs get that label of the member's chat (reopened if closed);
   `edit ID --topic ''` drops it.
 - `schedule edit ID [--team T] [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one; `--team`
   moves it (its member, or `--to`, must be in that team). `schedule add` and `ls` use the current team. A new text that starts
   with `-` and has no space needs `--text=-x`.
 - A schedule can have a `--name`; without one the page and `schedule ls` show the message's first line.
-  `ls` also shows a schedule's topic and, when it can't run, why.
+  `ls` also shows a schedule's label and, when it can't run, why.
 
 ### More commands
 

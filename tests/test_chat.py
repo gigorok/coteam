@@ -904,21 +904,12 @@ const out = {};
   await wait(); openTopic("d"); select("qa"); await wait(); const other = topic; select("lead"); await wait(); const back = topic;
   await pickHit({ ts: "t1", from: "you", text: "plain" });  // as a click on the search hit: opening All closes the search, and still jumps
   out.topics = [all, inTopic, kept, other, back, boxes().find(b => b.cls.includes(" hl"))?._e.text, topic];
-  // read = drawn: a topic's count clears on its tab, or in All only once its unread answers are inside the window, and
-  // the member's own mark waits for that
+  // read = drawn: the chat's one mark follows the drawn answers, in All and under a filter; no mark per label
   const a = (ts, topic) => ({ ts, from: "lead", kind: "msg", text: "a" + ts, ...topic && { topic } });
-  const [design] = members[0].topics, marks = () => [seen["t/lead/d"] || null, seen["t/lead"] || null];
-  saved.clear(); current = logKey = null; next = 0; since = null; log.replaceChildren(); tpStore = {}; topic = ""; seen = {};
+  saved.clear(); current = logKey = null; next = 0; since = null; log.replaceChildren(); topic = ""; seen = {};
   LOGS = { lead: [a("t100", "d"), ...Array.from({ length: 200 }, (_, i) => a("t" + (200 + i)))], qa: [] };
-  design.answers = ["t100"];
-  select("lead"); await wait(); await loadLog(); out.read_ = [marks()];
-  openTopic("d"); await wait(); await loadLog(); out.read_.push(marks());
-  openTopic(""); await wait(); await loadLog(); out.read_.push(marks());
-  // and only one known before the request: not on a failed one, a chat left meanwhile, or a request already out
-  const r_ = loadLog(); design.answers = ["t500", "t100"]; await r_; out.read_.push(seen["t/lead/d"]);
-  down = true; await loadLog().catch(() => {}); down = false; out.read_.push(seen["t/lead/d"]);
-  const q_ = loadLog(); openTopic("d"); await q_; out.read_.push(seen["t/lead/d"]);
-  await loadLog(); out.read_.push(seen["t/lead/d"]);
+  select("lead"); await wait(); await loadLog(); out.read_ = [seen["t/lead"] || null];
+  openTopic("d"); await wait(); await loadLog(); out.read_.push(seen["t/lead"] || null, Object.keys(seen));
   return out;""")
         self.assertEqual(out["otherLink"], ["t1", ["qat3"], "t1", "t3"])
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
@@ -936,11 +927,11 @@ const out = {};
         self.assertEqual(out["replyTo"], ["Reply to you", "Reply to Assistant"])
         self.assertEqual(out["hint"], [[False, True], False, [False, True], [False, False]])
         all_, in_topic, kept, other, back, hit, topic = out["topics"]
-        self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No topic", "after"])
+        self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No label", "after"])
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
         self.assertEqual([kept[0], other, back, hit, topic], [7, "", "", "plain", ""])  # back in the chat it left in a topic: it opens whole
-        self.assertEqual(out["read_"], [[None, None], ["t100#01", "t100"], ["t100#01", "t399"], "t100#01", "t100#01", "t100#01", "t500#01"])
+        self.assertEqual(out["read_"], ["t399", "t399", ["t/lead"]])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
         self.assertEqual(out["same"], [100, 0])

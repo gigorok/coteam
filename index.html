@@ -153,7 +153,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
         <div id="conv-head">
           <div class="grow"><a class="muted" id="c-team"></a><span class="muted" aria-hidden="true">/</span><h2 id="title"></h2><span id="cstate"></span><div id="where"></div></div>
           <div class="hbtns">
-            <button class="small" id="tp-new" type="button" title="A topic is a thread of its own in this chat" hidden>+ New topic</button>
+            <button class="small" id="tp-new" type="button" title="Sort this chat's messages under a label" hidden>+ New label</button>
             <button class="small" id="searchbtn" type="button" aria-expanded="false" aria-controls="search" hidden>Search</button>
             <button class="small" id="pinbtn" type="button" aria-expanded="false" aria-controls="pins" hidden></button>
             <button class="small" id="terminal" type="button" title="Open your terminal app in this member's folder">Terminal</button>
@@ -162,7 +162,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
             <button class="small" id="inspbtn" type="button" aria-controls="insp" title="Show or hide the details panel">Details</button>
           </div>
         </div>
-        <div id="topics" role="group" aria-label="Topics" hidden></div>
+        <div id="topics" role="group" aria-label="Labels" hidden></div>
         <div id="lead-status" class="status" hidden></div>
         <div id="bg" hidden></div>
         <div id="status" class="status" hidden></div>
@@ -175,7 +175,7 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
             <li><b>Think out loud.</b> Ideas, plans, priorities, or questions that aren't about any team.</li>
           </ul>
           <p>It reads every team's status and history, but doesn't write code or change team settings unless you ask. Answers from a team show up in that team's chat.</p>
-        </div><div id="tp-empty" class="tp-empty"><b>A new topic with <span></span></b><span></span> has one memory for all topics: what you said in the others counts here too.</div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
+        </div><div id="tp-empty" class="tp-empty"><b>A new label with <span></span></b><span></span> has one memory for all labels: what you said in the others counts here too.</div><div id="turnmap" role="group" aria-label="Your messages in this chat" hidden></div><div id="turnpop" aria-hidden="true" hidden></div><button id="newmsg" type="button" hidden>↓</button></div>
         <div id="plan" hidden></div>
         <div id="queue" hidden></div>
         <form id="say">
