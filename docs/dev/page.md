@@ -49,8 +49,8 @@
   "in which team" is empty for it (`inTeam`), lists of teams leave it out (`teamsOnly`) and where it is picked beside
   teams it comes first (`asstFirst`). Turned off (archived) it is in no list at all: `teamsOnly` drops the id, so it is
   not under Archived or on the Teams page. A new view that names a member's team, or lists teams, uses these.
-- Its row is above the tree's "Teams" heading, in `#rail-asst` (`asstRow`, rail.js: no members under it; Pip's face,
-  awake while its lead works); its chat lights nothing on the rail. In that chat the header is Pip and its name, which
+- Its row is above the tree's "Teams" heading, in `#rail-asst` (`asstRow`, rail.js: a tinted card, no members under it; Pip in the accent colour,
+  awake while its lead works or it needs you, the name and a second line in words: "Personal assistant", "Working, 2 min", "Needs you" with the count); its chat lights nothing on the rail. In that chat the header is Pip and its name, which
   the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
   (`sentName`), so a rename breaks no match.
 - Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
@@ -67,7 +67,7 @@
 - Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);
   the drawings are the `#pip-art` template in index.html.
 - With no such team the row's place holds Set up assistant (`asstSlot`), which creates it through `POST /api/teams`;
-  turned off (archived), it holds a link "<name> is off" to the tab, where Turn on is; its chat URL goes there too (`drawTeamHead`); until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
+  turned off (archived), it holds a card "<name>", "Turned off", linking to the tab, where Turn on is; its chat URL goes there too (`drawTeamHead`); until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
   `#log[data-nomsg]`, which loadLog sets only for a loaded log with no message; select() clears it).
 
 ## The polls and the header

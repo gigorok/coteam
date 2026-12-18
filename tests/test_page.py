@@ -344,7 +344,7 @@ return out;""")
         self.assertEqual(out["armed"], ["Turn off? Click again", 0])
         self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on brings it back with its chat and files, as a new conversation. Turn on"])  # archived before Turn off existed
         self.assertEqual(out["marked"], "Sam is off. Turn on continues the same conversation; nothing was deleted. Turn on")
-        self.assertEqual(out["off"][1:], [[["/api/archive", {"team": "assistant"}]], [["Sam is off", "#/settings/assistant"]], 0])  # its row's place leads to the tab; no Archived group
+        self.assertEqual(out["off"][1:], [[["/api/archive", {"team": "assistant"}]], [["SamTurned off", "#/settings/assistant"]], 0])  # its row's place leads to the tab; no Archived group
         self.assertFalse(out["teams"])
         self.assertEqual(out["back"], [[False, False, True, ""], [["/api/restore", {"team": "assistant"}]], 1])
 
@@ -1059,7 +1059,7 @@ return out;""")
         self.assertEqual(out["palette"][:3], [["Sam", ""], ["Web", "team"], ["lead", "Web"]])
         self.assertEqual(out["typed"], [["Sam", ""]])  # once: no team of that name beside it
         self.assertEqual(out["lit"], [[], ["teams"]])
-        self.assertEqual(out["archived"], [[["Sam is off"], ["Web"]], []])  # turned off: its row says so (a link to its tab), and nothing under Archived
+        self.assertEqual(out["archived"], [[["Sam"], ["Web"]], []])  # turned off: its row says so (a link to its tab), and nothing under Archived
 
     def test_page_assistant_is_one_member_in_chat_activity_artifacts_live_and_automations(self):
         out = self.page(self.ASST_PAGE + r"""
@@ -1139,7 +1139,7 @@ return out;""")
         js = r"""const h = (tag, a, ...kids) => ({tag, a: a || {}, kids: kids.flat(Infinity).filter(Boolean)}), el = (tag, cls, text) => h(tag, {class: cls}, text);
 let over, tree = [], drag = null, heldPtr = false, heldKey = false, dragLate = false, drawn = [], folded = {}, view = "team", team = "assistant", tab = "chat", current = "lead";
 const boxes = {}, $ = id => ({replaceChildren: (...k) => { boxes[id] = k; tree = [...boxes["rail-asst"] || [], ...boxes["rail-teams"] || []]; }}), document = {querySelectorAll: () => []}, keepFocus = (box, f) => f(), setTitle = () => {};
-const attn = () => null, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
+let mark = null; const attn = () => mark, bdot = () => null, openBlocks = () => [], span = () => "4 min", pipArt = p => h("svg", {class: p}), teamNode = t => h("div", {team: t.id}), order = {folders: [], teams: []};
 """ + cut(app, "const needsOf", "\n};\n") + cut(app, "const compacting", "\n") + page_assistant(app) + cut(app, "const pipState", "\n};\n") + cut(app, "const PIP_SAYS", "\n") + cut(app, "const spendUnknown", "\n") + cut(app, "const pipSays", "held\" : PIP_SAYS[pose];\n") + \
             cut(rail, "const ordAt", "\n") + cut(rail, "const ARCH", "\n") + cut(rail, "function byFolder", "\n}\n") + cut(rail, "function asstRow", "\n}\n") + cut(rail, "let settingUp", "\n}\n") + cut(rail, "function asstSlot", "\n}\n") + cut(rail, "function drawRail", "\n}\n") + \
             cut((ROOT / "chat.js").read_text(), "const whoOf", "\n") + r"""
@@ -1161,12 +1161,21 @@ over = {teams: [T("a"), asst, T("b", {favorite: true})]}; drawRail();
 const row = tree[0]; out.push(shown(), [row.a.href, row.a["aria-current"], row.kids[0].a.class]);
 const marked = (t, c) => { tab = t; current = c; drawRail(); return tree[0].a["aria-current"]; };
 out.push([marked("settings", "lead"), marked("hire", "lead"), marked("chat", "bob"), marked("chat", "lead")]);
-asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; drawRail(); out.push([tree[0].a["aria-current"], tree[0].kids[0].a.class, tree[0].kids.at(-1).kids]);
+asst.members = [m("lead", {state: "working", since: {ts: 1}})]; view = "dash"; drawRail(); const said = () => { const t = n => typeof n === "string" ? n : n.kids.map(t).join(""); return t(tree[0].kids[1].kids[1]); };  // the card's second line
+out.push([tree[0].a["aria-current"], tree[0].kids[0].a.class, said()]);
 over = {teams: [T("a")]}; drawRail(); out.push(shown());
 folded[ARCH] = false; over = {teams: [T("assistant", {archived: "1"})]}; drawRail(); out.push(shown());
 over = {teams: [asst, T("a")]}; const who = t => { team = t; return [whoOf("lead"), whoOf("you")]; }; out.push([who("assistant"), who("a")]);
-asst.name = "Sam Vimes"; team = "assistant"; drawRail(); const named = [tree[0].a.title, tree[0].kids[1].kids, whoOf("lead")];
-asst.name = "Assistant"; drawRail(); named.push(tree[0].kids[1].kids, asstName({id: "assistant", name: "assistant"}), asstName(undefined)); asst.name = "assistant"; out.push(named);
+asst.name = "Sam Vimes"; team = "assistant"; drawRail(); const named = [tree[0].a.title, tree[0].kids[1].kids[0].kids, whoOf("lead")];
+asst.name = "Assistant"; drawRail(); named.push(tree[0].kids[1].kids[0].kids, asstName({id: "assistant", name: "assistant"}), asstName(undefined)); asst.name = "assistant"; out.push(named);
+// the card's states: Pip's face, the class, the words, the badge after them
+const card = () => [tree[0].a.class, tree[0].kids[0].a.class, said(), tree[0].kids[1].kids[1].kids[0]?.a?.class || null, tree[0].kids.length, tree[0].a.title];
+asst.members = [m("lead")]; drawRail(); const cards = [card()];
+asst.members = [m("lead", {state: "working", since: {ts: 1}})]; drawRail(); cards.push(card());
+mark = h("i", {class: "attn amber"}, "1"); drawRail(); cards.push(card(), tree[0].kids.at(-1).a.class);  // needs you wins over working
+mark = null; asst.name = "Igor's very long personal assistant"; drawRail(); cards.push(tree[0].kids[1].kids[0].kids, tree[0].a.title); asst.name = "assistant";  // the whole name is there: CSS cuts it
+over = {teams: [T("assistant", {archived: "1", name: "Igor's very long personal assistant"})]}; drawRail(); cards.push(card()); over = {teams: [asst, T("a")]};
+out.push(cards);
 over = null; drawRail(); out.push(shown());  // no overview yet: nothing is offered
 over = {teams: []}; drawRail(); const setup = tree[0];
 Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
@@ -1175,15 +1184,23 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
   console.log(JSON.stringify(out)); });"""
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out[:8], ["idle", "working", "compact", "cap", "needs", "idle", "idle", "idle"])
-        held, says, shown, row, elsewhere, awake, without, archived, names, named, loading, setup, offline = out[8:]
-        self.assertEqual(named, ["Sam Vimes: working", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
+        held, says, shown, row, elsewhere, awake, without, archived, names, named, cards, loading, setup, offline = out[8:]
+        self.assertEqual(named, ["Sam Vimes: Working, 4 min", ["Sam Vimes"], "Sam Vimes", ["Assistant"], "Assistant", "Assistant"])  # its name, else Assistant
+        self.assertEqual(cards, [  # [row class, Pip, the second line, its mark, children]: idle, working, needs you (amber Pip and line, the count), turned off
+            ["m asst", "av idle", "Personal assistant", None, 2, "Assistant: Personal assistant"], ["m asst", "av", "Working, 4 min", "st working", 2, "Assistant: Working, 4 min"],
+            ["m asst un", "av", "Needs you", None, 3, "Assistant: Needs you"], "attn amber", ["Igor's very long personal assistant"], "Igor's very long personal assistant: Working, 4 min",
+            ["m asst off", "av idle", "Turned off", None, 2, "Turn it on in Settings"]])
+        css = (ROOT / "app.css").read_text()  # a long name ends in an ellipsis at the card's edge, in the turned-off card too (same rules)
+        self.assertRegex(css, r"#tree a\.m\.asst \.a2 \{[^}]*min-width: 0; overflow: hidden;")
+        self.assertRegex(css, r"#tree a\.m\.asst \.nm \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;")
+        self.assertRegex(css, r"#tree a\.m\.asst small \{[^}]*overflow: hidden;")
         unknown = "spend unknown, messages held"
         self.assertEqual(held, ["cap", unknown, "spend cap reached", "spend cap reached", unknown, "idle"])
         self.assertEqual(elsewhere, [False, False, False, "page"])  # current only on its lead's chat
         self.assertEqual(names, [["Assistant", "you"], ["lead", "you"]])  # its lead goes by the row's name, nobody else's does
         self.assertEqual(shown, ["asst", "favs", "a"])  # pinned above everything, and nowhere else though starred
         self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
-        self.assertEqual(awake, [False, "av", ["4 min"]])
+        self.assertEqual(awake, [False, "av", "Working, 4 min"])
         # no assistant: the slot offers to make one; a turned-off one is a link to its tab; two presses make one team and open its chat
         self.assertEqual((loading, without, archived), ([], ["asst-setup", "a"], ["off"]))
         self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead", True])  # same focus key as the row

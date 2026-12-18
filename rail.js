@@ -186,13 +186,14 @@ function teamRows(t) {
     t.unreadable ? null : h("a", { class: "act", href: `#/teams/${t.id}/hire`, "data-k": `h:${t.id}` }, "+ Hire"),
     ...fold("x", firedOpen, "Fired", fired)];
 }
-// The assistant's own row, above folders and teams: Pip is awake while its lead works.
+// The assistant's own card, above folders and teams: Pip (awake while its lead works or it needs you) and its state in words.
 function asstRow(t) {
   const lead = t.members.find(m => m.name === "lead"), awake = lead?.state === "working", mark = attn([t]);
-  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${awake ? "" : "not "}working`,
+  const words = mark ? "Needs you" : awake ? `Working${lead.since ? `, ${span(lead.since.ts)}` : ""}` : "Personal assistant";
+  return h("a", { class: mark ? "m asst un" : "m asst", href: `#/teams/${t.id}/chat/lead`, "data-k": `t:${t.id}`, title: `${asstName(t)}: ${words}`,
     "aria-current": view === "team" && team === t.id && tab === "chat" && current === "lead" ? "page" : false },
-    pipArt(awake ? "av" : "av idle"), el("span", "nm", asstName(t)), mark, t.members.some(m => openBlocks(t, m).length) && bdot(),
-    el("span", "n", awake && lead.since ? span(lead.since.ts) : ""));
+    pipArt(awake || mark ? "av" : "av idle"), h("span", { class: "a2" }, el("span", "nm", asstName(t)), h("small", null, !mark && awake && el("span", "st working", ""), words)),
+    mark, t.members.some(m => openBlocks(t, m).length) && bdot());
 }
 // One team per press: a poll redraws the button while the request is out. The id the name gives (ASSISTANT) is what hands its lead the assistant's rules.
 let settingUp = false;
@@ -209,7 +210,7 @@ async function setupAssistant() {
 // ("<name> is off") while it is turned off.
 function asstSlot(all) {
   const t = all.find(isAssistant), off = all.find(x => x.id === ASSISTANT && x.archived);
-  const top = t ? asstRow(t) : off ? h("a", { class: "m asst off", href: "#/settings/assistant", "data-k": `t:${ASSISTANT}`, title: "Turn it on in Settings" }, pipArt("av idle"), el("span", "nm", `${asstName(off)} is off`))
+  const top = t ? asstRow(t) : off ? h("a", { class: "m asst off", href: "#/settings/assistant", "data-k": `t:${ASSISTANT}`, title: "Turn it on in Settings" }, pipArt("av idle"), h("span", { class: "a2" }, el("span", "nm", asstName(off)), el("small", "", "Turned off")))
     : over && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
   return top ? [top] : [];
 }
