@@ -1416,6 +1416,19 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   $("msg").value = "other"; formSubmit(); await flush(); $("msg").value = "third yes"; formSubmit(); await flush(); o.push("via" in last());  // another send between: typed
   SRV.sayFail = true; $("msg").value = "typed and failed"; formSubmit(); await flush(); SRV.sayFail = false; formSubmit(); await flush(); o.push("via" in last());  // a typed one stays typed
   team = "t"; out.spokenVia = o;
+  // the mark stays with its draft: clearing the box and typing the same words is typed (edited() is what the box's input event calls);
+  // a send in another chat leaves an untouched failed dictation's mark alone, and an edit there drops only that chat's
+  const p = [];
+  await fresh(); team = "assistant"; draftKey = "assistant/lead";
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("go ahead"); SRV.sayFail = false;
+  $("msg").value = ""; spokenEdited(); $("msg").value = "go ahead"; spokenEdited(); formSubmit(); await flush(); p.push("via" in SRV.says.at(-1));
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("second"); SRV.sayFail = false;
+  draftKey = "t/lead"; team = "t"; $("msg").value = "other chat"; formSubmit(); await flush();                  // another chat's send
+  draftKey = "assistant/lead"; team = "assistant"; $("msg").value = "second"; spokenEdited(); formSubmit(); await flush(); p.push(SRV.says.at(-1).via);
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("third"); SRV.sayFail = false;
+  draftKey = "t/lead"; $("msg").value = "x"; spokenEdited(); draftKey = "assistant/lead";                              // an edit of another draft
+  $("msg").value = "third"; spokenEdited(); formSubmit(); await flush(); p.push(SRV.says.at(-1).via);
+  out.spokenDraft = p; team = "t"; draftKey = "t/lead";
 }
 // a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
 {
@@ -1470,6 +1483,7 @@ console.log(JSON.stringify(out));
         res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, env={**os.environ,
             "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        self.assertRegex(chat, r'\$\("msg"\)\.oninput = \(\) => \{\n  spokenEdited\(\);')  # the box's real input event ends a failed dictation's mark
         self.assertEqual(json.loads(res.stdout), {"matrix": {"spoken-summaries:": [None, None, None, False, 0], "spoken-summaries:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "spoken-summaries:voice-input": [True, False, None, False, 2], "spoken-summaries:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5], "voice-input:": [None, None, None, False, 0], "voice-input:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "voice-input:voice-input": [True, False, None, False, 2], "voice-input:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5]},
             "noRecognition": [False, False, "♪Read aloud: Off", False],
             "noSpeech": [True, False, None, False],
@@ -1477,7 +1491,7 @@ console.log(JSON.stringify(out));
             "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
             "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
             "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
-            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input", ["yes go ahead", 0], [1, "voice-input", ""], [2, False], [3, False], False, False]})
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input", ["yes go ahead", 0], [1, "voice-input", ""], [2, False], [3, False], False, False], "spokenDraft": [False, "voice-input", "voice-input"]})
 
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on

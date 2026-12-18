@@ -23,7 +23,7 @@ function swapDraft(key) {
 
 // Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).
 function dropDraft(key) {
-  drafts.delete(key);
+  drafts.delete(key); retrySpoken.delete(key);
   if (key === draftKey) { $("msg").value = ""; pending = []; showChips(); }
 }
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
@@ -45,7 +45,9 @@ async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", s
 }
 
 let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
-let retrySpoken = null;  // a spoken send that failed: {key, text, by}; sent again unchanged by hand, it is still spoken. Any other send ends it
+const retrySpoken = new Map();  // draft key -> {text, by} of a spoken send that failed: sent again unchanged by hand, it is still spoken. Any edit or other send of that draft ends it
+// the draft's text changed (by hand): its failed spoken send is no longer what the box holds
+function spokenEdited() { const r = retrySpoken.get(draftKey); if (r && r.text !== $("msg").value.trim()) retrySpoken.delete(draftKey); }
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -57,9 +59,9 @@ $("say").onsubmit = guard(async ev => {
 async function sendMessage() {
   const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
-  const retry = retrySpoken; retrySpoken = null;
-  const spoken = spokenBy || (retry?.key === key && retry.text === text ? retry.by : null);
-  const failed = e => { if (spoken) retrySpoken = { key, text: typed.trim(), by: spoken }; return e; };
+  const retry = retrySpoken.get(key); retrySpoken.delete(key);
+  const spoken = spokenBy || (retry?.text === text ? retry.by : null);
+  const failed = e => { if (spoken) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
@@ -334,7 +336,7 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 $("msg").oninput = () => {
-  plugEmit("typed");
+  spokenEdited(); plugEmit("typed");
   cmdPick = 0; showCmds(); fit();
   const at = `${team}/${current}`;  // a new member's list comes with its first turn; a late answer shows only where it was asked
   if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(() => { if (document.activeElement === $("msg") && at === `${team}/${current}`) showCmds(); });
