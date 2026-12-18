@@ -76,7 +76,7 @@ TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics
 LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
              "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
              "Answer within about a minute, or say what you have and offer to give the rest to a lead.]")
-# Added by code to every message said aloud to the personal assistant (Talk's, or the chat's mic or Conversation): the queue line's `via`
+# Added by code to every message said aloud to the personal assistant (Talk's, or the chat's mic): the queue line's `via`
 # is one of SPOKEN_VIA, set when it was queued, so it doesn't depend on the plugin being on as the turn begins, whatever the phrase says. Its start is Talk's mark (TALK_MARK).
 SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk (or dictated), passed on as heard, so it may be misheard: where it looks wrong, unclear or "
                "cut off, ask before acting.]")

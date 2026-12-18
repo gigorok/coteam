@@ -46,7 +46,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   look" and passes it on, never its own words for it. The assistant answers as it does to what you type.
 - After hearing nothing twice the mic goes off; the assistant's answers are still told. **Listen** turns it on again.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
-- The chat's own mic or Conversation button pauses Talk. Opening Talk in another window takes it over.
+- The chat's own mic button pauses Talk. Opening Talk in another window takes it over.
 - Only **End Talk** ends it: the window closes and the talk is forgotten.
 
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.

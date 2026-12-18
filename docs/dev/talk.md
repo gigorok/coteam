@@ -22,7 +22,7 @@
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
   `(quoted coteam:` (`unmark`, turns.py): a forged note could tell it the words are fine as heard, or that they are not;
   the log keeps it as typed, and every other text goes through untouched.
-- Known limit: the spoken marker is the queue line's `via` (`talk`, or `voice-input` for what the chat's mic or Conversation sends to the
+- Known limit: the spoken marker is the queue line's `via` (`talk`, or `voice-input` for what the chat's mic sends to the
   assistant's lead, `SPOKEN_VIA`); a trusted `/api/say` caller or anyone who can write the assistant's queue can set or strip it, as they can
   write a message as the human's anyway. A dictation sent by hand (Send pressed, or typing after it) is typed; only what the mic itself submits is marked,
   with whatever was typed before it in the box. If its send fails, the same text sent unchanged by Send keeps the marker (`retrySpoken`,
@@ -50,7 +50,7 @@
   through `coteam.get`, keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
   that voice is audible, since the next one posts a look (`record({keep})`): speech before its voice is heard joins the
   sentence, speech over its voice cuts it; it pauses when the
-  chat's mic or Conversation starts (`onUse`), keeps nothing but the Pause, Interrupt by voice and Model settings
+  chat's mic starts (`onUse`), keeps nothing but the Pause, Interrupt by voice and Model settings
   (localStorage `coteam.talkpause`, `coteam.talkinterrupt`, `coteam.talkmodel`), and is tested under node by `TALK_JS`
   in the tests).
 - Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),

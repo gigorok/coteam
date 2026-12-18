@@ -1006,7 +1006,7 @@ process.exit(0);
         say("/compact", via="talk")  # a spoken message is never a command, and has its note
         say("/clear", via="voice-input")
         say("/compact")  # a typed one still is, and takes no note
-        say("from the chat's mic", via="voice-input")  # said into the chat's mic or Conversation: the same note
+        say("from the chat's mic", via="voice-input")  # said into the chat's mic: the same note
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)  # switched off while its request was on its way: the mark stays
         say("late from talk", via="talk")
         say("from a plugin that is off", via="telegram")  # any other mark is dropped with its plugin

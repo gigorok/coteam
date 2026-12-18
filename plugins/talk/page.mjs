@@ -195,7 +195,7 @@ export default function (coteam) {
   }
   const needs = (s, what) => pause(s, `Talk needs the ${what} plugin: switch it on on the Plugins page.`, true);
   function chatTook(s) { pause(s, "The chat is using the microphone. Press Listen to go on with Talk.", false, true); s.chat = true; }
-  // never beside the chat's mic or Conversation
+  // never beside the chat's mic
   function watch(mic) {
     if (mic && mic !== watched) { watched = mic; mic.onUse?.(() => { if (cur && !cur.none) chatTook(cur); }); }
   }
@@ -352,7 +352,7 @@ export default function (coteam) {
         if (!talk || s.chat) { await sleep(300); continue; }
         const item = await call("next", { talk }, s.ctl.signal);
         if (live(s) && s.id === id) { s.looking = item.looking; if (item.unsaved && s.unsaved !== talk) { line("sys", "", item.unsaved); s.unsaved = talk; } draw(); }  // at once, though the item may wait; unsaved: once a talk
-        // not over the chat's conversation, and not before its number says whether it is cut short
+        // not while the chat's mic is on, and not before its number says whether it is cut short
         // nor while the person goes on speaking: what they add may replace the answer
         while (live(s) && s.id === id && (s.chat || s.said && (s.rec?.spoken || s.parts.length) || unnumbered(s, item))) await sleep(300);
         bad = 0;

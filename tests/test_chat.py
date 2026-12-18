@@ -39,7 +39,7 @@ return out;""")
                                "answer,answer,answer", None, "answer,answer,answer,draft", "bob", "t/bob", "answer,answer,answer", None])
 
     def test_page_chat_a_send_that_fails_before_posting_still_says_sent(self):
-        # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input ends a conversation on it)
+        # files over 25 MB or one that can't be read: no `send` comes, so the plugins get `sent` with ok: false and the fields of any other (voice input stops the mic on it)
         out, emitted, posted = self.page("""
 let posted = 0; const emitted = [], out = [];
 plugEmit = (ev, info) => { if (ev === "sent") emitted.push([ev, info]); };

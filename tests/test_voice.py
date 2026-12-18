@@ -165,12 +165,11 @@ const out = {};
   t.sw().click(); await flush();
   assert.equal(api.on(), true); assert.equal(t.sw().text(), "♪Read aloud: On"); assert.equal(localStorage.getItem("coteam.voiceon"), "1");
   assert.deepEqual(t.feeds, [null]); assert.equal(locks.holder !== null, true);
-  const quiet = []; api.onQuiet(() => quiet.push(1));
   await t.fire("tick"); assert.deepEqual(t.feeds, [null, 2]);
   assert.equal(synth.spoken[0].text, "Web, Lead. One."); assert.equal(t.stop().text(), "Stop voice"); assert.equal(api.busy(), true);
   t.chat.shown = true;
   synth.spoken[0].onend(); await flush();
-  assert.deepEqual(quiet, [1]); assert.equal(api.busy(), false); assert.equal(t.stop(), null);
+  assert.equal(api.busy(), false); assert.equal(t.stop(), null);
   await t.fire("tick"); assert.equal(synth.spoken[1].text, "Two.");  // the open chat in view: no name
   t.chat.shown = false; t.chat.member = "other";
   out.send_on = t.handlers.send[0]();
@@ -181,20 +180,6 @@ const out = {};
   assert.deepEqual(t.handlers.send[0](), { lang: "ru-RU", gender: "m" });
   const u = setup({}); await u.start(); assert.deepEqual(u.handlers.send[0](), { lang: "", gender: "" });
   const v = setup({ voice: "Some Browser Voice", lang: "en-GB" }); await v.start(); assert.deepEqual(v.handlers.send[0](), { lang: "en-GB", gender: "" });
-}
-// two windows: another one steals the lock (a conversation starting there): this one stops at once, then waits to take over from "now"
-{
-  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
-  t.feedFn = feedOf([item("One."), item("Two.")]); await t.fire("tick");
-  assert.equal(synth.spoken.length, 1); assert.equal(api.busy(), true);
-  let release; const other = navigator.locks.request("coteam-voice", { steal: true }, () => new Promise(r => { release = r; }));
-  await flush();
-  assert.deepEqual(stopped, [1]); assert.equal(api.busy(), false); assert.equal(synth.cancelled, 1); assert.equal(locks.waiting.length, 1);
-  await t.fire("tick"); assert.deepEqual(t.feeds, [null, 1]);  // not holding it: no read
-  synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 1);
-  api.start(); await flush();  // start(true) takes it back from the other window, in place of the request that waited
-  assert.equal(locks.holder !== null, true); assert.equal(locks.waiting.length, 0); assert.deepEqual(stopped, [1]); assert.deepEqual(t.feeds, [null, 1, null]);
-  other.catch(() => {}); release();  // the other window lost it in its turn
 }
 // a read that never answers is given up after 12 s and asked again from the same cursor
 {
@@ -297,53 +282,13 @@ for (const stuck of ["speaking", "pending"]) {
 }
 // a mic that records: nothing starts; it ends, the next is read
 {
-  const t = setup({}); const api = await t.start(); const quiet = [];
+  const t = setup({}); const api = await t.start();
   api.hold(true); t.feedFn = feedOf([item("Wait.")]); await t.fire("tick");
   assert.equal(synth.spoken.length, 0); assert.equal(api.busy(), true);
-  api.onQuiet(() => quiet.push(1)); api.hold(false); assert.equal(synth.spoken.length, 1);
+  api.hold(false); assert.equal(synth.spoken.length, 1);
   // hush: this one only, the rest waits for the hold
   const u = setup({}); const apiU = await u.start(); u.feedFn = feedOf([item("X."), item("Y.")]); await u.fire("tick");
   apiU.hold(true); apiU.hush(); assert.equal(synth.spoken.length, 1); assert.equal(apiU.busy(), true); apiU.hold(false); assert.equal(synth.spoken.length, 2);
-}
-// read(): a read that began after the call, also when one was in flight
-{
-  const t = setup({}); const api = await t.start(); let go, n = 0;
-  t.feedFn = after => ++n === 1 ? new Promise(r => { go = r; }) : Promise.resolve({ next: 7, items: [item("New.")] });
-  await t.fire("tick");  // the first one is in flight (n=1)
-  let done = false; const r = api.read().then(() => { done = true; }); await flush();
-  assert.equal(done, false); go({ next: 2, items: [] }); await r; assert.equal(done, true); assert.equal(n, 2); assert.equal(synth.spoken[0].text, "Web, Lead. New.");
-}
-// read() says whether the answer is known: true only when a read that began after the call succeeded here; false (never a rejection) otherwise
-{
-  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Yes.")]);
-  assert.equal(await api.read(), true); assert.equal(synth.spoken[0].text, "Web, Lead. Yes.");  // what it brought is on its way to being read
-  t.feedFn = async () => { throw new Error("feed down"); };
-  assert.equal(await api.read(), false); assert.deepEqual(t.errs, ["feed down"]);  // the failure shows as before
-  assert.equal(t.err, "feed down"); assert.equal(t.guarded, 0);  // shown as a poll's error (no guard: it would stay and scroll)
-  t.feedFn = feedOf([]); assert.equal(await api.read(), true); assert.equal(t.err, "");  // the next good read clears it
-  await t.fire("tick"); await flush(); assert.equal(t.err, "");
-  t.feedFn = async () => { throw new Error("feed down"); }; await t.fire("tick"); await flush(); assert.equal(t.err, "feed down"); t.feedFn = feedOf([]); await t.fire("tick"); await flush(); assert.equal(t.err, "");  // the tick's own failure clears the same way
-  t.errs.length = 0; t.feedFn = () => new Promise(() => {});
-  const hung = api.read(); await adv(13000); assert.equal(await hung, false); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);  // the timeout too
-}
-{
-  const t = setup({ on: false }); const api = await t.start();  // off: nothing asked
-  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []);
-  const s = setup({ speech: false }); assert.equal(await (await s.start()).read(), false);  // nothing can be read here
-}
-{
-  const t = setup({}); const api = await t.start(); t.feeds.length = 0;
-  let release; const other = navigator.locks.request("coteam-voice", { steal: true }, () => new Promise(r => { release = r; })); await flush();
-  assert.equal(await api.read(), false); assert.deepEqual(t.feeds, []); release(); await other;  // another window holds the lock: this one reads nothing
-}
-{
-  // a read in flight when it is switched off: false, and its failure (a timeout too) shows nothing
-  const t = setup({}); const api = await t.start(); t.feedFn = () => new Promise(() => {});
-  const r = api.read(); await flush(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
-  await adv(13000); assert.equal(await r, false); assert.deepEqual(t.errs, []);
-  const u = setup({}); const apiU = await u.start(); u.feedFn = async () => { await flush(); throw new Error("late"); };
-  const r2 = apiU.read(); localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
-  assert.equal(await r2, false); assert.deepEqual(u.errs, []);  // an error that comes after Off
 }
 // another window turns it off: the same as here
 {
@@ -661,9 +606,9 @@ const fresh = (win = {}, pre = {}) => {  // a new page: the module's function ag
   booting = true; try { return boot(coteam); } finally { booting = false; }
 };
 const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok, at: chat.at });
-const shown = () => [node("micbtn").hidden, node("talkbtn").hidden];
-const stub = (over = {}) => { const s = { log: [], quiet: [], stopped: [], isbusy: false, on: () => true, start() { s.log.push("start"); }, busy: () => s.isbusy, hush() { s.log.push("hush"); },
-  hold(v) { holds.push(v); }, read: async () => { s.log.push("read"); return true; }, lang: () => "uk-UA", gender: () => "", onQuiet(f) { s.quiet.push(f); }, onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
+const shown = () => [node("micbtn").hidden];
+const stub = (over = {}) => { const s = { log: [], stopped: [], isbusy: false, on: () => true, busy: () => s.isbusy, hush() { s.log.push("hush"); },
+  hold(v) { holds.push(v); }, lang: () => "uk-UA", gender: () => "", onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
 const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
 Rec.all = [];
 const synth = { getVoices: () => [{ lang: "en_GB" }, { lang: "fr-FR" }] };
@@ -679,7 +624,7 @@ const synth = { getVoices: () => [{ lang: "en_GB" }, { lang: "fr-FR" }] };
         return json.loads(res.stdout)
 
     def test_voice_input_buttons(self):
-        # the mic needs the browser's recognition or a Whisper that is set up and a microphone; Conversation also needs spoken-summaries
+        # the mic needs the browser's recognition or a Whisper that is set up and a microphone; spoken-summaries changes nothing about it
         out = self.voice_page(r"""
 const out = {};
 const cases = [["none", {}, false], ["rec", { SpeechRecognition: Rec }, false], ["rec+ss", { SpeechRecognition: Rec, speechSynthesis: synth }, true],
@@ -691,14 +636,7 @@ coteam.found.model = true; emit("settings"); out.shown.push(["model", ...shown()
 nav.mediaDevices = undefined; emit("settings"); out.shown.push(["nogum", ...shown()]);
 console.log(JSON.stringify(out));
 """)
-        self.assertEqual(out, {'shown': [['none', True, True],
-                   ['rec', False, True],
-                   ['rec+ss', False, False],
-                   ['whisper', False, True],
-                   ['wh+ss', False, False],
-                   ['nomodel', True, True],
-                   ['model', False, True],
-                   ['nogum', True, True]]})
+        self.assertEqual(out, {'shown': [['none', True], ['rec', False], ['rec+ss', False], ['whisper', False], ['wh+ss', False], ['nomodel', True], ['model', False], ['nogum', True]]})
 
     def test_voice_input_mic(self):
         # the language order, Escape, leaving, typing, a hand-sent message, the browser's local recognition and its errors
@@ -859,7 +797,7 @@ console.log(JSON.stringify(out));
          'off': ['Transcribing…', True, False, '', True, 'kept', None, False, 0, 'kept']})
 
     def test_voice_input_record_hooks(self):
-        # onTaken: the words are being written; onUse: the chat's mic or Conversation button is starting
+        # onTaken: the words are being written; onUse: the chat's mic button is starting
         out = self.voice_page(r"""
 const out = {}; let taken = 0, used = 0;
 let api = fresh({ MediaRecorder, speechSynthesis: synth }); mods["spoken-summaries"] = stub(); emit("plugins");
@@ -868,13 +806,12 @@ let r = api.record({ onTaken: () => taken++ }); await settle(); out.record = use
 run(0.2, 300); run(0, 2000); out.taken = taken; await recs.at(-1).done; await r;
 r = api.record({ onTaken: () => taken++ }).catch(e => e.name); await settle(); run(0, 8100); await recs.at(-1).done; await r; out.silence = taken;
 node("micbtn").onclick(); await settle(); out.mic = used; node("micbtn").onclick(); await settle(); out.stop = used;
-node("talkbtn").onclick(); await settle(); out.talk = used;
 api = fresh({ SpeechRecognition: Rec }); taken = 0;
 r = api.record({ onTaken: () => taken++ }); await settle();
 const c = Rec.all.at(-1); c.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: "hi" }], { isFinal: true })] }); c.onend(); await r; out.browser = taken;
 console.log(JSON.stringify(out));
 """)
-        self.assertEqual(out, {"record": 0, "taken": 1, "silence": 1, "mic": 1, "stop": 1, "talk": 2, "browser": 1})
+        self.assertEqual(out, {"record": 0, "taken": 1, "silence": 1, "mic": 1, "stop": 1, "browser": 1})
 
     def test_voice_input_record_keeps_the_mic_open(self):
         # record({keep}): one echo-cancelled stream for recording after recording, the next one while the last is written; speech begins only as
@@ -1112,117 +1049,61 @@ console.log(JSON.stringify(out));
             "drop": ["AbortError", "abort"], "unsupported": "NotSupportedError"})
 
     def test_voice_input_with_spoken_summaries(self):
-        # against a stub of spoken-summaries: either load order, a whole conversation, the voice still speaking, read() false before true, the other failing,
-        # going away, stopping or turning off
+        # against a stub of spoken-summaries: either load order, the mic alone, the other failing, going away, stopping or turning off
         out = self.voice_page(r"""
 const out = {};
-const pressed = id => node(id).attrs["aria-pressed"] === "true", micOn = () => pressed("micbtn"), talking = () => pressed("talkbtn");
-const talk = () => node("talkbtn").onclick(), lastRec = () => Rec.all.at(-1);
+const pressed = id => node(id).attrs["aria-pressed"] === "true", micOn = () => pressed("micbtn"), lastRec = () => Rec.all.at(-1), click = () => node("micbtn").onclick();
 const pair = async (win = { SpeechRecognition: Rec, speechSynthesis: synth }, over) => { await fresh(win); const s = mods["spoken-summaries"] = stub(over); emit("plugins"); holds.length = 0; return s; };
 const say = async text => { const r = lastRec(); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await settle(); };  // heard and sent
-const over = async (more = {}) => { Object.assign(chat, { busy: false, queued: 0, at: chat.at + 1 }, more); emit("members"); await settle(); };  // the members list again
-// load orders: the other came first, later, or never; its module is never asked while this one starts
+// load orders: the other came first, later, or never; its module is never asked while this one starts; the mic shows in each
 out.order = [];
-await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }, { "spoken-summaries": stub() }); out.order.push(shown()); emit("plugins"); out.order.push(shown());  // came first: shown once started
-await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); emit("plugins"); out.order.push(shown()); mods["spoken-summaries"] = stub(); emit("plugins"); out.order.push(shown());  // came later
-delete mods["spoken-summaries"]; emit("plugins"); out.order.push(shown());  // went away
-await fresh({ SpeechRecognition: Rec }); emit("plugins"); out.order.push(shown());  // no speech synthesis: no conversation
-// a whole conversation
-let s = await pair(); await talk();
-out.start = [talking(), micOn(), s.log.slice(), Rec.all.length];
-await say("hello"); out.sent = [micOn(), talking(), submits.slice(), s.log.slice()];
-sentOk(); await over({ busy: true }); out.busy = [Rec.all.length, s.log.at(-1)];  // working: nothing yet
-await over(); out.read = [s.log.slice(2), Rec.all.length, micOn()];  // over: the summary is read for, then the mic
-// the voice still speaks: the mic waits for it
-s = await pair(); await talk(); await say("one"); sentOk(); const n = Rec.all.length; s.isbusy = true; await over(); out.speaking = [Rec.all.length - n, s.log.at(-1)];
-s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.speaking.push(Rec.all.length - n, micOn(), talking());
-// a members list not newer than the send isn't believed; another member's chat doesn't count
-s = await pair(); await talk(); await say("two"); sentOk(); chat.busy = false; emit("members"); emit("tick"); await settle(); out.stale = [Rec.all.length, s.log.includes("read")];
-chat.at++; chat.queued = 1; emit("members"); await settle(); out.stale.push(s.log.includes("read")); chat.queued = 0; chat.at++; emit("tick"); await settle(); out.stale.push(s.log.includes("read"), micOn());
-// a send that fails ends it; a hand-sent message goes on; typing, Escape, the button and a silent mic end it
-s = await pair(); await talk(); await say("three"); sentOk(false); out.failedSend = [talking(), micOn()];
-s = await pair(); await talk(); box = "by hand"; coteam.submit(); out.manual = [micOn(), talking(), submits.at(-1)]; sentOk(); await over(); out.manual.push(s.log.includes("read"), micOn());
-s = await pair(); await talk(); box = "x"; emit("typed"); out.typed = [talking(), micOn()];
-s = await pair(); await talk(); out.esc = [(keydown({ key: "Escape", preventDefault() {} }), talking()), micOn(), s.log.at(-1)];
-s = await pair(); await talk(); await talk(); out.button = [talking(), micOn(), s.log.at(-1)];
-s = await pair(); await talk(); await say(""); out.silent = [talking(), micOn(), submits.length];
-s = await pair(); await talk(); emit("leave"); out.leave = [talking(), micOn()];
-// the other fails: a throw is "not there"
-s = await pair(undefined, { start() { throw new Error("no voice") } }); await talk(); await settle(); out.failStart = [talking(), micOn(), errNode.textContent];
-s = await pair(undefined, { read: async () => { throw new Error("no feed"); } }); await talk(); await say("four"); sentOk(); await over(); out.failRead = [talking(), micOn()];
-s = await pair(undefined, { busy: () => { throw new Error("broken"); } }); await talk(); await say("five"); sentOk(); await over(); out.failBusy = [talking(), micOn()];
-s = await pair(undefined, { hold() { throw new Error("broken"); } }); await click_(); async function click_() { await node("micbtn").onclick(); } out.failHold = [micOn(), talking()]; await node("micbtn").onclick();
-// it goes away, stops (Stop voice, Read aloud off, another window), or is turned off while a conversation is on
-s = await pair(); await talk(); delete mods["spoken-summaries"]; emit("plugins"); out.gone = [talking(), node("talkbtn").hidden, micOn()];
-s = await pair(); await talk(); s.stopped.forEach(f => f()); out.stopped = [talking(), micOn(), s.stopped.length, s.quiet.length];
-s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await talk(); await settle(); holds.length = 0; box = "kept"; emit("off");
-out.off = [micOn(), talking(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
-// read() is false twice, then true: one read a tick, the mic stays closed until the true and until nothing is read, then opens once
-let reads = 0; s = await pair(undefined, { read: async () => { s.log.push("read"); return ++reads > 2; } }); await talk(); await say("six"); sentOk(); const m = Rec.all.length; await over();
-out.reads = [reads, Rec.all.length - m]; emit("members"); emit("members"); await settle(); out.reads.push(reads, Rec.all.length - m);  // a members list isn't a tick
-emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = true; emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m, micOn());
-emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m); s.isbusy = false; s.quiet.forEach(f => f()); await settle(); out.reads.push(reads, Rec.all.length - m, micOn(), talking());
-emit("tick"); await settle(); out.reads.push(reads, Rec.all.length - m);
-// a Cmd+K message to another member is none of this conversation's: it goes on, and the mic reopens; the same failing; the same while the mic dictates
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }, { "spoken-summaries": stub() }); out.order.push(shown()); emit("plugins"); out.order.push(shown());
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); emit("plugins"); out.order.push(shown()); mods["spoken-summaries"] = stub(); emit("plugins"); out.order.push(shown());
+delete mods["spoken-summaries"]; emit("plugins"); out.order.push(shown());
+// the mic listens, hushes what is read, holds it, and sends what is heard
+let s = await pair(); await click();
+out.start = [micOn(), s.log.slice(), Rec.all.length, holds.slice()];
+await say("hello"); out.sent = [micOn(), submits.slice(), holds.slice()];
+// typing, Escape, the button, a silent mic and leaving end it
+s = await pair(); await click(); box = "x"; emit("typed"); out.typed = [micOn()];
+s = await pair(); await click(); keydown({ key: "Escape", preventDefault() {} }); out.esc = [micOn(), s.log.at(-1), holds.slice()];
+s = await pair(); await click(); await click(); out.button = [micOn(), s.log.at(-1)];
+s = await pair(); await click(); await say(""); out.silent = [micOn(), submits.length];
+s = await pair(); await click(); emit("leave"); out.leave = [micOn()];
+// a send by hand while it listens stops it, and the box goes as it is
+s = await pair(); await click(); box = "by hand"; coteam.submit(); out.manual = [micOn(), submits.at(-1)]; sentOk();
+// the other fails: a throw is "not there", the mic works alone
+s = await pair(undefined, { hush() { throw new Error("broken"); } }); await click(); out.failHush = [micOn()]; await click();
+s = await pair(undefined, { hold() { throw new Error("broken"); } }); await click(); out.failHold = [micOn()]; await click();
+// it goes away, stops (Stop voice, Read aloud off, another window), or is turned off while the mic listens
+s = await pair(); await click(); delete mods["spoken-summaries"]; emit("plugins"); out.gone = [micOn()];
+s = await pair(); await click(); s.stopped.forEach(f => f()); out.stopped = [micOn(), s.stopped.length];
+s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await click(); await settle(); holds.length = 0; box = "kept"; emit("off");
+out.off = [micOn(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
+// a Cmd+K message to another member is none of the mic's: it stays open, also when that send fails
 const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", fixed: false, text: "to dev", ...more });
-s = await pair(); await talk(); await say("seven"); sentOk(); emit("send", other()); await over({ busy: true }); const n7 = Rec.all.length; out.cmdk = [talking(), micOn()];
-emit("sent", { ...other(), ok: true, at: chat.at }); await over(); out.cmdk.push(talking(), s.log.includes("read"), Rec.all.length - n7, micOn());
-s = await pair(); await talk(); await say("eight"); sentOk(); emit("send", other()); emit("sent", { ...other(), ok: false, at: chat.at }); await over(); out.cmdkFail = [talking(), s.log.includes("read"), micOn()];
-s = await pair(); await talk(); emit("send", other()); out.cmdkMic = [talking(), micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false, at: chat.at }); out.cmdkMic.push(talking(), micOn());
-await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); emit("send", other()); out.cmdkMic.push(micOn()); emit("sent", { ...other(), ok: true, at: 1 }); out.cmdkMic.push(micOn());
+await fresh({ SpeechRecognition: Rec }); await click(); emit("send", other()); out.cmdk = [micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false, at: chat.at }); out.cmdk.push(micOn());
 // a form send of this chat stops the mic and holds it off until its `sent`, even when the human has gone to another chat meanwhile
-await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
-await node("micbtn").onclick(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await node("micbtn").onclick(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await node("micbtn").onclick();
-// two sends on their way: each `sent` stamps only its own, the answer waited for is the last one's
-s = await pair(); await talk(); await say("nine"); const A = { ...sentLog[0] }; emit("send", other({ member: "lead", text: "b" })); const B = other({ member: "lead", text: "b" });
-emit("sent", { ...B, ok: true, at: 5 }); emit("sent", { ...A, ok: true, at: 2 }); chat.busy = false; chat.at = 3; emit("members"); await settle(); out.overlap = [s.log.includes("read")];
-chat.at = 6; emit("members"); await settle(); out.overlap.push(s.log.includes("read"), talking());
-// a send that fails before it is posted (files over 25 MB): no `send` came, `sent` ends the conversation
-s = await pair(); await talk(); await say("ten"); sentOk(false, 0); s = await pair(); await talk(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB", at: 1 }); out.early = [talking(), micOn()];
-// Spoken summaries that comes while the mic records is told to hold; Escape or the button with the mic off tells it to stop holding
-await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await node("micbtn").onclick(); s = mods["spoken-summaries"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
-s = await pair(); await talk(); await say("eleven"); sentOk(); holds.length = 0; keydown({ key: "Escape", preventDefault() {} }); out.escHold = [talking(), micOn(), s.log.at(-1), holds.slice()];
-s = await pair(); await talk(); await say("twelve"); sentOk(); holds.length = 0; await talk(); out.buttonHold = [talking(), s.log.at(-1), holds.slice()];
+await fresh({ SpeechRecognition: Rec }); await click(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
+await click(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await click(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await click();
+// a send that fails before it is posted (files over 25 MB): no `send` came, `sent` stops the mic
+await fresh({ SpeechRecognition: Rec }); await click(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB", at: 1 }); out.early = [micOn()];
+// Spoken summaries that comes while the mic records is told to hold
+await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await click(); s = mods["spoken-summaries"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
 // off: the audio context is closed, and a close that throws is no matter
-s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; emit("off"); out.closed = [closed.n];
-s = await pair({ MediaRecorder, speechSynthesis: synth }); await node("micbtn").onclick(); await settle(); closed.n = 0; closed.throws = true; emit("off"); out.closed.push(closed.n); closed.throws = false;
-// the mic alone: nothing of the other is needed, and a stale handler of an old page does nothing
-await fresh({ SpeechRecognition: Rec }); await node("micbtn").onclick(); await say("alone"); out.alone = [submits.slice(), talking(), node("talkbtn").hidden];
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await click(); await settle(); closed.n = 0; emit("off"); out.closed = [closed.n];
+s = await pair({ MediaRecorder, speechSynthesis: synth }); await click(); await settle(); closed.n = 0; closed.throws = true; emit("off"); out.closed.push(closed.n); closed.throws = false;
+// the mic alone: nothing of the other is needed
+await fresh({ SpeechRecognition: Rec }); await click(); await say("alone"); out.alone = [submits.slice()];
 console.log(JSON.stringify(out));
 """)
-        self.assertEqual(out, {'order': [[False, True], [False, False], [False, True], [False, False], [False, True], [False, True]],
-         'start': [True, True, ['hush', 'start'], 1],
-         'sent': [False, True, ['hello'], ['hush', 'start']],
-         'busy': [1, 'start'],
-         'read': [['read', 'hush'], 2, True],
-         'speaking': [0, 'read', 1, True, True],
-         'stale': [5, False, False, True, True],
-         'failedSend': [False, False],
-         'manual': [False, True, 'by hand', True, True],
-         'typed': [False, False],
-         'esc': [False, False, 'hush'],
-         'button': [False, False, 'hush'],
-         'silent': [False, False, 0],
-         'leave': [False, False],
-         'failStart': [False, False, 'no voice'],
-         'failRead': [False, False],
-         'failBusy': [False, False],
-         'failHold': [True, False],
-         'gone': [False, True, True],
-         'stopped': [False, False, 1, 1],
-         'off': [False, False, [False], '', True],
-         'reads': [1, 0, 1, 0, 2, 0, 3, 0, False, 3, 0, 3, 1, True, True, 3, 1],
-         'cmdk': [True, False, True, True, 1, True],
-         'cmdkFail': [True, True, True],
-         'cmdkMic': [True, True, ['start'], True, True, True, True],
-         'posting': [0, False, 1, True],
-         'overlap': [False, True, True],
-         'early': [False, False],
-         'hold': [True],
-         'escHold': [False, False, 'hush', [False]],
-         'buttonHold': [False, 'hush', [False]],
-         'closed': [1, 1],
-         'alone': [['alone'], False, True]})
+        self.assertEqual(out, {
+            'order': [[False]] * 5,  # the mic is there whichever came first, or the other never
+            'start': [True, ['hush'], 1, [True]], 'sent': [False, ['hello'], [True, False]],
+            'typed': [False], 'esc': [False, 'hush', [True, False, False]], 'button': [False, 'hush'], 'silent': [False, 0], 'leave': [False],
+            'manual': [False, 'by hand'], 'failHush': [True], 'failHold': [True],
+            'gone': [True], 'stopped': [False, 1], 'off': [False, [False], '', True],
+            'cmdk': [True, ['start'], True], 'posting': [0, False, 1, True], 'early': [False], 'hold': [True], 'closed': [1, 1], 'alone': [['alone']]})
 
     PAIR_HEAD = r"""
 import assert from "node:assert/strict";
@@ -1330,63 +1211,29 @@ async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = t
   members = [{ name: "lead", display: "Lead", busy: false, queued: 0 }]; current = "lead"; memSeq = memAt = 1; errs.length = 0;
   await plugLoad(); await flush();
 }
-const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn"), talk = () => byId("talkbtn");
-const pressed = n => n?.props["aria-pressed"] === "true", micOn = () => pressed(mic()), talking = () => pressed(talk());
+const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn");
+const pressed = n => n?.props["aria-pressed"] === "true", micOn = () => pressed(mic());
 const barBtn = k => plug.bar.querySelector(`[data-voice="${k}"]`);
-const shown = () => [mic() ? !mic().hidden : null, talk() ? !talk().hidden : null, barBtn("switch")?.text() ?? null, !!barBtn("hush")];
+const shown = () => [mic() ? !mic().hidden : null, barBtn("switch")?.text() ?? null, !!barBtn("hush")];
 const turn = async (m = {}) => { Object.assign(members[0], m); memAt = ++memSeq; plugEmit("members"); await flush(); };  // a members list, asked for after everything before
 const tick = async () => { plugEmit("tick"); await flush(); };
 const summary = (text, more = {}) => SRV.feed.push({ id: SRV.feed.length + 1, ts: "t", kind: "cut", team: "t", team_name: "Web", member: "lead", display: "Lead", topic: "", turn: null, text, ...more });
 const heard = async text => { const r = Rec.all.at(-1); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await flush(); };
 const spoken = () => synth.spoken.map(u => u.text);
 const out = {};
-// which buttons show, both load orders, all four combinations, and a browser without recognition or speech
+// the mic button and Read aloud, both load orders, all four combinations, and a browser without recognition or speech
 out.matrix = {};
 for (const order of [[SS, VI], [VI, SS]]) for (const on of [[], [SS], [VI], [SS, VI]]) {
   await fresh({ order, on }); out.matrix[order[0] + ":" + on.join("+")] = [...shown(), SRV.requests.filter(u => u !== "/api/plugins").length];
 }
 await fresh({ recog: false }); out.noRecognition = shown();
 await fresh({ speech: false }); out.noSpeech = shown();
-await fresh({ hold: SS }); out.slowSS = [shown()]; slow.release(); await flush(); out.slowSS.push(shown());  // spoken summaries starts after voice input: Conversation appears with it
-// the whole conversation, either load order: click, words heard, sent, turn ends, read() true, the summary read, then the mic once
-const conv = async order => {
-  await fresh({ order }); const o = {};
-  await talk().click(); await flush();
-  o.start = [talking(), micOn(), Rec.all.length, barBtn("switch").text()];
-  await heard("hello there");
-  o.sent = [[...sent], SRV.says.map(s => s.plugins), micOn(), talking(), Rec.all.length];  // the send carries what spoken summaries asks for
-  await turn({ busy: true }); summary("All done."); await turn({ busy: true }); o.working = [Rec.all.length, spoken()];
-  await turn({ busy: false }); o.over = [spoken(), Rec.all.length, micOn(), !!barBtn("hush")];  // read() true brought it: it is being read, the mic waits
-  await tick(); o.reading = [spoken(), Rec.all.length];
-  synth.spoken[0].onend(); await flush(); o.read = [Rec.all.length, micOn(), talking(), !!barBtn("hush"), Rec.all.at(-1).log];
-  await tick(); await turn(); o.once = [Rec.all.length, spoken().length];
-  return o;
-};
-out.conv = [await conv([SS, VI]), await conv([VI, SS])];
-const begin = async more => { await fresh(more); await talk().click(); await flush(); };
-// read() false first (a failed feed read), then true on a later tick, not on a members list
-{
-  await begin(); await heard("go"); await turn({ busy: true }); summary("Late one."); SRV.feedFail = 1;
-  const o = [];
-  await turn({ busy: false }); o.push([spoken(), Rec.all.length, micOn(), errs.length]);
-  await turn(); o.push([spoken(), Rec.all.length]);
-  await tick(); o.push([spoken(), Rec.all.length]);
-  synth.spoken[0].onend(); await flush(); o.push([Rec.all.length, micOn(), talking()]);
-  out.readFalse = o;
-}
-// each way of ending it, with the mic open (0), the answer awaited (1), the summary read (2); then the turn ends and no mic opens again
-const ends = { stopVoice: () => barBtn("hush").click(), readAloudOff: () => barBtn("switch").click(), settingsOff: () => plugSwitch(SS, false) };
+// each way of ending the dictation from Spoken summaries' side, with the mic open: the mic is let go
 out.ends = {};
-for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
-  if (name === "stopVoice" && at < 2) continue;  // the button shows only while something is read
-  await begin();
-  if (at > 0) { await heard("go"); await turn({ busy: true }); }
-  if (at > 1) { summary("Hear me."); await turn({ busy: false }); await tick(); }
-  const before = [Rec.all.length, spoken().length];
-  await end(); await flush();
-  const o = [talking(), micOn(), shown()];
-  summary("Next."); await turn({ busy: true }); await turn({ busy: false }); await tick(); await tick(); synth.spoken.at(-1)?.onend?.(); await flush();
-  out.ends[name + at] = [...o, Rec.all.length - before[0], spoken().length - before[1], talking(), micOn()];
+for (const [name, end] of Object.entries({ readAloudOff: () => barBtn("switch").click(), settingsOff: () => plugSwitch(SS, false) })) {
+  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush();
+  const open = micOn(); await end(); await flush();
+  out.ends[name] = [open, micOn(), shown()];
 }
 // a recording holds a summary that arrives, and it is read once the words are in
 {
@@ -1396,7 +1243,7 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   await heard("one more thing"); o.push(micOn(), [...sent], spoken());
   out.holds = o;
 }
-// what the mic or Conversation sends to the personal assistant's lead is marked as spoken (`via`); typed text, other chats and Cmd+K are not
+// what the mic sends to the personal assistant's lead is marked as spoken (`via`); typed text, other chats and Cmd+K are not
 {
   await fresh(); const o = [];
   team = "assistant"; await mic().click(); await flush(); await heard("yes go ahead"); o.push(SRV.says.at(-1).via);  // the mic's words, sent at once
@@ -1404,7 +1251,6 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   team = "t"; await mic().click(); await flush(); await heard("to a team"); o.push("via" in SRV.says.at(-1));  // another chat: unchanged
   team = "assistant"; current = "rita"; await mic().click(); await flush(); await heard("to its member"); o.push("via" in SRV.says.at(-1));  // only its lead
   current = "lead"; await postSay("palette", { name: "lead", text: "pick" }, "assistant"); o.push("via" in SRV.says.at(-1));
-  await talk().click(); await flush(); await heard("conversation"); o.push(SRV.says.at(-1).via);  // Conversation's too
   // a spoken send that failed stays in the box: sent again unchanged by hand it is still spoken; any edit of the text, or another send, drops that
   await fresh(); team = "assistant"; const n = () => SRV.says.length, last = () => SRV.says.at(-1);
   SRV.sayFail = true; await mic().click(); await flush(); await heard("yes go ahead"); SRV.sayFail = false;
@@ -1435,43 +1281,27 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   formSubmit(); await flush(); p.push("via" in SRV.says.at(-1));
   out.spokenDraft = p; team = "t"; draftKey = "t/lead";
 }
-// a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
+// a Cmd+K message to another member touches nothing of the mic: it stays open, and a failing one leaves it so
 {
-  await begin();
+  await fresh(); await mic().click(); await flush();
   await postSay("palette", { name: "other", text: "hi" }, "t");
-  const o = [talking(), micOn(), Rec.all.length, SRV.says.map(x => x.name)];
-  await heard("go"); await turn({ busy: true }); await postSay("palette", { name: "other", text: "again" }, "t");  // while the lead's answer is awaited
-  summary("All done."); await turn({ busy: false }); await tick(); synth.spoken[0].onend(); await flush();
-  out.cmdk = [o, [spoken(), Rec.all.length, micOn()]];
+  const o = [micOn(), Rec.all.length, SRV.says.map(x => x.name)];
+  SRV.sayFail = true; await postSay("palette", { name: "lead", text: "pick" }, "t").catch(() => {}); SRV.sayFail = false;
+  out.cmdk = [...o, micOn()];
 }
-// Escape and the Conversation button end it with the mic released and call hold(false): a summary that waited is read at once, without a tick
-for (const k of ["esc", "btn"]) {
-  await begin(); summary("While you talk."); await tick(); const o = [micOn(), spoken()];  // the mic holds it
-  if (k === "esc") keydown({ key: "Escape", preventDefault() {} }); else await talk().click();
-  await flush(); o.push(micOn(), talking(), spoken());
-  await turn({ busy: true }); await turn({ busy: false }); await tick(); o.push(Rec.all.length);  // and no mic opens after
-  out[k] = o;
-}
-// a choice or Cmd+K send to the open chat that fails while the mic listens ends the conversation and releases the mic
+// Escape with the mic open lets it go and calls hold(false): a summary that waited is read at once, without a tick
 {
-  await begin(); SRV.sayFail = true; await postSay("palette", { name: "lead", text: "pick" }, "t").catch(() => {}); SRV.sayFail = false;
-  out.failMic = [talking(), micOn()];
-}
-// the one being read is cut and the next that waited goes on at once (the mic was not recording: nothing else calls hold(false))
-{
-  await begin(); await heard("go"); await turn({ busy: true }); summary("First."); summary("Second."); await turn({ busy: false }); await tick();
-  const o = [spoken()]; keydown({ key: "Escape", preventDefault() {} }); await flush(); o.push(spoken(), talking());
-  out.escNext = o;
+  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush(); summary("While you talk."); await tick(); const o = [micOn(), spoken()];  // the mic holds it
+  keydown({ key: "Escape", preventDefault() {} }); await flush(); o.push(micOn(), spoken());
+  out.esc = o;
 }
 console.log(JSON.stringify(out));
 """
 
     def test_voice_plugins_together(self):
         # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (composer.js), in either
-        # load order, with the browser faked around them: which buttons show for each of the four on/off combinations, a whole conversation (click, words
-        # heard, sent with the summary's fields, the turn ends, read() true, the summary is read, the mic opens once and only after it was read), read()
-        # false before true, each way of ending a conversation (Stop voice, Read aloud off, spoken summaries turned off in Settings), a recording
-        # holding a summary that arrives
+        # load order, with the browser faked around them: the mic button and Read aloud for each of the four on/off combinations, the mic ending when Read aloud
+        # or spoken summaries is turned off, a recording holding a summary that arrives, the spoken mark on what the mic sends
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -1489,14 +1319,17 @@ console.log(JSON.stringify(out));
             "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
         self.assertRegex(chat, r'\$\("msg"\)\.oninput = \(\) => \{\n  spokenEdited\(\);')  # the box's real input event ends a failed dictation's mark
-        self.assertEqual(json.loads(res.stdout), {"matrix": {"spoken-summaries:": [None, None, None, False, 0], "spoken-summaries:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "spoken-summaries:voice-input": [True, False, None, False, 2], "spoken-summaries:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5], "voice-input:": [None, None, None, False, 0], "voice-input:spoken-summaries": [None, None, "♪Read aloud: Off", False, 3], "voice-input:voice-input": [True, False, None, False, 2], "voice-input:spoken-summaries+voice-input": [True, True, "♪Read aloud: Off", False, 5]},
-            "noRecognition": [False, False, "♪Read aloud: Off", False],
-            "noSpeech": [True, False, None, False],
-            "slowSS": [[True, False, None, False], [True, True, "♪Read aloud: Off", False]],
-            "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
-            "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
-            "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
-            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input", ["yes go ahead", 0], [1, "voice-input", ""], [2, False], [3, False], False, False], "spokenDraft": [False, "voice-input", "voice-input", False]})
+        self.assertEqual(json.loads(res.stdout), {
+            'matrix': {'spoken-summaries:': [None, None, False, 0], 'spoken-summaries:spoken-summaries': [None, '♪Read aloud: Off', False, 3], 'spoken-summaries:voice-input': [True, None, False, 2], 'spoken-summaries:spoken-summaries+voice-input': [True, '♪Read aloud: Off', False, 5], 'voice-input:': [None, None, False, 0], 'voice-input:spoken-summaries': [None, '♪Read aloud: Off', False, 3], 'voice-input:voice-input': [True, None, False, 2], 'voice-input:spoken-summaries+voice-input': [True, '♪Read aloud: Off', False, 5]},
+            'noRecognition': [False, '♪Read aloud: Off', False],
+            'noSpeech': [True, None, False],
+            'ends': {'readAloudOff': [True, False, [True, '♪Read aloud: Off', False]], 'settingsOff': [True, False, [True, None, False]]},
+            'holds': [True, [], False, ['one more thing'], ['While you talk.']],
+            'spokenVia': ['voice-input', False, False, False, False, ['yes go ahead', 0], [1, 'voice-input', ''], [2, False], [3, False], False, False],
+            'spokenDraft': [False, 'voice-input', 'voice-input', False],
+            'cmdk': [True, 1, ['other'], True],
+            'esc': [True, [], False, ['While you talk.']],
+        })
 
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
