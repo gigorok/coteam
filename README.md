@@ -281,7 +281,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
   one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
   message, which keeps that label, even a closed one. Sending while a label is open shows All again, with your message at the bottom.
   The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
-  label leaves the row, its messages stay in All, and the Closed menu after the labels reopens it.
+  label leaves the row (it shows there, tagged closed, while you have it selected from the Closed menu), its messages stay in All, and ⋯ → Reopen brings it back.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
   belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
   quiet line by it says "Filed in X automatically" in All. Wrong anyway? Move on your message offers No label and the
