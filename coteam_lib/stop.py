@@ -27,8 +27,7 @@ def kill_grace(default):
 
 
 def stop(name, turn=None):
-    """Stop a member's turn, its background commands too, and drop the queued messages of its topic (none is a topic of
-    its own). turn: the CLI pid the caller saw (the page's members poll), so a Stop arriving after that turn ended neither
+    """Stop a member's turn, its background commands too, and drop every queued message of the chat. turn: the CLI pid the caller saw (the page's members poll), so a Stop arriving after that turn ended neither
     stops the next one nor drops its messages."""
     member(name)
     pidfile = run_file(f"{name}.pid")
@@ -42,15 +41,10 @@ def stop(name, turn=None):
         if turn is not None and turn != pid:
             raise Err(f"that turn already ended; {name} is on the next one")
         # the queue is read and sorted before the TERM, so no line a member wrote can fail the Stop halfway
-        unread, unsure, lines, gone = None, None, [], set()
-        try:
-            (topic, tid), moves = turn_state(name, strict=True), read_moves(name, strict=True)
-        except (Err, OSError) as e:  # can't tell which topic the turn is in: it is stopped, but no queued message is dropped
-            (topic, tid), unsure = (None, None), e
+        unread, lines = None, []
+        topic, tid = turn_state(name)  # only to label the log line
         try:
             lines = read("queue", f"{name}.jsonl", strip=False, strict=True).splitlines(keepends=True)
-            if not unsure:
-                gone = {i for i, l in enumerate(lines) if line_topic(l, moves) == topic}
         except Err as e:  # never blocks Stop (a member could make itself unstoppable): the queue is left alone, the error raised after
             unread = e
         res = stop_turn(pid, start)
@@ -59,16 +53,12 @@ def stop(name, turn=None):
         # not a daemon: `coteam stop` waits the grace second for it too; started before any step that can fail
         threading.Thread(target=lambda: (time.sleep(kill_grace(1)), kill_turn(*res))).start()
         write_safe(run_file(f"{name}.stopped"), "")  # only now: the drainer delivers what the CLI finished before a TERM that missed
-        if gone:  # other topics' messages keep waiting
-            keep = "".join(l for i, l in enumerate(lines) if i not in gone)
-            if keep:
-                rewrite(name, keep)
-            else:
-                unlink_safe(path("queue", f"{name}.jsonl"))
-        for i in gone:  # dropped just now
+        if lines:
+            unlink_safe(path("queue", f"{name}.jsonl"))
+        for line in lines:  # dropped just now
             with contextlib.suppress(ValueError, AttributeError, RecursionError):
-                retire_sender(name, json.loads(lines[i]))
-        note = f"; can't tell which topic it is in ({unsure}), so the queue was left alone" if unsure else ""
+                retire_sender(name, json.loads(line))
+        note = f"; {len(lines)} queued message{'s' * (len(lines) != 1)} dropped" if lines else ""
         log_quietly(name, f"stopped by {who()}{note}", outcome="stopped", **topic_tag(topic), **turn_mark(tid))  # under the lock: the next turn's lines must come after it (Live reads by order)
         if unread:
             raise unread
