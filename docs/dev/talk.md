@@ -19,7 +19,7 @@
   to it as the phrase heard, and it gives teams their tasks and finds out what goes on in them; its rules (`clis.py`) say that the
   `open on the screen: …` line of a note is the chat "this" and "here" mean.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
-  and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
+  and spacing) in someone's words (a message of any kind, slash commands too, and label names in the filing note) reaches the CLI as
   `(quoted coteam:` (`unmark`, turns.py): a forged note could tell it the words are fine as heard, or that they are not;
   the log keeps it as typed, and every other text goes through untouched.
 - Known limit: the spoken marker is the queue line's `via` (`talk`, or `voice-input` for what the chat's mic sends to the
@@ -73,9 +73,9 @@
 
 - `say` carries the `team`, `member` and `topic` of the chat on the screen as the speech began (page.mjs `r.on`, a
   sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
-  talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
-  characters with its END kept, data through `clip` (the assistant's own chat too: its open topic's messages, as the record and `<news>` mark every message with its topic); `said` gets an
-  `open on the screen: …` line (`your own chat` for the assistant's), with a topic as `topic id <id> ("<name>")`: the validated id first, the name quoted (two topics can share one, and a name can look like an id).
+  talker `<open>`: the last `OPEN` messages of that chat (the label on the screen's only), the member's last in `OPEN_LAST`
+  characters with its END kept, data through `clip` (the assistant's own chat too: its filtered label's messages, as the record and `<news>` mark every message with its label); `said` gets an
+  `open on the screen: …` line (`your own chat` for the assistant's), with a label as `label id <id> ("<name>")`: the validated id first, the name quoted (two labels can share one, and a name can look like an id).
 ## Looks
 
 - One path to the assistant: whatever is for it (a question, a request, work for a team or member, a new team, an answer to what a lead asked) is a look (`<look/>`, no words of the model's; only
@@ -105,10 +105,10 @@
   with `record_of(assistant_chat(RECORD_LINES))`, the newest whole messages in `RECORD` characters (the newest ten up to `RECORD_NEW`,
   older ones cut to `RECORD_OLD`, data through `clip`), on stdin only. The opening is kept as `Talk.kept` ({text, seen, used}), byte for
   byte, while `LIFE` (an hour, the cache's) has not passed since its last use (any phrase) and the chat has not grown by more than
-  `NEWS` characters (the news that `news_lines` would cut, worded with the topics' names as `<news>` will) since it, and every row in its record is still in the chat (`fits`: a
+  `NEWS` characters (the news that `news_lines` would cut, worded with the labels' names as `<news>` will) since it, and every row in its record is still in the chat (`fits`: a
   row gone or edited drops it; where `/api/log` says it read only the tail (`start` above 0), one older than the oldest line read is the window moving on); else it is made anew. One made where
-  the chat could not be read says so and is not kept. Each message in the record and `<news>` carries its topic's name (`tagged`,
-  `topic_names`): a topic is a separate talk, and the "yes" is about the one in `<open>`. A process
+  the chat could not be read says so and is not kept. Each message in the record and `<news>` carries its label's name (`tagged`,
+  `topic_names`): a label only sorts, and the "yes" is about what is in `<open>`. Talk sends nothing into a label: its look goes to the assistant's chat with no `topic`. A process
   gets it again at EVERY turns, after IDLE, or for a new Talk. Later messages hold only news: `<news>` (`news_of`: log entries not in
   the process's `seen`, which starts as the opening's, so a later process gets the news since the record; the oldest `NEWS` characters
   of them, only those sent are marked seen, the rest come with the next message),

@@ -42,7 +42,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the window shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
   at once.
-- **Talk knows which chat you have open** as you begin to speak (team, member, topic): "yes, agreed" or "the second one" is about it, and
+- **Talk knows which chat you have open** as you begin to speak (team, member, and the label if you filtered by one): "yes, agreed" or "the second one" is about it, and
   the assistant is told which chat that was, so "this" or "here" ("tell them to retry") means it. Name another team, person or matter and the
   open chat doesn't count; where it could be either, Talk asks. Other pages than a chat tell it nothing.
 - It is one assistant, typed or spoken: Talk has its chat of the last days written down ("and what about the second one?"), and what Talk passes to
@@ -117,8 +117,8 @@ found, the voices are listed under Voice there.
   record is kept exactly as sent for an hour from its last use, so a new process within the hour (after 20 phrases, 10 idle minutes or Talk
   reopened) starts from Claude's cache, about 0.3 cent instead of 10; it is made anew after the hour, when the chat has run far on, or when a line in it was deleted or changed. After
   it the talker is told only what is new: the assistant's chat messages since the record, once, and the status of the teams when it
-  changed (the teams that did). The messages of a topic are marked with its name. What was said in Talk is in that chat too (below), so a new process reads it there.
-- **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
+  changed (the teams that did). The messages under a label are marked with its name (a label only sorts the chat). What was said in Talk is in that chat too (below), so a new process reads it there.
+- **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open label's, if you filtered by one),
   with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. What goes to the assistant says which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
   which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences. An answer without any is retold by the talker, as
@@ -157,9 +157,9 @@ model). Any other call with a `talk` that is no longer the current one replies `
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
   the reply is `no_assistant`, a line for the window saying what to press, with no `talk`. No model is started, the mic has nothing to
   listen for, and a Talk open elsewhere is left as it is.
-- **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic`: the chat on
+- **`say`**: what Whisper (or the browser) heard, one phrase, not empty, at most 4000 characters. `team`, `member`, `topic` (a label's id): the chat on
   the screen when the speech began (ids; that team is described in full). An unknown or archived one is as none. It goes to the assistant with
-  each phrase, as a line `open on the screen: team <id>, member <name>, topic id <id> ("<name>")`. Returns at once; the answer comes through `next`.
+  each phrase, as a line `open on the screen: team <id>, member <name>, label id <id> ("<name>")`. Returns at once; the answer comes through `next`.
 - **`words`**: names and terms for Whisper to spell by, at most 440 characters, best first: the chat on the screen (the ids `say`
   takes: its member, team, that team's members, its terms), then the teams' names, the other members', and the terms of the
   assistant's chat. Call it as speech begins and hand what it gave to
