@@ -139,6 +139,10 @@ def build_prompt(name, msg, topic, to):
     (prompt, {plugin id: the tag whose block its feed gets, or None}, the tags cut from every answer, whether the member was
     asked to file the message). The roster gets the tags too, and loses the last suggestion."""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    spoken = (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
+              and msg.get("via") in SPOKEN_VIA)
+    if spoken and SLASH.match(msg["text"]):  # misheard words are never a command ("slash clear" heard as "/clear"): it is a message, with its notes
+        msg = {**msg, "text": "(said aloud) " + msg["text"]}
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
     # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
@@ -160,8 +164,7 @@ def build_prompt(name, msg, topic, to):
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
-    if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
-            and msg.get("via") in SPOKEN_VIA and not SLASH.match(msg["text"])):
+    if spoken:
         prompt += SPOKEN_NOTE
     for part, given in asked.values():
         prompt += turn_note(part, given)

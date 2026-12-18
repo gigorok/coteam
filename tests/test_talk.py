@@ -992,8 +992,10 @@ process.exit(0);
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)  # switched off after the phrase was queued
         queued = {"kind": "msg", "from": "you", "page": True, "text": "yes, go ahead", "via": "talk", "plugins": {"talk": {}}, "ts": "2026-01-01T00:00:00+00:00"}
         self.assertEqual(turns.build_prompt("lead", queued, "", "you")[0], "yes, go ahead" + self.SPOKEN)  # no plugin note, the spoken one
-        for gone in ({"page": False}, {"from": "rita"}, {"via": None}, {"text": "/compact"}):
+        for gone in ({"page": False}, {"from": "rita"}, {"via": None}):
             self.assertNotIn("said aloud", turns.build_prompt("lead", {**queued, **gone}, "", "you")[0], gone)
+        slash = turns.build_prompt("lead", {**queued, "text": "/clear"}, "", "you")[0]  # said aloud: no command, and the note
+        self.assertEqual(slash, "(said aloud) /clear" + self.SPOKEN)
 
     def test_talks_phrase_to_the_assistant_is_marked_on_its_queued_message(self):
         self.talk_on()
@@ -1001,17 +1003,20 @@ process.exit(0);
         say = lambda text, **more: self.assertEqual(self.web("/api/say", {"team": "assistant", "name": "lead", "text": text, **more})[0], 200)  # noqa: E731
         say("from talk", via="talk")
         say("from the chat")
-        say("/compact", via="talk")  # a slash command takes no note
+        say("/compact", via="talk")  # a spoken message is never a command, and has its note
+        say("/clear", via="voice-input")
+        say("/compact")  # a typed one still is, and takes no note
         say("from the chat's mic", via="voice-input")  # said into the chat's mic or Conversation: the same note
         self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)  # switched off while its request was on its way: the mark stays
         say("late from talk", via="talk")
         say("from a plugin that is off", via="telegram")  # any other mark is dropped with its plugin
-        self.wait_for(lambda: len(self.calls_list()) == 6, "the turns")
+        self.wait_for(lambda: len(self.calls_list()) == 8, "the turns")
         got = {c["prompt"] for c in self.calls_list()}
-        self.assertEqual({p.split("\n\n[coteam: the human")[0] for p in got}, {"from talk" + self.SPOKEN, "from the chat", "/compact", "from the chat's mic" + self.SPOKEN,
+        self.assertEqual({p.split("\n\n[coteam: the human")[0] for p in got}, {"from talk" + self.SPOKEN, "from the chat", "/compact", "(said aloud) /compact" + self.SPOKEN, "(said aloud) /clear" + self.SPOKEN,
+                                                                             "from the chat's mic" + self.SPOKEN,
                                                                              "late from talk" + self.SPOKEN, "from a plugin that is off"})
         self.assertEqual(self.web("/api/say", {"team": "main", "name": "lead", "text": "other team", "via": "talk"})[0], 200)  # only the assistant's lead's
-        self.wait_for(lambda: len(self.calls_list()) == 7, "main's turn")
+        self.wait_for(lambda: len(self.calls_list()) == 9, "main's turn")
         self.assertEqual(self.calls_list()[-1]["prompt"], "other team")
 
     def test_talk_speaks_the_assistants_own_sentences_as_they_are(self):
@@ -1114,7 +1119,7 @@ process.exit(0);
         def api(path, body=None):
             paths.append(path)
             if path.startswith("/api/members"):
-                return [{"name": "rita", "topics": [{"id": "abc", "name": "Release"}]}]
+                return [{"name": "rita", "topics": [{"id": "abc", "name": "Release"}, {"id": "def", "name": "Release"}]}]  # one title twice
             return {"entries": log}
         m, talk, _ = self.talk_module(api)
         look = lambda **on: talk.opened({"teams": teams}, on)
@@ -1135,7 +1140,8 @@ process.exit(0);
         got = look(team="website", member="rita", topic="abc")
         self.assertEqual(paths, ["/api/members?team=website", "/api/log/rita?team=website&limit=500&topic=abc"])
         self.assertIn('member id=rita name="Rita", topic "Release"\n', got["data"])
-        self.assertEqual((got["topic"], got["line"]), ("abc", "open on the screen: team website, member rita, topic Release"))
+        self.assertEqual((got["topic"], got["line"]), ("abc", "open on the screen: team website, member rita, topic Release (topic id abc)"))
+        self.assertEqual(look(team="website", member="rita", topic="def")["line"], "open on the screen: team website, member rita, topic Release (topic id def)")  # told apart by the id
         for on in ({}, {"team": "website"}, {"team": "nope", "member": "lead"}, {"team": "website", "member": "bob"},
                    {"team": "old", "member": "lead"}, {"team": "website", "member": "rita", "topic": "zzz"}):
             self.assertIsNone(look(**on), on)

@@ -918,7 +918,7 @@ class Talk:
         head = ((asst_head(team) if own else f'team id={team["id"]} name="{quoted(team.get("name", team["id"]), 60)}", member id={m["name"]} name="{quoted(m.get("display", m["name"]), 40)}"')
                 + (f', topic "{quoted(name, 60)}"' if topic else ""))
         return {"team": team["id"], "member": m["name"], "topic": topic or None, "topic_name": name, "label": label, "data": "\n".join([head, *lines]),
-                "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f", topic {clip(name, 60)}" if topic else "")}
+                "line": ("open on the screen: your own chat" if own else f'open on the screen: team {team["id"]}, member {m["name"]}') + (f", topic {clip(name, 60)} (topic id {topic})" if topic else "")}
 
     # the worker
 

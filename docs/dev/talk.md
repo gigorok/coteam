@@ -26,7 +26,7 @@
   assistant's lead, `SPOKEN_VIA`); a trusted `/api/say` caller or anyone who can write the assistant's queue can set or strip it, as they can
   write a message as the human's anyway. A dictation sent by hand (Send pressed, or typing after it) is typed; only what the mic itself submits is marked,
   with whatever was typed before it in the box. If its send fails, the same text sent unchanged by Send keeps the marker (`retrySpoken`,
-  composer.js); any edit, or any other send, drops it.
+  composer.js, one per draft, so another chat's send leaves it); any edit of that draft (the box's input event, `spokenEdited`), or any other send of it, drops it.
 - Look only (Talk no longer uses it: its phrases go to the assistant as typed ones do; kept for other callers): `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
   makes the turn add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
   every command but `ls`, `teams`, `usage`, `templates`, `schedule ls` and a `settings` that sets nothing: an
@@ -75,7 +75,7 @@
   sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
   talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
   characters with its END kept, data through `clip` (the assistant's own chat too: its open topic's messages, as the record and `<news>` mark every message with its topic); `said` gets an
-  `open on the screen: …` line (`your own chat` for the assistant's).
+  `open on the screen: …` line (`your own chat` for the assistant's), with `(topic id <id>)` after a topic's name, since two topics can share one.
 ## Looks
 
 - One path to the assistant: whatever is for it (a question, a request, work for a team or member, a new team, an answer to what a lead asked) is a look (`<look/>`, no words of the model's; only
@@ -153,9 +153,11 @@
 ## One voice
 
 - One voice: the phrase asks for the plugin's turn part (its `cut` `spoken`), and carries **`SPOKEN_NOTE`**, added by `build_prompt` to
-  a page message of the assistant's lead whose queue line has `via: "talk"` (not a slash command), whether or not the Talk plugin is on as
+  a page message of the assistant's lead whose queue line has `via: "talk"` (or `voice-input`), whether or not the Talk plugin is on as
   the turn begins: the marker is on the queued message itself (`page_say` sets `via` while the plugin is on, as the phrase is queued). It
   says: said aloud in Talk (or dictated), passed on as heard, may be misheard: where it looks wrong, unclear or cut off, ask before acting.
+  A spoken message that starts with `/` is never a slash command ("slash clear" heard as "/clear"): `build_prompt` puts `(said aloud) ` before it, so
+  it is a message with all its notes.
 - Where every answer of the assistant's turn has a- Where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
   retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.
