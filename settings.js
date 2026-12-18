@@ -402,10 +402,11 @@ function drawAsst(opened) {
   const t = teamOf(ASSISTANT), state = !t ? "none" : t.archived ? "off" : t.unreadable ? "unreadable" : "";
   const form = $("asst-form"), line = $("asst-off"), appeared = !state && form.hidden;
   form.hidden = !!state; line.hidden = !state; $("asst-offzone").hidden = !!state;
-  if (line.dataset.state !== state) {  // only on a change: a redraw would take the button's focus
-    line.dataset.state = state;
+  const shown = state + (t?.turned_off ? "!" : "");  // its words differ with turned_off
+  if (line.dataset.state !== shown) {  // only on a change: a redraw would take the button's focus
+    line.dataset.state = shown;
     line.replaceChildren(...state === "none" ? ["There is no assistant yet. ", h("button", { class: "small", type: "button", onclick: guard(setupAssistant) }, "Set up assistant")]
-      : state === "off" ? [`${asstName(t)} is off. Turn on brings it back with its chat and files; nothing was deleted. It continues the same conversation unless it was turned off before Turn off existed, then it starts a new one. `, h("button", { class: "small primary", type: "button", id: "asst-on", onclick: guard(turnOnAssistant) }, "Turn on")]
+      : state === "off" ? [`${asstName(t)} is off. ${t.turned_off ? "Turn on continues the same conversation; nothing was deleted." : "Turn on brings it back with its chat and files, as a new conversation."} `, h("button", { class: "small primary", type: "button", id: "asst-on", onclick: guard(turnOnAssistant) }, "Turn on")]
       : state ? ["The assistant's files can't be read."] : []);
   }
   if (!state && !appeared && !opened) drawAsstRuns();

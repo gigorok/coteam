@@ -440,7 +440,8 @@ def overview():
         out.append({**t, "week_usd": spent, "week_estimate": guessed, "context": "" if context == DEFAULT_SHARED else context, "repo": info.get("repo"),
                     "base": info.get("base"), "folder": info.get("folder"), "favorite": info.get("favorite") == "true", "cap_usd": info.get("cap_usd"), "cap_tokens": info.get("cap_tokens"),
                     "over": over_cap(), "allow_domains": sandbox_list("allow_domains") if sandbox_on() else None, "total": use["total"], "by_member": use["members"], "members": mem, "fired": fired,
-                    "last": max((m["last"] for m in mem if m["last"]), default=None)})
+                    "last": max((m["last"] for m in mem if m["last"]), default=None),
+                    **({"turned_off": True} if t.get("archived") and info.get("turned_off") else {})})  # the page words Turn on by it: same conversation or a new one
     # ts has whole seconds: within one, a member's rows stay together (line numbers don't compare across logs), in log order
     feed.sort(key=lambda e: (e["ts"], e["team"], e["member"], e.pop("seq")), reverse=True)
     day = lambda e: (when(e["ts"]) or now).astimezone().date()  # noqa: E731

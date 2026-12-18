@@ -261,13 +261,15 @@ $("asst-offbtn").click(); out.armed = [$("asst-offbtn").textContent, posted.leng
 $("asst-offbtn").click(); await fake.settle();
 out.off = [zone(), posted.splice(0), [...$("rail-asst").querySelectorAll("a")].map(a => [a.textContent, a.getAttribute("href")]), $("rail-teams").querySelectorAll(".archived").length];
 out.teams = (view = "teams", drawTeams(), $("v-teams").textContent.includes("Sam"));
+teamOf("assistant").turned_off = true; view = "settings"; drawAsst(); out.marked = $("asst-off").textContent; delete teamOf("assistant").turned_off;
 view = "settings";
 $("asst-on").click(); await fake.settle();
 out.back = [zone(), posted.splice(0), $("rail-asst").querySelectorAll("a").length];
 return out;""")
         self.assertEqual(out["on"], [[False, False, True, ""], "Turn off"])
         self.assertEqual(out["armed"], ["Turn off? Click again", 0])
-        self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on brings it back with its chat and files; nothing was deleted. It continues the same conversation unless it was turned off before Turn off existed, then it starts a new one. Turn on"])
+        self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on brings it back with its chat and files, as a new conversation. Turn on"])  # archived before Turn off existed
+        self.assertEqual(out["marked"], "Sam is off. Turn on continues the same conversation; nothing was deleted. Turn on")
         self.assertEqual(out["off"][1:], [[["/api/archive", {"team": "assistant"}]], [["Sam is off", "#/settings/assistant"]], 0])  # its row's place leads to the tab; no Archived group
         self.assertFalse(out["teams"])
         self.assertEqual(out["back"], [[False, False, True, ""], [["/api/restore", {"team": "assistant"}]], 1])

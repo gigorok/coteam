@@ -37,7 +37,7 @@ Keep awake.
   `/api/effort`, "default" clears an effort) when Save finds them changed; the menus follow the overview's row
   (`drawAsstRuns`). Claude/Codex switching stays under its chat.
 - Turn off is `POST /api/archive` (second press within 5 s, `arm`); turned off, the tab shows "<name> is off" and Turn on
-  (`POST /api/restore`, team=assistant). The server keeps its session on Turn on only when team.json has `turned_off` (teams.py `restore`); the overview doesn't carry that, so the tab's words cover both cases.
+  (`POST /api/restore`, team=assistant). The server keeps its session on Turn on only when team.json has `turned_off` (teams.py `restore`); the overview's team entry carries it (views.py), and the tab says "continues the same conversation" with it, "as a new conversation" without.
 - `clean_settings` refuses text that can't be encoded as UTF-8 (a lone surrogate would break every turn).
 
 ## Terminal button

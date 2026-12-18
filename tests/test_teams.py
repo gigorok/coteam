@@ -231,9 +231,13 @@ class TeamsTest(CoteamTest):
             self.coteam("archive", team)
         for team in ("assistant", "web"):  # only the assistant is marked
             self.assertEqual("turned_off" in json.loads((self.root / "teams" / team / "team.json").read_text()), team == "assistant")
+        self.background_api()
+        marked = lambda: {t["id"]: t.get("turned_off") for t in self.get_json("/api/overview")["teams"]}  # noqa: E731  # the page's Turn on text follows it
+        self.assertEqual(marked(), {"assistant": True, "main": None, "web": None})
         info = json.loads((home / "team.json").read_text())
         del info["turned_off"]  # as an archive from before leaves it
         (home / "team.json").write_text(json.dumps(info))
+        self.assertEqual(marked(), {"assistant": None, "main": None, "web": None})
         self.assertIn("with a new lead", self.coteam("restore", "assistant").stdout)
         self.assertIn("with a new lead", self.coteam("restore", "web").stdout)
         for team in ("assistant", "web"):
