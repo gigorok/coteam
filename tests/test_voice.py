@@ -110,7 +110,7 @@ function setup({ on = true, voice = "", lang = "", speech = true, voices = voice
   globalThis.speechSynthesis = synth;
   const perr = new Map(), t = { errs: [], guarded: 0, err: "", feeds: [], calls: [], handlers: {}, added: [], status: h("span"), settings: [], chat: { shown: false, team: "t", member: "lead", ...chat },
     feedFn: async () => ({ next: 1, items: [] }), callFn: async name => name === "voices" ? voices : "WAV" };
-  const coteam = { h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); t.guarded++; } }, poll: fn => async () => { try { await fn(); if (perr.get(fn) === t.err) t.err = ""; perr.delete(fn); } catch (e) { t.errs.push(e.message); t.err = e.message; perr.set(fn, e.message); } },  // as app.js's poll: its text clears at its next success
+  const coteam = { assistant: () => t.asstName ?? "Sam", h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); t.guarded++; } }, poll: fn => async () => { try { await fn(); if (perr.get(fn) === t.err) t.err = ""; perr.delete(fn); } catch (e) { t.errs.push(e.message); t.err = e.message; perr.set(fn, e.message); } },  // as app.js's poll: its text clears at its next success
     add(place, node) { t.added.push([place, node]); if (place === "status") t.status.append(node); else t.settings.push(node); return node; },
     on(ev, fn) { (t.handlers[ev] ||= []).push(fn); },
     call: (name, args, signal) => { t.calls.push([name, args]); return t.callFn(name, args, signal); },
@@ -141,6 +141,22 @@ const out = {};
 {
   const t = setup({ speech: false }); const api = await t.start();
   assert.deepEqual(t.added.map(a => a[0]), ["settings"]); assert.equal(api.on(), false); assert.equal(t.handlers.send, undefined);
+}
+// the personal assistant's lead is named by its name alone, not "assistant, lead"; another member of it, and every team, as ever
+{
+  const t = setup({ on: false }); const api = await t.start();
+  t.feedFn = feedOf([], [item("A.", { team: "assistant", team_name: "assistant", display: "lead" })], [item("B.", { team: "assistant", team_name: "assistant", member: "rita", display: "Rita" })]);
+  t.sw().click(); await flush(); await t.fire("tick");
+  assert.equal(synth.spoken[0].text, "Sam. A."); synth.spoken[0].onend(); await flush();
+  await t.fire("tick"); assert.equal(synth.spoken[1].text, "assistant, Rita. B.");
+}
+// the overview has no row for it (the page says "Assistant"): the feed item's name, unless that is only the id
+{
+  const t = setup({ on: false }); t.asstName = "Assistant"; const api = await t.start();
+  t.feedFn = feedOf([], [item("A.", { team: "assistant", team_name: "Sam", display: "lead" })], [item("B.", { team: "assistant", team_name: "assistant", display: "lead" })]);
+  t.sw().click(); await flush(); await t.fire("tick");
+  assert.equal(synth.spoken[0].text, "Sam. A."); synth.spoken[0].onend(); await flush();
+  await t.fire("tick"); assert.equal(synth.spoken[1].text, "Assistant. B.");
 }
 // the switch: reads the feed's end at once, then each new summary, with who speaks first unless that chat is open and in view
 {

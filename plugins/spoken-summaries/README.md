@@ -14,7 +14,7 @@ Only turn on code you trust. This one ships with coteam.
   block is cut from the chat and goes, with the team and member, into this plugin's feed. Only messages sent from the page ask; a member's
   own messages to another member and automations don't.
 - The page follows the feed from the moment the window starts reading and reads each summary in turn, wherever you are. The member's name
-  comes first (`Web team, Lead. …`) unless that chat is open and in view.
+  comes first (`Web team, Lead. …`; your assistant's by its name alone, `Sam. …`) unless that chat is open and in view.
 - The voice is the one picked in this plugin's row on the Plugins page: the browser's own voices, or Silero's (below). A voice that fails
   (Silero not set up, a render that takes too long) falls back to the browser's, which is asked for a voice of the saved language (the summary was written in it). If the browser refuses to play Silero's sound before you click the
   page, that is said once. A browser voice that is refused the same way (`not-allowed`) ends without a word and without a message; click in the page, then it reads.
