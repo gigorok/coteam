@@ -55,7 +55,8 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   const state = h("span", { class: "talk-state", role: "status" }), note = h("p", { class: "talk-note", role: "status" });
   const log = h("div", { class: "talk-log", tabindex: "0", "aria-label": "This talk" });
   const main = h("button", { type: "button", onclick: () => { if (cur) { cur.reopens = 0; interrupt(cur); } } });
-  const mute = h("button", { type: "button", "aria-pressed": "false", onclick: () => { if (cur) cur.muted ? unmute(cur) : silence(cur); } }, "Mic off");  // pressed: the mic is off
+  const mute = h("button", { type: "button", "aria-pressed": "false", onclick: () => { if (cur) cur.muted ? unmute(cur) : silence(cur); },
+    onkeydown: e => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); } }, "Mic off");  // pressed: the mic is off; a held key must not flip it again and again
   const end = h("button", { type: "button", class: "danger", onclick: () => close(true) }, "End Talk");
   const less = h("button", { type: "button", class: "talk-min", "aria-label": "Minimise", title: "Minimise: Talk goes on", onclick: () => minimise() },
     svg("svg", { viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": "true" }, svg("path", { d: "M2 9.5h8" })));

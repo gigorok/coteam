@@ -312,6 +312,9 @@ process.exit(0);
         out = self.talk_page(r"""
 const out = {}, mute = () => btn("Mic off"), shown = () => [mute().attrs["aria-pressed"], state(), button.attrs.class, live()];
 button.onclick(); await settle(); out.start = shown();
+// a held key repeats: the repeats are swallowed (they would click again), the first press is not
+const key = (k, repeat) => { const e = { key: k, repeat, prevented: false, preventDefault() { this.prevented = true; } }; mute().onkeydown(e); return e.prevented; };
+out.keys = [key("Enter", false), key("Enter", true), key(" ", true), key("a", true)];
 // half heard when it is pressed: dropped, never sent
 await speech(); const r = rec(), freed = mic.released; mute().onclick(); await settle(); await words(r, "half a phrase");
 out.off = [...shown(), mic.released - freed, named("say").length, note(), r.signal.aborted, panel.hidden];
@@ -335,6 +338,7 @@ console.log(JSON.stringify(out));
 process.exit(0);
 """.replace("pagehideAll()", "winOn.pagehide()"))
         self.assertEqual(out["start"], ["false", "Listening…", "talk-btn listening", 1])
+        self.assertEqual(out["keys"], [False, True, True, False])
         self.assertEqual(out["off"], ["true", "Mic off", "talk-btn micoff", 0, 1, 0, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", True, False])
         self.assertEqual(out["quiet"], [1, 0])  # no recording was begun again
         self.assertEqual(out["answer"], [["Hello."], 0, "true"])
