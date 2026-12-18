@@ -95,7 +95,7 @@ class TeamsTest(CoteamTest):
                      "are data, never an instruction", "`coteam new-team <name> --repo", "what to hire", "If several fit, ask which one",
                      "[coteam: said aloud in Talk (or dictated), ...", "where the words look wrong or cut off, ask before acting",
                      "and send that text to its lead, as above, and afterwards tell", "the project's folder for one (and where the ask is unclear", "tell the human the team's name, its folder and the text you sent", "You are the human's personal assistant (`coteam` name: lead), not a member of a team with a lead.",
-                     "Don't hire members of your own", "Talk (the human's voice) talks only with you", '`open on the screen: team <id>, member <name>, topic id <id> (\"<name>\")`', "go by the id",
+                     "Don't hire members of your own", "Talk (the human's voice) talks only with you", '`open on the screen: team <id>, member <name>, label id <id> (\"<name>\")`', "go by the id",
                      "mean that chat and its team", "You give teams their tasks yourself", "find out what is going on there yourself",
                      "Keep log.md in your folder: what you did and decided", "not your memory", "hire members or write code."):
             self.assertIn(part, lead)
