@@ -1104,7 +1104,7 @@ for (const id of ["broke", "fine"]) plug.run.set(id, { id, name: id, state: "sta
 Object.assign(plug.run.get("broke"), { state: "failed", err: "boom", last: "failed to start: boom" });
 const page = () => $("v-plugins"), ids = () => page().all(n => n.tag === "article").map(a => a.props.id.slice(10));
 const state = id => $("plug-cs-" + id).textContent, cls = id => $("plug-card-" + id).className, sw = id => $("plug-on-" + id), word = id => sw(id).parent.lastChild.textContent;
-const press = box => { box.checked = !box.checked; return box.props.onchange({ target: box }); };
+const press = (box, at) => { box.checked = !box.checked; return box.props.onchange({ target: box, timeStamp: at }); };
 const click = id => $("plug-open-" + id).props.onclick(), shut = () => { document.activeElement = document.body; plugBox.close(); };
 const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id).textContent, firstCls = id => $("plug-trust-" + id).className, out = {};
 (async () => {
@@ -1134,6 +1134,9 @@ const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id)
   await press(sw("fine")); out.shutOff = [posts.splice(0), dlg(), cls("fine"), word("fine"), $("plug-count").textContent];  // off needs no reading, and opens nothing
   await press(sw("warm")); out.theme = [posts.splice(0), dlg(), cls("warm"), state("warm"), word("warm")];  // colours only: straight on
   await press(sw("warm")); out.themeOff = [posts.splice(0), cls("warm"), state("warm")];
+  // a double click on a card's switch: the second click lands on the dialog's switch, too soon to have read anything
+  await press(sw("kept")); const soon = performance.now(); await press($("plug-dlg-kept"), soon); out.soon = [posts.splice(0), $("plug-dlg-kept").checked, sw("kept").checked];
+  await press($("plug-dlg-kept"), soon + 600); out.later600 = [posts.splice(0), sw("kept").checked]; await press($("plug-dlg-kept"), soon + 700); out.offSoon = posts.splice(0); shut();
   // a repaint keeps the cards; a plugin that breaks while on turns red
   await press(sw("fine")); out.openOnly = [posts.splice(0), dlg()]; shut();
   LIST[2].on = true; await plugRead(); plugPaint(); const before = [cls("fine"), state("fine")];
@@ -1215,6 +1218,7 @@ const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id)
         self.assertEqual(o["shutOff"], [[["fine", False]], ["", False], "pcard off", "Off", "3 of 7 on"])  # switching off needs no reading
         self.assertEqual(o["theme"], [[["warm", True]], ["", False], "pcard on", "In use", "On"])  # colours only: straight on
         self.assertEqual(o["themeOff"], [[["warm", False]], "pcard off", ""])
+        self.assertEqual([o["soon"], o["later600"], o["offSoon"]], [[[], False, False], [[["kept", True]], True], [["kept", False]]])  # off is never held back
         self.assertEqual(o["openOnly"], [[], ["fine", True]])
         self.assertEqual(o["later"], [["pcard on", "Reload the page to start it"], "pcard on bad", "Hit an error", ["", False]])  # off and on again: a module can't be unloaded
         self.assertEqual(o["twice"], [[], False, ["kept", True]])

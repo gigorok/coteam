@@ -470,7 +470,7 @@ function plugStateNodes(p) {
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
 const plugIsTheme = p => p.parts.includes("theme");
-let plugBox, plugId = "";  // the dialog every plugin opens in (made on first use), and the id of the plugin in it
+let plugBox, plugId = "", plugOpenedAt = 0;  // the dialog every plugin opens in (made on first use), and the id of the plugin in it
 // A card's foot, short: [the mark, the words, in trouble]; the dialog says it all.
 function plugCardState(p) {
   const r = plug.run.get(p.id), s = p.settings.find(q => q.value && !q.found);
@@ -541,7 +541,7 @@ function plugDlgOpen(id) {
     document.body.append(plugBox);
     addEventListener("hashchange", () => plugBox.open && plugBox.close());
   }
-  plugId = id;
+  plugId = id; plugOpenedAt = performance.now();
   plugBox.replaceChildren(...plugDetails(p));
   plugBox.showModal(); plugRow(p);
   plugBox.scrollTop = 0;  // the dialog is reused: not at the offset it was closed at, where the trust text would be out of view
@@ -553,6 +553,8 @@ function plugSw(p, id, desc) {
     const box = e.target;
     // code is never switched on with its trust text unseen: a card's switch only opens it, with the text on top, and the dialog's switch turns it on
     if (box.checked && !plugIsTheme(p) && !box.closest("dialog")) { box.checked = false; return plugDlgOpen(p.id); }
+    // a double click on a card's switch: the dialog's switch comes under the pointer, and the second click is too soon to have read anything
+    if (box.checked && box.closest("dialog") && e.timeStamp - plugOpenedAt < 500) return void (box.checked = false);
     box.parentNode.lastChild.textContent = box.checked ? "On" : "Off"; box.disabled = true;
     try { await plugSwitch(p.id, box.checked, plugIsTheme(p)); }
     finally {  // in place from the list (a failed save shows what the server says): the card is not drawn again
