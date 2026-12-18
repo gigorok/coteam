@@ -47,20 +47,27 @@
   by two rules (app.js): its `lead` goes by the assistant's name (`asstName`: its team's name, else "Assistant"), set
   where members are loaded (`nameAssistant`, in `api()`: the overview with its feed, `/api/members`, `/api/live`); and
   "in which team" is empty for it (`inTeam`), lists of teams leave it out (`teamsOnly`) and where it is picked beside
-  teams it comes first (`asstFirst`). An archived one is an archived team like any other. A new view that names a
-  member's team, or lists teams, uses these.
+  teams it comes first (`asstFirst`). Turned off (archived) it is in no list at all: `teamsOnly` drops the id, so it is
+  not under Archived or on the Teams page. A new view that names a member's team, or lists teams, uses these.
 - Its row is above the tree's "Teams" heading, in `#rail-asst` (`asstRow`, rail.js: no members under it; Pip's face,
   awake while its lead works); its chat lights nothing on the rail. In that chat the header is Pip and its name, which
   the log's who column and drawn reply quotes say too (`whoOf`); a Reply writes "[Assistant]" whatever it is called
   (`sentName`), so a rename breaks no match.
 - Activity's Member filter leaves it out beside other teams (its "lead" is not a lead): the From filter picks it.
   "Mentioning this member" still searches its journal. Live has one lane for it, first and never folded, with a heading only for its cap or unreadable files.
-- In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js),
-  which links on to `#/teams/assistant/settings`.
+- In its chat the header's gear, and the inspector's Settings link, open `#/settings/assistant` (`setGear`, rail.js);
+  that tab is all its settings (`docs/dev/settings.md`). `#/teams/assistant/settings` and `/hire` go there (`route()`,
+  `location.replace`): its team form and hire form are never shown, and the page has no + Hire, Fire (it is a lead),
+  Archive danger zone or star for it. Its cap links (`capHref`, `toCap`: the spend fact, the cap note's Settings, Live)
+  open the tab on its cap field (`showCap(id)`).
+- Its Details are one part, "About <name>" (`inspPlace`, chat.js, on every draw): the Settings link sits in that
+  heading and `#t-facts` (Sandbox, Cap with the meter) under the rows; `#insp-team` is hidden, the rows leave out Folder,
+  Branch and Groups, the status head says "Status". Under the message box there is no folder or branch (`drawTools`),
+  and the hint has no "@ members" (`hint`, composer.js).
 - Pip's pose says what all teams are doing (`pipState`, app.js: needs you > spend cap > compacting > working > idle);
   the drawings are the `#pip-art` template in index.html.
-- With no such team, archived or not, the row's place holds Set up assistant (`asstSlot`), which creates it through
-  `POST /api/teams`; until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
+- With no such team the row's place holds Set up assistant (`asstSlot`), which creates it through `POST /api/teams`;
+  turned off (archived), it holds a link "<name> is off" to the tab, where Turn on is; its chat URL goes there too (`drawTeamHead`); until its chat has a message, the static `#asst-hint` says what it is for (CSS shows it on
   `#log[data-nomsg]`, which loadLog sets only for a loaded log with no message; select() clears it).
 
 ## The polls and the header

@@ -214,15 +214,34 @@ def archive():
     working = [n for n in active if busy(n)]
     if working:
         raise Err(f"{', '.join(working)} {'is' if len(working) == 1 else 'are'} working; stop them first")
-    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, force=True))]
-    edit_info(lambda info: info.update(archived=now()))
+    notes = [f"{n}: {note}" for n in active if (note := fire(n, lead_ok=True, force=True, keep_queue=core.TEAM == "assistant" and n == "lead"))]
+    # the assistant is turned off, not archived: its lead's session stays, and restore() brings the same lead back
+    edit_info(lambda info: info.update(archived=now(), **({"turned_off": True} if core.TEAM == "assistant" else {})))
     return notes
 
 
+def keeps_lead():
+    """The archived team is an assistant turned off (not one archived before `turned_off` was marked): its lead comes back as it was."""
+    return core.TEAM == "assistant" and bool(team_info(core.HOME).get("turned_off"))
+
+
 def restore():
-    """Bring an archived team back with a fresh lead, the way a new team gets one; other members stay fired."""
+    """Bring an archived team back with a fresh lead, the way a new team gets one; other members stay fired. An assistant
+    turned off gets its own lead back, with its session, model and effort: its next turn resumes the conversation."""
     if not archived(core.HOME):
         raise Err(f"team {core.TEAM} is not archived")
-    if roster().get("lead", {}).get("state") != "active":  # a retry after a failure past the hire keeps that lead
-        hire("lead", (APP / "lead.md").read_text())
-    edit_info(lambda info: [info.pop(k, None) for k in ("archived", "disbanded")])  # disbanded: the mark of teams archived before the rename
+    lead, again = roster().get("lead", {}), keeps_lead()
+    if lead.get("state") != "active":  # a retry after a failure past the hire keeps that lead
+        if keeps_lead() and lead.get("state") == "fired":
+            with edit_roster() as r:
+                r["lead"].pop("fired_at", None)
+                r["lead"]["state"] = "active"
+            log("lead", "coteam", f"turned on by {who()}", "event")
+        else:
+            hire("lead", (APP / "lead.md").read_text())
+    edit_info(lambda info: [info.pop(k, None) for k in ("archived", "disbanded", "turned_off")])  # disbanded: the mark of teams archived before the rename
+    if again and queued("lead"):  # what was waiting when it was turned off runs now (resume() skips archived teams)
+        try:
+            kick("lead")
+        except (OSError, Err) as e:  # it is on: the queue stays and runs at the next resume or message
+            log_quietly("lead", f"couldn't start its waiting messages: {e}")

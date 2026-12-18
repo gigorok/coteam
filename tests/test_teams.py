@@ -171,6 +171,116 @@ class TeamsTest(CoteamTest):
         self.coteam("new-team", "assistant")  # without members it is made, and plain
         self.assertEqual(self.coteam("teams").stdout.split("\n")[-2], "assistant            personal assistant")
 
+    def assistant_off_and_on(self, cli):
+        """Turn the assistant off and on twice: the same lead and session, and the next turn resumes it."""
+        self.coteam("new-team", "assistant")
+        home = self.root / "teams" / "assistant"
+        lead = lambda: json.loads((home / "roster.json").read_text())["lead"]  # noqa: E731
+        if cli == "codex":
+            self.coteam("--team", "assistant", "cli", "lead", "codex")
+        self.coteam("--team", "assistant", "model", "lead", "sonnet" if cli == "claude" else "gpt-a")
+        self.coteam("--team", "assistant", "effort", "lead", "low")
+
+        def turn():
+            n = len(self.calls_list())
+            self.coteam("--team", "assistant", "say", "lead", "hi")
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, "the assistant's turn")
+            self.wait_idle("lead", home)
+            return self.calls_list()[-1]["argv"]
+
+        first = turn()
+        kept = {k: v for k, v in lead().items() if k not in ("state", "fired_at")}
+        self.assertTrue(kept["started"] and kept["session_id"], kept)
+        self.assertTrue("--session-id" in first if cli == "claude" else "resume" not in first[:2], first)
+        for round_ in (1, 2):
+            self.coteam("archive", "assistant")
+            self.assertEqual((lead()["state"], json.loads((home / "team.json").read_text()).get("turned_off")), ("fired", True))
+            self.assertIn("archived and read-only", self.coteam("--team", "assistant", "say", "lead", "hi", ok=False).stderr)
+            self.assertEqual(self.coteam("teams").stdout.split(), ["main"])
+            self.assertIn("with its lead and conversation", self.coteam("restore", "assistant").stdout)
+            now = lead()
+            self.assertEqual((now["state"], "fired_at" in now, {k: v for k, v in now.items() if k != "state"}), ("active", False, kept))
+            self.assertNotIn("turned_off", json.loads((home / "team.json").read_text()))
+            argv = turn()
+            if cli == "claude":
+                self.assertEqual((argv[argv.index("--resume") + 1], argv[argv.index("--model") + 1], "--session-id" in argv), (kept["session_id"], "sonnet", False))
+            else:
+                self.assertEqual(argv[:4], ["exec", "resume", kept["session_id"], "-"])
+            self.assertEqual({k: v for k, v in lead().items() if k != "state"}, kept)
+        self.assertEqual([e["text"] for e in self.log_of("assistant", "lead") if e["text"].startswith("turned on")], ["turned on by you"] * 2)
+
+    def test_the_assistants_queue_waits_while_it_is_off_and_runs_after_turn_on(self):
+        for team in ("assistant", "web"):
+            self.coteam("new-team", team)
+            line = json.dumps({"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": f"waiting in {team}"}) + "\n"
+            (self.root / "teams" / team / "queue" / "lead.jsonl").write_text(line)
+            if team == "assistant":  # an old assistant's other member, with a queue of its own
+                r = self.root / "teams" / team / "roster.json"
+                roster = json.loads(r.read_text())
+                roster["bob"] = {**roster["lead"], "session_id": "b" * 8}
+                r.write_text(json.dumps(roster))
+                (self.root / "teams" / team / "queue" / "bob.jsonl").write_text(line)
+            self.coteam("archive", team)
+        queue = lambda team: self.root / "teams" / team / "queue" / "lead.jsonl"  # noqa: E731
+        self.assertIn("waiting in assistant", queue("assistant").read_text())  # kept; any other team's is dropped as before
+        self.assertFalse(queue("web").exists())
+        self.assertFalse((self.root / "teams" / "assistant" / "queue" / "bob.jsonl").exists())  # only the lead's queue is kept
+        self.coteam("resume")  # it starts queued members, archived teams aside
+        time.sleep(0.5)
+        self.assertEqual(self.calls_list(), [])
+        self.coteam("restore", "assistant")
+        self.wait_for(lambda: len(self.calls_list()) == 1, "the queued message after Turn on")
+        self.wait_idle("lead", self.root / "teams" / "assistant")
+        self.assertFalse(queue("assistant").exists() and queue("assistant").read_text())
+
+    def test_turn_on_succeeds_when_starting_the_waiting_messages_fails(self):
+        self.coteam("new-team", "assistant")
+        home = self.root / "teams" / "assistant"
+        (home / "queue" / "lead.jsonl").write_text(json.dumps({"id": "1" * 12, "ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "waiting"}) + "\n")
+        self.coteam("archive", "assistant")
+        (home / "logs" / "lead.stderr").unlink(missing_ok=True)
+        (home / "logs" / "lead.stderr").mkdir()  # the drainer's stderr can't be opened: the kick fails
+        self.assertIn("lead and conversation", self.coteam("restore", "assistant").stdout)
+        self.assertEqual(json.loads((home / "roster.json").read_text())["lead"]["state"], "active")
+        self.assertIn("waiting", (home / "queue" / "lead.jsonl").read_text())  # it stays for the next resume or message
+        self.assertTrue([e for e in self.log_of("assistant", "lead") if e["text"].startswith("couldn't start its waiting messages")])
+
+    def log_of(self, team, name):
+        return [json.loads(x) for x in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
+
+    def test_the_assistant_turned_off_and_on_resumes_its_claude_conversation(self):
+        self.assistant_off_and_on("claude")
+
+    def test_the_assistant_turned_off_and_on_resumes_its_codex_conversation(self):
+        self.assistant_off_and_on("codex")
+
+    def test_an_assistant_archived_before_turn_off_comes_back_new_and_other_teams_are_unchanged(self):
+        self.coteam("new-team", "assistant")
+        self.coteam("new-team", "web")
+        home = self.root / "teams" / "assistant"
+        lead = lambda team: json.loads((self.root / "teams" / team / "roster.json").read_text())["lead"]  # noqa: E731
+        self.coteam("say", "lead", "hi", COTEAM_TEAM="assistant")
+        self.wait_for(lambda: self.calls_list(), "its turn")
+        self.wait_idle("lead", home)
+        old = lead("assistant")["session_id"]
+        for team in ("assistant", "web"):
+            self.coteam("archive", team)
+        for team in ("assistant", "web"):  # only the assistant is marked
+            self.assertEqual("turned_off" in json.loads((self.root / "teams" / team / "team.json").read_text()), team == "assistant")
+        self.background_api()
+        marked = lambda: {t["id"]: t.get("turned_off") for t in self.get_json("/api/overview")["teams"]}  # noqa: E731  # the page's Turn on text follows it
+        self.assertEqual(marked(), {"assistant": True, "main": None, "web": None})
+        info = json.loads((home / "team.json").read_text())
+        del info["turned_off"]  # as an archive from before leaves it
+        (home / "team.json").write_text(json.dumps(info))
+        self.assertEqual(marked(), {"assistant": None, "main": None, "web": None})
+        self.assertIn("with a new lead", self.coteam("restore", "assistant").stdout)
+        self.assertIn("with a new lead", self.coteam("restore", "web").stdout)
+        for team in ("assistant", "web"):
+            self.assertEqual(lead(team)["state"], "active")
+        self.assertNotEqual(lead("assistant")["session_id"], old)
+        self.assertFalse(lead("assistant")["started"])
+
     def test_the_assistants_name_and_character_reach_its_leads_prompt_only(self):
         self.coteam("new-team", "assistant")  # its name is its id, so it is called Assistant
         self.assistant_member()

@@ -595,7 +595,7 @@ function nameAssistant(url, t, data) {
   return data;
 }
 const inTeam = t => isAssistant(t) ? "" : t.name;
-const teamsOnly = list => list.filter(t => !isAssistant(t));
+const teamsOnly = list => list.filter(t => t.id !== ASSISTANT);  // off, it is listed nowhere: its tab has Turn on
 const asstFirst = list => [...list.filter(isAssistant), ...teamsOnly(list)];
 // What all the teams are doing, by what the human should hear of first: a lead asks, a cap holds messages back, then the busy states.
 const pipState = teams => {

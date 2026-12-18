@@ -575,6 +575,8 @@ def drain(name, kicked=None):
             # runs; upgrade to a queue that keeps the message until the CLI has it, and a shutdown that owns an flock
             if stale():  # we may have waited out the drainer shutdown just killed: halt() still needs its .pid
                 return
+            if roster().get(name, {}).get("state") == "fired":
+                return  # a turned-off assistant's lead: its queue waits for Turn on
             write_safe(run_file(f"{name}.drain"), str(os.getpid()))  # shutdown kills us first, or we'd pop the next message
             unlink_safe(run_file(f"{name}.pid"))  # we hold the run lock, so no turn owns this: it's stale
             with suppress(Err, OSError):  # so is a draft a crash left; the page shows one only with a pid file, which this turn writes after its own unlink
@@ -608,8 +610,8 @@ def drain(name, kicked=None):
                     log(name, "coteam", f"turn failed: {detail}", "error", outcome="failed", **topic_tag(msg.get("topic")), **turn_tag(msg))
                     tell_sender(name, msg, f"(turn failed: {detail})")
                 retire_sender(name, msg)  # every answer of its turn has gone; a requeued one (SystemExit) keeps its record
-                for other in roster():  # messages this turn queued from a sandbox
-                    if other != name and queued(other) and not busy(other):
+                for other, om in roster().items():  # messages this turn queued from a sandbox
+                    if other != name and om.get("state") != "fired" and queued(other) and not busy(other):
                         kick(other)
         if not queued(name):  # re-check: a message may have landed after our last pop
             return

@@ -100,6 +100,7 @@
   #tree a.m.asst { padding-left: 9px; gap: 8px; }
   #tree a.m.asst .nm { font-weight: 600; color: var(--text); }
   #tree a.m.asst .attn { margin-left: 0; }
+  #tree a.m.asst.off .nm { font-weight: 400; color: var(--muted); }
   #tree .asst-setup { flex: none; align-self: flex-start; margin: 2px 14px 0; }
   #rail-asst:not(:empty) { flex: none; display: flex; flex-direction: column; padding: 6px 0; border-bottom: 1px solid var(--line); }  /* above the "Teams" heading */
   #tree .dragging { opacity: .45; }
@@ -525,10 +526,14 @@
   #insp #pins .small { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 11px; opacity: 0; }
   #insp #pins li:is(:hover, :focus-within) .small { opacity: 1; }
   .conv.ro ~ #insp #pins .small { display: none; }
-  #insp-team h3 { display: flex; align-items: center; justify-content: space-between; }
+  #insp-team h3, #insp #insp-mh { display: flex; align-items: center; justify-content: space-between; }
   #insp #t-facts { margin: 0; padding: 0; overflow: visible; color: var(--text); white-space: normal; }
   #insp #t-facts span { margin: 0; }
   #insp dd .meter { margin-top: 4px; }
+  /* the assistant: its Details are one part, "About <name>", with the Settings link in its heading and the facts under its rows */
+  #insp #insp-member.own :is(dl, #t-facts dl) { grid-template-columns: 5em minmax(0, 1fr); }
+  #insp #insp-member.own #t-facts { margin-top: 3px; }
+  .asst-off { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
   #logbox { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #newmsg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 14px; font-size: 12px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #newmsg.round { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 16px; line-height: 1; border-radius: 50%; }

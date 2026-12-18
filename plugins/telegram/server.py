@@ -33,8 +33,8 @@ ASSISTANT = "assistant"  # the id of coteam's personal assistant team
 HELLO = "Hello. What you write here goes to your coteam assistant."
 # coteam's reason, by how it starts -> what the human can do about it
 NO_ASSISTANT = {
-    f"no team named {ASSISTANT} ": "Not sent: there is no assistant yet, so press Set up assistant on coteam's Teams page and send it again.",
-    f"team {ASSISTANT} is archived": "Not sent: your assistant is archived, so press Restore for it on coteam's Teams page and send it again.",
+    f"no team named {ASSISTANT} ": "Not sent: there is no assistant yet, so press Set up assistant in coteam and send it again.",
+    f"team {ASSISTANT} is archived": "Not sent: your assistant is turned off, so turn it on in Settings > Assistant in coteam and send it again.",
 }
 # The other teams' needs that reached the phone since the human last wrote, as (Telegram's message id, team, line), which go with what
 # they write next, so the assistant knows what a "yes" answers. shortcut: kept in memory, after a restart the assistant has the teams'

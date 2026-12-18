@@ -344,10 +344,15 @@ it with no yes is a look only: `coteam` then refuses to send or change anything.
 
 - Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
   there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
-- Give it a name and a character in Settings > Assistant (the gear in its chat opens it), or
-  `coteam --team assistant settings --name … --character …`; the character changes only its tone.
-- Once archived it has no row of its own and there is no Set up button: it is under Archived, where Restore (or
-  `./coteam restore assistant`) brings it back with a new lead.
+- All its settings are one form, Settings > Assistant (the gear in its chat, or Settings in its Details, opens it): name,
+  character, instructions, model and effort, spend cap, token cap, auto-compact, sandbox and MCP servers. The character
+  changes only its tone. (Or `coteam --team assistant settings --name … --character …`.) Its chat's Details has two
+  parts, Status and "About <name>": what it runs on, context, spent, sandbox and cap, which opens the form on its cap
+  field. There is no folder, repo, members or Archive for it, and no star.
+- Turn off at the bottom of that tab (or `./coteam archive assistant`) stops it: its queue, automations and schedules
+  don't run, and it is in no list, not even under Archived. Its row's place then says "<name> is off" and leads to the
+  tab. Turn on there (or `./coteam restore assistant`) brings back the same lead with the same conversation, model and
+  settings; nothing is deleted. One archived before Turn off existed comes back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
   team's status files and log.md, which may not have the exact answer.
 - Keep this team's sandbox off (the default): a sandboxed turn can't send to another team or create one.
