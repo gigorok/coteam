@@ -1302,6 +1302,9 @@ const fetch = async (url, o) => {  // page.mjs is there, page.css is not; a plug
   return /page\.mjs$/.test(url) ? { status: 200, ok: true } : { status: 404, ok: false };
 };
 const inRunQ = f => f();
+// what composer.js's send path reads (the draft, replies, topics, files; nothing of them is used in these scenarios)
+let draftKey = "t/lead", replyTo = null, pending = [];
+const drafts = new Map(), topicOf = () => null, quoted = (r, t) => t, b64 = async () => "", showChips = () => {}, loadLog = () => {}, loadMembers = () => {}, toBottom = () => {}, setReply = () => {};
 """
 
     PAIR_SCENARIO = r"""
@@ -1312,9 +1315,9 @@ plug.imp = url => { const id = url.split("/")[2]; return (slow[id] || Promise.re
 const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
 Rec.all = [];
 const sent = [];
-let formSubmit = () => { const text = $("msg").value, spoken = spokenBy; $("msg").value = ""; sent.push(text); return sendTo(team, current, text, [], undefined, false, "form", spoken).catch(() => {}); };
+let formSubmit = () => { sent.push($("msg").value); return $("say").onsubmit({ preventDefault() {} }); };  // the real submit handler: the Send button, and coteam.submit()
 async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = true, hold } = {}) {
-  now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; locks = { holder: null, waiting: [] }; els = {};
+  now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; locks = { holder: null, waiting: [] }; els = {}; attachSubmit();
   for (const k of ["SpeechRecognition", "speechSynthesis"]) delete globalThis[k];
   Rec.all = []; sent.length = 0; if (recog) globalThis.SpeechRecognition = Rec;
   synth = speech ? { spoken: [], cancelled: 0, speaking: false, getVoices: () => [], speak(u) { this.spoken.push(u); this.speaking = true; }, cancel() { this.cancelled++; this.speaking = false; }, addEventListener() {} } : undefined;
@@ -1402,6 +1405,16 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   team = "assistant"; current = "rita"; await mic().click(); await flush(); await heard("to its member"); o.push("via" in SRV.says.at(-1));  // only its lead
   current = "lead"; await postSay("palette", { name: "lead", text: "pick" }, "assistant"); o.push("via" in SRV.says.at(-1));
   await talk().click(); await flush(); await heard("conversation"); o.push(SRV.says.at(-1).via);  // Conversation's too
+  // a spoken send that failed stays in the box: sent again unchanged by hand it is still spoken; any edit of the text, or another send, drops that
+  await fresh(); team = "assistant"; const n = () => SRV.says.length, last = () => SRV.says.at(-1);
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("yes go ahead"); SRV.sayFail = false;
+  o.push([$("msg").value, n()]); formSubmit(); await flush(); o.push([n(), last().via, $("msg").value]);   // unchanged, by hand
+  formSubmit(); $("msg").value = "typed after"; formSubmit(); await flush(); o.push([n(), "via" in last()]);   // sent once; a later send isn't marked
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("second yes"); SRV.sayFail = false;
+  $("msg").value = "second yes!"; formSubmit(); await flush(); o.push([n(), "via" in last()]);                // edited: typed
+  SRV.sayFail = true; await mic().click(); await flush(); await heard("third yes"); SRV.sayFail = false;
+  $("msg").value = "other"; formSubmit(); await flush(); $("msg").value = "third yes"; formSubmit(); await flush(); o.push("via" in last());  // another send between: typed
+  SRV.sayFail = true; $("msg").value = "typed and failed"; formSubmit(); await flush(); SRV.sayFail = false; formSubmit(); await flush(); o.push("via" in last());  // a typed one stays typed
   team = "t"; out.spokenVia = o;
 }
 // a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
@@ -1448,8 +1461,11 @@ console.log(JSON.stringify(out));
         loader = app[app.index("// ---------- plugins:"):]
         post = chat[chat.index("async function postSay"):]
         post = post[:post.index("\n}\n") + 3]
+        # the composer's own send path: sendTo, the form's submit handler and sendMessage, so dropping the spoken mark there fails the test
         to = chat[chat.index("async function sendTo"):]
-        post += to[:to.index("\n}\n") + 3] + "let spokenBy = null;\n"  # as composer.js has them: sendTo marks what a plugin sent from what it heard
+        rest = to[to.index("async function sendMessage"):]
+        head = to[:to.index("async function sendMessage")].replace('$("say").onsubmit = guard(', 'const attachSubmit = () => { $("say").onsubmit = guard(').replace("\n});\n", "\n}); };\n", 1)  # the page's elements are made anew for each scenario
+        post += head + rest[:rest.index("\n}\n") + 3]
         js = self.PAIR_HEAD + loader + post + self.PAIR_SCENARIO
         res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, env={**os.environ,
             "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
@@ -1461,7 +1477,7 @@ console.log(JSON.stringify(out));
             "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
             "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
             "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
-            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input"]})
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input", ["yes go ahead", 0], [1, "voice-input", ""], [2, False], [3, False], False, False]})
 
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on

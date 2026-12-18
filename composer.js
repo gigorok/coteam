@@ -45,6 +45,7 @@ async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", s
 }
 
 let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
+let retrySpoken = null;  // a spoken send that failed: {key, text, by}; sent again unchanged by hand, it is still spoken. Any other send ends it
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -54,8 +55,11 @@ $("say").onsubmit = guard(async ev => {
   try { await sendMessage(); } finally { sending = false; }
 });
 async function sendMessage() {
-  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo, spoken = spokenBy;  // the page may switch, and the draft change, meanwhile
+  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
+  const retry = retrySpoken; retrySpoken = null;
+  const spoken = spokenBy || (retry?.key === key && retry.text === text ? retry.by : null);
+  const failed = e => { if (spoken) retrySpoken = { key, text: typed.trim(), by: spoken }; return e; };
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
@@ -67,9 +71,9 @@ async function sendMessage() {
     files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
   } catch (e) {  // no `send` came: `sent` says it failed, with the fields a postSay one has
     plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", fixed, text, ok: false, error: e.message, at: memSeq });
-    throw e;
+    throw failed(e);
   }
-  await sendTo(t, name, text, files, into, fixed, "form", spoken);
+  try { await sendTo(t, name, text, files, into, fixed, "form", spoken); } catch (e) { throw failed(e); }
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
