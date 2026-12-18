@@ -15,10 +15,14 @@ def talker():
     """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
     it does: ORDER:<team>[/<member>]:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
     one with PEEK a look tag, that nobody asked for."""
-    for turn, line in enumerate(sys.stdin.buffer, 1):
+    turn = 0
+    for line in sys.stdin.buffer:
         content = json.loads(line)["message"]["content"]
+        opening = content.startswith("<record>")  # a process's first message: it only answers ok, and isn't a turn
+        turn += not opening
         with open(os.environ["FAKE_CALLS"] + ".talk", "a") as f:
-            f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "files": os.listdir("."), "pid": os.getpid(), "turn": turn, "content": content}) + "\n")
+            f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "files": os.listdir("."), "pid": os.getpid(), "turn": turn, "opening": opening,
+                                "content": content}) + "\n")
         heard = re.search(r"<heard>(.*?)</heard>", content, re.S)
         heard = heard[1] if heard else ""
 
@@ -26,6 +30,10 @@ def talker():
             print(json.dumps(event), flush=True)
 
         emit(type="system", subtype="init", tools=["Bash"] if "TOOLS" in heard else [], mcp_servers=[])
+        if opening:
+            emit(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ok"}})
+            emit(type="result", subtype="success", is_error=False, result="ok")
+            continue
         if "HANG" in heard:
             time.sleep(120)
         if "DIE" in heard:

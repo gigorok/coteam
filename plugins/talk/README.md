@@ -43,7 +43,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   person or matter and the open chat doesn't count; where it could be either, Talk asks. Other pages than a chat tell it nothing.
   An order into a topic names it ("rita in Website, topic Release: … Yes or no?") and stays there. Of a member who isn't a lead, only the
   answer to the order is told; of a lead, what it answers from then on.
-- It is one assistant, typed or spoken: Talk knows the last messages of its chat ("and what about the second one?"), and what Talk passes to
+- It is one assistant, typed or spoken: Talk has its chat of the last days written down ("and what about the second one?"), and what Talk passes to
   it comes with what you just said ("check that then"). The assistant words its own spoken answer: a sentence to three, not shown in the chat.
 - **What is for your assistant isn't read back.** Talk says what it passes on, and the window then shows the words that went and what was
   heard. Go on speaking while it says them, and your whole sentence takes their place; once it has said them, they are sent.
@@ -63,7 +63,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
 **This code runs with full rights**, as you. Only turn on code you trust. This one ships with coteam.
 
 **What leaves this Mac:** what you say (as text), and with each question a summary of what your teams are doing (names, statuses, plans,
-errors, the start of each member's last answer) and of the last four messages of your assistant's chat and of the chat you have open goes to Claude, on the same login your members use. In our check Sonnet was about twice as quick as Haiku and more exact; Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
+errors, the start of each member's last answer) and of your assistant's chat (its last 60,000 characters, sent once when Talk opens, then what is new) and of the chat you have open goes to Claude, on the same login your members use. In our check Sonnet was about twice as quick as Haiku and more exact; Haiku is about a twelfth of the price. A phrase on Sonnet costs about half a cent by the API price; on a subscription it counts towards the limit. Speech is recognised by **Voice input**: with its
 Whisper set up the sound stays on this Mac; the browser's recognition, used otherwise, can send it to the browser's own service.
 
 ## What the talker can and can't do
@@ -100,17 +100,22 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - **What the assistant is told of the talk:** with an order to it or a look, your last three phrases before it and the orders sent meanwhile (not
   what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
   them. Small talk you never followed up doesn't reach it.
-- **What the talker is told of the chats:** with each question, the last four messages of the assistant's chat, typed ones too, shortened, as data.
-  The same of the chat open on your screen (only the open topic's, if one is), with up to 3000 characters of the member's last message, its
-  beginning and its end, where the question or the choices are. With the assistant's own chat open, that is sent instead of its last
-  messages, not both. An order to the assistant and a look say which chat that was.
+- **The record:** when Talk opens, its program starts the talker at once and gives it the record: the last 60,000 characters of the
+  assistant's chat (whole messages, typed ones too, as data; a longer one is cut in the middle), so the first phrase doesn't wait for it. The
+  record is kept exactly as sent for an hour from its last use, so a new process within the hour (after 20 phrases, 10 idle minutes or Talk
+  reopened) starts from Claude's cache, about 0.3 cent instead of 10; it is made anew after the hour or when the chat has run far on. After
+  it the talker is told only what is new: the assistant's chat messages since the record, once, and the status of the teams when it
+  changed (the teams that did). A new process also gets what this talk and the ones before it said since the app began (kept in the program, not on disk).
+- **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
+  with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. With the
+  assistant's own chat open, only whose it is: the record and the news have its messages. An order to the assistant and a look say which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
   which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
   plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
   other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything you did not see or
   hear and confirm. To the assistant there is no confirmation: see above.
-- The talk itself is saved nowhere. Orders, looks and answers are in the chats of those they went to (the phrases sent along stay in the assistant's session).
+- The talk itself is saved nowhere on disk: the program keeps what was said until the app quits. Orders, looks and answers are in the chats of those they went to (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
 
@@ -129,7 +134,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 Any call with a `talk` that is no longer the current one replies `{"over": "taken"}` (another page opened Talk) or `{"over": "closed"}`
 (closed, or the program was restarted). Stop the loop then; on `closed` while Talk is on, `open` again.
 
-- **`open`**: when Talk is started. It ends any Talk before it, with its order and its memory of the talk.
+- **`open`**: when Talk is started. It ends any Talk before it, with its order, and starts the talker with the record (see above).
   `model`: `"sonnet"` (also when left out) or `"haiku"`, what this Talk's talker runs on to its end; anything else is an error.
   Talk works through the personal assistant, so without one (not made yet, archived, or its files can't be read) it doesn't start:
   the reply is `no_assistant`, a line for the window saying what to press, with no `talk`. No model is started, the mic has nothing to

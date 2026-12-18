@@ -69,7 +69,7 @@
 - `say` carries the `team`, `member` and `topic` of the chat on the screen as the speech began (page.mjs `r.on`, a
   sentence's first part); `opened()` checks them against the overview (the topic against `/api/members`) and gives the
   talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
-  characters with its END kept, data through `clip`, instead of `<chat>` where it is the assistant's; `said` gets an
+  characters with its END kept, data through `clip`; for the assistant's own chat the head only (the record and `<news>` have its messages); `said` gets an
   `open on the screen: …` line (`your own chat` for the assistant's).
 - An order may name `member=` only for that chat's member (`order_from`), else it goes to the lead; to the open chat it
   goes into its topic with `fixed: true`, and the read-back, card and page lines name that topic (`topic_name`); of a
@@ -114,8 +114,17 @@
 ## Memory
 
 - Members' words reach the talker as data with `<` and `@` escaped (`clip`: Claude Code attaches `@path` files).
-- Memory, both ways and never the other's replies: the talker gets the last `CHAT` messages of the assistant's chat in
-  `<chat>` with each question (`chat()`, `/api/log`, clipped, data); an order to the assistant and a look carry `said`
+- The record (talker side): `open` sets `prep` and the worker starts the talker and sends the opening at once (`ready`): `OPENING`
+  with `record_of(assistant_chat(RECORD_LINES))`, the newest whole messages in `RECORD` characters (the newest ten up to `RECORD_NEW`,
+  older ones cut to `RECORD_OLD`, data through `clip`), on stdin only. The opening is kept as `Talk.kept` ({text, seen, used}), byte for
+  byte, while `LIFE` (an hour, the cache's) has not passed since its last use (any phrase) and the chat has not grown by more than
+  `NEWS` characters since it; else it is made anew. One made where the chat could not be read says so and is not kept. A process
+  gets it again at EVERY turns, after IDLE, or for a new Talk. Later messages hold only news: `<news>` (`news_of`: log entries not in
+  the process's `seen`, which starts as the opening's, so a later process gets the news since the record, newest `NEWS` characters),
+  `<status>` (`Talker.status`: whole for a new process, then only changed or gone teams, else nothing), `<open>`, notes, `<heard>`. A new
+  process also gets `<talk>`: `Talk.transcript` (what the talks said, `jot`, newest `SAID_LOG` characters), kept over off/on until the
+  app quits, in place of the notes. Limits: `RECORD_LINES`/`NEWS_LINES` log lines are read; `<status>`'s "ago" text changes resend a working member's block.
+- Memory, both ways and never the other's replies: an order to the assistant and a look carry `said`
   (`Talk.talked`: the last `SAID` phrases heard before it and the orders sent between them), which `/api/say` keeps for
   the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin
   notes (prompt only, unmarked, never logged).
@@ -125,5 +134,5 @@
 - One voice: both ask for the turn part (`plugins: {talk: {}}` for a look, `{order: "unread"}` for an order to the
   assistant: only the latter gets "sent by Talk"), its `cut` `spoken`; where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
-  retold), and the talker is told in `<told>` with the next phrase.
-- Tests use the `--input-format` branch of `fake_claude.py`.
+  retold), and the talker is told in `<told>` with the next phrase (the chat has no spoken words yet).
+- Tests use the `--input-format` branch of `fake_claude.py`, which logs each message to `FAKE_CALLS.talk` (`opening: true` for the record's, which isn't counted as a turn) and answers `ok` to it.
