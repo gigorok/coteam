@@ -4,10 +4,7 @@
   "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. An order to a team waits for your yes; what you say to your assistant goes at once, as said. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
   "run": true,
   "turn": {
-    "note": "{heard}[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
-    "fields": {"heard": {
-      "=answer": "[coteam: said aloud in Talk, passed on as heard, so it may be misheard. Just before, your latest answer was played to the person to its end, and nothing else was said to them after it.]\n\n",
-      "": "[coteam: said aloud in Talk, passed on as heard, so it may be misheard. Your latest answer was not heard to its end just before this (cut short, not played, retold, or something came after it): a spoken yes here is not a yes to a question in it.]\n\n"}},
+    "note": "[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
     "cut": "spoken"
   },
   "events": ["answer", "needs"],

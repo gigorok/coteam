@@ -145,27 +145,6 @@ def talk_unsaid():
     return got[::-1]
 
 
-def latest_answer(name):
-    """The id of the member's latest answer to the human (its log's last `result` mark to `you`, within the last TALK_READ bytes), or None:
-    none, an older mark with no id, or a log that can't be read. A turn note binds to it (`=answer`, plugin_turn.turn_note)."""
-    try:
-        with open_safe(path("logs", f"{check_name(name)}.jsonl"), "rb") as f:
-            size = f.seek(0, 2)
-            f.seek(max(0, size - TALK_READ))
-            data = f.read(size)
-    except (OSError, Err):
-        return None
-    for line in reversed(data.split(b"\n")):
-        if b'"result"' in line:
-            try:
-                e = log_entry(line.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if isinstance(e, dict) and e.get("kind") == "result" and e.get("to") == "you":
-                return e.get("answer") if isinstance(e.get("answer"), str) and re.fullmatch(r"[0-9a-f]{12}", e["answer"]) else None
-    return None
-
-
 def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None, via=None, look=False, said=None):
     """The human's message from the page, optionally inside one of this chat's topics. fixed: it stays in that topic (a Reply
     or a choice's answer), so the member isn't asked to file it. mid: its queue id. plugins: {id: {field: word}}, the plugins

@@ -151,7 +151,7 @@ export default function (coteam) {
   function start() {
     // rec: the recording that hears now; parts: taken ones whose words aren't sent yet; said: what was sent and has had no voice yet
     const s = cur = { words: "", ctl: new AbortController(), id: null, talk: null, none: false, mini: false, broke: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
-      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null, last: null };
+      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), order: null };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, ""); setOrder(s, null);
     s.timer = setInterval(() => { if (live(s)) { called(); clock(s); } resume(s); }, 200);
@@ -267,7 +267,6 @@ export default function (coteam) {
   // Speech began in r: what Talk was doing then decides what it is.
   function spoke(s, r, quiet) {
     const v = voice(), loud = !!v?.audible?.();
-    if (!r.spoken) r.heard = heardAnswer(s);  // as it begins: an answer that ends while the words are written was not heard before them
     r.spoken = true;
     r.cut = !!(s.sound && s.order && !s.order.read);  // over a read-back that isn't out yet
     r.on ||= onScreen();  // what is open as they begin: they may click on while the words are written
@@ -314,7 +313,7 @@ export default function (coteam) {
     const said = s.said ? [s.said] : [], all = [...said, ...taken.filter(p => p.spoken || p.text)];
     const order = all.every(p => p.order === all[0].order) ? all[0].order : undefined;
     if (s.said) { voice()?.hush(); s.said.line.remove(); s.said = null; }
-    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on, all[0].heard);
+    send(s, [...said, ...got].map(p => p.text).join(" "), order === s.order && !order?.lost ? order?.id : undefined, all[0].on);
   }
   function click() {  // the phrase is taken
     try {
@@ -340,21 +339,17 @@ export default function (coteam) {
     s.reopens = 0;
     return r;
   }
-  // The assistant's answer the person has heard to its end, or undefined: its own words (items with coteam's id for it, `answer`), every
-  // sentence played to its end, the answer ended, and nothing said after it (s.last, see take()). Taken as speech begins; the program
-  // passes the id on, and coteam's note says "heard to its end" only while that is still the assistant's latest answer, as its turn begins.
-  const heardAnswer = s => { const l = s.last; return l && l.ended && l.n && !l.bad && l.ok === l.n ? l.id : undefined; };
-  // on: the chat that was open as its first part began; answer: the answer heard to its end then
-  async function send(s, text, order, on, answer) {
+  // on: the chat that was open as its first part began
+  async function send(s, text, order, on) {
     const to = s.order && whom(s.order), read = s.order?.read ? s.order.id : undefined;
     const said = line("you", "You:", text); setOrder(s, null);
-    s.said = order ? null : { text, order: undefined, line: said, on, heard: answer };  // a yes that may send an order is never added to
+    s.said = order ? null : { text, order: undefined, line: said, on };  // a yes that may send an order is never added to
     const turn = s.turn + 1;
     try {
-      const r = await ask(s, "say", { text, ...on, order, read, answer });
+      const r = await ask(s, "say", { text, ...on, order, read });
       if (r?.kept && s.said?.line === said) s.said = null;  // it was about the order: what comes next isn't more of it
       // no yes after all: what is added still goes with it, and until then nothing is posted for it
-      else if (r?.asked && turn === s.turn) s.said ||= { text, order: undefined, line: said, on, heard: answer };
+      else if (r?.asked && turn === s.turn) s.said ||= { text, order: undefined, line: said, on };
       if (r && (r.sent || to)) line("sys", "", r.sent ? `Order sent${to ? ` to ${to}` : ""}.` : r.kept ? "Not sent yet: Talk asks again. Say “yes” or “да” after it, or press Send."
         : "Order not sent: it was dropped.");
     } catch (e) {
@@ -395,7 +390,7 @@ export default function (coteam) {
   // The program has another Talk, or none: nothing of this one's answers or orders is left.
   function over(s, why) {
     stopRec(s); ears()?.release?.(); if (s.sound) voice()?.hush(); setOrder(s, null);  // the mic isn't live while Talk reconnects
-    Object.assign(s, { id: null, talk: null, looking: null, last: null, min: 0, max: 0, answering: false });
+    Object.assign(s, { id: null, talk: null, looking: null, min: 0, max: 0, answering: false });
     if (why !== "closed") return pause(s, "Talk was opened in another window. Press Listen to take it back.");
     if (++s.reopens > 3) return pause(s, "Talk's program keeps restarting. Press Listen to try again.");
     openTalk(s, true);
@@ -438,12 +433,7 @@ export default function (coteam) {
     const who = it.member_name ? `${it.member_name} in ${it.team_name || it.team}:`
       : !it.result || it.look || it.team === "assistant" ? `${coteam.assistant()}:` : `${it.team_name || it.team}:`;
     if (it.order) { it.order.say = it.say; setOrder(s, it.order); }
-    // the assistant's own words, sentence by sentence (`answer`: the program gives it to no retelling, Talk's own line or another's answer);
-    // anything else said after them means they weren't the last thing heard
-    if (it.say) s.last = !it.answer ? null : s.last?.id === it.answer ? s.last : { id: it.answer, n: 0, ok: 0, bad: 0, ended: false };
-    if (it.say && it.answer) s.last.n++;
-    if (it.end && it.answer && s.last?.id === it.answer) s.last.ended = true;
-    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result, it.answer && s.last); }
+    if (it.say) { line(it.result ? "result" : "it", who, it.say); speak(s, it.say, it.order, it.result); }
     if (it.done !== undefined && s.order?.id === it.done) { setOrder(s, null); line("sys", "", "Order not sent: no answer in time."); }
     if (it.error) {
       line("err", who, it.error);
@@ -452,14 +442,13 @@ export default function (coteam) {
     if (it.end && !it.result && s.answering) { s.answering = false; if (!s.sound) s.said = null; }  // an answer with nothing to say
     draw(); resume(s);
   }
-  function speak(s, text, order, result, last) {
+  function speak(s, text, order, result) {
     const v = voice();
     if (!v?.say) return needs(s, "Spoken summaries");
     const said = s.said;
     s.sound++;
     if (!beside()) unhear(s);  // it would hold the reading
     v.say(text).catch(() => false).then(ok => {
-      if (last) last[ok ? "ok" : "bad"]++;
       // what hears from before the end may hold the voice: a new one begins, though not in the middle of a sound, which it would cut
       if (ok && order) { order.read = true; if (s.rec) s.rec.old = true; if (!s.rec?.loud) unhear(s); }
       s.sound--;

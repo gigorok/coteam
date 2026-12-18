@@ -345,7 +345,10 @@ class CoteamTest(unittest.TestCase):
         return {t["id"]: t for t in next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"]}
 
 
-    def talk_note(self, heard=False):
-        """The note Talk's plugin adds to a phrase it passes on: said aloud, and whether the assistant's latest answer was heard to its end."""
-        turn = json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]
-        return turn["note"].replace("{heard}", turn["fields"]["heard"]["=answer" if heard else ""])
+    # what coteam itself adds to every phrase Talk passes to the assistant (turns.py SPOKEN_NOTE), whatever the plugin is doing
+    SPOKEN = ("\n\n[coteam: said aloud in Talk, passed on as heard, so it may be misheard. A spoken yes is never a yes to message a team "
+              "or to create one: for that, ask the person to type their yes in the chat.]")
+
+    def talk_note(self):
+        """The note Talk's plugin adds to a turn it asks for: the answer's spoken sentences."""
+        return json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]["note"]

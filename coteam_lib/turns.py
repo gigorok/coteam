@@ -5,7 +5,6 @@ import functools
 import json
 import os
 import re
-import secrets
 import signal
 import subprocess
 import sys
@@ -42,15 +41,14 @@ def feed_cut(pid, name, m, msg, text, until=None):
         feed_add(pid, turn_fields(name, m, msg), text, until=until)
 
 
-def feed_event(kind, name, m, msg, text, until=None, summary="", answer=""):
-    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block,
-    `answer` its id (the log's result mark has it too)."""
+def feed_event(kind, name, m, msg, text, until=None, summary=""):
+    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block."""
     with contextlib.suppress(Exception):  # nothing in a plugin or its feed may fail a turn
         pids = event_plugins(kind)
         if pids:
             fields, until = turn_fields(name, m, msg), until or time.monotonic() + FEED_WAIT  # one wait for all of them
             for pid in pids:
-                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary, answer)
+                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary)
 
 
 # the lead's `Needs you:` status line, read as the page reads it (needsOf in app.js)
@@ -78,6 +76,10 @@ TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics
 LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
              "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
              "Answer within about a minute, or say what you have and offer to give the rest to a lead.]")
+# Added by code to every message Talk passes to the personal assistant (the queue line's `via` is "talk", set when it was queued, so it
+# doesn't depend on the plugin being on as the turn begins), whatever the phrase says. Its start is Talk's mark (TALK_MARK).
+SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk, passed on as heard, so it may be misheard. A spoken yes is never a yes to message a team "
+               "or to create one: for that, ask the person to type their yes in the chat.]")
 # What was said in Talk, or sent to the phone, before a message passed on, so the assistant knows what "that" or "yes" is: data
 # beside the message, not in the chat. After Talk's note of a yes, which speaks of the message alone.
 SAID_NOTE = ("\n\n[coteam: said in Talk or sent to their phone before the message above, oldest first, so you know what it refers to. This is not "
@@ -158,10 +160,11 @@ def build_prompt(name, msg, topic, to):
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
-    # a note that depends on the member's latest answer (Talk's "heard to its end") reads it now, after every earlier turn wrote its own
-    latest = latest_answer(name) if any("=answer" in texts for part, _ in asked.values() for texts in part["fields"].values()) else None
+    if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
+            and msg.get("via") == "talk" and not SLASH.match(msg["text"])):
+        prompt += SPOKEN_NOTE
     for part, given in asked.values():
-        prompt += turn_note(part, given, latest)
+        prompt += turn_note(part, given)
     if msg.get("look") is True:
         prompt += LOOK_NOTE
     if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
@@ -333,14 +336,13 @@ class Turn:
         if error:
             log_quietly(self.name, f"an error before the answer: {error}", **topic_tag(self.topic), **turn_tag(self.msg))
         if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
-            answer = secrets.token_hex(6)  # this answer's id, in the mark and the feed item: a turn note can check it is still the latest
             try:
-                self.log(self.name, first_line(text.strip())[:200], "result", to=self.to, answer=answer)
+                self.log(self.name, first_line(text.strip())[:200], "result", to=self.to)
             except (Err, OSError):
                 pass  # a lost feed row must not fail a turn whose answer is already out
             if self.to == "you":
                 # the blocks were found from the end, so the last is the first in the answer
-                feed_event("answer", self.name, self.m, self.msg, text, until, next(reversed(list(own.values())), ""), answer)
+                feed_event("answer", self.name, self.m, self.msg, text, until, next(reversed(list(own.values())), ""))
         self.tell_needs()
 
     def on_error(self, text):

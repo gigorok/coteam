@@ -101,22 +101,6 @@ class TurnsTest(CoteamTest):
         self.assertEqual(get("/api/queue/lead?team=main"), (200, []))
         self.assertEqual(get("/api/queue/nobody?team=main")[0], 400)
 
-    def test_latest_answer_is_the_last_result_mark_to_the_human(self):
-        mod = load_coteam("coteam_mod_latest")
-        mod.core.ROOT, mod.core.HOME = self.root, self.home
-        mod.use_team("main")
-        p = self.home / "logs" / "lead.jsonl"
-        p.parent.mkdir(exist_ok=True)
-        mark = lambda to, **more: {"ts": "t", "from": "lead", "kind": "result", "text": "x", "to": to, **more}  # noqa: E731
-        self.assertIsNone(mod.latest_answer("lead"))  # no log
-        for rows, want in (([mark("you", answer="0123456789ab")], "0123456789ab"),
-                           ([mark("you", answer="0123456789ab"), mark("rita", answer="ba9876543210")], "0123456789ab"),  # to a member: no answer to the human
-                           ([mark("you", answer="0123456789ab"), mark("you")], None),  # the latest has no id (an older coteam's)
-                           ([mark("you", answer="0123456789ab"), {"ts": "t", "from": "lead", "kind": "msg", "text": "said on"}], "0123456789ab"),
-                           ([mark("you", answer="0123456789AB")], None), ([mark("you", answer=["0123456789ab"])], None)):
-            p.write_text("".join(json.dumps(r) + "\n" for r in rows))
-            self.assertEqual(mod.latest_answer("lead"), want, rows)
-
     def test_queue_drop(self):
         mod = load_coteam("coteam_mod_drop")
         mod.core.ROOT, mod.core.HOME = self.root, self.home

@@ -69,16 +69,13 @@ def with_always(asked, parts, assistant=False):
     return out
 
 
-def turn_note(t, given, latest=None):
-    """The manifest's note after "\n\n" ("" when it has none), each {field} replaced by the text listed for the word given (`=answer`: the
-    word is `latest`, the id of the member's latest answer to the human, checked as the prompt is built; `*`: any other word, {value} its
+def turn_note(t, given):
+    """The manifest's note after "\n\n" ("" when it has none), each {field} replaced by the text listed for the word given (`*`: any other word, {value} its
     word; the `""` text when there is no word or it isn't listed and there is no `*`). Only manifest text and one checked word get in, and
     only the note's own placeholders are replaced, in one pass (a text put in for one field can't bring in another's). Too long: no note."""
     def fill(m):
         texts = t["fields"][m[1]]
         w = given.get(m[1])
-        if w and w == latest and "=answer" in texts:
-            return texts["=answer"]
         return texts.get(w) if w in texts else texts["*"].replace("{value}", w) if w and "*" in texts else texts.get("", "")
     note = re.sub("{(" + "|".join(map(re.escape, t["fields"])) + ")}", fill, t["note"]) if t["fields"] else t["note"]
     return "\n\n" + note if note and len(note) <= NOTE_MAX else ""
@@ -162,12 +159,11 @@ def feed_items(text):
             continue
         if isinstance(e, dict) and type(e.get("id")) is int and isinstance(e.get("text"), str) and (not out or e["id"] > out[-1]["id"]):
             out.append({k: e.get(k) if isinstance(e.get(k), str) else None for k in (*FEED_KEYS, "kind")} | {"id": e["id"], "text": e["text"]}
-                       | ({"summary": e["summary"]} if isinstance(e.get("summary"), str) else {})
-                       | ({"answer": e["answer"]} if isinstance(e.get("answer"), str) else {}))
+                       | ({"summary": e["summary"]} if isinstance(e.get("summary"), str) else {}))
     return out
 
 
-def feed_add(pid, fields, text, kind="cut", until=None, summary="", answer=""):
+def feed_add(pid, fields, text, kind="cut", until=None, summary=""):
     """Append one item to a plugin's feed, feeds/<id>.jsonl in the root (`GET /api/plugin-feed`). Turns run in processes of their own,
     so it is a file: one lock, ids rising by one, the newest half kept when it grows. `fields` are FEED_KEYS' values, as of now (a renamed,
     fired or archived member is no lookup later). Best effort: a failure here never fails the turn, and a lock held for FEED_WAIT gives
@@ -183,7 +179,7 @@ def feed_add(pid, fields, text, kind="cut", until=None, summary="", answer=""):
             old = feed_text(p)
             items = feed_items(old)
             item = {"id": items[-1]["id"] + 1 if items else 1, "ts": now(), "kind": kind, **{k: fields.get(k) for k in FEED_KEYS if k != "ts"}, "text": text,
-                    **({"summary": summary} if summary else {}), **({"answer": answer} if answer else {})}
+                    **({"summary": summary} if summary else {})}
             with open_safe(p, "a") as f:
                 f.write(("\n" if old and not old.endswith("\n") else "") + json.dumps(item) + "\n")
             if p.stat().st_size > FEED_MAX:

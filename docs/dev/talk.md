@@ -11,14 +11,14 @@
   in that team), which also counts as the human for starting a sandboxed target.
 - Asked for a new team it shows the name, folder and the text for the new lead, and on a yes runs `coteam new-team` and
   sends that text. It needs the team sandbox off (to create a team too).
-- It asks before it sends; a message with Talk's turn note (`plugins/talk/plugin.json`; the rules quote its first words
+- It asks before it sends; a message with coteam's spoken note (`SPOKEN_NOTE`, turns.py; the rules quote its first words
   `[coteam: said aloud in Talk,`, a test holds them together) it is told may be misheard (where the words don't fit or look
-  cut off, it asks): its own work at once; a new order to a team or a new team it says (team and text) and waits for the human's yes,
-  an ordinary phrase to it; a spoken yes counts only if the note says its latest answer was heard to its end (One voice, below), else it
-  asks again; their answer to what a team asked goes on.
+  cut off, it asks): its own work at once; a new order to a team or a new team it shows (team and text) and waits for the human's yes
+  **typed in the chat**: a spoken yes, or any message with that note, never counts as it, whatever it says, also for an answer to what
+  a team asked. Voice orders to teams don't go through it: Talk sends them itself after its own read-back and coded yes.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
-  `(quoted coteam:` (`unmark`, turns.py): the note carries the heard-to-its-end fact a yes rests on, so a copy must not be believed;
+  `(quoted coteam:` (`unmark`, turns.py): a forged spoken note could say what the real one never does;
   the log keeps it as typed, and every other text goes through untouched.
 - Look only (Talk no longer uses it: its phrases go to the assistant as typed ones do; kept for other callers): `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
   makes the turn add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
@@ -82,7 +82,7 @@
 
 - One path to the assistant: whatever is for it (a question, a look, a request) is a look (`<look/>`, no words of the model's; only
   from an answer to what was heard, never beside an order) and posts the phrase as heard to the assistant's lead with no yes, as a
-  typed message (no `look: true`, no look-only turn), with `plugins: {talk: {heard: <answer id>}}` (or `{}`), at most `LOOKS` (3) out at once, and only once the
+  typed message (no `look: true`, no look-only turn), with `via: "talk"` and `plugins: {talk: {}}`, at most `LOOKS` (3) out at once, and only once the
   phrase has settled: its "Let me look" (or busy) sentence goes out first and the page's following `next` posts it from
   a thread of its own (a newer `say` or `order`, `open` or `close` drops it unposted; a failed post is told as a look's
   result); `poll` makes one result per (team, turn).
@@ -164,20 +164,12 @@
 
 ## One voice
 
-- One voice: the phrase asks for the turn part, its `cut` `spoken`, and always gets the `heard` field's text: the rule, as code applies
-  it: a spoken phrase is "heard to its end" only if, as its speech began, the assistant's own spoken sentences for one answer (not a retelling, a fallback line or anything else said after them) had all played to the end and that answer had ended, and that answer is still the assistant's latest answer to the human in its log as the phrase's turn begins.
-  - coteam: each answer gets an id as its result mark is logged (`on_done`: `answer`, 12 hex, on the `result` entry and the feed's
-    `answer` item); `latest_answer(name)` reads the last `result` mark to `you` (in the last `TALK_READ`); a field text keyed
-    `=answer` (`turn_note`) is used only where the word given is that id, so `heard`'s `=answer` text says "heard to its end", and its
-    `""` text (no word, an unknown one, an older answer's) says said aloud and not heard. Checked as `build_prompt` runs: after every
-    earlier turn wrote its mark, so a newer answer (typed, Telegram, an automation) undoes it.
-  - Talk's program: `poll` keeps the feed item's `answer` (the last of the turn's) on a job only where it is spoken as written
-    (`words`), and `turn` tags those items and their `end` with it; a retelling, `tell_look`'s lines and Talk's own sentences carry none.
-    `say` takes the page's `answer` (`heard_answer`: 12 hex, else none) into the job; `post_look` sends it as `heard`.
-  - The page (`page.mjs`): `take` keeps `s.last` (`{id, n, ok, bad, ended}`) for items with `answer`, and any other spoken item sets it to
-    null; `speak()`'s promise counts `ok`/`bad`; `spoke()` takes `heardAnswer(s)` into the recording as speech begins (`r.heard`; a
-    recording with no speech start has none), and the phrase's first part's goes with `say` as `answer`.
-- Where every answer of the assistant's turn has a
+- One voice: the phrase asks for the plugin's turn part (its `cut` `spoken`), and carries **`SPOKEN_NOTE`**, added by `build_prompt` to
+  a page message of the assistant's lead whose queue line has `via: "talk"` (not a slash command), whether or not the Talk plugin is on as
+  the turn begins: the marker is on the queued message itself (`page_say` sets `via` while the plugin is on, as the phrase is queued). It
+  says: said aloud in Talk, passed on as heard, may be misheard; a spoken yes is never a yes to message a team or create one: ask the
+  person to type it in the chat.
+- Where every answer of the assistant's turn has a- Where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
   retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.
 - Tests use the `--input-format` branch of `fake_claude.py`, which logs each message to `FAKE_CALLS.talk` (`opening: true` for the record's, which isn't counted as a turn) and answers `ok` to it; with `FAKE_DEAF` set it reads nothing at all.

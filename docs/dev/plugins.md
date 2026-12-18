@@ -73,8 +73,7 @@
   manifest `turn` part, only its fields and only words (`[A-Za-z0-9_-]{1,40}`; present means asked, anything else is
   dropped, the message goes through) and writes them on the queue line as `plugins`; `plugin_asks` (turns.py) checks again (only a
   `page: true` line from `you` of kind `msg`, not a slash command: members write queues) and adds each plugin's `note`
-  (`{field}` from the manifest's texts, `*` any other word, `""` none, `=answer` the word that is the id of the member's latest
-  answer to the human, `latest_answer` as the prompt is built (Talk's "heard to its end"); one pass over the note's own placeholders; over
+  (`{field}` from the manifest's texts, `*` any other word, `""` none; one pass over the note's own placeholders; over
   `NOTE_MAX` 4000 characters: no note) to the prompt, not the log, after the topic note.
 - A turn part with `"always": true` is added unasked to every turn whose answer goes to the human (`to == "you"`),
   whatever queue line started it (only manifest text goes in), never a slash command; `"always": "assistant"`

@@ -36,7 +36,6 @@ WAIT = 25 * UNIT  # a `next` waits this long for something to say; plugin.json's
 POLL = UNIT  # between looks at the feed while a `next` waits
 ORDER_LIFE = 120 * UNIT  # a read-back order waits this long for its yes
 LOOKS = 3  # phrases out with the assistant at once: each is a turn of its own that nobody said yes to
-ANSWER_ID = re.compile(r"[0-9a-f]{12}")  # coteam's id of an answer (the log's result mark, the feed item)
 EVERY = 20  # turns before Claude Code starts anew
 RECORD = 60000  # characters of the assistant's chat that a talk starts with: its newest whole messages (measured: 10 cents once an hour)
 RECORD_NEW, RECORD_OLD = 20000, 4000  # of one message in it: the newest ten, and the older ones (cut in the middle, both ends kept)
@@ -273,11 +272,6 @@ def needs(status):
             t = re.sub(r"\*\*|`", "", m[1]).strip()
             return "" if NEEDS_NOTHING.fullmatch(t) else t
     return ""
-
-
-def heard_answer(v):
-    """An answer's id as given (by the page, or coteam's feed), or None."""
-    return v if isinstance(v, str) and ANSWER_ID.fullmatch(v) else None
 
 
 def asst_name(t):
@@ -707,7 +701,7 @@ class Talk:
                         self.answer(a, talk, "not", end=False)
                     on = {k: args[k] for k in ("team", "member", "topic") if isinstance(args.get(k), str)}  # the chat on the screen
                     self.question = {"talk": talk, "a": a, "heard": text, "focus": on.get("team"), "open": on,
-                                     "before": [], "answer": heard_answer(args.get("answer"))}
+                                     "before": []}
                     self.cv.notify_all()
                 # asked: the order was dropped for these words and they went on as a question, so the page may still add to them
                 return {"a": a, **({"sent": False, **({"asked": True} if self.question else {})} if order else {})}
@@ -788,10 +782,9 @@ class Talk:
         try:
             self.mark_feed(talk)
             if talk == self.id:  # closed or opened anew meanwhile: nobody would follow the look, so it isn't sent
-                # the phrase as heard: plugin.json's turn note marks it as said aloud, and coteam says it followed the assistant's answer
-                # heard to its end only where that answer (its id) is still the latest in the chat as the turn begins
+                # the phrase as heard, as typed text goes; coteam marks it as said aloud (`via`: talk) on the queued message itself
                 turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk",
-                                             "plugins": {"talk": {"heard": job["answer"]} if job["answer"] else {}},
+                                             "plugins": {"talk": {}},
                                              "said": job["before"]})["turn"]
         except Exception as e:  # as in send(): `sending` must come down
             why = str(e)
@@ -891,11 +884,10 @@ class Talk:
                 tid, member = i.get("team"), i.get("member")
                 ours = member == "lead" and (tid in self.handed or tid == ASSISTANT and i.get("turn") in self.looked)
                 if (ours or (tid, member, i.get("turn")) in self.ordered) and i.get("kind") in ("answer", "needs"):
-                    t = by.setdefault((tid, member, i.get("turn")), {"name": str(i.get("team_name") or tid), "texts": [], "spoken": [], "answer": None,
+                    t = by.setdefault((tid, member, i.get("turn")), {"name": str(i.get("team_name") or tid), "texts": [], "spoken": [],
                                                                      "who": {} if member == "lead" else {"member": str(i.get("display") or member)}})
                     if i["kind"] == "answer":
                         t["spoken"].append(str(i.get("summary") or "").strip())
-                        t["answer"] = heard_answer(i.get("answer"))  # the last one's: the newest in the chat
                     t["texts"].append(("Needs you: " if i["kind"] == "needs" else "") + str(i.get("text") or ""))
             for (tid, member, turn), t in by.items():
                 self.a += 1
@@ -906,8 +898,6 @@ class Talk:
                 if tid == ASSISTANT and member == "lead" and t["spoken"] and all(t["spoken"]):
                     # the assistant worded what the person hears, what it needs from them too: its `Needs you:` line isn't retold
                     job["words"] = " ".join(t["spoken"])
-                    if t["answer"]:  # for the page: the assistant's own words, so a yes after them, played to the end, can count
-                        job["answer"] = t["answer"]
                 self.results.append(job)
             # a look that ended with nothing in the feed (stopped, failed, removed from the queue) is said, not waited for
             if overview and len(items) < FEED_PAGE:
@@ -1117,7 +1107,7 @@ class Talk:
         items = self.told if result else self.out
         member = job.get("member")  # a result of a member who isn't the lead
         tag = {"a": a, **({"result": True, "team": result, "team_name": job["name"]} if result else {}), **({"member_name": member} if member else {}),
-               **({"look": True} if job.get("look") else {}), **({"answer": job["answer"]} if result and job.get("words") and job.get("answer") else {})}
+               **({"look": True} if job.get("look") else {})}
         done, look = 0, False
 
         def current():  # under cv: a new question or a new Talk leaves an old answer unsaid
