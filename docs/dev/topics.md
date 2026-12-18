@@ -10,11 +10,11 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
 
 - `topics.json` in the team's run folder (members can't write it), `{id, name, member, created, closed}` (`id` 8 hex, `closed` a time or
   null), written under `topics.lock` beside it. `POST /api/topic` creates (`member`, `name`; replies `id`) or, with `id`, renames and/or
-  closes/reopens (`closed` bool). Closed only means: out of the row, and never offered to the member. `/api/members` serves each member's
+  closes/reopens (`closed` bool). Closed only means: out of the row (it shows there, tagged closed, while it is the one selected; ⋯ → Reopen), and never offered to the member. `/api/members` serves each member's
   own list as `topics` (its keys only: no counts, `last`, `queued` or `running`).
-- A queue line and every log line of its turn carry `topic` (absent, not null, for none). `/api/say` takes `topic` only for a Reply or a
-  choice's answer: one of that chat's, open or closed, which labels it like the entry it answers (nothing reopens a closed one; any other is
-  refused, "no such label in this chat"). A plain message has none, whatever the page shows; an old queue line's `fixed` is ignored.
+- A queue line and every log line of its turn carry `topic` (absent, not null, for none). `/api/say` takes `topic` on any message: one of that chat's, open or
+  closed (nothing reopens a closed one; any other is refused, "no such label in this chat"). The page sends it only for a Reply or a choice's
+  answer, to label it like the entry it answers. A plain message has none, whatever the page shows; an old queue line's `fixed` is ignored.
 - A turn's `COTEAM_TOPIC` (empty without one), a member's `coteam say` stamps the label its turn is in now (`say_topic`; not with
   `COTEAM_MEMBER=you`), and `tell_sender` sends the answer back under it: the lead's final answer is found under the label of the question.
 - `GET /api/log/<name>?topic=` gives that label's entries (`limit` counts entries, `before`/`after`/`next` stay line numbers; `draft` is
@@ -51,8 +51,9 @@ composer, one draft, one queue, one Stop, one unread mark: nothing is sent into,
   open label, the rest and the closed ones in a menu, + New label when there are none. A tab only changes what you read (`?topic=`, kept
   nodes, scroll place, `chatKey(team, name, id)`). A chat always opens on All; no tab is remembered.
 - The composer, its draft (`chatKey(team, name)`) and the queue panel are the chat's: a message sent with a tab open carries no label and
-  `sendMessage` returns the chat to All (`openChat(name, "")`), pinned to the bottom where it is. A Reply (`sendTo`, `topicOf`) or a
-  choice's answer posts its entry's label (the banner names it); a closed label has no Reopen bar (its menu entry reopens it).
+  `sendMessage` returns a chat that has a filter on to All (`openChat(name, "")`), pinned to the bottom where it is; a Reply sent there
+  carries its entry's label (`sendTo`, `topicOf`; the banner names it). A choice's answer carries its entry's label too and leaves the
+  filter as it is; a closed label has no Reopen bar (its menu entry reopens it).
 - One unread mark per chat, `t/name` (the tree's and dashboard's dot, the "New" line): `readLog` moves it to the last answer drawn, under
   a filter too (shortcut: an unread answer under another label, older than the last one shown, is marked read with it). The row has no
   counts or marks. The browser's old `t/name/<topic>`, `t/name/all` and `coteam.topics` are no longer read or written.
