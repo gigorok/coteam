@@ -5,6 +5,7 @@ import os
 import re
 from collections import Counter, deque
 
+from . import core
 from .core import *
 from .roster import *
 from .topics import *
@@ -163,6 +164,8 @@ def read_log(name, after, limit=0, before=None, topic=None):
         start = at[-limit] if len(at) > limit else 0
         entries = entries[-limit:]
     out = {"entries": entries, "next": len(lines), "start": start}
+    if core.TEAM == "assistant" and name == "lead":
+        out["deleted"] = talk_deleted()  # changes when a talk is deleted: lines were blanked, which `next` doesn't show
     if before is None:  # the first load and the tail poll, not Show older: the draft is read after the entries, and run_turn drops it before it logs the full answer, so a snapshot may have neither but never both
         out["draft"] = draft(name, topic)
     return out
