@@ -110,6 +110,8 @@
   draws the rows again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
   is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
   there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
+- `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
+  assistant's lead the message then goes with `via: <that plugin id>`, and `SPOKEN_VIA` ones (`voice-input`, `talk`) get the spoken note (talk.md).
 - Chat code only calls `plugEmit(event)` and `plugFields(info)` (the `send` handlers' fields go into `/api/say` as
   `plugins`, every message through `postSay`, composer.js); `leave` fires once each time an open composer changes or closes
   (a closed topic, a fired member, another chat, topic, reply or page; `plugLeave` is the one emitter, which says

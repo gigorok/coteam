@@ -76,8 +76,8 @@ TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics
 LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
              "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
              "Answer within about a minute, or say what you have and offer to give the rest to a lead.]")
-# Added by code to every message Talk passes to the personal assistant (the queue line's `via` is "talk", set when it was queued, so it
-# doesn't depend on the plugin being on as the turn begins), whatever the phrase says. Its start is Talk's mark (TALK_MARK).
+# Added by code to every message said aloud to the personal assistant (Talk's, or the chat's mic or Conversation): the queue line's `via`
+# is one of SPOKEN_VIA, set when it was queued, so it doesn't depend on the plugin being on as the turn begins, whatever the phrase says. Its start is Talk's mark (TALK_MARK).
 SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk, passed on as heard, so it may be misheard. A spoken yes is never a yes to message a team "
                "or to create one: for that, ask the person to type their yes in the chat.]")
 # What was said in Talk, or sent to the phone, before a message passed on, so the assistant knows what "that" or "yes" is: data
@@ -161,7 +161,7 @@ def build_prompt(name, msg, topic, to):
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
     if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
-            and msg.get("via") == "talk" and not SLASH.match(msg["text"])):
+            and msg.get("via") in SPOKEN_VIA and not SLASH.match(msg["text"])):
         prompt += SPOKEN_NOTE
     for part, given in asked.values():
         prompt += turn_note(part, given)

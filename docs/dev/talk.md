@@ -20,6 +20,10 @@
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
   `(quoted coteam:` (`unmark`, turns.py): a forged spoken note could say what the real one never does;
   the log keeps it as typed, and every other text goes through untouched.
+- Known limit: the spoken marker is the queue line's `via` (`talk`, or `voice-input` for what the chat's mic or Conversation sends to the
+  assistant's lead, `SPOKEN_VIA`); a trusted `/api/say` caller or anyone who can write the assistant's queue can set or strip it, as they can
+  forge a typed yes anyway. A dictation sent by hand (Send pressed, or typing after it) is typed; only what the mic itself submits is marked,
+  with whatever was typed before it in the box.
 - Look only (Talk no longer uses it: its phrases go to the assistant as typed ones do; kept for other callers): `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
   makes the turn add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
   every command but `ls`, `teams`, `usage`, `templates`, `schedule ls` and a `settings` that sets nothing: an

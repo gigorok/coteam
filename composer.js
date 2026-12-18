@@ -39,10 +39,12 @@ async function postSay(by, body, t) {
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
-async function sendTo(t, name, text, files = [], topic, fixed, by = "palette") {
-  await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true } }, t);
+// spoken: the plugin that sent it from what it heard (coteam.submit()); the personal assistant's lead gets it as `via`, which makes its prompt say so.
+async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", spoken = null) {
+  await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
 }
 
+let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -52,7 +54,7 @@ $("say").onsubmit = guard(async ev => {
   try { await sendMessage(); } finally { sending = false; }
 });
 async function sendMessage() {
-  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
+  const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo, spoken = spokenBy;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
@@ -67,7 +69,7 @@ async function sendMessage() {
     plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", fixed, text, ok: false, error: e.message, at: memSeq });
     throw e;
   }
-  await sendTo(t, name, text, files, into, fixed, "form");
+  await sendTo(t, name, text, files, into, fixed, "form", spoken);
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };

@@ -1312,7 +1312,7 @@ plug.imp = url => { const id = url.split("/")[2]; return (slow[id] || Promise.re
 const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
 Rec.all = [];
 const sent = [];
-let formSubmit = () => { const text = $("msg").value; $("msg").value = ""; sent.push(text); return postSay("form", { name: current, text, files: [] }, team).catch(() => {}); };
+let formSubmit = () => { const text = $("msg").value, spoken = spokenBy; $("msg").value = ""; sent.push(text); return sendTo(team, current, text, [], undefined, false, "form", spoken).catch(() => {}); };
 async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = true, hold } = {}) {
   now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; locks = { holder: null, waiting: [] }; els = {};
   for (const k of ["SpeechRecognition", "speechSynthesis"]) delete globalThis[k];
@@ -1393,6 +1393,17 @@ for (const [name, end] of Object.entries(ends)) for (const at of [0, 1, 2]) {
   await heard("one more thing"); o.push(micOn(), [...sent], spoken());
   out.holds = o;
 }
+// what the mic or Conversation sends to the personal assistant's lead is marked as spoken (`via`); typed text, other chats and Cmd+K are not
+{
+  await fresh(); const o = [];
+  team = "assistant"; await mic().click(); await flush(); await heard("yes go ahead"); o.push(SRV.says.at(-1).via);  // the mic's words, sent at once
+  $("msg").value = "typed yes"; formSubmit(); await flush(); o.push("via" in SRV.says.at(-1));
+  team = "t"; await mic().click(); await flush(); await heard("to a team"); o.push("via" in SRV.says.at(-1));  // another chat: unchanged
+  team = "assistant"; current = "rita"; await mic().click(); await flush(); await heard("to its member"); o.push("via" in SRV.says.at(-1));  // only its lead
+  current = "lead"; await postSay("palette", { name: "lead", text: "pick" }, "assistant"); o.push("via" in SRV.says.at(-1));
+  await talk().click(); await flush(); await heard("conversation"); o.push(SRV.says.at(-1).via);  // Conversation's too
+  team = "t"; out.spokenVia = o;
+}
 // a Cmd+K message to another member touches no conversation: the mic stays open, and the lead's answer is still the one waited for
 {
   await begin();
@@ -1437,6 +1448,8 @@ console.log(JSON.stringify(out));
         loader = app[app.index("// ---------- plugins:"):]
         post = chat[chat.index("async function postSay"):]
         post = post[:post.index("\n}\n") + 3]
+        to = chat[chat.index("async function sendTo"):]
+        post += to[:to.index("\n}\n") + 3] + "let spokenBy = null;\n"  # as composer.js has them: sendTo marks what a plugin sent from what it heard
         js = self.PAIR_HEAD + loader + post + self.PAIR_SCENARIO
         res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, env={**os.environ,
             "SS": (ROOT / "plugins" / "spoken-summaries" / "page.mjs").as_uri(), "VI": (ROOT / "plugins" / "voice-input" / "page.mjs").as_uri()})
@@ -1448,7 +1461,7 @@ console.log(JSON.stringify(out));
             "conv": [{"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}, {"start": [True, True, 1, "♪Read aloud: On"], "sent": [["hello there"], [{"spoken-summaries": {"lang": "", "gender": ""}}], False, True, 1], "working": [1, []], "over": [["All done."], 1, False, True], "reading": [["All done."], 1], "read": [2, True, True, False, ["start"]], "once": [2, 1]}],
             "readFalse": [[[], 1, False, 1], [[], 1], [["Late one."], 1], [2, True, True]],
             "ends": {"stopVoice2": [False, False, [True, True, "♪Read aloud: On", False], 0, 1, False, False], "readAloudOff0": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff1": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "readAloudOff2": [False, False, [True, True, "♪Read aloud: Off", False], 0, 0, False, False], "settingsOff0": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff1": [False, False, [True, False, None, False], 0, 0, False, False], "settingsOff2": [False, False, [True, False, None, False], 0, 0, False, False]},
-            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False]})
+            "holds": [True, [], False, ["one more thing"], ["While you talk."]], "cmdk": [[True, True, 1, ["other"]], [["All done."], 2, True]], "esc": [True, [], False, False, ["While you talk."], 1], "btn": [True, [], False, False, ["While you talk."], 1], "escNext": [["First."], ["First.", "Second."], False], "failMic": [False, False], "spokenVia": ["voice-input", False, False, False, False, "voice-input"]})
 
     def test_voice_input_manifest(self):
         # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on

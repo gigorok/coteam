@@ -1366,11 +1366,16 @@ process.exit(0);
         say("from talk", via="talk")
         say("from the chat")
         say("/compact", via="talk")  # a slash command takes no note
-        self.wait_for(lambda: len(self.calls_list()) == 3, "the turns")
+        say("from the chat's mic", via="voice-input")  # said into the chat's mic or Conversation: the same note
+        self.assertEqual(self.web("/api/plugin", {"id": "talk", "on": False})[0], 200)  # switched off while its request was on its way: the mark stays
+        say("late from talk", via="talk")
+        say("from a plugin that is off", via="telegram")  # any other mark is dropped with its plugin
+        self.wait_for(lambda: len(self.calls_list()) == 6, "the turns")
         got = {c["prompt"] for c in self.calls_list()}
-        self.assertEqual(got, {"from talk" + self.SPOKEN, "from the chat", "/compact"})
+        self.assertEqual({p.split("\n\n[coteam: the human")[0] for p in got}, {"from talk" + self.SPOKEN, "from the chat", "/compact", "from the chat's mic" + self.SPOKEN,
+                                                                             "late from talk" + self.SPOKEN, "from a plugin that is off"})
         self.assertEqual(self.web("/api/say", {"team": "main", "name": "lead", "text": "other team", "via": "talk"})[0], 200)  # only the assistant's lead's
-        self.wait_for(lambda: len(self.calls_list()) == 4, "main's turn")
+        self.wait_for(lambda: len(self.calls_list()) == 7, "main's turn")
         self.assertEqual(self.calls_list()[-1]["prompt"], "other team")
 
     def test_talk_speaks_the_assistants_own_sentences_as_they_are(self):
