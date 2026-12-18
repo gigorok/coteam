@@ -9,9 +9,9 @@ reads only `team` and `members`, for the @name chips, and a report card's screen
 
 In the assistant's chat the log also has `talk` entries (what Talk heard and said, `talk.md`). They are not messages: `draw` gives each talk
 one folded `details.talk` row (`talkLine`), found again by its `talk` id, so a talk going on adds its lines to the row in place (kept open,
-sorted by time, a repeated line ignored) and a load of only talk entries neither shows the "New messages" jump nor moves the scroll. A row has no
+sorted by time; each log line is one entry, however alike) and a load of only talk entries neither shows the "New messages" jump nor moves the scroll. A row has no
 `_sig`/`_e`: no Reply, Pin, unread line, answer tick, search hit or quote, and `cut` (the reread after a move) neither compares nor removes it.
-Other chats never draw `talk` entries. shortcut: the count and span are of the lines drawn; after a reread a row stays above redrawn messages.
+A deleted talk (any window) raises the lead's `deleted` (`/api/members`): it is part of `movesNow()`, so the open chat rereads, every row takes its lines from that read and a row left with none goes. Other chats never draw `talk` entries. shortcut: the count and span are of the lines drawn; after a reread a row stays above redrawn messages.
 
 ## Search
 

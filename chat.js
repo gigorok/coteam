@@ -670,7 +670,7 @@ function talkLine(e, log, t) {
     row._es = [];
     log.append(row);
   }
-  if (row._es.some(x => x.ts === e.ts && x.from === e.from && x.text === e.text)) return;
+  if (row._stale) { row._es = []; row._stale = false; }  // a reread brings every line again; each line is one entry, however alike
   row._es.push(e); row._es.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
   const n = row._es.filter(x => x.from === "you").length;
   row.firstElementChild.textContent = `Talk ${time(row._es[0].ts, true)}–${time(row._es.at(-1).ts, true)} · ${n} ${n === 1 ? "phrase" : "phrases"}`;
@@ -780,7 +780,7 @@ async function loadOlder() {
 // reads from its first drawn line again (reread) and draws only from where the lines differ. Not while a text is selected in the log or the
 // Move menu is open: it would be lost; the next poll tries again (so it does for an answer that finds one begun, or Show older done, meanwhile).
 const movesSeen = new Map();  // chatKey: the moves number the drawn log was read at
-const movesNow = () => members.find(m => m.name === current)?.moves;
+const movesNow = () => { const m = members.find(m => m.name === current); return m?.deleted === undefined ? m?.moves : `${m.moves}/${m.deleted}`; };  // a deleted talk (the assistant's lead) is a change to the lines drawn too
 const selecting = () => { const x = getSelection(); return !!x && !x.isCollapsed && $("log").contains(x.anchorNode); };
 const holding = () => selecting() || $("tp-menu").matches(":popover-open");
 const behind = () => movesNow() !== undefined && movesSeen.has(logKey) && movesSeen.get(logKey) !== movesNow();  // the drawn log is older than the moves
@@ -836,13 +836,15 @@ async function loadLog() {
     // left above the view (New messages ↓, or a scroll to the bottom): this load doesn't go back to it
     const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
     let entries = d.entries, redo = [], restore;  // entries: the new ones; redo: what a move changed, drawn again first
-    if (re) {  // talk entries aren't drawn boxes: not compared, and their rows stay
+    if (re) {  // talk entries aren't drawn boxes: not compared, and their rows stay, then take their lines from this read (a row with none is gone)
+      for (const r of log.querySelectorAll(".talk")) r._stale = true;
       ({ redo, tail: entries, restore } = cut(d.entries.filter(e => e.kind !== "talk")) || { redo: [], tail: [] });
       entries = [...entries, ...d.entries.filter(e => e.kind === "talk")];
     }
     if (entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
     draw(redo, log, name, t, []);
     draw(entries, log, name, t, fresh, had ? null : since);
+    if (re) [...log.querySelectorAll(".talk")].filter(r => r._stale).forEach(r => r.remove());
     restore?.();
     if (entries.length || redo.length) { settleChoices(); drawSeps(); if (redo.length) { drawPins(); if (was) toBottom(); } }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");

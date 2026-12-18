@@ -1250,6 +1250,39 @@ return out;""")
         self.assertEqual(out["failed"], [1, "Couldn't delete: no such talk", False, "Delete this talk"])
         self.assertEqual(out["web"], 1)  # the assistant's own row only: web's lead has none
 
+    def test_page_assistant_chat_rereads_when_a_talk_is_deleted_and_counts_alike_phrases_apiece(self):
+        out = self.page(self.ASST_PAGE + r"""
+modelList = { cli: {} };
+const talk = (n, from, text, id) => ({ ts: TS(n), from, kind: "talk", text, talk: id });
+const same = talk(2, "you", "yes", "aaaa1111");
+let LOG = [talk(1, "you", "hello", "aaaa1111"), same, { ...same }, talk(3, "lead", "Done.", "aaaa1111"), talk(5, "you", "other", "bbbb2222")];
+const base = fake.answer;
+fake.answer = (url, body) => {
+  if (url.startsWith("/api/log/")) {
+    const at = +(/after=(\d+)/.exec(url) || [0, 0])[1], kept = LOG.slice(at).filter(e => !e.blank);  // a deleted line is blank: not an entry, the line numbers stay
+    return { entries: kept, next: LOG.length, start: 0 };
+  }
+  return /^\/api\/(pins|topics)/.test(url) ? [] : base(url, body);
+};
+innerWidth = 1200; getSelection = () => null;
+await loadOverview(); await fake.settle();
+location.hash = "#/teams/assistant/chat/lead"; route(); await fake.settle(); await loadMembers(); await fake.settle(); await loadLog(); await fake.settle();
+const log = $("log"), rows = () => [...log.querySelectorAll(".talk")], lines = r => [...r.querySelectorAll(".tk-line")].map(n => n.textContent);
+const lead = () => members.find(m => m.name === "lead"), at = new Map();
+const out = { first: rows().map(r => [r.dataset.talk, r.firstElementChild.textContent.replace(/^.* · /, ""), lines(r).length]) };
+// another window deleted the first talk: its lines come back blank; the number says so
+LOG.forEach(e => { if (e.talk === "aaaa1111") e.blank = true; });
+await loadLog(); await fake.settle(); out.unchanged = rows().length;  // nothing says it yet
+lead().deleted = 1;
+await loadLog(); await fake.settle();
+out.after = rows().map(r => [r.dataset.talk, lines(r).length]);
+await loadLog(); await fake.settle(); out.again = rows().length;  // read once, not on every poll
+return out;""")
+        self.assertEqual(out["first"], [["aaaa1111", "3 phrases", 4], ["bbbb2222", "1 phrase", 1]])  # two alike phrases in one second are two
+        self.assertEqual(out["unchanged"], 2)
+        self.assertEqual(out["after"], [["bbbb2222", 1]])
+        self.assertEqual(out["again"], 1)
+
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
         if not shutil.which("node"):

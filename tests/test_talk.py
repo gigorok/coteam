@@ -166,6 +166,17 @@ console.log(JSON.stringify(out));
         self.assertEqual(len(out["first"]), 1)
         self.assertEqual(out["again"], out["first"])
 
+    def test_talk_window_warns_that_it_is_not_kept_even_after_replies_without_the_warning(self):
+        out = self.talk_page(r"""
+const out = {}; const sys = () => log().filter(t => /can't be kept/.test(t));
+button.onclick(); await settle();
+await push({ looking: new Date().toISOString() });  // a reply of this talk before the warning: it isn't the warning
+await push({ unsaved: "What you say can't be kept in the assistant's chat: the assistant is turned off. Talk goes on." }); out.shown = sys().length;
+await push({ unsaved: "What you say can't be kept in the assistant's chat: the assistant is turned off. Talk goes on." }); out.again = sys().length;
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual((out["shown"], out["again"]), (1, 1))
+
     def test_talk_minimised_goes_on_and_shows_only_a_waiting_order(self):
         out = self.talk_page(r"""
 const out = {}; const less = () => all(panel).find(n => n.attrs["aria-label"] === "Minimise").onclick();
