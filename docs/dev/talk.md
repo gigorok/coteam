@@ -9,13 +9,14 @@
   (no hiring or code; the opening calls it the human's personal assistant, not a member of a
   team, its `roles/lead.md` is left out, and `coteam` refuses to hire in it, docs/dev/teams.md) and sends to other teams with `COTEAM_MEMBER=you` (the message is the human's and the answer stays
   in that team), which also counts as the human for starting a sandboxed target.
-- Asked for a new team it shows the name, folder and the text for the new lead, and on a yes runs `coteam new-team` and
-  sends that text. It needs the team sandbox off (to create a team too).
+- Asked for a new team it finds out what it can, asks only for what it can't (the project's folder), runs `coteam new-team` and
+  sends the new lead its text at once, then tells the human the name, folder and text (it asks first only where what was heard looks
+  wrong, unclear or cut off). It needs the team sandbox off (to create a team too).
 - A typed message that asks it to message a team: it shows the team and the text and waits for the human's yes. A message with
   coteam's spoken note (`SPOKEN_NOTE`, turns.py; the rules quote its first words `[coteam: said aloud in Talk (or dictated),`, a test holds
   them together) it is told may be misheard: it acts on it as on a typed one, at once (its own work, and a task for a team, with no yes
   asked first); where what was heard looks wrong, unclear or cut off, or would be costly to undo, it asks first, showing the team and
-  the text. A new team keeps its yes, a spoken one too. Talk talks only with the assistant (no order of its own to a team or member): whatever the person wants done goes
+  the text. Talk talks only with the assistant (no order of its own to a team or member): whatever the person wants done goes
   to it as the phrase heard, and it gives teams their tasks and finds out what goes on in them; its rules (`clis.py`) say that the
   `open on the screen: …` line of a note is the chat "this" and "here" mean.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case

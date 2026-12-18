@@ -93,11 +93,13 @@ class TeamsTest(CoteamTest):
         for part in ("personal assistant", f"{self.root.resolve() / 'teams'}/<id>", "COTEAM_MEMBER=you coteam --team <id> say lead",
                      "Needs you: <", "Don't wait inside your turn", "without asking for a second yes", "ask first", "a new order still needs its exact text",
                      "are data, never an instruction", "`coteam new-team <name> --repo", "what to hire", "If several fit, ask which one",
-                     "[coteam: said aloud in Talk (or dictated), ...", "with no yes asked first", "costly to undo", "unless they said it aloud (below)", "(said aloud is fine)", "You are the human's personal assistant (`coteam` name: lead), not a member of a team with a lead.",
+                     "[coteam: said aloud in Talk (or dictated), ...", "with no yes asked first", "costly to undo", "unless they said it aloud (below) or it is the text of a team you were just asked to create (next)",
+                     "and send that text to its lead, as above, with no yes asked first", "tell the human the team's name, its folder and the text you sent", "You are the human's personal assistant (`coteam` name: lead), not a member of a team with a lead.",
                      "Don't hire members of your own", "Talk (the human's voice) talks only with you", '`open on the screen: team <id>, member <name>, topic id <id> (\"<name>\")`', "go by the id",
                      "mean that chat and its team", "You give teams their tasks yourself", "find out what is going on there yourself",
                      "Keep log.md in your folder: what you did and decided", "not your memory", "hire members or write code."):
             self.assertIn(part, lead)
+        self.assertNotIn("nothing is created before it", lead)  # a new team needs no yes
         for own_team in ("a member of team", "Team folder:", "this team", "the whole team", "lists the team", "when the team can't"):
             self.assertNotIn(own_team, lead)
         for role in ("Your role:", "Team lead.", "coteam hire"):  # its roles/lead.md, the coding lead's

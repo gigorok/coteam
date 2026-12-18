@@ -32,7 +32,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something to be done in a team, something across
   teams or a plan, and Talk passes it to the assistant at once: "Let me look". There is no yes to say to Talk: the assistant gives a team the task you spoke at once, and asks again only where what it heard looks
-  wrong, unclear or cut off, or would be costly to undo; for a new team it shows the name, folder and text and waits for your yes, spoken or typed.
+  wrong, unclear or cut off, or would be costly to undo; a new team is made at once, and it tells you its name, folder and text afterwards.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the window shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
