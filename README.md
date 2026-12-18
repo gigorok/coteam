@@ -344,7 +344,7 @@ of its own (`coteam` refuses to hire in it, though ones it already had stay; no 
   parts, Status and "About <name>": what it runs on, context, spent, sandbox and cap, which opens the form on its cap
   field. There is no folder, repo, members or Archive for it, and no star.
 - Turn off at the bottom of that tab (or `./coteam archive assistant`) stops it: its queue, automations and schedules
-  don't run, and it is in no list, not even under Archived. Its row's place then says "<name> is off" and leads to the
+  don't run, and it is in no list, not even under Archived. Its card then says "Turned off" and leads to the
   tab. Turn on there (or `./coteam restore assistant`) brings back the same lead with the same conversation, model and
   settings; nothing is deleted. One archived before Turn off existed comes back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
