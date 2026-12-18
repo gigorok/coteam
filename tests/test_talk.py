@@ -854,7 +854,7 @@ uses[0](); await settle(); out.chat = note() === line;  // the chat's mic leaves
 // each of the program's lines as it is, markup and all as text
 out.lines = [];
 for (const text of ["Talk works through your assistant: press Set up assistant above Teams in the tree.",
-  "Your assistant is archived: press Restore on it under Archived.", "Your assistant's files can't be read: <b>look</b> at it in the Teams tree."]) {
+  "Your assistant is turned off: turn it on in Settings > Assistant.", "Your assistant's files can't be read: <b>look</b> at it in the Teams tree."]) {
   btn("End Talk").onclick(); reply.open = async () => ({ no_assistant: text }); button.onclick(); await settle(); out.lines.push(note() === text);
 }
 // the program started again and the assistant is gone: the open mic is closed, nothing listens, nothing to say again
@@ -1255,7 +1255,7 @@ process.exit(0);
         roster.write_text(good)
         first = self.talk("open")["talk"]
         self.coteam("archive", "assistant")
-        refused(self.talk("open"), "Your assistant is archived: press Restore on it under Archived.")
+        refused(self.talk("open"), "Your assistant is turned off: turn it on in Settings > Assistant.")
         self.assertEqual(self.talker_turns(), [])  # no model was started
         self.tid = first
         self.heard("still there?")  # the Talk that was open before goes on
@@ -1313,9 +1313,9 @@ process.exit(0);
         self.listen(result=True)
         self.up_to_passing("ORDER:assistant:one more team")
         self.coteam("archive", "assistant")  # between "Passing" and the post
-        self.assertEqual(self.said(self.listen(result=True)), ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."])
-        refused("Nothing is sent: the assistant is archived. Press Restore on it under Archived.")
-        self.assertIn("\nThe personal assistant is archived", self.talker_turns()[-1]["content"])
+        self.assertEqual(self.said(self.listen(result=True)), ["Nothing is sent: the assistant is turned off. Turn it on in Settings > Assistant."])
+        refused("Nothing is sent: the assistant is turned off. Turn it on in Settings > Assistant.")
+        self.assertIn("\nThe personal assistant is turned off", self.talker_turns()[-1]["content"])
         self.assertEqual(len(self.calls_list()), 2)
 
     def test_talk_gives_the_assistant_all_that_was_heard(self):
@@ -1543,7 +1543,7 @@ process.exit(0);
         self.talk_on()
         self.coteam("archive", "assistant")  # during the Talk
         _, items = self.heard("LOOK where is the config")
-        self.assertEqual(self.said(items), ["Nothing is sent: the assistant is archived. Press Restore on it under Archived."])
+        self.assertEqual(self.said(items), ["Nothing is sent: the assistant is turned off. Turn it on in Settings > Assistant."])
         self.coteam("restore", "assistant")
         _, items = self.heard("LOOK where is the config,  please HOLDTAG")
         self.assertEqual(self.said(items), ["Let me look."])  # no read-back, and no word of the model's
@@ -2156,7 +2156,7 @@ process.exit(0);
         self.assertIn('team id=assistant name="assistant" (the personal assistant)\n  lead "lead"', out)
         self.assertNotIn("no personal assistant", out)
         self.assertLessEqual(len(out), m.STATUS_MAX)
-        for teams, says in (([big], "no personal assistant yet"), ([big, team("assistant", "lead", archived=True)], "assistant is archived"),
+        for teams, says in (([big], "no personal assistant yet"), ([big, team("assistant", "lead", archived=True)], "assistant is turned off"),
                             ([], "no personal assistant yet")):
             out = m.status_of({"teams": teams}, "big")
             self.assertIn(says, out.split("\n")[-1])

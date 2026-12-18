@@ -27,7 +27,7 @@ Keep awake.
 
 - Settings > Assistant (`#/settings/assistant`, settings.js) is the personal assistant's whole form, kept in its team.json
   (`GET`/`POST /api/settings`, team=assistant; CLI `settings --name/--character`): name, character, instructions
-  (`lead_instructions`), and "Team context" only while it has text; folded groups Runs on (model and effort), Limits,
+  (`lead_instructions`), and "Team context" only while it has text (shared.md's default heading line, `DEFAULT_CONTEXT`, doesn't count: old assistants have it); folded groups Runs on (model and effort), Limits,
   Sandbox, MCP servers; then Save, and Turn off. The team form's fields are the same `FIELDS` (`fieldNodes` words them
   for it, `group` folds them, `values(prefix, ASST_KEYS)` reads them), without folder, repo, base, member groups,
   template and Archive. It saves only changed fields, keeps an unsaved edit over a reload of them, and with no
@@ -37,7 +37,7 @@ Keep awake.
   `/api/effort`, "default" clears an effort) when Save finds them changed; the menus follow the overview's row
   (`drawAsstRuns`). Claude/Codex switching stays under its chat.
 - Turn off is `POST /api/archive` (second press within 5 s, `arm`); turned off, the tab shows "<name> is off" and Turn on
-  (`POST /api/restore`, team=assistant). The server keeps its session on Turn on (teams.py `restore`).
+  (`POST /api/restore`, team=assistant). The server keeps its session on Turn on only when team.json has `turned_off` (teams.py `restore`); the overview doesn't carry that, so the tab's words cover both cases.
 - `clean_settings` refuses text that can't be encoded as UTF-8 (a lone surrogate would break every turn).
 
 ## Terminal button

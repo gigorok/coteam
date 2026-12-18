@@ -102,7 +102,8 @@
 ## Without the assistant
 
 - What no one team's lead owns is ordered from the assistant (team `assistant`): Talk doesn't start without it: `open`
-  replies `{"no_assistant": <SHUT's line>}`, no `talk`, no model.
+  replies `{"no_assistant": <SHUT's line>}`, no `talk`, no model. The lines for a turned-off one (`archived` in `SAY`, `SHUT` and
+  `NO_ASSISTANT`) say to turn it on in Settings > Assistant; their keys, and Telegram's, which match coteam's `is archived`, are unchanged.
 - For one that goes away during a Talk, `status_of` says so and code refuses an order or look to it with what to press
   (not "say it again"), and only its order carries `plugins: {talk: {order: "unread"}}`, so the manifest's turn note
   tells it the words weren't read back, and the phrase as heard goes last in its `said`.

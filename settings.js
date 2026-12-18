@@ -383,10 +383,12 @@ function drawAsstRuns() {
   asstWas.model = row.model_set || ""; asstWas.effort = setE;
   refresh($("asst-form"));
 }
+const DEFAULT_CONTEXT = /^\s*# Shared context for every member\s*$/;  // what shared.md starts with (roster.py): not something anyone wrote
 async function fillAsst() {
   const n = ++asstSeq, [cur, mcp] = await Promise.all([api("/api/settings", undefined, ASSISTANT), api("/api/mcp", undefined, ASSISTANT).catch(() => [])]);
   if (n !== asstSeq) return;  // a newer load, or a save, since
   const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "", ...Object.fromEntries(ASST_KEYS.map(k => [k, cur[k] ?? ""])) };
+  if (DEFAULT_CONTEXT.test(got.context)) got.context = "";  // the field shows only when someone wrote more; an old assistant has the default
   for (const k in got) if (now[k] === asstWas[k]) { setField("as-" + k, got[k]); asstWas[k] = asstValues()[k]; }
   asstBy.context.hidden = !$("as-context").value;
   asstSig = "";
@@ -403,7 +405,7 @@ function drawAsst(opened) {
   if (line.dataset.state !== state) {  // only on a change: a redraw would take the button's focus
     line.dataset.state = state;
     line.replaceChildren(...state === "none" ? ["There is no assistant yet. ", h("button", { class: "small", type: "button", onclick: guard(setupAssistant) }, "Set up assistant")]
-      : state === "off" ? [`${asstName(t)} is off. Turn on continues the same conversation; nothing was deleted. `, h("button", { class: "small primary", type: "button", id: "asst-on", onclick: guard(turnOnAssistant) }, "Turn on")]
+      : state === "off" ? [`${asstName(t)} is off. Turn on brings it back with its chat and files; nothing was deleted. It continues the same conversation unless it was turned off before Turn off existed, then it starts a new one. `, h("button", { class: "small primary", type: "button", id: "asst-on", onclick: guard(turnOnAssistant) }, "Turn on")]
       : state ? ["The assistant's files can't be read."] : []);
   }
   if (!state && !appeared && !opened) drawAsstRuns();

@@ -209,7 +209,7 @@ console.log(JSON.stringify([first, read()]));"""
 const sandbox = (on) => ({ allow_domains: on ? "github.com" : "" });
 modelList = { cli: { claude: { default: { id: "opus-x", name: "Opus 5.5", effort: "high" }, models: [{ id: "opus-x", alias: "opus", name: "Opus 5.5", effort: "high", efforts: ["low", "high"] }, { id: "son-x", alias: "sonnet", name: "Sonnet 5.5", effort: "medium", efforts: ["low", "medium", "high"] }] } } };
 effortList = { claude: ["low", "medium", "high"], codex: [] };
-const settings = { name: "Sam", character: "Calm.", context: "", lead_instructions: "Short.", cap_usd: "40", cap_tokens: "", autocompact: "", sandbox: "off", allow_domains: "", unsandboxed: "", mcp: "" };
+const settings = { name: "Sam", character: "Calm.", context: "# Shared context for every member\n", lead_instructions: "Short.", cap_usd: "40", cap_tokens: "", autocompact: "", sandbox: "off", allow_domains: "", unsandboxed: "", mcp: "" };
 const base = fake.answer, posted = [];
 fake.answer = (url, body) => url.startsWith("/api/settings") && !body ? settings : url.startsWith("/api/mcp") ? [{ name: "git", source: "user" }]
   : url === "/api/archive" ? (old = true, posted.push([url, body]), { notes: [] }) : url === "/api/restore" ? (old = false, posted.push([url, body]), {})
@@ -237,19 +237,19 @@ await form().onsubmit({ preventDefault() {} }); await fake.settle();
 out.saved = posted.splice(0);
 out.asked = fake.asked.filter(a => a[1]).map(a => [a[0], a[1]]);
 // nothing changed: nothing sent. Its context shows once it has text.
-fake.asked.length = 0; settings.context = "Old team text"; await open("#/settings/assistant");
+fake.asked.length = 0; settings.context = "# Shared context for every member\n\nOld team text"; await open("#/settings/assistant");
 out.context2 = [$("as-context").closest("label").hidden, $("as-context").value];
 fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.again = fake.asked.filter(a => a[1]);
 return out;""")
         self.assertEqual(out["groups"], ["Runs on", "Limits", "Sandbox", "MCP servers"])
         self.assertEqual(out["missing"], [])
         self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "40", "", ""])
-        self.assertTrue(out["context"])  # empty: not shown
+        self.assertTrue(out["context"])  # the default text only: not shown
         self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low"]])
         self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions", "as-context"])
         self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits$40 · no token cap", "Sandboxoff", "MCP serversall servers"])
         self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_usd": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
-        self.assertEqual(out["context2"], [False, "Old team text"])
+        self.assertEqual(out["context2"], [False, "# Shared context for every member\n\nOld team text"])
         self.assertEqual(out["again"], [])
 
     def test_page_assistant_turns_off_and_on_from_its_tab_and_is_listed_nowhere_while_off(self):
@@ -267,7 +267,7 @@ out.back = [zone(), posted.splice(0), $("rail-asst").querySelectorAll("a").lengt
 return out;""")
         self.assertEqual(out["on"], [[False, False, True, ""], "Turn off"])
         self.assertEqual(out["armed"], ["Turn off? Click again", 0])
-        self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on continues the same conversation; nothing was deleted. Turn on"])
+        self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on brings it back with its chat and files; nothing was deleted. It continues the same conversation unless it was turned off before Turn off existed, then it starts a new one. Turn on"])
         self.assertEqual(out["off"][1:], [[["/api/archive", {"team": "assistant"}]], [["Sam is off", "#/settings/assistant"]], 0])  # its row's place leads to the tab; no Archived group
         self.assertFalse(out["teams"])
         self.assertEqual(out["back"], [[False, False, True, ""], [["/api/restore", {"team": "assistant"}]], 1])

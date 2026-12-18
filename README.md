@@ -349,8 +349,10 @@ it with no yes is a look only: `coteam` then refuses to send or change anything.
   changes only its tone. (Or `coteam --team assistant settings --name … --character …`.) Its chat's Details has two
   parts, Status and "About <name>": what it runs on, context, spent, sandbox and cap, which opens the form on its cap
   field. There is no folder, repo, members or Archive for it, and no star.
-- Turn off at the bottom of that tab stops it and takes its row away (nothing is deleted; it is not listed under
-  Archived either). Its row's place then says "<name> is off" and leads to the tab, where Turn on brings it back.
+- Turn off at the bottom of that tab (or `./coteam archive assistant`) stops it: its queue, automations and schedules
+  don't run, and it is in no list, not even under Archived. Its row's place then says "<name> is off" and leads to the
+  tab. Turn on there (or `./coteam restore assistant`) brings back the same lead with the same conversation, model and
+  settings; nothing is deleted. One archived before Turn off existed comes back with a new lead.
 - The other lead's answer appears in that team's chat, not here. Ask the assistant what happened and it checks that
   team's status files and log.md, which may not have the exact answer.
 - Keep this team's sandbox off (the default): a sandboxed turn can't send to another team or create one.
