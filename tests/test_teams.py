@@ -172,6 +172,23 @@ class TeamsTest(CoteamTest):
         got = settings("main")
         self.assertEqual((got["context"], got.get("lead_instructions"), shared(main)), ("Team text", None, "Team text\n"))
 
+    def test_shared_md_is_written_under_the_team_json_lock_after_team_json(self):
+        self.coteam("new-team", "assistant")
+        mod, _ = self.in_process()
+        mod.use_team("assistant")
+        seen = []
+        settings_mod = sys.modules["coteam_lib.settings"]
+        real = settings_mod.write_safe
+
+        def spy(p, text, *a, **k):  # at the moment shared.md is written: is team.json's lock held, and what is team.json now
+            with mod.core.locked("team.json", block=False) as got:
+                seen.append((Path(p).name, got is False, json.loads((mod.core.HOME / "team.json").read_text()).get("lead_instructions")))
+            return real(p, text, *a, **k)
+        with unittest.mock.patch.object(settings_mod, "write_safe", spy):
+            mod.apply_settings({"lead_instructions": "New.", "context": None})
+        self.assertEqual(seen, [("shared.md", True, "New.")])
+        self.assertEqual((self.root / "teams" / "assistant" / "shared.md").read_text(), "\n")
+
     def test_new_team_assistant_with_a_sandbox_flag_creates_nothing(self):
         r = self.coteam("new-team", "assistant", "--sandbox", "on", ok=False)
         self.assertIn("the personal assistant has no sandbox", r.stderr)

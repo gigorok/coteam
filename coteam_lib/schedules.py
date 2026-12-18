@@ -58,12 +58,15 @@ def label(sc):
     return (text[:51].rsplit(" ", 1)[0] if " " in text[:51] else text[:50]) + "…"
 
 
-def edit_info(fn):
-    """Read-modify-write team.json under one lock: the server (maybe two) and the CLI all write it. fn changes the dict in place."""
+def edit_info(fn, after=None):
+    """Read-modify-write team.json under one lock: the server (maybe two) and the CLI all write it. fn changes the dict in place;
+    after() runs once it is written, still under the lock (the team's other file that goes with it: shared.md)."""
     with locked("team.json"):
         info = team_info(core.HOME)
         res = fn(info)
         write_json(path("team.json"), info)
+        if after:
+            after()
         return res
 
 

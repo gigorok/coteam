@@ -401,6 +401,7 @@ async function fillAsst() {
   const n = ++asstSeq, [cur, mcp] = await Promise.all([api("/api/settings", undefined, ASSISTANT), api("/api/mcp", undefined, ASSISTANT).catch(() => [])]);
   if (n !== asstSeq) return;  // a newer load, or a save, since
   const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "", ...Object.fromEntries(ASST_KEYS.map(k => [k, cur[k] ?? ""])) };
+  // shortcut: the move clears whatever context is on disk at Save, even if it changed after this tab opened; upgrade if anything else starts writing the assistant's context
   const ctx = contextText(cur.context), stored = got.lead_instructions;
   if (ctx) got.lead_instructions = stored ? `${stored}\n\n${ctx}` : ctx;
   const edited = now.lead_instructions !== asstWas.lead_instructions;

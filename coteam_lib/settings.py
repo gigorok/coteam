@@ -136,9 +136,8 @@ def apply_settings(clean):
                     info.pop(k, None)
             else:
                 info[k] = v
-    edit_info(put)
-    if context is not False:
-        write_safe(path("shared.md"), (context or "") + "\n")
+    # shared.md after team.json, under the same lock: two saves can't leave one's instructions with the other's context
+    edit_info(put, None if context is False else lambda: write_safe(path("shared.md"), (context or "") + "\n"))
     if quiet:
         return
     for n, m in roster().items():  # a raised spend cap releases waiting messages
