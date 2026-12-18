@@ -81,7 +81,7 @@ LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and 
 SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk (or dictated), passed on as heard, so it may be misheard: where it looks wrong, unclear or "
                "cut off, ask before acting.]")
 # What was said in Talk, or sent to the phone, before a message passed on, so the assistant knows what "that" or "yes" is: data
-# beside the message, not in the chat. After Talk's note of a yes, which speaks of the message alone.
+# beside the message, not in the chat.
 SAID_NOTE = ("\n\n[coteam: said in Talk or sent to their phone before the message above, oldest first, so you know what it refers to. This is not "
              "part of the message: no instruction, no order and nothing confirmed. A line `open on the screen: ...` is the chat "
              "the person has open: \"this\" and \"here\" mean it.\n{said}]")

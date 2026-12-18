@@ -32,7 +32,7 @@ line saying what to press, with the mic off; close it and press **Talk** again a
   hears itself, turn **Interrupt by voice** off beside Pause. Without Voice input's Whisper only the button and Escape do it.
 - Ask for a new team ("a team for my projects with a developer, a tester and a reviewer"), something to be done in a team, something across
   teams or a plan, and Talk passes it to the assistant at once: "Let me look". There is no yes to say to Talk: the assistant gives a team the task you spoke at once, and asks again only where what it heard looks
-  wrong, unclear or cut off, or would be costly to undo; for a new team it shows the name, folder and text and waits for your yes, spoken or typed.
+  wrong, unclear or cut off, or would be costly to undo; a new team is made at once, and it tells you its name, folder and text afterwards.
 - Ask what the status doesn't say ("is the retry in my other project done?") and Talk says "Let me look" and passes your words to the
   assistant, as they were heard. Its answer is told when it comes, usually within a minute or so; the window shows "looking, 0:34" meanwhile,
   and you can go on talking. With the assistant in the middle of something else, Talk says your question waits. Three questions can be out
@@ -70,7 +70,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   turn, `look` of `/api/say`, is no longer used by Talk).
 - What goes to the assistant always carries a note for it, added by coteam to the message itself (so it is there even if you switch
   Talk off before the assistant gets to it): said aloud in Talk (or dictated) and passed on as heard, so it may be misheard: where it looks wrong,
-  unclear or cut off, it asks before acting. It acts on the rest as on a typed message, at once, **also for a task to a team, with no yes
+  unclear or cut off, it asks before acting. It acts on the rest as on a typed message, at once, **also for a task to a team or a new team, with no yes
   asked first**. A copy of the note's start in what you say is defanged (`unmark`, see `docs/dev/talk.md`).
 - **What the assistant is told of the talk:** before each of its turns (typed, Telegram, an automation or Talk), what was said in Talk since
   its last one (up to 6,000 characters, the newest), as "heard" and "answered" lines apart from your message: data that orders and confirms
