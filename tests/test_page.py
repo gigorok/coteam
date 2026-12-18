@@ -55,6 +55,12 @@ class PageTest(CoteamTest):
         # the text fields' width: 100% makes a box vanish in a flex row in WebKit (the app); Chrome hides it
         self.assertLess(css.index("input, textarea, select { width: 100%;"), css.index("input[type=checkbox], input[type=radio] { width: auto; }"))
 
+    def test_the_assistant_tabs_settings_groups_are_spaced_like_a_teams(self):
+        css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
+        # the groups sit in a div inside the form (settings.js), which is no `form.grid`: without its own rule their borders touch
+        self.assertIn(":is(#tab-settings, #asst-form > .grid) { display: grid; gap: 16px; }", css)
+        self.assertIn('h("div", { class: "grid" }, gs)', (ROOT / "settings.js").read_text())
+
     def test_page_colours_are_variables_a_theme_can_set(self):
         css = re.sub(r"/\*.*?\*/", "", (ROOT / "app.css").read_text(), flags=re.S)
         dark = re.search(r"^\s*:root \{(.*?)\}", css, re.S | re.M)
