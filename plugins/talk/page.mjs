@@ -55,10 +55,12 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   const state = h("span", { class: "talk-state", role: "status" }), note = h("p", { class: "talk-note", role: "status" });
   const log = h("div", { class: "talk-log", tabindex: "0", "aria-label": "This talk" });
   const main = h("button", { type: "button", onclick: () => { if (cur) { cur.reopens = 0; interrupt(cur); } } });
+  const mute = h("button", { type: "button", "aria-pressed": "false", onclick: () => { if (cur) cur.muted ? unmute(cur) : silence(cur); },
+    onkeydown: e => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); } }, "Mic off");  // pressed: the mic is off; a held key must not flip it again and again
   const end = h("button", { type: "button", class: "danger", onclick: () => close(true) }, "End Talk");
   const less = h("button", { type: "button", class: "talk-min", "aria-label": "Minimise", title: "Minimise: Talk goes on", onclick: () => minimise() },
     svg("svg", { viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": "true" }, svg("path", { d: "M2 9.5h8" })));
-  const foot = h("div", { class: "talk-foot" }, main, end);
+  const foot = h("div", { class: "talk-foot" }, main, mute, end);
   const panel = h("div", { id: "talk-panel", class: "talk-panel", role: "region", "aria-label": "Assistant", hidden: true },
     h("div", { class: "talk-head", onpointerdown: e => grab(e) }, el("b", "", title), h("span", { class: "talk-now" }, state, looking), less), log, note, foot);
   const shape = svg("path", {}), word = el("span", "word", "");
@@ -73,7 +75,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   const listening = s => !!s.rec && (s.rec.spoken || !s.sound && !s.answering && !s.parts.length);
   const busy = s => !listening(s) && (s.sound > 0 || !s.paused);  // something to cut short
   // what the button shows
-  const face = s => !s ? "off" : s.none ? "noassistant" : s.rec?.spoken ? "listening" : s.sound && !s.said ? "speaking"
+  const face = s => !s ? "off" : s.none ? "noassistant" : s.muted ? "micoff" : s.rec?.spoken ? "listening" : s.sound && !s.said ? "speaking"
     : s.paused ? s.broke ? "error" : "micoff" : !s.talk || s.sound || s.answering || s.parts.length ? "thinking"
     : !s.rec && voice()?.busy() ? "speaking" : s.looking ? "looking" : "listening";
   let shown;  // the face on the button: redrawn only when it changes, so its animation isn't restarted
@@ -88,14 +90,15 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
     if (!s) return;
     settle();
     if (s.rec && (s.sound || s.answering || s.parts.length)) s.rec.quiet = false;
-    set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
-      : s.none ? "" : s.paused ? "Paused" : !s.talk ? "Starting…" : s.sound || s.answering || s.parts.length ? "Thinking…" : !s.rec && voice()?.busy() ? "Speaking…" : "Listening…");
-    main.hidden = listening(s);
+    set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.muted ? "Speaking · Mic off" : s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
+      : s.none ? "" : s.muted ? "Mic off" : s.paused ? "Paused" : !s.talk ? "Starting…" : s.sound || s.answering || s.parts.length ? "Thinking…" : !s.rec && voice()?.busy() ? "Speaking…" : "Listening…");
+    main.hidden = listening(s) || s.muted && !busy(s);  // muted: only to stop what is being read
+    mute.setAttribute("aria-pressed", String(!!s.muted));
     foot.hidden = s.none;  // no assistant: nothing to listen with, and no chat of one to open
     less.setAttribute("aria-label", s.none ? "Close" : "Minimise"); less.setAttribute("title", s.none ? "Close" : "Minimise: Talk goes on");
     if (s.none) title.removeAttribute("href"); else title.setAttribute("href", CHAT);
     called(); clock(s);
-    set(main, busy(s) ? "Stop and listen" : "Listen");
+    set(main, busy(s) ? s.muted ? "Stop" : "Stop and listen" : "Listen");
   }
   function minimise() {
     const had = panel.contains(document.activeElement);
@@ -151,7 +154,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   function start() {
     // rec: the recording that hears now; parts: taken ones whose words aren't sent yet; said: what was sent and has had no voice yet
     const s = cur = { words: "", ctl: new AbortController(), id: null, talk: null, none: false, mini: false, broke: false, looking: null, rec: null, parts: [], said: null, answering: false, paused: "", chat: false,
-      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set() };
+      sound: 0, tries: 0, reopens: 0, turn: 0, told: 0, min: 0, max: 0, flying: new Set(), muted: false };
     try { ctx ||= new AudioContext(); ctx.resume()?.catch?.(() => {}); } catch (e) {}  // in the click: WebKit keeps one made elsewhere silent
     log.replaceChildren(); set(note, "");
     s.timer = setInterval(() => { if (live(s)) { called(); clock(s); } resume(s); }, 200);
@@ -191,6 +194,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   // the mic stays off until Listen is pressed (answers from leads are still told); the line says why
   // calm: nothing is wrong, the mic is just off (the button says so, and not that Talk stopped)
   function pause(s, why, link, calm) {
+    if (s.muted) why = why.replace("Press Listen", "Press the Mic off button");  // Listen is hidden while the person has the mic off: that button turns it on
     stopRec(s); ears()?.release?.(); s.paused = why; s.broke = !calm; s.answering = false;
     note.replaceChildren(why, ...link ? [" ", h("a", { href: "#/plugins" }, "Open Plugins")] : []);
     draw();
@@ -225,7 +229,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   }
   // Listen at the human's word (Talk was opened, the button, Escape): nothing goes on being read.
   function listen(s) {
-    Object.assign(s, { paused: "", chat: false, answering: false }); set(note, "");
+    Object.assign(s, { paused: "", chat: false, answering: false, muted: false }); set(note, "");
     voice()?.hush();
     ears()?.wake?.();  // still in the click, though the first recording waits for `open`
     watch(ears());  // the chat's mic may start before `open` answers: it pauses Talk then too
@@ -273,6 +277,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
     draw();
   }
   function heard(s, r, text) {
+    // shortcut: a Whisper request already sent can't be cancelled (voice-input finishes it): its late text, after Mic off or any stop, lands here and is dropped
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
     r.text = text; if (text) s.tries = 0;
@@ -307,7 +312,20 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
       o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.1);
     } catch (e) {}
   }
-  function interrupt(s) { stopRec(s); newTurn(s); listen(s); }
+  function interrupt(s) {
+    stopRec(s); newTurn(s);
+    if (!s.muted) return listen(s);
+    voice()?.hush(); s.answering = false; draw();  // the person turned the mic off: only the voice is stopped
+  }
+  // The person's own Mic off: the mic is let go of (not just ignored), what was being said is dropped, an answer on its way is still read.
+  // Only the button or End Talk end it: a pause that comes later (the chat's mic, a page left) never turns the mic on.
+  function silence(s) { s.muted = true; pause(s, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", false, true); }
+  function unmute(s) {  // no hush: an answer being read goes on, and the mic opens when it can
+    Object.assign(s, { paused: "", chat: false, muted: false }); set(note, "");
+    ears()?.wake?.(); watch(ears());
+    if (!s.id) openTalk(s);  // the program was restarted and the reopening failed meanwhile
+    draw(); resume(s);
+  }
   // What was on its way for an earlier answer is dropped from now on.
   function newTurn(s) { s.min = s.max + 1; return ++s.turn; }
   // `say`: the reply's `a` is the new answer's. null: it isn't this Talk's any more.

@@ -47,6 +47,7 @@
 .talk-note a { text-decoration: underline; }
 .talk-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .talk-foot .danger { margin-left: auto; }
+.talk-foot button[aria-pressed="true"] { color: var(--on-focus); background: var(--block); border-color: var(--block); }  /* Mic off, pressed */
 .talk-foot[hidden], .talk-foot button[hidden] { display: none; }
 /* no assistant: as tall as its one line */
 .talk-panel.none { top: auto; height: auto; }
