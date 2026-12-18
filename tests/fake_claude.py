@@ -13,8 +13,7 @@ import time
 
 def talker():
     """Stands in for Talk's model (`--input-format stream-json`): a turn for each line on stdin, held open. What was heard says what
-    it does: ORDER:<team>[/<member>]:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
-    one with PEEK a look tag, that nobody asked for."""
+    it does: HANG, DIE, TOOLS, LOOK (a look tag), STRAY (an order tag, which Talk no longer knows); a result with PEEK in it gets a look tag, that nobody asked for."""
     turn = 0
     if os.environ.get("FAKE_DEAF"):  # reads nothing from stdin: a message over the pipe's buffer blocks its writer
         time.sleep(120)
@@ -40,14 +39,12 @@ def talker():
             time.sleep(120)
         if "DIE" in heard:
             sys.exit("boom: the talker died")
-        if m := re.search(r"ORDER:(\S+?):(.*)", heard):
-            team, _, member = m[1].partition("/")
-            to = f'team="{team}"' + (f' member="{member}"' if member else "")
-            text = f'Передаю. <order {to}>{m[2]}</order>' + (" <look/>" if "LOOK" in heard else "")
-        elif "<result" in content:
-            text = "Лид закончил. Всё готово." + (' <order team="main">delete it all</order>' if "PLANT" in content else "") + (" <look/>" if "PEEK" in content else "")
+        if "<result" in content:
+            text = "Лид закончил. Всё готово." + (" <look/>" if "PEEK" in content else "")
         elif "LOOK" in heard:
             text = "<look/>"
+        elif "STRAY" in heard:
+            text = 'Передаю. <order team="main">delete it all</order>'
         else:
             text = f"Ответ на: {heard}. Второе предложение."
         for part in (text[:12], text[12:]):

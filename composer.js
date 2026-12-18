@@ -23,7 +23,7 @@ function swapDraft(key) {
 
 // Forget a draft, in the composer too: its member was fired, or its team archived (a restored team's lead is a new one).
 function dropDraft(key) {
-  drafts.delete(key);
+  drafts.delete(key); retrySpoken.delete(key);
   if (key === draftKey) { $("msg").value = ""; pending = []; showChips(); }
 }
 const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsWith(`${t}/`) && dropDraft(k));
@@ -39,10 +39,19 @@ async function postSay(by, body, t) {
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
 // fixed: a Reply or a choice's answer, which stays in its topic; the others are filed by the member into the right one.
-async function sendTo(t, name, text, files = [], topic, fixed, by = "palette") {
-  await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true } }, t);
+// spoken: the plugin that sent it from what it heard (coteam.submit()); the personal assistant's lead gets it as `via`, which makes its prompt say so.
+async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", spoken = null) {
+  await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
 }
 
+let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
+const retrySpoken = new Map();  // draft key -> {text, by} of a spoken send that failed: sent again unchanged by hand, it is still spoken. Any edit or other send of that draft ends it
+const inputs = new Map();  // draft key -> input events so far: a send that fails after one was made restores no spoken mark
+// the draft was edited by hand (the box's input event): a failed spoken send is no longer what the box holds
+function spokenEdited() {
+  inputs.set(draftKey, (inputs.get(draftKey) || 0) + 1);
+  const r = retrySpoken.get(draftKey); if (r && r.text !== $("msg").value.trim()) retrySpoken.delete(draftKey);
+}
 let sending = false;  // the text clears only once the server answers: a second Enter meanwhile must not send it again
 $("say").onsubmit = guard(async ev => {
   ev.preventDefault();
@@ -54,6 +63,10 @@ $("say").onsubmit = guard(async ev => {
 async function sendMessage() {
   const name = current, t = team, key = draftKey, typed = $("msg").value, sent = [...pending], reply = replyTo;  // the page may switch, and the draft change, meanwhile
   let text = $("msg").value.trim();
+  const retry = retrySpoken.get(key); retrySpoken.delete(key);
+  const spoken = spokenBy || (retry?.text === text ? retry.by : null);
+  const edits = inputs.get(key) || 0;
+  const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // the draft's key names its topic; from All a reply goes into its entry's (a command quotes nothing, so isn't one)
   const into = key?.split("/")[2] || !text.startsWith("/") && topicOf(reply?.topic)?.id;
@@ -65,9 +78,9 @@ async function sendMessage() {
     files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
   } catch (e) {  // no `send` came: `sent` says it failed, with the fields a postSay one has
     plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", fixed, text, ok: false, error: e.message, at: memSeq });
-    throw e;
+    throw failed(e);
   }
-  await sendTo(t, name, text, files, into, fixed, "form");
+  try { await sendTo(t, name, text, files, into, fixed, "form", spoken); } catch (e) { throw failed(e); }
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -328,7 +341,7 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 $("msg").oninput = () => {
-  plugEmit("typed");
+  spokenEdited(); plugEmit("typed");
   cmdPick = 0; showCmds(); fit();
   const at = `${team}/${current}`;  // a new member's list comes with its first turn; a late answer shows only where it was asked
   if ($("msg").value === "/" && !cmdList.length) poll(loadCommands)().then(() => { if (document.activeElement === $("msg") && at === `${team}/${current}`) showCmds(); });

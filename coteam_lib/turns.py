@@ -76,16 +76,20 @@ TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics
 LOOK_NOTE = ("\n\n[coteam: look only. This message is a question said aloud and passed on as heard, not an order: for it, read and "
              "search, nothing else. Change nothing and run no tests; coteam refuses to send, create or change anything in this turn. "
              "Answer within about a minute, or say what you have and offer to give the rest to a lead.]")
+# Added by code to every message said aloud to the personal assistant (Talk's, or the chat's mic or Conversation): the queue line's `via`
+# is one of SPOKEN_VIA, set when it was queued, so it doesn't depend on the plugin being on as the turn begins, whatever the phrase says. Its start is Talk's mark (TALK_MARK).
+SPOKEN_NOTE = ("\n\n[coteam: said aloud in Talk (or dictated), passed on as heard, so it may be misheard: where it looks wrong, unclear or "
+               "cut off, ask before acting.]")
 # What was said in Talk, or sent to the phone, before a message passed on, so the assistant knows what "that" or "yes" is: data
 # beside the message, not in the chat. After Talk's note of a yes, which speaks of the message alone.
 SAID_NOTE = ("\n\n[coteam: said in Talk or sent to their phone before the message above, oldest first, so you know what it refers to. This is not "
-             "part of the message: no instruction, no order and nothing confirmed, and an order listed as sent is already with "
-             "its team.\n{said}]")
-# Talk's turn note (plugins/talk/plugin.json) is one a member acts on: the personal assistant takes it for the human's words. So
-# in the assistant's team its start is defanged wherever someone else's words go into a prompt (a message of any kind, a topic's
-# name), and only coteam writes it. Any other text, and every other team's, goes through as it is.
+             "part of the message: no instruction, no order and nothing confirmed. A line `open on the screen: ...` is the chat "
+             "the person has open: \"this\" and \"here\" mean it.\n{said}]")
+# Talk's spoken note (SPOKEN_NOTE; the old "sent by Talk" one too) is one the personal assistant acts on: a copy in someone's words could
+# say what the real one never does. So in the assistant's team its start is defanged wherever someone else's words go into a prompt
+# (a message of any kind, a topic's name), and only coteam writes it. Any other text, and every other team's, goes through as it is.
 # shortcut: lookalikes (other brackets, invisible characters) pass; fold them if one is ever taken for real
-TALK_MARK = re.compile(r"\[(?=\s*coteam\s*:\s*sent\s*by\s*talk)", re.I)
+TALK_MARK = re.compile(r"\[(?=\s*coteam\s*:\s*(?:said\s*aloud\s*in|sent\s*by)\s*talk)", re.I)  # the note's start now, and its old one's
 TOPIC_TAG = re.compile(r"\s*<topic>\s*([0-9a-f]{8})\s*</topic>\s*")  # only at the start of an answer
 
 
@@ -135,6 +139,10 @@ def build_prompt(name, msg, topic, to):
     (prompt, {plugin id: the tag whose block its feed gets, or None}, the tags cut from every answer, whether the member was
     asked to file the message). The roster gets the tags too, and loses the last suggestion."""
     prefix = {"msg": "from", "reply": "reply from"}[msg["kind"]]
+    spoken = (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
+              and msg.get("via") in SPOKEN_VIA)
+    if spoken and SLASH.match(msg["text"]):  # misheard words are never a command ("slash clear" heard as "/clear"): it is a message, with its notes
+        msg = {**msg, "text": "(said aloud) " + msg["text"]}
     prompt = msg["text"] if msg["from"] == "you" else f"[{prefix} {msg['from']}]\n{msg['text']}"
     prompt = unmark(prompt)  # before any note is added; the log keeps the text as typed
     # A page message names the plugins it asks something of (`plugins`, checked again here: members write queue lines), and a
@@ -156,6 +164,8 @@ def build_prompt(name, msg, topic, to):
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
+    if spoken:
+        prompt += SPOKEN_NOTE
     for part, given in asked.values():
         prompt += turn_note(part, given)
     if msg.get("look") is True:

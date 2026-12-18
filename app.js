@@ -714,7 +714,7 @@ function plugApi(rec) {
     members: () => members.filter(listed).map(m => m.display),
     assistant: () => asstName(),  // the personal assistant's name
     text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },
-    submit: () => $("say").requestSubmit(),
+    submit() { spokenBy = rec.id; try { $("say").requestSubmit(); } finally { spokenBy = null; } },  // sent by the plugin from what it heard: composer.js marks it
     get: id => { const r = plug.run.get(id); return r?.state === "started" ? r.mod : undefined; },  // not safe while starting: the other may come later, or never
   };
 }

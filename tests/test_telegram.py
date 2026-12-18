@@ -198,7 +198,7 @@ class TelegramTest(CoteamTest):
         # what the first one answers went along with it, as data beside the words; the second had nothing to take
         first, second = (next(c["prompt"] for c in self.calls_list() if c["prompt"].startswith(t)) for t in ("from the phone", "from an old topic"))
         line = f"team main ({name}) needs you: {need}"
-        self.assertTrue(first.endswith(f"with its team.\n- {line[:600]}]"), first)  # an agent's need goes on clipped
+        self.assertTrue(first.endswith(f"mean it.\n- {line[:600]}]"), first)  # an agent's need goes on clipped
         self.assertIn("[coteam: said in Talk or sent to their phone before the message above", first)
         self.assertNotIn("merge it", second)
         got = [e for e in self.get_api("/api/log/lead?team=assistant")["entries"] if e.get("via")]
