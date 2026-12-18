@@ -57,6 +57,5 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   `fn` when the chat's mic button is about to start, so a plugin that listens in a loop (Talk) gets out of the way.
 - `page.mjs` uses only the `coteam` object. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
   is asked through `coteam.get("spoken-summaries")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
-  while the mic records (a `keep` recording with `aside()`: only once speech has begun), `onStopped(fn)` to end
-  the dictation, `lang()` for the mic's default. A call into it that throws counts as "not there".
+  while the mic records (a `keep` recording with `aside()`: only once speech has begun), `lang()` for the mic's default. A call into it that throws counts as "not there".
 - Shortcut: a send that never reaches the server (no `sent` event) holds the mic button for 30 s.

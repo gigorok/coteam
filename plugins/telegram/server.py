@@ -259,7 +259,7 @@ def message(item):
     if item.get("kind") == "needs":
         return f"Needs you: {item.get('text')}"
     if item.get("kind") == "answer":
-        summary, text = item.get("summary"), item.get("text")  # the summary is the one made to be read aloud
+        summary, text = item.get("summary"), item.get("text")  # the summary is its `<phone>` block
         said = isinstance(summary, str) and plain(summary) or isinstance(text, str) and gist(text)
         return said or "answered"
     return None

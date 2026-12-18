@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "Spoken summaries",
-  "about": "Reads a short spoken summary of each answer aloud, wherever you are in coteam: with your browser's voice, or with Russian Silero voices made on this computer.",
+  "about": "The voice Talk speaks with: your browser's voice, or Russian Silero voices made on this computer. Pick it in this card.",
   "settings": [
     {
       "key": "python",
@@ -26,19 +26,5 @@
       "timeout": 5
     }
   },
-  "run": true,
-  "turn": {
-    "note": "[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <voice>...</voice>: 1-3 short sentences in plain words, in {lang}, with no code, paths, ids, numbers, lists or markdown.{gender}]",
-    "fields": {
-      "lang": {
-        "": "the language of the question",
-        "*": "the language with the tag {value}, even if the question or the answer is in another language"
-      },
-      "gender": {
-        "f": " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer).",
-        "m": " It is spoken in a man's voice: where the language marks the speaker's gender, use masculine forms for yourself in the summary (not in the answer)."
-      }
-    },
-    "cut": "voice"
-  }
+  "run": true
 }

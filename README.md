@@ -151,9 +151,8 @@ can't run. For a plugin that runs code, the first press of On on a closed row on
 A plugin other than a colour theme runs with your full rights: its page code can do everything the page can, its program runs as you. Turn on only what you
 trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), then turn that one off.
 
-- **[Spoken summaries](plugins/spoken-summaries/README.md)** reads a short summary of each answer aloud, wherever you are in coteam. It asks the
-  member to end its answer with one; the page cuts that out of the chat and speaks it with your browser's voice or, once set up, a
-  Russian Silero voice made on this computer.
+- **[Spoken summaries](plugins/spoken-summaries/README.md)** is the voice Talk speaks with: your browser's voice or, once set up, a
+  Russian Silero voice made on this computer. It reads nothing else aloud.
 - **[Voice input](plugins/voice-input/README.md)** puts a mic button in the message box: you speak, the words go in. The browser's own
   recognition does it, or, once set up, [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on this computer.
 - **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that

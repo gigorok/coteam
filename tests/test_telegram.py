@@ -215,7 +215,7 @@ class TelegramTest(CoteamTest):
         note = json.loads((ROOT / "plugins" / "telegram" / "plugin.json").read_text())["turn"]["note"]
         self.assertEqual({note in c["prompt"] for c in self.calls_list() if "SUMBLOCK again" in c["prompt"]}, {True})
         self.assertEqual([c["prompt"] for c in self.calls_list() if c["prompt"].startswith("STATUS[Needs you: merge it") and note in c["prompt"]], [])
-        # with Spoken summaries on, the phone gets the summary that is made to be read aloud
+        # with another plugin that asks for a spoken summary on (the voice_plugin() fixture), the phone gets that summary
         self.voice_plugin(on=False)
         self.assertEqual(self.web("/api/plugin", {"id": self.VOICE, "on": True})[0], 200)
         self.wait_idle("lead", self.root / "teams" / "assistant")
@@ -294,7 +294,7 @@ class TelegramTest(CoteamTest):
         self.assertTrue(lead.startswith("[reply from rita]\necho: [from lead]\nSUMBLOCK three"), lead)
         self.assertTrue(lead.endswith("\n\n" + note), lead)
         self.assertNotIn("Short one", lead)
-        # Spoken summaries asked: theirs is the one summary; not asked (no sound), the phone's note again
+        # the voice_plugin() fixture asked: its summary is the one summary; not asked, the phone's note again
         self.voice_plugin()
         self.wait_idle("rita")
         n = len([i for i in items() if i["kind"] == "answer"])

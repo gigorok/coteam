@@ -205,7 +205,7 @@ class CoteamTest(unittest.TestCase):
         p.write_text(json.dumps(cur))
 
     def voice_plugin(self, pid=VOICE, cut="voice", on=True):
-        """A plugin whose turn part is the spoken summary's real note, with the block in <cut>, switched on."""
+        """A fixture plugin (the shipped Spoken summaries has no turn part any more) whose turn part asks for a spoken summary, with the block in <cut>, switched on."""
         woman = " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer)."
         self.plugin(pid, {"api": 1, "name": "Spoken summaries", "turn": {
             "note": f"[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <{cut}>...</{cut}>: "

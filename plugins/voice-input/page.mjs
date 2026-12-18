@@ -66,8 +66,8 @@ export default function (coteam) {
   function draw() {
     const hears = !dead && !!(Recognition || whisperOn());
     micbtn.hidden = !hears;
-    // stopped (Stop voice, Read aloud off, another window): the mic ends; one that came while recording is told to hold
-    if (hears && !!window.speechSynthesis && !!other()) via(s => { if (wired !== s) { wired = s; s.onStopped(() => unmic()); s.hold(!!mic?.capturing); } });
+    // one that came while recording is told to hold
+    if (hears && !!window.speechSynthesis && !!other()) via(s => { if (wired !== s) { wired = s; s.hold(!!mic?.capturing); } });
   }
   // a mic that records keeps what is read quiet; once it is done the reading goes on. One that records beside it (aside) does so only once spoken to.
   const holds = () => !!mic?.capturing && (!!mic.spoken || !mic.lent?.aside?.());

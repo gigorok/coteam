@@ -7,7 +7,7 @@ switch it on on the Plugins page.
 
 ## Using it
 
-Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
+Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other. Talk
 works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** above Teams in the
 tree (a turned-off one: **Turn on** in Settings > Assistant). Then press **Talk** on the left rail, under the logo. Its window, titled with the
 assistant's name (a link to its chat), opens at the bottom right, above the message box, and Talk listens. Without an assistant it shows one
@@ -84,8 +84,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
   with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. What goes to the assistant says which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
-  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
-  plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as
+  which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences. An answer without any is retold by the talker, as
   other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything: Talk has no way to. What goes to the assistant isn't confirmed: see above.
 - **What you say to Talk and what it answers is kept as text in the assistant's chat on this Mac, until you delete it there.** Every phrase as

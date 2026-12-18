@@ -25,7 +25,7 @@ import time
 PREFIX = "Silero "  # what its voices are named with
 # the speakers every listed v5_*_ru model has; shortcut: eugene (not in v5_4_ru) is left out, ask the model if it is missed
 VOICES = ("xenia", "baya", "aidar", "kseniya")
-SPEAK_MAX = 1000  # characters, as a spoken summary is cut at
+SPEAK_MAX = 1000  # characters a say() is cut at
 CHUNK = 500  # characters a call: the model refuses somewhere past 1000
 SOCK = "silero.sock"  # in the data folder, and used by this name from inside it: a socket's whole path must be under ~104 bytes
 IDLE = 600  # seconds with no answer to render before the loaded model is freed

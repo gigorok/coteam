@@ -78,7 +78,7 @@
 - A turn part with `"always": true` is added unasked to every turn whose answer goes to the human (`to == "you"`),
   whatever queue line started it (only manifest text goes in), never a slash command; `"always": "assistant"`
   (Telegram's) only to such turns of the personal assistant's lead; `with_always` leaves an `always` `cut` out where
-  another `cut` is already asked (Spoken summaries), and of two takes the first by id.
+  another `cut` is already asked, and of two takes the first by id.
 
 ## Cut blocks and feeds
 
@@ -154,15 +154,14 @@
 
 ## Spoken summaries
 
-- Spoken summaries: `plugins/spoken-summaries/` (shipped; its README.md has the page side, the `voices`/`speak` calls
+- Spoken summaries: `plugins/spoken-summaries/` (shipped; the voice Talk speaks with, no turn part; its README.md has the page side, the `voices`/`speak` calls
   and Silero's program, setup and limits).
 - Its `page.mjs` uses only the `coteam` object and is tested by `test_spoken_summaries_page`; its program that stays
   keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
   model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the
   socket.
-- A call's `timeout` is 60 s plus the program's `WAIT`, and the page's deadline is over it: change them together; its
-  `plugin.json` turn part is the note `voice_plugin()` (tests) copies; the plugin is off until the human switches it on,
-  and the `voice` tag can't be shared with another plugin that is on.
+- A call's `timeout` is 60 s plus the program's `WAIT`, and the page's deadline is over it: change them together; the
+  plugin is off until the human switches it on.
 
 ## Voice input
 

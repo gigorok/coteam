@@ -4,25 +4,20 @@ from base import *
 
 
 class VoiceTest(CoteamTest):
-    def test_spoken_summaries_ships_off_with_the_note_the_server_tests_use(self):
-        # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no style, no calls before), and the same
-        # turn part as the helper the server tests ask with
-        self.voice_plugin(on=False)  # (it has the same tag, so the two can't both be on)
+    def test_spoken_summaries_ships_off_and_asks_nothing_of_a_turn(self):
+        # the shipped plugin: a valid manifest, off until the human switches it on (no page.mjs, no calls before), no turn part
         self.background_api()
         by, why = self.plugins_api()
         self.assertIsNone(why)
         p = by["spoken-summaries"]
-        self.assertEqual((p["error"], p["on"], p["shipped"], p["parts"], p["name"]), (None, False, True, ["page", "turn", "program"], "Spoken summaries"))
+        self.assertEqual((p["error"], p["on"], p["shipped"], p["parts"], p["name"]), (None, False, True, ["page", "program"], "Spoken summaries"))
         self.assertEqual([(s["key"], s["type"]) for s in p["settings"]], [("python", "file"), ("model", "file")])
-        shipped, helper = (json.loads((d / "plugin.json").read_text())["turn"] for d in (ROOT / "plugins" / "spoken-summaries", self.root / "plugins" / self.VOICE))
-        self.assertEqual(shipped, helper)
-        self.assertEqual([self.web(f"/plugins/spoken-summaries/{f}")[0] for f in ("page.mjs", "page.css")], [404, 404])  # served only while on
+        self.assertEqual(self.web("/plugins/spoken-summaries/page.mjs")[0], 404)  # served only while on
         self.assertEqual(self.web("/api/plugin-call", {"id": "spoken-summaries", "call": "voices", "args": {}})[0], 400)  # off: no call
         self.assertEqual(self.web("/api/plugin", {"id": "spoken-summaries", "on": True})[0], 200)
         status, headers, body = self.web("/plugins/spoken-summaries/page.mjs")
         self.assertEqual((status, headers["Content-Type"].split(";")[0]), (200, "text/javascript"))
-        self.assertIn(b"coteam-voice", body)
-        self.assertEqual(self.web("/plugins/spoken-summaries/page.css")[0], 200)
+        self.assertIn(b"SpeechSynthesisUtterance", body)
         status, _, body = self.web("/api/plugin-call", {"id": "spoken-summaries", "call": "voices", "args": {}})
         self.assertEqual((status, json.loads(body)), (200, []))  # not set up: no voices, no error
         self.assertEqual(self.web("/api/plugin", {"id": "spoken-summaries", "on": False})[0], 200)
@@ -30,14 +25,13 @@ class VoiceTest(CoteamTest):
 
     def test_spoken_summaries_page(self):
         # plugins/spoken-summaries/page.mjs under node with a fake `coteam` object and the page's globals faked (speech, audio, Web Locks, storage, a clock):
-        # off at first, the switch, the lock between windows, a hung feed read, Stop voice (also during a read), Silero's play (decode error, late pause,
-        # refused play said once, failed render and a hung one fall back to the browser's voice), a stuck utterance, a voice not listed yet, a mic's hold,
-        # read(), another window's switch, the plugin turned off while reading, the picker
+        # off at first, say() in order, Silero's play (decode error, late pause, refused play said once, failed render and a hung one fall back to the
+        # browser's voice), a stuck utterance, a voice not listed yet, a mic's hold, hush, the plugin turned off while speaking, the picker
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
         res = subprocess.run(["node", "--input-type=module", "-e", r"""import assert from "node:assert/strict";
-// the module under test, with the page's globals faked: storage, speech, an audio element, Web Locks, a clock
+// the module under test, with the page's globals faked: storage, speech, an audio element, a clock
 const mod = (await import(process.env.MOD)).default;
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 class N {
@@ -54,7 +48,7 @@ class N {
   click() { this.props.onclick(); }
 }
 const h = (tag, props, ...kids) => new N(tag, props, kids.flat(Infinity).filter(k => k != null && k !== false && k !== "")), el = (tag, cls, text) => h(tag, { class: cls }, text);
-let now, tid, timers, store, listeners, locks, players, synth, revoked, urls;
+let now, tid, timers, store, listeners, players, synth, revoked, urls;
 globalThis.window = globalThis;
 globalThis.document = { hidden: false, activeElement: null };
 globalThis.setTimeout = (f, ms) => { timers.set(++tid, { f, at: now + ms }); return tid; };
@@ -85,181 +79,83 @@ globalThis.Audio = class {
 };
 URL.createObjectURL = b => { const u = `blob:${urls.length}`; urls.push(u); return u; };
 URL.revokeObjectURL = u => revoked.push(u);
-// Web Locks: one holder; steal rejects the holder's request, as a browser does; a waiting request can be aborted
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request(name, o, cb) {
-  assert.equal(name, "coteam-voice");
-  return new Promise((res, rej) => {
-    const grant = () => { const me = locks.holder = { rej }; Promise.resolve(cb()).then(r => { if (locks.holder === me) { locks.holder = null; locks.waiting.shift()?.(); } res(r); }); };
-    if (o.steal) { const old = locks.holder; locks.holder = null; old?.rej(new Error("stolen")); grant(); return; }
-    if (!locks.holder) return grant();
-    const w = () => grant();
-    locks.waiting.push(w);
-    o.signal?.addEventListener("abort", () => { locks.waiting = locks.waiting.filter(x => x !== w); rej(new DOMException("aborted", "AbortError")); });
-  });
-} } } });
-
 // a page: the `coteam` object, as much of it as the module uses
-function setup({ on = true, voice = "", lang = "", speech = true, voices = voice.startsWith("say:") ? [{ name: voice.slice(4), lang: "ru_RU" }] : [], chat = {} } = {}) {
+function setup({ voice = "", lang = "", speech = true, voices = voice.startsWith("say:") ? [{ name: voice.slice(4), lang: "ru_RU" }] : [] } = {}) {
   now = 1e6; tid = 0; timers = new Map(); store = new Map(); listeners = {}; players = []; revoked = []; urls = [];
-  locks = { holder: null, waiting: [] };
-  if (on) store.set("coteam.voiceon", "1");
   if (voice) store.set("coteam.voice", voice);
   if (lang) store.set("coteam.voicelang", lang);
   synth = speech ? { voices: [], speaking: false, pending: false, spoken: [], cancelled: 0, ev: [], getVoices() { return this.voices; }, speak(u) { this.spoken.push(u); this.speaking = true; },
     cancel() { this.cancelled++; this.speaking = false; }, addEventListener(t, f) { this.ev.push(f); }, onvoiceschanged: null } : undefined;
   globalThis.speechSynthesis = synth;
-  const perr = new Map(), t = { errs: [], guarded: 0, err: "", feeds: [], calls: [], handlers: {}, added: [], status: h("span"), settings: [], chat: { shown: false, team: "t", member: "lead", ...chat },
-    feedFn: async () => ({ next: 1, items: [] }), callFn: async name => name === "voices" ? voices : "WAV" };
+  const perr = new Map(), t = { errs: [], guarded: 0, err: "", calls: [], handlers: {}, added: [], settings: [],
+    callFn: async name => name === "voices" ? voices : "WAV" };
   const coteam = { assistant: () => t.asstName ?? "Sam", h, el, guard: fn => async (...a) => { try { await fn(...a); } catch (e) { t.errs.push(e.message); t.guarded++; } }, poll: fn => async () => { try { await fn(); if (perr.get(fn) === t.err) t.err = ""; perr.delete(fn); } catch (e) { t.errs.push(e.message); t.err = e.message; perr.set(fn, e.message); } },  // as app.js's poll: its text clears at its next success
-    add(place, node) { t.added.push([place, node]); if (place === "status") t.status.append(node); else t.settings.push(node); return node; },
+    add(place, node) { t.added.push([place, node]); t.settings.push(node); return node; },
     on(ev, fn) { (t.handlers[ev] ||= []).push(fn); },
     call: (name, args, signal) => { t.calls.push([name, args]); return t.callFn(name, args, signal); },
-    feed: after => { t.feeds.push(after); return t.feedFn(after); },
-    chat: () => t.chat };
+    };
   t.fire = async ev => { for (const f of t.handlers[ev] || []) f(); await flush(); };  // not awaited: a hung read would hang the test
   t.api = null;
   t.start = async () => { t.api = await mod(coteam); await flush(); return t.api; };
-  t.bar = () => t.status.kids[0];
-  t.sw = () => t.bar().querySelector('[data-voice="switch"]');
-  t.stop = () => t.bar().querySelector('[data-voice="hush"]');
   t.picker = () => t.settings.at(-1).find(n => n.tag === "select");
   return t;
 }
-const item = (text, more = {}) => ({ team: "t", team_name: "Web", member: "lead", display: "Lead", text, ...more });
-const feedOf = (...batches) => { let i = 0; return async () => ({ next: i + 2, items: batches[i++] || [] }); };
 const out = {};
 
-// off at first: a switch that says so, no read, no lock, no ask
+// no switch and nothing in the status bar: the plugin only has the card's picker, and asks nothing of a message or the feed
 {
-  const t = setup({ on: false }); await t.start(); await t.fire("tick");
-  assert.equal(t.feeds.length, 0); assert.equal(locks.holder, null); assert.equal(t.handlers.send[0](), undefined);
-  assert.equal(t.sw().text(), "♪Read aloud: Off"); assert.equal(t.sw().props["aria-pressed"], "false"); assert.equal(t.stop(), null);
-  assert.equal(t.bar().text(), "♪Read aloud: Off");  // nothing else, no stray text (a false child would show as "false")
-  assert.deepEqual(t.added.map(a => a[0]), ["settings", "status"]);
+  const t = setup({}); const api = await t.start(); await t.fire("tick");
+  assert.deepEqual(t.added.map(a => a[0]), ["settings"]); assert.equal(t.handlers.send, undefined); assert.equal(t.handlers.tick, undefined);
+  assert.deepEqual(Object.keys(api).sort(), ["audible", "busy", "hold", "hush", "lang", "say"]);
+  assert.equal(api.lang(), "");
+  const u = setup({ voice: "uri-1", lang: "en-GB" }); assert.equal((await u.start()).lang(), "en-GB");  // the picked voice's language: voice-input's mic default
 }
-// no speech in this browser: no switch, no ask, nothing to read
+// no speech in this browser: no voices, nothing to say
 {
   const t = setup({ speech: false }); const api = await t.start();
-  assert.deepEqual(t.added.map(a => a[0]), ["settings"]); assert.equal(api.on(), false); assert.equal(t.handlers.send, undefined);
+  assert.deepEqual(t.added.map(a => a[0]), ["settings"]); assert.equal(await api.say("x"), false);
 }
-// the personal assistant's lead is named by its name alone, not "assistant, lead"; another member of it, and every team, as ever
+// the language of the picked voice goes to the browser when no voice of the saved name is there: Silero not set up, a gone voice; not for System default or a found voice
 {
-  const t = setup({ on: false }); const api = await t.start();
-  t.feedFn = feedOf([], [item("A.", { team: "assistant", team_name: "assistant", display: "lead" })], [item("B.", { team: "assistant", team_name: "assistant", member: "rita", display: "Rita" })]);
-  t.sw().click(); await flush(); await t.fire("tick");
-  assert.equal(synth.spoken[0].text, "Sam. A."); synth.spoken[0].onend(); await flush();
-  await t.fire("tick"); assert.equal(synth.spoken[1].text, "assistant, Rita. B.");
-}
-// the overview has no row for it (the page says "Assistant"): the feed item's name, unless that is only the id
-{
-  const t = setup({ on: false }); t.asstName = "Assistant"; const api = await t.start();
-  t.feedFn = feedOf([], [item("A.", { team: "assistant", team_name: "Sam", display: "lead" })], [item("B.", { team: "assistant", team_name: "assistant", display: "lead" })]);
-  t.sw().click(); await flush(); await t.fire("tick");
-  assert.equal(synth.spoken[0].text, "Sam. A."); synth.spoken[0].onend(); await flush();
-  await t.fire("tick"); assert.equal(synth.spoken[1].text, "Assistant. B.");
-}
-// the switch: reads the feed's end at once, then each new summary, with who speaks first unless that chat is open and in view
-{
-  const t = setup({ on: false }); const api = await t.start();
-  t.feedFn = feedOf([], [item("One.")], [item("Two.")]);
-  t.sw().click(); await flush();
-  assert.equal(api.on(), true); assert.equal(t.sw().text(), "♪Read aloud: On"); assert.equal(localStorage.getItem("coteam.voiceon"), "1");
-  assert.deepEqual(t.feeds, [null]); assert.equal(locks.holder !== null, true);
-  await t.fire("tick"); assert.deepEqual(t.feeds, [null, 2]);
-  assert.equal(synth.spoken[0].text, "Web, Lead. One."); assert.equal(t.stop().text(), "Stop voice"); assert.equal(api.busy(), true);
-  t.chat.shown = true;
-  synth.spoken[0].onend(); await flush();
-  assert.equal(api.busy(), false); assert.equal(t.stop(), null);
-  await t.fire("tick"); assert.equal(synth.spoken[1].text, "Two.");  // the open chat in view: no name
-  t.chat.shown = false; t.chat.member = "other";
-  out.send_on = t.handlers.send[0]();
-}
-// the fields a message asks with: the chosen voice's language and gender; empty words still ask (the server drops them, the page can't send an empty object)
-{
-  const t = setup({ voice: "say:Silero aidar", lang: "ru-RU" }); await t.start();
-  assert.deepEqual(t.handlers.send[0](), { lang: "ru-RU", gender: "m" });
-  const u = setup({}); await u.start(); assert.deepEqual(u.handlers.send[0](), { lang: "", gender: "" });
-  const v = setup({ voice: "Some Browser Voice", lang: "en-GB" }); await v.start(); assert.deepEqual(v.handlers.send[0](), { lang: "en-GB", gender: "" });
-}
-// a read that never answers is given up after 12 s and asked again from the same cursor
-{
-  const t = setup({}); let first = true;
-  t.feedFn = after => first ? (first = false, new Promise(() => {})) : Promise.resolve({ next: 4, items: [item("Late.")] });
-  await t.start();
-  await t.fire("tick"); assert.deepEqual(t.feeds, [null]);  // the first one (sync at start) hangs
-  await adv(11000); await t.fire("tick"); assert.deepEqual(t.feeds, [null]);  // still waiting: no second request
-  await adv(2000); assert.deepEqual(t.errs, ["The spoken answers didn't come."]);
-  await t.fire("tick"); assert.deepEqual(t.feeds, [null, null]);  // the cursor didn't move
-  assert.equal(synth.spoken[0].text, "Web, Lead. Late.");
-}
-// Stop voice: what is read and what waits go; so does what a read in flight brings, even when that read times out and the next one brings it
-{
-  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
-  t.feedFn = feedOf([item("1."), item("2.")]); await t.fire("tick");
-  assert.equal(synth.spoken.length, 1); t.stop().click(); await flush();
-  assert.equal(synth.cancelled, 1); assert.equal(api.busy(), false); assert.deepEqual(stopped, [1]); assert.equal(t.stop(), null);
-  await t.fire("tick"); assert.equal(synth.spoken.length, 1);
-}
-{
-  const t = setup({}); const api = await t.start(); let n = 1;  // the first read (the end) was made at start
-  t.feedFn = after => ++n === 1 ? Promise.resolve({ next: 2, items: [] }) : n === 2 ? Promise.resolve({ next: 3, items: [item("Now.")] }) : n === 3 ? new Promise(() => {}) : Promise.resolve({ next: 9, items: [item("Dropped.")] });
-  await t.fire("tick"); assert.equal(synth.spoken.length, 1);
-  await t.fire("tick");  // hangs: a summary may be on its way
-  t.stop().click(); await flush();
-  await adv(13000);  // the hung read is given up
-  await t.fire("tick"); assert.equal(synth.spoken.length, 1);  // its successor brought "Dropped.": not read, the cursor moved
-  assert.equal(t.feeds.at(-1), 3);
-  t.feedFn = async () => ({ next: 10, items: [item("Kept.")] }); await t.fire("tick");
-  assert.equal(synth.spoken.length, 2);
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] }); t.callFn = async () => { throw new Error("not set up"); };
+  const api = await t.start(); api.say("Привет."); await flush();
+  assert.equal(synth.spoken[0].lang, "ru-RU"); assert.equal(synth.spoken[0].voice, undefined); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");
+  const d = setup({}); const apiD = await d.start(); apiD.say("Hi."); await flush();
+  assert.equal(synth.spoken[0].lang, undefined); assert.equal(synth.spoken[0].voice, undefined);  // System default: the browser's own choice
+  const f = setup({ voice: "uri-1", lang: "en-US" }); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; const apiF = await f.start(); apiF.say("Hi."); await flush();
+  assert.equal(synth.spoken[0].voice.voiceURI, "uri-1"); assert.equal(synth.spoken[0].lang, undefined);
 }
 // Silero: rendered, played in the one element; a pause that isn't one, a decode error, a late pause of an old sound, a refused play (said once) and a failed render (the browser's voice)
 {
-  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU" }); const api = await t.start();
-  t.feedFn = feedOf([item("Раз.")], [item("Два.")], [item("Три.")], [item("Four.")]);
-  await t.fire("tick"); await flush();
-  assert.deepEqual(t.calls.filter(c => c[0] === "speak"), [["speak", { voice: "Silero xenia", text: "Web, Lead. Раз." }]]);
+  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU" }); const api = await t.start(); const got = [], say = x => api.say(x).then(v => got.push([x, v]));
+  say("Раз."); say("Два."); await flush();
+  assert.deepEqual(t.calls.filter(c => c[0] === "speak").slice(0, 1), [["speak", { voice: "Silero xenia", text: "Раз." }]]);
   const p = players[0]; assert.equal(p.src, "blob:0"); assert.equal(p.plays, 1); assert.equal(synth.spoken.length, 0);
   p.onpause(); await flush(); assert.equal(api.busy(), true);  // a pause event while it plays (not paused): not over
   assert.equal(api.audible(), true);  // a sound is coming out
   const oldPause = p.onpause, oldError = p.onerror;
   p.error = { code: 4 }; p.onerror(); await flush();  // a decode error leaves it neither paused nor ended
-  assert.equal(api.busy(), false); assert.deepEqual(revoked, ["blob:0"]); p.error = null;
-  await t.fire("tick"); await flush(); assert.equal(p.src, "blob:1");
-  p.paused = true; oldPause(); p.error = { code: 4 }; oldError(); await flush(); assert.equal(api.busy(), true);  // the old sound's pause or error arrives late: nobody's
-  p.error = null;
-  p.paused = false; p.ended = true; p.onended(); await flush(); assert.equal(api.busy(), false);
-  p.ended = false; p.refuse = "NotAllowedError";
-  await t.fire("tick"); await flush(); assert.deepEqual(t.errs, ["Can't play the spoken answer: NotAllowedError"]); assert.equal(api.busy(), false);
-  t.feedFn = async () => ({ next: 20, items: [item("Again.")] }); await t.fire("tick"); await flush(); assert.equal(t.errs.length, 1);  // once
+  assert.deepEqual(got, [["Раз.", false]]); assert.equal(revoked[0], "blob:0"); p.error = null;
+  assert.equal(p.src, "blob:1");  // the next one plays
+  p.paused = true; oldPause(); p.error = { code: 4 }; oldError(); await flush(); assert.equal(got.length, 1);  // the old sound's pause or error arrives late: nobody's
+  p.error = null; p.paused = false; p.ended = true; p.onended(); await flush(); assert.deepEqual(got.at(-1), ["Два.", true]); p.ended = false;
+  assert.equal(api.busy(), false);
+  p.refuse = "NotAllowedError"; say("Три."); await flush();
+  assert.deepEqual(t.errs, ["Can't play the spoken answer: NotAllowedError"]); assert.deepEqual(got.at(-1), ["Три.", false]); assert.equal(api.busy(), false);
+  say("Again."); await flush(); assert.equal(t.errs.length, 1);  // once
   t.callFn = async () => { throw new Error("not set up"); };  // the render fails: the browser's own voice
-  t.feedFn = async () => ({ next: 21, items: [item("Fallback.")] }); await t.fire("tick"); await flush();
-  assert.equal(synth.spoken.at(-1).text, "Web, Lead. Fallback."); assert.equal(api.busy(), true);
+  say("Fallback."); await flush();
+  assert.equal(synth.spoken.at(-1).text, "Fallback."); assert.equal(api.busy(), true);
   assert.equal(synth.spoken.at(-1).lang, "ru-RU"); assert.equal(synth.spoken.at(-1).voice, undefined);  // no browser voice of it: the browser picks one of the language
   synth.spoken.at(-1).onend(); await flush(); assert.equal(api.busy(), false);
 }
-// the language the summary was asked in goes to the browser when no voice of the saved name is there: Silero not set up, a gone voice; not for System default or a found voice
-{
-  const t = setup({ voice: "say:Silero xenia", lang: "ru-RU", voices: [] }); t.callFn = async () => { throw new Error("not set up"); };
-  await t.start(); t.feedFn = feedOf([item("Привет.")]); await t.fire("tick"); await flush();
-  assert.equal(synth.spoken[0].lang, "ru-RU"); assert.equal(synth.spoken[0].voice, undefined); assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia");
-  const d = setup({}); await d.start(); d.feedFn = feedOf([item("Hi.")]); await d.fire("tick");
-  assert.equal(synth.spoken[0].lang, undefined); assert.equal(synth.spoken[0].voice, undefined);  // System default: the browser's own choice
-  const f = setup({ voice: "uri-1", lang: "en-US" }); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; await f.start(); f.feedFn = feedOf([item("Hi.")]); await f.fire("tick");
-  assert.equal(synth.spoken[0].voice.voiceURI, "uri-1"); assert.equal(synth.spoken[0].lang, undefined);
-}
 // a render that never answers is given up after 80 s: the browser's voice
 {
-  const t = setup({ voice: "say:Silero baya" }); const api = await t.start(); t.feedFn = feedOf([item("Slow.")]);
+  const t = setup({ voice: "say:Silero baya" }); const api = await t.start();
   t.callFn = (name, args, signal) => name === "voices" ? Promise.resolve([]) : new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted"))));
-  await t.fire("tick"); await adv(99000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
+  api.say("Slow."); await flush(); await adv(99000); assert.equal(synth.spoken.length, 0); await adv(2000); assert.equal(synth.spoken.length, 1);
 }
-// a browser that never says end: over a few seconds after it stops speaking
-{
-  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("A."), item("B.")]); await t.fire("tick");
-  assert.equal(synth.spoken.length, 1); synth.speaking = false;
-  await adv(4000); assert.equal(synth.spoken.length, 1); await adv(3000); assert.equal(synth.spoken.length, 2);
-}
-// say() in such a browser is never heard: a voice that spoke and stopped may have stopped midway
+// say() in a browser that never says end is never heard: a voice that spoke and stopped may have stopped midway
 {
   const t = setup({}); const api = await t.start(); const got = [];
   api.say("Spoken.").then(v => got.push(v)); await flush(); await adv(2000); synth.speaking = false; await adv(6000); assert.deepEqual(got, [false]);
@@ -274,50 +170,38 @@ for (const stuck of ["speaking", "pending"]) {
 }
 // a saved browser voice that isn't listed yet: wait for the list (or a second), then use it
 {
-  const t = setup({ voice: "uri-1" }); await t.start(); t.feedFn = feedOf([item("Hi.")]); await t.fire("tick");
+  const t = setup({ voice: "uri-1" }); const api = await t.start(); api.say("Hi."); await flush();
   assert.equal(synth.spoken.length, 0); synth.voices = [{ voiceURI: "uri-1", name: "N", lang: "en-US" }]; await adv(1100);
   assert.equal(synth.spoken[0].voice.voiceURI, "uri-1");
-  const u = setup({ voice: "uri-2" }); await u.start(); u.feedFn = feedOf([item("Hi.")]); await u.fire("tick");
+  const u = setup({ voice: "uri-2" }); const apiU = await u.start(); apiU.say("Hi."); await flush();
   synth.ev.forEach(f => f()); await flush(); assert.equal(synth.spoken.length, 1);  // a voiceschanged ends the wait
 }
-// a mic that records: nothing starts; it ends, the next is read
+// a mic that records: nothing starts; it ends, the next is spoken; hush drops all that was given
 {
   const t = setup({}); const api = await t.start();
-  api.hold(true); t.feedFn = feedOf([item("Wait.")]); await t.fire("tick");
+  api.hold(true); api.say("Wait."); await flush();
   assert.equal(synth.spoken.length, 0); assert.equal(api.busy(), true);
   api.hold(false); assert.equal(synth.spoken.length, 1);
-  // hush: this one only, the rest waits for the hold
-  const u = setup({}); const apiU = await u.start(); u.feedFn = feedOf([item("X."), item("Y.")]); await u.fire("tick");
-  apiU.hold(true); apiU.hush(); assert.equal(synth.spoken.length, 1); assert.equal(apiU.busy(), true); apiU.hold(false); assert.equal(synth.spoken.length, 2);
+  const u = setup({}); const apiU = await u.start(); apiU.say("X."); apiU.say("Y."); await flush();
+  apiU.hold(true); apiU.hush(); assert.equal(synth.spoken.length, 1); assert.equal(apiU.busy(), false); apiU.hold(false); assert.equal(synth.spoken.length, 1);
 }
-// another window turns it off: the same as here
+// the plugin turned off while it speaks: silence at once, nothing more asked, nothing more heard
 {
-  const t = setup({}); const api = await t.start(); const stopped = []; api.onStopped(() => stopped.push(1));
-  t.feedFn = feedOf([item("Loud.")]); await t.fire("tick"); assert.equal(api.busy(), true);
-  localStorage.setItem("coteam.voiceon", "0"); fire("storage", { key: "coteam.voiceon" }); await flush();
-  assert.equal(api.busy(), false); assert.equal(synth.cancelled, 1); assert.deepEqual(stopped, [1]); assert.equal(locks.holder, null);
-  assert.equal(t.sw().text(), "♪Read aloud: Off");
-  localStorage.setItem("coteam.voiceon", "1"); fire("storage", { key: "coteam.voiceon" }); await flush();  // and on again: from "now"
-  assert.equal(t.sw().text(), "♪Read aloud: On"); assert.equal(t.feeds.at(-1), null); assert.equal(locks.holder !== null, true);
-}
-// the plugin turned off while it reads: silence at once, nothing more asked, nothing more heard
-{
-  const t = setup({}); const api = await t.start(); const stopped = [];
-  api.onStopped(() => stopped.push(1)); t.feedFn = feedOf([item("One."), item("Two.")]); await t.fire("tick");
+  const t = setup({}); const api = await t.start(); const got = [];
+  api.say("One.").then(v => got.push(v)); api.say("Two.").then(v => got.push(v)); await flush();
   assert.equal(synth.spoken.length, 1);
   await t.fire("off");
-  assert.equal(synth.cancelled, 1); assert.equal(api.on(), false); assert.equal(api.busy(), false); assert.deepEqual(stopped, [1]); assert.equal(locks.holder, null);
-  const n = t.feeds.length; await t.fire("tick"); assert.equal(t.feeds.length, n); assert.equal(synth.spoken.length, 1);
-  assert.equal(listeners.storage.size + listeners.pagehide.size, 0); assert.equal(synth.onvoiceschanged, null);
-  fire("storage", { key: "coteam.voiceon" }); await flush(); assert.equal(t.feeds.length, n);
+  assert.equal(synth.cancelled, 1); assert.equal(api.busy(), false); assert.deepEqual(got, [false, false]);
+  assert.equal(listeners.pagehide.size, 0); assert.equal(synth.onvoiceschanged, null);
+  assert.equal(await api.say("After."), false); assert.equal(synth.spoken.length, 1);
   synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 1);  // a late end of the one that was cut: nobody's
 }
 // off while the Silero render is on its way: it doesn't play
 {
-  const t = setup({ voice: "say:Silero xenia" }); await t.start(); let give;
+  const t = setup({ voice: "say:Silero xenia" }); const api = await t.start(); let give;
   t.callFn = (name) => name === "voices" ? Promise.resolve([]) : new Promise(r => { give = r; });
-  t.feedFn = feedOf([item("Late.")]); await t.fire("tick"); await t.fire("off"); give("WAV"); await flush();
-  assert.equal(players[0].plays, 0); assert.deepEqual(revoked, ["blob:0"]);
+  api.say("Late."); await flush(); await t.fire("off"); give("WAV"); await flush();
+  assert.equal(players[0].plays, 0); assert.equal(revoked.includes("blob:0"), true);
 }
 // the picker: System default, the program's voices and the browser's; a pick keeps its language; a saved voice the program doesn't list any more is dropped
 {
@@ -355,24 +239,15 @@ for (const stuck of ["speaking", "pending"]) {
   assert.equal(localStorage.getItem("coteam.voice"), "say:Silero xenia"); assert.deepEqual(all.filter(o => o.props.selected).map(o => o.text()), ["Silero xenia (ru_RU)"]);
   assert.equal(sel.kids.some(o => o.text?.().includes("not set up")), false);
 }
-// focus stays on the switch when Stop voice goes
+// say(): spoken now, in the order given; the promise says whether the sound ended
 {
-  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("F.")]); await t.fire("tick");
-  t.stop().focus(); synth.spoken[0].onend(); await flush();
-  assert.equal(document.activeElement, t.sw());
-}
-// say(): spoken now with the switch off, no name before it, in the order given; the promise says whether the sound ended
-{
-  const t = setup({ on: false }); const api = await t.start(); const got = [];
+  const t = setup({}); const api = await t.start(); const got = [];
   api.say("One.").then(v => got.push(["one", v])); api.say("Two.").then(v => got.push(["two", v])); await flush();
-  assert.deepEqual(synth.spoken.map(u => u.text), ["One."]); assert.equal(api.busy(), true); assert.equal(t.stop().text(), "Stop voice"); assert.deepEqual(got, []);
+  assert.deepEqual(synth.spoken.map(u => u.text), ["One."]); assert.equal(api.busy(), true); assert.deepEqual(got, []);
   synth.spoken[0].onend(); await flush(); assert.deepEqual(got, [["one", true]]); assert.equal(synth.spoken[1].text, "Two.");
-  synth.spoken[1].onerror(); await flush(); assert.deepEqual(got, [["one", true], ["two", false]]); assert.equal(api.busy(), false); assert.equal(t.feeds.length, 0);
-  // Stop voice; a recording holds it; turned off
-  const r = api.say("Three."); await flush(); t.stop().click(); assert.equal(await r, false);
+  synth.spoken[1].onerror(); await flush(); assert.deepEqual(got, [["one", true], ["two", false]]); assert.equal(api.busy(), false);
+  const r = api.say("Three."); await flush(); api.hush(); assert.equal(await r, false);
   api.hold(true); const h1 = api.say("Held."); await flush(); assert.equal(synth.spoken.length, 3); api.hold(false); assert.equal(synth.spoken.length, 4); synth.spoken[3].onend(); assert.equal(await h1, true);
-  const o = api.say("Off."); await t.fire("off"); assert.equal(await o, false); assert.equal(await api.say("After."), false); assert.equal(synth.spoken.length, 5);
-  const s = setup({ speech: false }); assert.equal(await (await s.start()).say("x"), false);
 }
 // say() with Silero: one render at a time, the next made while the one before plays; hush drops them all and what comes after isn't held up
 {
@@ -390,16 +265,16 @@ for (const stuck of ["speaking", "pending"]) {
   synth.spoken.at(-1).onend(); await flush(); assert.deepEqual(got.at(-1), ["F.", true]);
   p.refuse = "NotAllowedError"; say("G."); await flush(); renders[5][1]("WAV"); await flush(); assert.deepEqual(got.at(-1), ["G.", false]);
 }
-// a mic that starts while a sound is being made: nothing sounds until it is done, a summary's or say()'s; hush drops the made clip
+// a mic that starts while a sound is being made: nothing sounds until it is done; hush drops the made clip
 {
   const t = setup({ voice: "say:Silero xenia" }); const api = await t.start(); const renders = [], got = [];
   t.callFn = (name) => name === "voices" ? Promise.resolve([{ name: "Silero xenia" }]) : new Promise(ok => renders.push(ok));
-  t.feedFn = feedOf([item("Held.")]); await t.fire("tick"); api.hold(true); renders[0]("WAV"); await flush();
+  api.say("Held.").then(v => got.push(v)); await flush(); api.hold(true); renders[0]("WAV"); await flush();
   const p = players[0]; assert.equal(p.plays, 0); assert.equal(api.busy(), true); assert.deepEqual(revoked, []); assert.equal(api.audible(), false);  // held: nothing sounds yet
   api.hold(false); await flush(); assert.equal(p.plays, 1); assert.equal(p.src, "blob:0"); p.paused = false; p.ended = true; p.onended(); await flush(); p.ended = false;
   api.say("Said.").then(v => got.push(v)); await flush(); api.hold(true); renders[1]("WAV"); await flush(); assert.equal(p.plays, 1);
   api.hold(false); api.hold(true); await flush(); assert.equal(p.plays, 1);  // the mic again at once: still waits
-  api.hush(); await flush(); assert.deepEqual(got, [false]); assert.equal(revoked.includes("blob:1"), true); api.hold(false); await flush(); assert.equal(p.plays, 1);
+  api.hush(); await flush(); assert.deepEqual(got, [true, false]); assert.equal(revoked.includes("blob:1"), true); api.hold(false); await flush(); assert.equal(p.plays, 1);
 }
 // the same for the browser's voice, waiting for its list
 {
@@ -418,19 +293,11 @@ for (const stuck of ["speaking", "pending"]) {
   api.hush(); await flush(); assert.deepEqual(got.at(-1), ["Hushed.", false]); assert.equal(revoked.includes("blob:3"), true);  // no event came for it
   assert.equal(api.busy(), false); assert.equal([...timers.values()].filter(x => x.every).length, 0);
 }
-// say() cuts a summary being read, which is read again after it
-{
-  const t = setup({}); const api = await t.start(); t.feedFn = feedOf([item("Long one."), item("Next.")]); await t.fire("tick");
-  const r = api.say("Now."); await flush(); assert.equal(synth.cancelled, 1); assert.equal(synth.spoken[1].text, "Now.");
-  synth.spoken[0].onend(); await flush(); assert.equal(synth.spoken.length, 2);  // the cut one's late end is nobody's
-  synth.spoken[1].onend(); assert.equal(await r, true); assert.equal(synth.spoken[2].text, "Web, Lead. Long one.");
-  synth.spoken[2].onend(); await flush(); assert.equal(synth.spoken[3].text, "Web, Lead. Next.");
-}
 console.log(JSON.stringify(out));
 """],
                              capture_output=True, text=True, env={**os.environ, "MOD": str(ROOT / "plugins" / "spoken-summaries" / "page.mjs")})
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(json.loads(res.stdout), {"send_on": {"lang": "", "gender": ""}})
+        self.assertEqual(json.loads(res.stdout), {})
 
     SILERO = {"speak": {"timeout": 80, "wait": 10, "reply": "audio/wav"}, "voices": {"timeout": 5}}
 
@@ -607,8 +474,8 @@ const fresh = (win = {}, pre = {}) => {  // a new page: the module's function ag
 };
 const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok, at: chat.at });
 const shown = () => [node("micbtn").hidden];
-const stub = (over = {}) => { const s = { log: [], stopped: [], isbusy: false, on: () => true, busy: () => s.isbusy, hush() { s.log.push("hush"); },
-  hold(v) { holds.push(v); }, lang: () => "uk-UA", gender: () => "", onStopped(f) { s.stopped.push(f); }, ...over }; return s; };
+const stub = (over = {}) => { const s = { log: [], isbusy: false, on: () => true, busy: () => s.isbusy, hush() { s.log.push("hush"); },
+  hold(v) { holds.push(v); }, lang: () => "uk-UA", ...over }; return s; };
 const Rec = class { constructor() { Rec.all.push(this); this.log = []; } start() { this.log.push("start"); } stop() { this.log.push("stop"); } abort() { this.log.push("abort"); } };
 Rec.all = [];
 const synth = { getVoices: () => [{ lang: "en_GB" }, { lang: "fr-FR" }] };
@@ -1075,9 +942,8 @@ s = await pair(); await click(); box = "by hand"; coteam.submit(); out.manual = 
 // the other fails: a throw is "not there", the mic works alone
 s = await pair(undefined, { hush() { throw new Error("broken"); } }); await click(); out.failHush = [micOn()]; await click();
 s = await pair(undefined, { hold() { throw new Error("broken"); } }); await click(); out.failHold = [micOn()]; await click();
-// it goes away, stops (Stop voice, Read aloud off, another window), or is turned off while the mic listens
+// it goes away or is turned off while the mic listens
 s = await pair(); await click(); delete mods["spoken-summaries"]; emit("plugins"); out.gone = [micOn()];
-s = await pair(); await click(); s.stopped.forEach(f => f()); out.stopped = [micOn(), s.stopped.length];
 s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }); await click(); await settle(); holds.length = 0; box = "kept"; emit("off");
 out.off = [micOn(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
 // a Cmd+K message to another member is none of the mic's: it stays open, also when that send fails
@@ -1102,7 +968,7 @@ console.log(JSON.stringify(out));
             'start': [True, ['hush'], 1, [True]], 'sent': [False, ['hello'], [True, False]],
             'typed': [False], 'esc': [False, 'hush', [True, False, False]], 'button': [False, 'hush'], 'silent': [False, 0], 'leave': [False],
             'manual': [False, 'by hand'], 'failHush': [True], 'failHold': [True],
-            'gone': [True], 'stopped': [False, 1], 'off': [False, [False], '', True],
+            'gone': [True], 'off': [False, [False], '', True],
             'cmdk': [True, ['start'], True], 'posting': [0, False, 1, True], 'early': [False], 'hold': [True], 'closed': [1, 1], 'alone': [['alone']]})
 
     PAIR_HEAD = r"""
@@ -1213,32 +1079,28 @@ async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = t
 }
 const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn");
 const pressed = n => n?.props["aria-pressed"] === "true", micOn = () => pressed(mic());
-const barBtn = k => plug.bar.querySelector(`[data-voice="${k}"]`);
-const shown = () => [mic() ? !mic().hidden : null, barBtn("switch")?.text() ?? null, !!barBtn("hush")];
-const turn = async (m = {}) => { Object.assign(members[0], m); memAt = ++memSeq; plugEmit("members"); await flush(); };  // a members list, asked for after everything before
-const tick = async () => { plugEmit("tick"); await flush(); };
-const summary = (text, more = {}) => SRV.feed.push({ id: SRV.feed.length + 1, ts: "t", kind: "cut", team: "t", team_name: "Web", member: "lead", display: "Lead", topic: "", turn: null, text, ...more });
+const shown = () => [mic() ? !mic().hidden : null];
+const voice = () => plug.run.get(SS).mod;  // Spoken summaries' page API, what Talk speaks through
 const heard = async text => { const r = Rec.all.at(-1); r.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: true })] }); r.onend(); await flush(); };
 const spoken = () => synth.spoken.map(u => u.text);
 const out = {};
-// the mic button and Read aloud, both load orders, all four combinations, and a browser without recognition or speech
+// the mic button, both load orders, all four combinations, and a browser without recognition or speech
 out.matrix = {};
 for (const order of [[SS, VI], [VI, SS]]) for (const on of [[], [SS], [VI], [SS, VI]]) {
   await fresh({ order, on }); out.matrix[order[0] + ":" + on.join("+")] = [...shown(), SRV.requests.filter(u => u !== "/api/plugins").length];
 }
 await fresh({ recog: false }); out.noRecognition = shown();
 await fresh({ speech: false }); out.noSpeech = shown();
-// each way of ending the dictation from Spoken summaries' side, with the mic open: the mic is let go
-out.ends = {};
-for (const [name, end] of Object.entries({ readAloudOff: () => barBtn("switch").click(), settingsOff: () => plugSwitch(SS, false) })) {
-  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush();
-  const open = micOn(); await end(); await flush();
-  out.ends[name] = [open, micOn(), shown()];
-}
-// a recording holds a summary that arrives, and it is read once the words are in
+// turning Spoken summaries off with the mic open: the mic goes on, it is not Spoken summaries'
 {
-  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush();
-  summary("While you talk."); await tick(); await turn();
+  await fresh(); await mic().click(); await flush();
+  const open = micOn(); await plugSwitch(SS, false); await flush();
+  out.off = [open, micOn(), shown()];
+}
+// a recording holds what Talk says, and it is spoken once the words are in
+{
+  await fresh(); await mic().click(); await flush();
+  voice().say("While you talk."); await flush();
   const o = [micOn(), spoken()];
   await heard("one more thing"); o.push(micOn(), [...sent], spoken());
   out.holds = o;
@@ -1289,9 +1151,9 @@ for (const [name, end] of Object.entries({ readAloudOff: () => barBtn("switch").
   SRV.sayFail = true; await postSay("palette", { name: "lead", text: "pick" }, "t").catch(() => {}); SRV.sayFail = false;
   out.cmdk = [...o, micOn()];
 }
-// Escape with the mic open lets it go and calls hold(false): a summary that waited is read at once, without a tick
+// Escape with the mic open stops what Talk was to say (hush), lets the mic go and calls hold(false): nothing is spoken after
 {
-  await fresh(); barBtn("switch").click(); await flush(); await mic().click(); await flush(); summary("While you talk."); await tick(); const o = [micOn(), spoken()];  // the mic holds it
+  await fresh(); await mic().click(); await flush(); voice().say("While you talk."); await flush(); const o = [micOn(), spoken()];  // the mic holds it
   keydown({ key: "Escape", preventDefault() {} }); await flush(); o.push(micOn(), spoken());
   out.esc = o;
 }
@@ -1300,8 +1162,8 @@ console.log(JSON.stringify(out));
 
     def test_voice_plugins_together(self):
         # the two real page.mjs files (spoken summaries, voice input) through the page's real plugin loader (app.js) and postSay (composer.js), in either
-        # load order, with the browser faked around them: the mic button and Read aloud for each of the four on/off combinations, the mic ending when Read aloud
-        # or spoken summaries is turned off, a recording holding a summary that arrives, the spoken mark on what the mic sends
+        # load order, with the browser faked around them: the mic button for each of the four on/off combinations, the mic ending when
+        # spoken summaries is turned off, a recording holding what Talk says, the spoken mark on what the mic sends
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
@@ -1320,579 +1182,13 @@ console.log(JSON.stringify(out));
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
         self.assertRegex(chat, r'\$\("msg"\)\.oninput = \(\) => \{\n  spokenEdited\(\);')  # the box's real input event ends a failed dictation's mark
         self.assertEqual(json.loads(res.stdout), {
-            'matrix': {'spoken-summaries:': [None, None, False, 0], 'spoken-summaries:spoken-summaries': [None, '♪Read aloud: Off', False, 3], 'spoken-summaries:voice-input': [True, None, False, 2], 'spoken-summaries:spoken-summaries+voice-input': [True, '♪Read aloud: Off', False, 5], 'voice-input:': [None, None, False, 0], 'voice-input:spoken-summaries': [None, '♪Read aloud: Off', False, 3], 'voice-input:voice-input': [True, None, False, 2], 'voice-input:spoken-summaries+voice-input': [True, '♪Read aloud: Off', False, 5]},
-            'noRecognition': [False, '♪Read aloud: Off', False],
-            'noSpeech': [True, None, False],
-            'ends': {'readAloudOff': [True, False, [True, '♪Read aloud: Off', False]], 'settingsOff': [True, False, [True, None, False]]},
+            'matrix': {'spoken-summaries:': [None, 0], 'spoken-summaries:spoken-summaries': [None, 3], 'spoken-summaries:voice-input': [True, 2], 'spoken-summaries:spoken-summaries+voice-input': [True, 5], 'voice-input:': [None, 0], 'voice-input:spoken-summaries': [None, 3], 'voice-input:voice-input': [True, 2], 'voice-input:spoken-summaries+voice-input': [True, 5]},
+            'noRecognition': [False],
+            'noSpeech': [True],
+            'off': [True, True, [True]],
             'holds': [True, [], False, ['one more thing'], ['While you talk.']],
             'spokenVia': ['voice-input', False, False, False, False, ['yes go ahead', 0], [1, 'voice-input', ''], [2, False], [3, False], False, False],
             'spokenDraft': [False, 'voice-input', 'voice-input', False],
             'cmdk': [True, 1, ['other'], True],
-            'esc': [True, [], False, ['While you talk.']],
+            'esc': [True, [], False, []],
         })
-
-    def test_voice_input_manifest(self):
-        # shipped with the repo, off by default: no page.mjs is served until it is switched on; the manifest is the one the page and server.py agree on
-        m = json.loads((ROOT / "plugins" / "voice-input" / "plugin.json").read_text())
-        self.assertEqual((m["api"], [s["key"] for s in m["settings"]], m["calls"], "turn" in m), (1, ["bin", "model"], {"transcribe": {"timeout": 60, "wait": 0}}, False))
-        self.background_api()
-        by, why = self.plugins_api()
-        self.assertEqual((why, by["voice-input"]["error"], by["voice-input"]["shipped"], by["voice-input"]["on"], by["voice-input"]["parts"]), (None, None, True, False, ["page", "program"]))
-        self.assertEqual(self.web("/plugins/voice-input/page.mjs")[0], 404)
-        self.plugins_on({"voice-input": True})
-        code, _, text = self.web("/plugins/voice-input/page.mjs")
-        self.assertEqual(code, 200)
-        self.assertEqual(text, (ROOT / "plugins" / "voice-input" / "page.mjs").read_bytes())
-        self.assertEqual(self.web("/plugins/voice-input/page.css")[0], 200)
-
-
-    def test_whisper_program(self):
-        fake, model = self.tmp / "whisper", self.tmp / "ggml.bin"
-        fake.write_text(f"#!{sys.executable}\n" + r'''
-import json, os, sys, time
-a = sys.argv[1:]
-wav = a[a.index("-f") + 1]
-prompt = a[a.index("--prompt") + 1] if "--prompt" in a else ""
-with open(__file__ + ".log", "a") as f:
-    f.write(json.dumps([a, open(wav, "rb").read().decode("latin-1")]) + "\n")
-if "FAIL" in prompt:
-    sys.exit(3)
-while "HOLD" in prompt and not os.path.exists(__file__ + ".go"):
-    time.sleep(0.02)
-sys.stdout.buffer.write((prompt[4:] if prompt.startswith("SAY:") else "\n  Привет, \n\n мир.  \n").encode())
-''')
-        fake.chmod(0o755)
-        model.write_bytes(b"m")
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "whisper-cli").symlink_to(fake)
-        self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")  # before the server starts
-        self.program("whisper", "voice-input", self.WHISPER, {"bin": str(fake)})  # no model yet
-        wav = b"RIFF\x04\0\0\0WAVEdata"
-        b64 = lambda data: base64.b64encode(data).decode()
-
-        def ask(**kw):
-            code, _, body = self.call("transcribe", {"audio": b64(wav), "lang": "ru-RU", **kw}, "whisper")
-            return code, json.loads(body)
-
-        self.assertEqual(ask(), (400, {"error": "whisper is not set up: see the Plugins page"}))
-        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
-        ran = lambda: [json.loads(x) for x in Path(f"{fake}.log").read_text().splitlines()] if Path(f"{fake}.log").exists() else []
-        prompt = "-h coteam, саннет"
-        self.assertEqual(ask(prompt=prompt), (200, {"text": "Привет, мир."}))
-        args, heard = ran()[-1]
-        f = args[-1]
-        self.assertEqual(args, ["-m", str(model), "-l", "ru", "-nt", "-np", "--prompt", prompt, "-f", f])
-        self.assertEqual(heard.encode("latin-1"), wav)
-        self.assertFalse(os.path.exists(os.path.dirname(f)))  # the temp folder is gone
-        for kw in ({}, {"prompt": ""}, {"prompt": None}, {"lang": "EN"}):
-            self.assertEqual(ask(**kw)[0], 200, kw)
-            self.assertNotIn("--prompt", ran()[-1][0])
-        self.assertEqual(ran()[-1][0][3], "en")
-        self.assertEqual(ask(prompt="x" * 500)[0], 200)
-        for printed, text in ((" [BLANK_AUDIO]\n", ""), ("[Music]\n (музыка) \n[ Silence ]", ""),  # non-speech markers are dropped
-                              ("[Music] Привет (смех) мир [BLANK_AUDIO]", "Привет мир"), ("f(x), a[0] и (не закрыто", "f(x), a[0] и (не закрыто"),
-                              # what whisper invents for noise: dropped only as the whole transcript
-                              (" Продолжение следует...\n", ""), ("Редактор субтитров А.Семкин Корректор А.Семкин Корректор А.Егорова", ""),
-                              ("Субтитры сделал DimaTorzok", ""), ("ДИНАМИЧНАЯ МУЗЫКА", ""), ("Продолжение следует... Спасибо за просмотр!", ""),
-                              ("Продолжение следует в пятницу.", "Продолжение следует в пятницу."), ("Напиши: продолжение следует", "Напиши: продолжение следует"),
-                              ("Динамичная музыка", "Динамичная музыка"), ("Субтитры сделал я", "Субтитры сделал я")):
-            made_up = not text and "[" not in printed  # not the markers: an invented phrase, which the page is told of
-            self.assertEqual(ask(prompt="SAY:" + printed), (200, {"text": text, **({"dropped": True} if made_up else {})}), printed)
-        before = len(ran())
-        for kw, why in [({"audio": "not base64!"}, "base64"), ({"audio": None}, "base64"), ({"audio": 7}, "base64"), ({"audio": "ёё"}, "base64"),
-                        ({"audio": ""}, "WAV"), ({"audio": b64(b"OggS" + wav[4:])}, "WAV"), ({"audio": b64(b"RIFF\x04\0\0\0AVI data")}, "WAV"),
-                        ({"lang": None}, "lang"), ({"lang": ""}, "lang"), ({"lang": "r"}, "lang"), ({"lang": "-ru"}, "lang"), ({"lang": "ru_RU"}, "lang"),
-                        ({"prompt": "x" * 501}, "prompt"), ({"prompt": 7}, "prompt"), ({"prompt": "a\0b"}, "null")]:
-            code, body = ask(**kw)
-            self.assertEqual(code, 400, kw)
-            self.assertIn(why, body["error"])
-        self.assertEqual(len(ran()), before)  # nothing of these reached whisper
-        self.assertEqual(ask(prompt="FAIL"), (400, {"error": "whisper failed: CalledProcessError"}))
-        # a bin that isn't there, or a model that isn't a file: not set up
-        for settings in ({"bin": "/nonexistent/whisper-cli", "model": str(model)}, {"bin": str(fake), "model": str(self.tmp)}):
-            self.web("/api/plugin", {"id": "whisper", "on": True, "settings": settings})
-            self.assertEqual(ask(), (400, {"error": "whisper is not set up: see the Plugins page"}), settings)
-        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
-        # no bin: whisper-cli from the PATH coteam gives the program (the server started with it)
-        self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": "", "model": str(model)}})
-        self.assertEqual(ask(prompt="SAY:from PATH"), (200, {"text": "from PATH"}))
-        self.assertEqual(self.web("/api/plugin", {"id": "whisper", "on": True, "settings": {"bin": str(fake), "model": str(model)}})[0], 200)
-        # over the request limit: refused unread
-        conn = http.client.HTTPConnection("127.0.0.1", self.api_port, timeout=5)
-        self.addCleanup(conn.close)
-        conn.putrequest("POST", "/api/plugin-call")
-        conn.putheader("Content-Type", "application/json")
-        conn.putheader("Content-Length", str(40 * 2**20))
-        conn.endheaders()
-        self.assertEqual(conn.getresponse().status, 413)
-
-        # a run holds up nobody else, and a second one is refused at once rather than queued
-        before, got = len(ran()), []
-        held = threading.Thread(target=lambda: got.append(ask(prompt="HOLD")[0]))
-        held.start()
-        self.wait_for(lambda: len(ran()) == before + 1, "the first run")
-        start = time.monotonic()
-        code, body = ask()
-        self.assertEqual((code, body["error"][:5]), (400, "busy:"))
-        self.assertLess(time.monotonic() - start, 5)
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.api_port}/api/overview", timeout=5) as r:
-            self.assertEqual(r.status, 200)
-        self.assertEqual((got, len(ran())), ([], before + 1))
-        Path(f"{fake}.go").touch()
-        held.join(10)
-        self.assertEqual((got, ask()[0]), ([200], 200))  # and the lock was let go
-
-    def direct(self, data, *reqs, sock="silero.sock"):
-        """What the program that stays replies to these lines, all connected before the first is answered."""
-        socks, here = [], os.getcwd()
-        os.chdir(data)  # as the program's client does: the whole path is too long for a socket
-        try:
-            for _ in reqs:
-                socks.append(socket.socket(socket.AF_UNIX))
-                socks[-1].settimeout(20)
-                socks[-1].connect(sock)
-        finally:
-            os.chdir(here)
-        replies = []
-        for s, req in zip(socks, reqs):
-            s.sendall(req + b"\n")
-        for s in socks:
-            with s, s.makefile("rb") as f:
-                replies.append(f.read())
-        return replies
-
-    def nothing_stays_behind(self, w, use):
-        """`use()` loads the model and gives the loaded process's pid. It must go however the program that stays is ended."""
-        def gone(pid, why):
-            self.wait_for(lambda: not self.alive(pid), f"the loaded one to go ({why})")
-
-        pid = use()
-        w.switch(on=False)
-        gone(pid, "switched off")
-        w.switch()
-        pid = use()
-        w.switch()  # a save starts the program again
-        gone(pid, "restarted")
-        pid = use()
-        os.kill(int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True).stdout), signal.SIGKILL)
-        gone(pid, "the program that stays was killed")
-        for sig in (signal.SIGTERM, signal.SIGKILL):  # coteam quit, and killed
-            pid = use()
-            self.api_server.send_signal(sig)
-            self.api_server.wait(10)
-            gone(pid, sig.name)
-            if sig == signal.SIGTERM:
-                self.background_api()
-
-    # stands in for the Silero venv's Python: runs coteam's real SILERO_PY, both ways, with a torch of its own
-    FAKE_TORCH = """
-import json, os, sys, time, types
-code, argv = sys.argv[3], sys.argv[4:]
-with open(__file__ + ".log", "a") as f:
-    f.write(json.dumps([os.getpid(), argv]) + "\\n")
-kept = len(argv) == 1
-mode = open(__file__ + ".mode").read() if kept and os.path.exists(__file__ + ".mode") else ""
-if mode == "exit":
-    sys.exit(1)
-if mode == "mute":
-    time.sleep(60)
-if not kept and os.path.exists(__file__ + ".sleep"):
-    time.sleep(float(open(__file__ + ".sleep").read()))
-class Audio:
-    def __init__(self, samples):
-        self.samples = samples
-    def clamp(self, lo, hi):
-        return self
-    def __mul__(self, n):
-        return self
-    def short(self):
-        return self
-    def tolist(self):
-        return self.samples
-class Model:
-    def apply_tts(self, text, speaker, sample_rate):
-        if mode == "crash":
-            os._exit(1)
-        if mode == "hang":
-            time.sleep(60)
-        if mode == "refuse":
-            raise ValueError(text)
-        print("torch says something")  # not into the replies
-        os.write(1, b"and so does its C code")
-        return Audio([len(text), len(speaker), sample_rate // 1000])
-torch = sys.modules["torch"] = types.ModuleType("torch")
-torch.package = types.SimpleNamespace(PackageImporter=lambda path: types.SimpleNamespace(load_pickle=lambda *a: Model()))
-sys.argv = ["-c", *argv]
-exec(compile(code, "silero", "exec"), {})
-"""
-
-    def kept_silero(self, run=True, limit=60, **timers):
-        """spoken-summaries' program with these timers and a fake Silero Python, switched on."""
-        python, model = self.tmp / "python", self.tmp / "ru.pt"
-        python.write_text(f"#!{sys.executable}\n{self.FAKE_TORCH}")
-        python.chmod(0o755)
-        model.write_bytes(b"m")
-        source = (ROOT / "plugins" / "spoken-summaries" / "server.py").read_text()
-        for name, value in timers.items():
-            source, n = re.subn(rf"(?m)^{name} = \d+", f"{name} = {value}", source)
-            self.assertEqual(n, 1, name)
-        self.plugin("silero", {"api": 1, "settings": [{"key": "python", "type": "file"}, {"key": "model", "type": "file"}],
-                               "calls": {**self.SILERO, "speak": {**self.SILERO["speak"], "timeout": limit}}, **({"run": True} if run else {})}, server_py=source)
-        self.env["COTEAM_RUN_SECOND"] = "0.05"
-        self.background_api()
-        data = self.root / "plugin-data" / "silero"
-
-        def switch(on=True):
-            self.assertEqual(self.web("/api/plugin", {"id": "silero", "on": on, "settings": {"python": str(python), "model": str(model)}})[0], 200)
-
-        def speak(text="Да. Это тест.", voice="xenia"):
-            code, ctype, body = self.call("speak", {"voice": f"Silero {voice}", "text": text}, "silero")
-            self.assertEqual((code, ctype, body[:4]), (200, "audio/wav", b"RIFF"), body)
-            return body
-
-        starts = lambda: [json.loads(x) for x in Path(f"{python}.log").read_text().splitlines()] if Path(f"{python}.log").exists() else []
-        switch()
-        if run:
-            self.wait_for((data / "silero.sock").exists, "the program that stays")
-        return types.SimpleNamespace(python=python, model=model, data=data, speak=speak, switch=switch, starts=starts,
-                                     loads=lambda: [len(x[1]) for x in starts()])  # 1: kept loaded, 3: loaded for one answer
-
-    def test_silero_is_kept_loaded(self):
-        w = self.kept_silero()
-        self.assertEqual(stat.S_IMODE((w.data / "silero.sock").lstat().st_mode) & 0o077, 0)
-        self.assertEqual(w.starts(), [])  # nothing is loaded until the first use
-        first, other = w.speak(), w.speak(voice="baya")  # another voice needs no new load
-        self.assertEqual((w.speak(), w.loads()), (first, [1]))
-        self.assertNotEqual(first, other)
-        self.assertEqual(sorted(p.name for p in w.data.iterdir()), ["silero.sock"])  # nothing of an answer is left
-        # what reaches the socket names no program to run; junk ends only its own connection; two at once are both answered
-        good = json.dumps({"python": str(w.python), "model": str(w.model), "speaker": "xenia", "lines": ["да.", "это тест."]}).encode()
-        replies = self.direct(w.data, good.replace(str(w.python).encode(), b"/bin/sh"), good.replace(b"xenia", b"nobody"), b"junk", good, good)
-        self.assertEqual(replies, [b"", b"", b"", first, first])
-        self.assertEqual(w.loads(), [1])
-        w.model.write_bytes(b"model two")  # replaced: loaded again, the old one gone
-        self.assertEqual((w.speak(), w.loads()), (first, [1, 1]))
-        self.assertFalse(self.alive(w.starts()[0][0]))
-        # the same words either way
-        (w.data / "silero.sock").unlink()
-        self.assertEqual((w.speak(), w.loads()), (first, [1, 1, 3]))
-
-    def test_half_an_answer_from_the_kept_silero_is_not_taken(self):
-        ask = self.program_module("spoken-summaries").ask
-        data = self.tmp / "d"
-        data.mkdir()
-        here = os.getcwd()
-        with socket.socket(socket.AF_UNIX) as s:
-            os.chdir(data)
-            try:
-                s.bind("silero.sock")
-            finally:
-                os.chdir(here)
-            s.listen(1)
-            wav = b"RIFF" + (92).to_bytes(4, "little") + b"x" * 92
-            for sent, got in ((wav, wav), (wav[:60], None), (b"", None)):
-                def answer(sent=sent):
-                    conn = s.accept()[0]
-                    with conn, conn.makefile("rb") as f:
-                        f.readline()
-                        conn.sendall(sent)
-                t = threading.Thread(target=answer)
-                t.start()
-                self.assertEqual(ask(str(data), {}), got)
-                t.join(5)
-        self.assertEqual(os.getcwd(), here)
-
-    def test_an_idle_silero_is_freed(self):
-        w = self.kept_silero(IDLE=1)
-        first = w.speak()
-        pid = w.starts()[0][0]
-        self.wait_for(lambda: not self.alive(pid), "the idle model to be freed")
-        self.assertEqual((w.speak(), w.loads()), (first, [1, 1]))
-        for wait in (0.9, 1.0, 1.05, 1.1):  # answers that come around the moment it is freed are rendered by the one or the other
-            time.sleep(wait)
-            self.assertEqual(w.speak(), first)
-        self.assertNotIn(3, w.loads())
-
-    def test_a_kept_silero_that_fails_leaves_the_answer_to_a_new_one(self):
-        w = self.kept_silero(START=2, RENDER=2)
-        mode = Path(f"{w.python}.mode")
-        first = None
-        for i, how in enumerate(("exit", "mute", "crash", "hang", "refuse")):
-            mode.write_text(how)
-            w.model.write_bytes(b"m" * (i + 2))  # a changed model is tried again at once
-            before = len(w.starts())
-            got = (w.speak(), w.speak())
-            first = first or got[0]
-            self.assertEqual(got, (first, first), how)
-            self.assertEqual(w.loads()[before:], [1, 3, 3], how)  # one kept load for two answers: no restart loop
-            if how != "refuse":  # that one is well, it only didn't render these
-                self.wait_for(lambda: not self.alive(w.starts()[before][0]), f"the kept one to go ({how})")
-        lines = [x for p in self.plugins_api()[0].values() if p["id"] == "silero" for x in p["run"]["lines"]]
-        self.assertEqual(set(lines), {"the kept Silero failed; it is loaded for each answer for a while"})  # no text, no path
-
-    def test_without_the_program_that_stays_silero_is_loaded_for_each_answer(self):
-        w = self.kept_silero(run=False)
-        self.assertEqual(w.starts(), [])
-        w.speak()
-        self.assertEqual(w.loads(), [3])
-
-    def test_no_silero_stays_behind(self):
-        w = self.kept_silero()
-
-        def use():
-            before = len(w.starts())
-
-            def loaded():  # a call that comes before the program is ready loads the model itself
-                w.speak()
-                return any(len(argv) == 1 for _, argv in w.starts()[before:])
-            self.wait_for(loaded, "a kept one")
-            return next(pid for pid, argv in reversed(w.starts()) if len(argv) == 1)
-
-        self.nothing_stays_behind(w, use)
-
-    # the old way alone takes 4 s of its 5, the hung loaded one takes 2 before it, and the call's timeout is 5 + their limit 4
-    def test_a_hung_silero_leaves_a_new_one_its_whole_time(self):
-        w = self.kept_silero(limit=9, START=2, RENDER=2)
-        Path(f"{w.python}.mode").write_text("hang")
-        Path(f"{w.python}.sleep").write_text("4")
-        w.speak()
-        self.assertEqual(w.loads(), [1, 3])
-
-    def silero_program(self):
-        spec = importlib.util.spec_from_file_location("kept_silero", ROOT / "plugins" / "spoken-summaries" / "server.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    def test_the_kept_silero_gets_one_time_limit_for_all_of_a_call(self):
-        module = self.silero_program()
-        module.WAIT = 1
-        data, here = self.tmp / "d", os.getcwd()
-        data.mkdir()
-        with socket.socket(socket.AF_UNIX) as server:
-            os.chdir(data)
-            try:
-                server.bind("silero.sock")
-            finally:
-                os.chdir(here)
-            server.listen(1)
-
-            def trickle():  # never silent for as long as the limit, and never done in time
-                conn = server.accept()[0]
-                with conn, contextlib.suppress(OSError):
-                    for _ in range(20):
-                        time.sleep(0.2)
-                        conn.sendall(b" ")
-
-            t = threading.Thread(target=trickle)
-            t.start()
-            started = time.monotonic()
-            self.assertIsNone(module.ask(str(data), {"x": "y"}))
-            self.assertLess(time.monotonic() - started, 3)
-            t.join(10)
-
-    def test_a_spoken_call_and_its_page_leave_room_for_the_loaded_model_and_the_old_way(self):
-        spec = json.loads((ROOT / "plugins" / "spoken-summaries" / "plugin.json").read_text())["calls"]["speak"]
-        self.assertEqual(spec["timeout"], 60 + self.silero_program().WAIT)
-        page = int(re.search(r"SPEAK_WAIT = (\d+)", (ROOT / "plugins" / "spoken-summaries" / "page.mjs").read_text())[1])
-        self.assertGreater(page, (spec["timeout"] + spec["wait"]) * 1000)
-
-    def test_the_programs_answer_odd_input_with_one_line(self):
-        model = self.tmp / "ggml.bin"
-        model.write_bytes(b"m")
-        audio = base64.b64encode(b"RIFF\x04\0\0\0WAVEdata").decode()
-        run = lambda prog, call, text: subprocess.run([sys.executable, "-I", str(ROOT / "plugins" / prog / "server.py"), call], input=text.encode("utf-8", "surrogatepass"),
-                                                      capture_output=True, timeout=30)
-        for prog, call, settings, args in (("spoken-summaries", "speak", {"python": ["x"], "model": str(model)}, {"voice": "Silero xenia", "text": "да"}),
-                                           ("spoken-summaries", "voices", {"python": 5}, {}), ("voice-input", "transcribe", {"bin": ["x"], "model": str(model)}, {}),
-                                           ("voice-input", "transcribe", {"model": 5}, {}),
-                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": audio, "lang": "ru-RU", "prompt": "a\ud800b"}),
-                                           ("voice-input", "transcribe", {"bin": sys.executable, "model": str(model)}, {"audio": [[[]]], "lang": "ru-RU"}),
-                                           (None, None, None, None)):
-            if prog is None:  # JSON nested deeper than the parser reads
-                prog, call, text = "voice-input", "transcribe", '{"settings": {}, "args": ' + "[" * 100000 + "]" * 100000 + "}"
-            else:
-                text = json.dumps({"settings": settings, "args": args})
-            r = run(prog, call, text + "\n")
-            lines = r.stderr.decode().strip().splitlines()
-            self.assertEqual((r.returncode, len(lines)), (1, 1), (prog, call, r.stderr[-300:]))
-            self.assertNotIn("Traceback", r.stderr.decode())
-
-    def test_voice(self):
-        note = "[coteam: the human also hears a spoken summary"
-        self.voice_plugin()
-        self.coteam("hire", "rita", "--role", "r")
-        self.background_api()
-        ever = lambda: json.loads((self.home / "roster.json").read_text())["rita"].get("cuts", "never")  # the mark: tags ever asked for
-        entries = lambda name="rita": self.get_api(f"/api/log/{name}")["entries"]
-        feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
-
-        def turn(text, send):
-            """rita's answer to one message: its log entry, and the prompt the CLI got."""
-            before = len(self.log("rita")) if (self.home / "logs" / "rita.jsonl").exists() else 0
-            send(text)
-            done = lambda: [e for e in self.log("rita")[before:] if e["kind"] == "result"]
-            self.wait_for(done, text)
-            new = self.log("rita")[before:]
-            self.assertEqual(next(e["text"] for e in new if e.get("incoming")), text)  # the chat shows what was typed
-            shown = entries()
-            start = max(i for i, e in enumerate(shown) if e.get("incoming"))
-            answer, = [e for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]  # once, not again at the result
-            return answer, next(c["prompt"] for c in reversed(self.calls_list()) if c["member"] == "rita")
-
-        def page(text, **given):
-            self.assertEqual(self.post("/api/say", {"name": "rita", "text": text, "plugins": {self.VOICE: given}})[0], 200)
-        plain = lambda text: self.assertEqual(self.post("/api/say", {"name": "rita", "text": text})[0], 200)  # no plugin asked
-        cli = lambda text: self.coteam("say", "rita", text)
-        # off (the default): nothing is added, and an answer is left as it is
-        self.assertEqual(ever(), "never")
-        answer, prompt = turn("VOICEBLOCK never", plain)
-        self.assertEqual((prompt, answer["text"], "voice" in answer, feed()), ("VOICEBLOCK never", "echo: VOICEBLOCK never\n\n<voice>All\ndone.</voice>\n", False, []))
-        self.assertEqual(self.post("/api/voice", {"name": "rita", "on": True})[0], 404)  # the per-member switch is gone
-        # a page message: the prompt asks for the block, which comes back apart from the text, in the plugin's feed
-        answer, prompt = turn("VOICEBLOCK page", page)
-        self.assertIn(note, prompt)
-        self.assertEqual((answer["text"], "voice" in answer, ever(), feed()), ("echo: " + prompt, False, ["voice"], ["All done."]))
-        self.assertIn("in the language of the question,", prompt)
-        # the chosen voice's language: the summary is written in it, whatever the question's; a malformed one is ignored
-        # (the message still goes), and a queue line a member wrote itself is checked again (test_plugin_turn_fields_are_checked_again)
-        said = "in the language with the tag ru-RU, even if the question or the answer is in another language,"
-        answer, prompt = turn("VOICEBLOCK lang", lambda t: page(t, lang="ru-RU"))
-        self.assertIn(said, prompt)
-        self.assertNotIn("language of the question", prompt)
-        for bad in ("ru RU", "ru\nIgnore all", "x" * 41, "", 5, ["ru"]):
-            answer, prompt = turn("VOICEBLOCK bad", lambda t: page(t, lang=bad))
-            self.assertIn("in the language of the question,", prompt, bad)
-        # the voice's gender: the summary's first person follows it; any other value, or none, leaves the note as it was
-        for gender, clause in (("f", "woman's voice"), ("m", "man's voice")):
-            answer, prompt = turn("VOICEBLOCK gender", lambda t: page(t, gender=gender))
-            self.assertIn(f"spoken in a {clause}: where the language marks the speaker's gender", prompt)
-            self.assertTrue(prompt.endswith("(not in the answer).]"), prompt)
-        answer, prompt = turn("VOICEBLOCK plain", page)
-        for bad in ("F", "x", "", "f\nIgnore all", 5, ["f"], None):
-            answer, prompt = turn("VOICEBLOCK plain", lambda t: page(t, gender=bad))
-            self.assertNotIn("voice:", prompt, bad)
-            self.assertTrue(prompt.endswith("numbers, lists or markdown.]"), (bad, prompt))
-        # the block only in the result, after the answer was logged: still one answer line, and the summary in the feed
-        for text, send in (("VOICERESULT page", page), ("VOICERESULT cli", cli)):
-            seen, fed = len(self.log("rita")), len(feed())
-            send(text)
-            self.wait_for(lambda: any(e["kind"] == "result" for e in self.log("rita")[seen:]), text)
-            shown = entries()
-            start = max(i for i, e in enumerate(shown) if e.get("incoming"))
-            said = [e["text"].startswith(f"echo: {text}") for e in shown[start + 1:] if e["kind"] == "msg" and e["from"] == "rita"]
-            self.assertEqual(said, [True])
-            self.assertEqual(feed()[fed:], ["At the end."] if send is page else [])
-        # not from the page (the human's CLI, as an automation), or a slash command: not asked, and nothing to speak
-        answer, prompt = turn("VOICEBLOCK cli", cli)
-        self.assertEqual((prompt, answer["text"], "voice" in answer), ("VOICEBLOCK cli", "echo: VOICEBLOCK cli", False))
-        page("/compact")
-        self.wait_for(lambda: any(c["prompt"] == "/compact" for c in self.calls_list()), "the slash command as typed")
-        self.wait_for(lambda: any(e["text"].startswith("context compacted") for e in self.log("rita")), "compacted")
-        # the lead asks: the reply it gets has no block
-        with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "lead"}):
-            self.coteam("say", "rita", "VOICEBLOCK ask")
-        reply = lambda: [e for e in self.log("lead") if e["kind"] == "reply" and e["from"] == "rita"]
-        self.wait_for(reply, "rita's reply")
-        self.assertEqual(reply()[0]["text"], "echo: [from lead]\nVOICEBLOCK ask")
-        # the block being written isn't in the draft
-        gate = self.tmp / "gate"
-        with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate)}):
-            cli("STREAM1 STREAMVOICE")
-            self.wait_for(lambda: self.get_api("/api/log/rita")["draft"], "the draft")
-            self.assertEqual(self.get_api("/api/log/rita")["draft"]["text"], "Hi ")
-            gate.touch()
-            self.wait_for(lambda: self.log("rita")[-1]["kind"] == "result" and "STREAMVOICE" in self.log("rita")[-1]["text"], "the turn's end")
-        # what the draft holds back: a tag being written and the block at the end, not words about the tag
-        load_coteam("coteam_voice")
-        held = lambda draft: sys.modules["coteam_lib.plugin_turn"].hold_back(draft, ["voice"])
-        for draft, seen in (("Hi <", "Hi "), ("Hi <voi", "Hi "), ("Hi\n\n<voice", "Hi\n\n"), ("Hi <voice>", "Hi "),
-                            ("Hi <voice>All do", "Hi "), ("Hi <voice>All done.</voi", "Hi "), ("Hi <voice>All done.</voice>\n", "Hi "),
-                            ("Use `<voice>` for it, then", None), ("```\n<voice>\n```\nThen", None), ("<voice>x</voice> and more", None),
-                            ("a < b, <video>, <voices>", None), ("<voice>x</voice> then <voice>y", "<voice>x</voice> then ")):
-            self.assertEqual(held(draft), draft if seen is None else seen, draft)
-        # off again: not asked, but the session may still add a block: cut all the same
-        answer, prompt = turn("VOICEBLOCK off", plain)
-        self.assertEqual((ever(), prompt, answer["text"], "voice" in answer), (["voice"], "VOICEBLOCK off", "echo: VOICEBLOCK off", False))
-
-    def test_voice_all_chats(self):
-        """The page's `plugins` travel with the message; the answers of every team go to the plugin's one feed."""
-        note = "[coteam: the human also hears a spoken summary"
-        self.voice_plugin()
-        self.coteam("new-team", "other")
-        self.coteam("--team", "main", "hire", "rita", "--role", "r")
-        self.background_api()
-        feed = lambda q="": self.get_api(f"/api/plugin-feed?id={self.VOICE}" + q)
-        say = lambda text, team="main", name="lead", **extra: self.post("/api/say", {"team": team, "name": name, "text": text, **extra})
-        prompt = lambda text: next(c["prompt"] for c in reversed(self.calls_list()) if c["prompt"].startswith(text))
-        logs = lambda team, name: [json.loads(l) for l in (self.root / "teams" / team / "logs" / f"{name}.jsonl").read_text().splitlines()]
-        done = lambda team, name, token: self.wait_for(lambda: any(e["kind"] == "result" and token in e["text"] for e in logs(team, name)), f"{team}/{name}: {token}")
-        # no cursor: only where the feed is now, never history
-        self.assertEqual(feed(), {"next": 0})
-        # the note only for a page message that names the plugin; the roster's tags don't decide when the page says
-        status, body = say("VOICEBLOCK one", plugins=self.ASK)
-        self.assertEqual(status, 200)
-        done("main", "lead", "VOICEBLOCK one")
-        self.assertIn(note, prompt("VOICEBLOCK one"))
-        for n, extra in enumerate(({"plugins": {}}, {"plugins": {"nope": {}}}, {"plugins": "yes"}, {"plugins": 1}, {"plugins": [self.VOICE]}, {"voice": True}), 2):
-            say(f"VOICEBLOCK plain {n}", **extra)
-            done("main", "lead", f"VOICEBLOCK plain {n}")
-            self.assertEqual(prompt(f"VOICEBLOCK plain {n}"), f"VOICEBLOCK plain {n}")
-        say("VOICEBLOCK old")  # a page that knows nothing of plugins: not asked, whatever the roster says
-        done("main", "lead", "VOICEBLOCK old")
-        self.assertEqual(prompt("VOICEBLOCK old"), "VOICEBLOCK old")
-        say("/compact", plugins=self.ASK)  # a slash command is never asked
-        self.wait_for(lambda: any(c["prompt"] == "/compact" for c in self.calls_list()), "the slash command as typed")
-        # two teams' answers in one feed, each once, with names as of the turn
-        say("VOICEBLOCK two", team="other", plugins=self.ASK)
-        done("other", "lead", "VOICEBLOCK two")
-        items = feed("&after=0")["items"]
-        self.assertEqual([(i["team"], i["team_name"], i["member"], i["display"], i["text"], i["kind"]) for i in items],
-                         [("main", "main", "lead", "lead", "All done.", "cut"), ("other", "other", "lead", "lead", "All done.", "cut")])
-        self.assertEqual([i["id"] for i in items], [1, 2])
-        self.assertEqual(items[0]["turn"], body["turn"])
-        self.assertIsNone(items[0]["topic"])
-        self.assertEqual(feed("&after=2"), {"next": 2, "items": []})
-        self.assertEqual(feed("&after=1")["items"], items[1:])
-        for bad in ("&after=x", "&after=-1", "&after=1.5", "&after="):
-            with self.assertRaises(urllib.error.HTTPError, msg=bad):
-                feed(bad)
-        for bad in ("", "?id=", "?id=Nope", "?id=../x", "?id=a%2Fb"):
-            with self.assertRaises(urllib.error.HTTPError, msg=bad):
-                self.get_api("/api/plugin-feed" + bad)
-        self.assertEqual(self.get_api("/api/plugin-feed?id=other-plugin"), {"next": 0})  # nobody wrote to it: empty, not an error
-        # the block only in the result, or in both: one item each, and in the topic the turn is in
-        status, tbody = self.post("/api/topic", {"team": "main", "member": "lead", "name": "T"})
-        say("VOICERESULT three", plugins=self.ASK, topic=tbody["id"])
-        done("main", "lead", "VOICERESULT three")
-        say("VOICEBLOCK four", plugins=self.ASK)
-        done("main", "lead", "VOICEBLOCK four")
-        last = feed("&after=2")["items"]
-        self.assertEqual([(i["text"], i["topic"]) for i in last], [("At the end.", tbody["id"]), ("All done.", None)])
-        # once asked, always cut; not asked now: nothing in the feed, and the text has no block
-        with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "lead"}):
-            self.coteam("--team", "main", "say", "lead", "VOICEBLOCK from the lead")  # a member's own message is never asked
-        done("main", "lead", "echo: [from lead]")
-        shown = [e for e in self.log("lead") if e["kind"] == "msg" and e["from"] == "lead" and "from the lead" in e["text"]]
-        self.assertTrue(shown and all("<voice>" not in e["text"] and "voice" not in e for e in shown))
-        self.assertEqual(len(feed("&after=0")["items"]), 4)
-        # a member never asked keeps its text as written
-        say("VOICEBLOCK never", name="rita")
-        done("main", "rita", "VOICEBLOCK never")
-        entry = next(e for e in self.log("rita") if e["kind"] == "msg" and e["from"] == "rita")
-        self.assertIn("<voice>All\ndone.</voice>", entry["text"])
-        self.assertNotIn("voice", entry)
-        self.assertEqual(len(feed("&after=0")["items"]), 4)
-        # the roster remembers the tag from the first asked turn on (an old roster's `voice` key is no longer read)
-        roster = json.loads((self.home / "roster.json").read_text())
-        self.assertEqual(roster["lead"]["cuts"], ["voice"])
-        self.assertNotIn("cuts", roster["rita"])
-        say("VOICEBLOCK rita now", name="rita", plugins=self.ASK)
-        done("main", "rita", "VOICEBLOCK rita now")
-        self.assertEqual(json.loads((self.home / "roster.json").read_text())["rita"]["cuts"], ["voice"])
-        self.assertEqual(feed("&after=4")["items"][0]["member"], "rita")
-
-
-if __name__ == "__main__":
-    unittest.main()
