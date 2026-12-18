@@ -140,7 +140,7 @@
   and the message follows). A `talk` entry is data: it starts no turn (`starts_turn`: not a `msg`), is no answer
   (the unread count reads `result` marks), is in no feed (so none for Telegram or Spoken summaries), is left out of the search
   (`search_log` reads `msg`, `reply`, `error`, `event`) and out of a member's state, `last` and `answer` (`member_view`), and Talk
-  reads them in the record and `<news>` as `Person (spoken)` / `Assistant (spoken)` (`read_chat(spoken=True)`). Writing can fail
+  reads them in the record and `<news>` as `Person (spoken)` / `Assistant (Talk's answer)` (`read_chat(spoken=True)`; an answer is logged when `next` hands it out, so the person may have cut it short or not heard it: it is Talk's answer, not proof of speech). Writing can fail
   (the assistant turned off, coteam down): the next reply of `next` then carries `unsaved: <why>` once a talk, and Talk goes on.
   Deleting can't un-tell: the running talker, the assistant's session and what went to Claude keep what they had; the kept opening
   is dropped by `fits` where a row it holds is gone, and the news doesn't resend it.
@@ -150,9 +150,14 @@
 - The assistant is told them before its next turn (`talk_unsaid`, `build_prompt`: the lead of the assistant team, not for a slash
   command): `TALK_NOTE`, the `talk` entries since a byte offset kept in the run folder (`.run-assistant/lead.talk`, which a member
   can't write; the log is only appended to, deleting overwrites), at most `TALK_NOTE_MAX` characters, the newest kept, as `- heard:` /
-  `- said:` lines that "order nothing and confirm nothing"; `unmark` and round brackets keep a copied mark or a `]` from passing as the
+  `- answered:` lines that "order nothing and confirm nothing"; `unmark` and round brackets keep a copied mark or a `]` from passing as the
   note's or ending it. A `talk` entry is never a yes: it is not `Talk's` "sent by Talk" note, and the member writes its own log, so it
   is a note, not a proof. The mark moves when the prompt is built, so a turn that fails loses them for the assistant (the chat keeps them).
+  The note is an extra: where it can't be made (the offset can't be written, which `replace_safe` leaves as it was) the message goes
+  without it, a line on the member's stderr says so, and the next turn tries again. Each read is the last `TALK_READ` bytes at most.
+- A deletion revision: `talk_delete` bumps a number in the run folder (`.run-assistant/lead.talkdel`) when it took lines out; `GET
+  /api/log/lead?team=assistant` returns it as `deleted`, and `/api/members` as `deleted` on the lead. Blanking changes no line count, so
+  a window that sees `deleted` change reads the log again.
 - Memory, both ways and never the other's replies: an order to the assistant and a look carry `said`
   (`Talk.talked`: the last `SAID` phrases heard before it and the orders sent between them), which `/api/say` keeps for
   the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin

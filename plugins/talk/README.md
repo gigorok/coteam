@@ -98,7 +98,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   does its own work at once and takes it as your answer where it or a team had asked, but asks first where the two differ in meaning (not just in wording or a name's spelling), what was heard
   looks cut off, or the words don't fit.
 - **What the assistant is told of the talk:** before each of its turns (typed, Telegram, an automation or Talk), what was said in Talk since
-  its last one (up to 6,000 characters, the newest), as "heard" and "said" lines apart from your message: data that orders and confirms
+  its last one (up to 6,000 characters, the newest), as "heard" and "answered" lines apart from your message: data that orders and confirms
   nothing, and no yes. With an order to it or a look it also gets your last three phrases before it and the orders sent meanwhile.
 - **The record:** when Talk opens, its program starts the talker at once and gives it the record: the last 60,000 characters of the
   assistant's chat (whole messages, typed ones too, as data; a longer one is cut in the middle), so the first phrase doesn't wait for it. The
@@ -115,7 +115,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything you did not see or
   hear and confirm. To the assistant there is no confirmation: see above.
 - **What you say to Talk and what it answers is kept as text in the assistant's chat on this Mac, until you delete it there.** Every phrase as
-  heard (misheard ones and small talk too) and every sentence as spoken, as entries of kind `talk` in the assistant's log, one talk (from
+  heard (misheard ones and small talk too) and every answer as Talk gave it (the person may have cut it short or not heard it), as entries of kind `talk` in the assistant's log, one talk (from
   Talk on to End Talk) after the other, beside what you type. The sound is never kept. The assistant is told what was said before its
   next answer. With each talk, the last days of that chat go to Claude as text, as what you type does. The microphone hears everyone in the
   room: pause Talk, or delete the talk, when others speak. **Deleting a talk** takes its lines out of the log (`talk-delete`, below); what the
@@ -174,9 +174,11 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   result with `"look": true`.
 - **`next`'s extra field `unsaved`**: a sentence, once a talk, when what is said can't be kept in the assistant's chat; show it, nothing else changes.
 - **For the chat (coteam's, not Talk's calls):** the page reads a talk's lines from `GET /api/log/lead?team=assistant`: entries with `kind: "talk"`,
-  `from` `"you"` (a phrase as heard) or `"lead"` (as spoken), `talk` (the talk's id: group the entries that share it; the talk's span is the
+  `from` `"you"` (a phrase as heard) or `"lead"` (Talk's answer; it was handed to the page, which doesn't mean it was heard), `talk` (the talk's id: group the entries that share it; the talk's span is the
   `ts` of its first and last, its phrases the `you` ones) and `ts` (whole seconds). To delete: `POST /api/talk-delete {"team": "assistant", "talk": id}`
-  → `{"ok": true, "removed": n}`; the entries then read as blank lines, which are skipped. A talk that is still open goes on writing under its id.
+  → `{"ok": true, "removed": n}`; the entries then read as blank lines, which are skipped. **To see a deletion made in another window:** the same
+  log reply and the lead's row in `GET /api/members?team=assistant` carry `deleted`, a number that goes up by one with each deletion that took
+  lines out (blanking changes no line count, so `next` doesn't show it); read the log again when it changes. A talk that is still open goes on writing under its id.
 - **`close`**: at End Talk. The talker ends; what a lead answers later waits in its chat.
 
 ### Items from `next`

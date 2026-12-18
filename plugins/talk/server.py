@@ -100,8 +100,8 @@ SYSTEM = f"""You are the voice assistant of a person who runs teams of coding ag
 what was said, plainly, in 1-3 short sentences, the first of at most eight words, with no lists, paths, ids, code or markup.
 
 The first message of a talk holds <record>: what is written down, the chat between the person and their personal assistant over the last
-days, oldest first, typed or spoken: what was said aloud is marked "(spoken)", the person's words as heard, with mistakes, and the
-answers as they were said. Later messages bring only what is new, those of these that apply: <status>, what the teams are doing now (the
+days, oldest first, typed or spoken: what the person said aloud is marked "(spoken)", as heard, with mistakes, and what Talk answered
+them aloud "(Talk's answer)", which they may have cut short or not heard. Later messages bring only what is new, those of these that apply: <status>, what the teams are doing now (the
 first in full, then only the teams that changed, the others being as they were); <news>, the messages of that chat since the record or
 your last answer, what you and the person just said included; <open>, if a chat is on the person's screen as they speak: whose it is and
 its last messages (of the open topic only); then <heard>, what the person said, recognized from speech with mistakes. A message without
@@ -617,7 +617,7 @@ class Talk:
             self.cv.notify_all()
 
     def keep(self, who, a, text):
-        """What was said, for the assistant's chat (`you`: a phrase as heard, `assistant`: an answer as spoken): the logger posts it.
+        """What was said, for the assistant's chat (`you`: a phrase as heard, `assistant`: an answer Talk gave): the logger posts it.
         The sentences of one answer are one entry. Under cv."""
         if self.id is None:
             return
@@ -987,7 +987,7 @@ class Talk:
             got.append((f"{ts}#{same[ts, who, text, topic]}" if same[ts, who, text, topic] > 1 else ts, who, text, topic))
         for e in reply["entries"]:
             if e["kind"] == "talk":
-                who = "Person (spoken)" if e["from"] == "you" else f"{label} (spoken)" if e["from"] == member else ""
+                who = "Person (spoken)" if e["from"] == "you" else f"{label} (Talk's answer)" if e["from"] == member else ""
                 if spoken and who:
                     add(str(e.get("ts")), who, e["text"], None)
                 continue
