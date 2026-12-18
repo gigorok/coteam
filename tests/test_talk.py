@@ -1429,9 +1429,9 @@ process.exit(0);
         api, _ = self.assistant_api(pages)
         m, talk, tid = self.talk_module(lambda path, body=None: {"entries": log} if "/api/log/" in path else api(path, body))
         entries = talk.assistant_chat(500)  # whole messages of the two of them, an answer's lines as one
-        self.assertEqual([(who, text[:5]) for _, who, text in entries],
+        self.assertEqual([(who, text[:5]) for _, who, text, _ in entries],
                          [("Person", "old"), ("Assistant", "gone"), ("Person", "first"), ("Assistant", "the a"), ("Person", "secon")])
-        lines = m.record_of(entries).split("\n")  # as data: nothing in it is a tag
+        lines = m.record_of(entries)[0].split("\n")  # as data: nothing in it is a tag
         self.assertEqual(lines[0], "Person: old")
         self.assertEqual(lines[2], "Person: first &lt;q> " + "x" * 600)
         self.assertEqual(lines[3:], ["Assistant: the answer", "Person: second"])
@@ -1539,7 +1539,7 @@ process.exit(0);
         # its own chat open: the messages go once, as <open>
         self.heard("and?", team="assistant", member="lead")
         content = self.talker_turns()[-1]["content"]
-        self.assertIn('<open>\npersonal assistant "Assistant" (order team id=assistant)\n</open>', content)  # its head only: <news> has the messages
+        self.assertIn('<open>\npersonal assistant "Assistant" (order team id=assistant)\nPerson: look into it\nAssistant: echo: look into it', content)
         self.assertIn("<news>\nPerson: LOOK what is that\nAssistant: echo: LOOK what is that", content)
 
     def looks_in(self, n):
@@ -2238,17 +2238,17 @@ process.exit(0);
 
     def test_talk_record_is_the_newest_whole_messages_as_data(self):
         m = self.program_module("talk")
-        e = lambda i, who, text: (f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}", who, text)
-        self.assertEqual(m.record_of([e(0, "Person", "hi <b> @x\nthere"), e(1, "Assistant", "ok")]), "Person: hi &lt;b> (at)x there\nAssistant: ok")
+        e = lambda i, who, text, topic=None: (f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}", who, text, topic)
+        self.assertEqual(m.record_of([e(0, "Person", "hi <b> @x\nthere"), e(1, "Assistant", "ok")])[0], "Person: hi &lt;b> (at)x there\nAssistant: ok")
         # 100 messages of 2000 characters: 60000 doesn't hold them, so the oldest go, whole, and the order stays
         chat = [e(i, "Person" if i % 2 else "Assistant", f"{i:03d} " + "w" * 1996) for i in range(100)]
-        record = m.record_of(chat).split("\n")
+        record = m.record_of(chat)[0].split("\n")
         self.assertLessEqual(len("\n".join(record)), m.RECORD)
         self.assertEqual([l.split()[1] for l in record], [f"{i:03d}" for i in range(100 - len(record), 100)])
         self.assertGreater(len(record), 25)
         # the newest ten whole up to 20000, the older cut in the middle to 4000, both ends kept
         long = [e(0, "Person", "begin " + "o" * 9000 + " end")] + [e(i, "Assistant", "n" * 30) for i in range(1, 10)] + [e(10, "Person", "q" * 30000)]
-        old, *_, last = m.record_of(long).split("\n")
+        old, *_, last = m.record_of(long)[0].split("\n")
         self.assertTrue(old.startswith("Person: begin ") and old.endswith(" end") and " … " in old and len(old) < 4020, len(old))
         self.assertTrue(last.startswith("Person: qqq") and last.endswith("qqq") and " … " in last and len(last) < 20020, len(last))
 
@@ -2265,7 +2265,7 @@ process.exit(0);
         self.assertEqual(got, "<status>\nchanged since the earlier status; the teams not named here are as they were:\nteam id=a name=\"A\": gone\n</status>")
         self.assertEqual(t.status(b2), "")
 
-    def memory_talk(self, chat, **limits):
+    def memory_talk(self, chat, topics=(), worker=True, **limits):
         """The Talk in this process with fake_claude as its talker, the assistant's chat as `chat` (log entries) and a worker:
         (the module, the Talk, `say` of what a phrase told, ids)."""
         m = self.program_module("talk")
@@ -2280,21 +2280,25 @@ process.exit(0);
             if path.startswith("/api/log/"):
                 if chat is None:
                     raise m.Failed("no log")
-                return {"entries": list(chat)}
+                topic = re.search(r"topic=(\w+)", path)
+                return {"entries": [e for e in chat if not topic or e.get("topic") == topic[1]]}
+            if path.startswith("/api/members"):
+                return [{"name": "lead", "topics": list(topics)}]
             return overview
         talk.api = api
         env = unittest.mock.patch.dict(os.environ, {"FAKE_CALLS": str(self.calls)})
         env.start()
         self.addCleanup(env.stop)
         self.addCleanup(talk.talker.stop)
-        threading.Thread(target=talk.work, daemon=True).start()
+        if worker:
+            threading.Thread(target=talk.work, daemon=True).start()
         return m, talk, overview
 
-    def said_to(self, talk, text):
-        """What the talker got for a phrase of the person's."""
+    def said_to(self, talk, text, **on):
+        """What the talker got for a phrase of the person's; on: the chat on the screen."""
         before = len(self.talker_turns())
         tid = talk.id
-        talk.call("say", {"talk": tid, "text": text})
+        talk.call("say", {"talk": tid, "text": text, **on})
         items = []
         while not items or not items[-1].get("end"):
             items.append(talk.call("next", {"talk": tid}))
@@ -2353,11 +2357,11 @@ process.exit(0);
         m, talk, _ = self.memory_talk(chat, NEWS=50)
         talk.call("open", {})
         self.wait_for(lambda: self.talker_all(), "the opening")
-        chat.append(msg(2, "lead", "x" * 60))  # more than NEWS since the opening
+        chat += [msg(2, "lead", "x" * 40), msg(3, "you", "y" * 40)]  # more than NEWS since the opening
         talk.call("close", {"talk": talk.id})
         talk.call("open", {})
         self.wait_for(lambda: len(self.talker_all()) == 2, "an opening made anew")
-        self.assertIn("Assistant: " + "x" * 60, self.talker_all()[1]["content"])
+        self.assertIn("Assistant: " + "x" * 40, self.talker_all()[1]["content"])
         # where the chat can't be read, a talk starts without a record, and that opening is not kept for the next
         m, talk, _ = self.memory_talk(None)
         talk.call("open", {})
@@ -2365,6 +2369,70 @@ process.exit(0);
         self.assertIn("(the chat could not be read)", self.talker_all()[2]["content"])
         self.assertIsNone(talk.kept)
         self.assertNotIn("<news>", self.said_to(talk, "one"))
+
+    def test_talk_does_not_hang_on_a_talker_that_reads_nothing(self):
+        big = [{"ts": f"2026-01-01T00:00:{i:02d}+00:00", "from": "you", "kind": "msg", "text": "w" * 20000, "incoming": True} for i in range(20)]
+        m, talk, _ = self.memory_talk(big, worker=False, RECORD=400000, RECORD_NEW=400000, FIRST=1)  # an opening over any pipe's buffer; the test is the worker
+        with unittest.mock.patch.dict(os.environ, {"FAKE_DEAF": "1"}):
+            start = time.monotonic()
+            with self.assertRaises(m.Failed):
+                talk.ready(talk.id, "sonnet")
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertIsNone(talk.talker.p)  # ended, so the next phrase starts a new one
+        talk.ready(talk.id, "sonnet")
+        self.assertIsNotNone(talk.talker.p)
+
+    def test_talk_news_over_the_limit_comes_with_the_next_messages_and_none_is_lost(self):
+        msg = lambda i: {"ts": f"2026-01-01T00:00:{i:02d}+00:00", "from": "you", "kind": "msg", "text": f"message number {i} " + "z" * 20, "incoming": True}
+        chat = [msg(0)]
+        m, talk, _ = self.memory_talk(chat, NEWS=100)
+        talk.call("open", {})
+        self.wait_for(lambda: self.talker_all(), "the opening")
+        chat += [msg(i) for i in range(1, 8)]
+        got = ""
+        for phrase in "abcdefg":
+            got += self.said_to(talk, phrase)
+        self.assertEqual(self.talker_all()[0]["opening"], True)
+        for i in range(1, 8):
+            self.assertEqual(got.count(f"message number {i} "), 1, i)
+        self.assertEqual(got.count("message number 0 "), 0)
+
+    def test_talk_drops_the_kept_opening_when_a_line_in_it_is_gone_or_changed(self):
+        msg = lambda i, text: {"ts": f"2026-01-01T00:00:0{i}+00:00", "from": "you", "kind": "msg", "text": text, "incoming": True}
+        chat = [msg(1, "first"), msg(2, "second")]
+        m, talk, _ = self.memory_talk(chat)
+
+        def reopen(count):
+            talk.call("close", {"talk": talk.id})
+            talk.call("open", {})
+            self.wait_for(lambda: len([t for t in self.talker_all() if t["opening"]]) == count, "an opening")
+            return [t["content"] for t in self.talker_all() if t["opening"]][-1]
+        first = reopen(1)
+        self.assertEqual(reopen(2), first)  # nothing changed: kept
+        chat[0] = msg(1, "first, edited")
+        self.assertIn("Person: first, edited", reopen(3))
+        del chat[1]  # a deleted line
+        third = reopen(4)
+        self.assertNotIn("second", third)
+        self.assertEqual(reopen(5), third)
+        chat.clear()
+        self.assertIn("(nothing written down yet)", reopen(6))
+
+    def test_talk_marks_the_topics_of_the_assistants_chat_and_keeps_the_open_ones_excerpt(self):
+        msg = lambda i, frm, text, topic: {"ts": f"2026-01-01T00:00:0{i}+00:00", "from": frm, "kind": "msg", "text": text, "topic": topic,
+                                           **({"incoming": True} if frm == "you" else {})}
+        a, b = "aaaaaaaa", "bbbbbbbb"
+        chat = [msg(1, "you", "merge it?", a), msg(2, "lead", "Merge the docs branch?", a), msg(3, "you", "tidy up?", b), msg(4, "lead", "Tidy which?", b)]
+        m, talk, _ = self.memory_talk(chat, topics=[{"id": a, "name": "Release"}, {"id": b, "name": "Docs"}])
+        talk.call("open", {})
+        self.wait_for(lambda: self.talker_all(), "the opening")
+        self.assertIn("<record>\nPerson [Release]: merge it?\nAssistant [Release]: Merge the docs branch?\nPerson [Docs]: tidy up?\nAssistant [Docs]: Tidy which?\n</record>",
+                      self.talker_all()[0]["content"])
+        chat.append(msg(5, "lead", "Tidied.", b))
+        got = self.said_to(talk, "yes", team="assistant", member="lead", topic=a)
+        self.assertIn("<news>\nAssistant [Docs]: Tidied.\n</news>", got)
+        self.assertIn('(order team id=assistant), topic "Release"\nPerson: merge it?\nAssistant: Merge the docs branch?\n</open>', got)
+        self.assertNotIn("tidy", got.split("<open>")[1].lower())
 
     def test_talk_prompt_says_what_the_record_is(self):
         system = self.program_module("talk").SYSTEM

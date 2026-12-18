@@ -103,12 +103,11 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
 - **The record:** when Talk opens, its program starts the talker at once and gives it the record: the last 60,000 characters of the
   assistant's chat (whole messages, typed ones too, as data; a longer one is cut in the middle), so the first phrase doesn't wait for it. The
   record is kept exactly as sent for an hour from its last use, so a new process within the hour (after 20 phrases, 10 idle minutes or Talk
-  reopened) starts from Claude's cache, about 0.3 cent instead of 10; it is made anew after the hour or when the chat has run far on. After
+  reopened) starts from Claude's cache, about 0.3 cent instead of 10; it is made anew after the hour, when the chat has run far on, or when a line in it was deleted or changed. After
   it the talker is told only what is new: the assistant's chat messages since the record, once, and the status of the teams when it
-  changed (the teams that did). A new process also gets what this talk and the ones before it said since the app began (kept in the program, not on disk).
+  changed (the teams that did). The messages of a topic are marked with its name. A new process also gets what this talk and the ones before it said since the app began (kept in the program, not on disk).
 - **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
-  with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. With the
-  assistant's own chat open, only whose it is: the record and the news have its messages. An order to the assistant and a look say which chat that was.
+  with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. An order to the assistant and a look say which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
   which is cut from the chat and spoken as it is, what it needs from you too. What is spoken is the answer's spoken sentences, whichever
   plugin asked for them: a message you typed, with Spoken summaries on, has that plugin's. An answer without any is retold by the talker, as

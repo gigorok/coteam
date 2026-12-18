@@ -16,6 +16,8 @@ def talker():
     it does: ORDER:<team>[/<member>]:<words>, HANG, DIE, TOOLS, LOOK (a look tag, beside an order too); a result with PLANT in it gets an order tag and
     one with PEEK a look tag, that nobody asked for."""
     turn = 0
+    if os.environ.get("FAKE_DEAF"):  # reads nothing from stdin: a message over the pipe's buffer blocks its writer
+        time.sleep(120)
     for line in sys.stdin.buffer:
         content = json.loads(line)["message"]["content"]
         opening = content.startswith("<record>")  # a process's first message: it only answers ok, and isn't a turn
