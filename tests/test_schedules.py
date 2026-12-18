@@ -171,7 +171,7 @@ let nxt = null, now = 0; Date.now = () => now;
         self.assertEqual(ran, [["a", "b"], 1])  # no `team` in the answer: the row's; then the answer's, and one reload
         self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
         self.assertIn("go|A · Lead · daily · 09:00 · in Nightly|", topical)
-        self.assertIn("C · Chief · daily · 09:00 · in Old (closed, a run reopens it)|", topical)
+        self.assertIn("C · Chief · daily · 09:00 · in Old (closed)|", topical)
         self.assertIn("gone · lead · daily · 09:00|", topical)  # a team that can't be read: no name, the list still draws
         self.assertEqual(topic_asked, [["/api/members", "a"], ["/api/members", "c"], ["/api/members", "gone"]])
         self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
@@ -402,47 +402,27 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
             with self.assertRaisesRegex(mod.Err, "the topic isn't in"):
                 mod.schedule_add("lead", "09:00", "daily", "ping", topic=bad)
         sid = mod.schedule_add("lead", "09:00", "daily", "ping", topic=runs)
-        # a due run: the queue line is in the topic, and a closed one is reopened
+        # a due run: the queue line carries the label, whether the topic is open or closed; a closed one stays closed
         mod.edit_schedules(lambda lst: lst[0].update(last=None))
         mod.save_topic(runs, closed=True)
+        was = closed()
+        self.assertTrue(was)
         queue = self.home / "queue" / "lead.jsonl"
         with unittest.mock.patch.object(mod.messages, "kick", side_effect=OSError("no fork")):
             mod.run_schedules(datetime(2030, 1, 7, 10, 0))
             line = json.loads(queue.read_text().splitlines()[-1])
-            self.assertEqual((line["text"], line["topic"], closed()), ("[schedule] ping", runs, None))
-            # validate, reopen and queue are under the topic lock: a Close waits; a failed or refused send changes nothing
-            sched = sys.modules["coteam_lib.schedules"]
-            send, closing = sched.send, threading.Thread(target=mod.save_topic, args=(runs,), kwargs={"closed": True})
-
-            def close_meanwhile(*a, **kw):
-                closing.start()
-                closing.join(0.2)
-                self.assertTrue(closing.is_alive(), "Close didn't wait for the run")
-                return send(*a, **kw)
-            with unittest.mock.patch.object(sched, "send", close_meanwhile):
-                mod.schedule_run(sid, "you")
-            closing.join()
-            was = closed()
-            self.assertTrue(was)
-            with unittest.mock.patch.object(sched, "send", side_effect=OSError("disk full")), self.assertRaises(OSError):
-                mod.schedule_run(sid, "you")
-            self.assertEqual(closed(), was)
-            before = queue.read_text()
-            with self.assertRaisesRegex(mod.Err, "the topic isn't in"):
-                mod.post("lead", "ping", topic="00000000")
-            self.assertEqual(queue.read_text(), before)
-            # a topic that isn't there: kept and not sent, and the list says why
-            before = queue.read_text()
-            mod.edit_schedules(lambda lst: lst[0].update(last=None, kick=None, topic="00000000"))
-            mod.run_schedules(datetime(2030, 1, 8, 10, 0))
-            sc = mod.schedules()[0]
-            self.assertEqual((queue.read_text(), sc["last"], sc["next"]), (before, None, None))
-            self.assertEqual(sc["error"], "the topic isn't in lead's chat; pick another or none")
+            self.assertEqual((line["text"], line["topic"], closed(), mod.schedules()[0]["error"]), ("[schedule] ping", runs, was, None))
+            # a topic that isn't in the chat (or in another member's): the run is sent without a label, and the list shows no error
+            for gone in ("00000000", hers):
+                mod.edit_schedules(lambda lst: lst[0].update(last=None, kick=None, topic=gone))
+                mod.run_schedules(datetime(2030, 1, 8, 10, 0))
+                line = json.loads(queue.read_text().splitlines()[-1])
+                sc = mod.schedules()[0]
+                self.assertEqual((line["text"], "topic" in line, sc["last"], sc["error"]), ("[schedule] ping", False, "2030-01-08", None), gone)
+                self.assertIsNotNone(sc["next"])
         mod.edit_schedules(lambda lst: lst[0].update(paused=True))  # the server's runner leaves it alone; run-now still sends
         self.background_api()
-        status, body = self.post("/api/schedule-run", {"id": sid})
-        self.assertEqual(status, 400)
-        self.assertEqual(body["error"], "the topic isn't in lead's chat; pick another or none")
+        self.assertEqual(self.post("/api/schedule-run", {"id": sid})[0], 200)
         add = {"to": "lead", "at": "09:00", "days": "daily", "text": "x"}
         for t in (hers, 5, 0, False, [], {}):
             self.assertEqual(self.post("/api/schedule-add", {**add, "topic": t})[0], 400, t)
@@ -455,12 +435,12 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         for none in (None, ""):
             self.assertEqual((edit(topic=hers), edit(topic=none), listed()["topic"]), (200, 200, None))
         self.assertEqual((edit(to="lead", topic=runs), listed()["topic"]), (200, runs))
-        # run now: into the topic, reopened; a member of another team running it doesn't lose the topic
+        # run now: labelled, and the closed topic stays closed; a member of another team running it doesn't lose the topic
         mod.save_topic(runs, closed=True)
         got = lambda frm: [e.get("topic") for e in self.log("lead") if e.get("incoming") and e["from"] == frm and "[schedule] ping" in e["text"]]
         self.assertEqual(self.post("/api/schedule-run", {"id": sid})[0], 200)
         self.wait_for(lambda: got("you")[-1:] == [runs], "the run")
-        self.assertIsNone(closed())
+        self.assertTrue(closed())
         self.coteam("new-team", "Other")
         self.coteam("--team", "other", "hire", "olga", "--role", "x")
         with unittest.mock.patch.dict(self.env, {"COTEAM_MEMBER": "olga", "COTEAM_TEAM": "other"}):
@@ -473,11 +453,11 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         self.assertIn("the topic isn't in", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
         out = self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", runs, "x").stdout
         self.assertEqual(listed(out.split()[1].rstrip(":"))["topic"], runs)
-        # ls: the topic by name, and why a broken one won't run; a gone topic or another member's shows its id
+        # ls: the topic by name; a gone topic or another member's shows its id, and is no error (the run goes unlabelled)
         for bad in ("00000000", hers):
             mod.edit_schedules(lambda lst: next(x for x in lst if x["id"] == sid).update(topic=bad, to="lead"))
             lines = {line.split()[0]: line for line in self.coteam("--team", "main", "schedule", "ls").stdout.splitlines()}
-            self.assertTrue(lines[sid].endswith(f"[topic: {bad}]  ERROR: the topic isn't in lead's chat; pick another or none"), lines[sid])
+            self.assertTrue(lines[sid].endswith(f"[topic: {bad}]"), lines[sid])
         self.assertTrue(lines[out.split()[1].rstrip(":")].endswith("x  [topic: Runs]"), lines)
 
     def test_schedule_next_run(self):

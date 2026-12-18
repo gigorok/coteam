@@ -6,7 +6,7 @@
   name?, topic?, paused?, last,
   kick?}` (ids unique across teams), every read-modify-write under `automations.json.lock` (`edit_schedules`); a
   team.json lock is taken with it only by the first use (below; store lock first, then each team's), and the runner posts
-  under it (store lock, then topics, then the member's queue lock; nothing takes them the other way).
+  under it (store lock, then the member's queue lock; nothing takes them the other way).
 - The first use migrates every team's old team.json `schedules` into it under that lock with one atomic write (ids,
   paused, last kept; an id clash gets a new id), so a crash migrates nothing and a second process finds the store; then
   each team.json's list is removed under its team lock, best effort (so a still-running old coteam stops sending;
@@ -21,12 +21,11 @@
   stays; replies `to`, `started` and the automation's `team`) and `-rm` take only the id, as do the CLI's
   `schedule edit/pause/resume/run/rm` (no team needed).
 - Resuming marks today done if its time has passed, so a run missed while paused isn't sent.
-- `topic` is the id of a topic of `to`'s chat (see `topics.md`) that runs, due or Run now, are sent into, reopening a
-  closed one (`post` validates, reopens and queues under the topic lock, and closes it again if queuing failed); add and
+- `topic` is the id of a topic of `to`'s chat (see `topics.md`) that labels the runs, due or Run now (`post`: a closed
+  topic is labelled too and stays closed; one that isn't in the chat any more, or an unreadable list, sends it unlabelled); add and
   edit take it (edit: null or "" clears it; CLI `--topic`) and refuse one that isn't in that chat, so moving `to` or
   `team` needs a new one or none.
-- `GET /api/schedules` always has `topic` (null for none). A topic that is missing or unreadable at run time is an
-  `error` like a broken team: kept, not sent. A new topic for an automation is made with `POST /api/topic` first;
+- `GET /api/schedules` always has `topic` (null for none). A missing topic is no `error`: the run is sent. A new topic for an automation is made with `POST /api/topic` first;
   automations only take an id.
 
 ## The page

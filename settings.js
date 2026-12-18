@@ -902,7 +902,7 @@ async function drawAutomations() {
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
-const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (closed, a run reopens it)" : ""}` : "";
+const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (closed)" : ""}` : "";
 // The dialog keeps its text when Create fails; the member list follows the team.
 // The name an automation gets from its prompt: the first line, markdown marks stripped, cut at a word boundary near 50 characters.
 function autoName(text) {
