@@ -1491,7 +1491,7 @@ const els = {}, $ = id => els[id] ||= {id, attrs: {}, dataset: {}, classList: {t
 const docked = () => false;
 const document = {activeElement: null}, location = {hash: "", replace(h) { this.hash = h; }}, window = {scrollTo() {}};
 const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
-let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
+let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null, topic = ""; const openChat = () => {};
 const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : []; }, focus() { document.activeElement = this; }}), hireLink = link(), chevron = link();
 let links = {'[data-k="h:t"]': hireLink, '[data-k="c:t"]': chevron};
 $("rail-teams").querySelector = q => links[q] || null;
@@ -1578,7 +1578,7 @@ const location = {hash: ""}, window = {scrollTo() {}};
 const poll = fn => () => fn(), ago = ts => "ago " + ts.slice(8, 10), agoShort = ago, stamp = ts => ts, time = ts => ts, viewImage = () => {}, IMG = /\.png$/, fileUrl = (f, t) => `${t}:${f.path}`;
 const md = text => [el("md", "", text)];
 """ + page_assistant(page_text()) + members[members.index("let journal = []"):members.index("async function loadJournal")] + members[members.index("// ---------- artifacts page"):members.index("// ---------- live page")] + r"""
-let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null;
+let view = "dash", team = null, tab = "chat", flash = "", members = [], current = null, wantMember = null; let topic = ""; const openChat = () => {};
 const noop = () => {}, setTitle = noop, switchTeam = t => { team = t; }, drawPanel = noop, drawTeamHead = noop, drawNewTeam = noop, openAppSettings = noop, paintBlocks = noop, drawRail = noop, drawDash = noop, drawTeams = noop, drawAutomations = noop, showJournal = noop, plugLeave = noop, composerCheck = noop;
 const TEAM_PANELS = ["chat", "settings", "hire"];
 """ + rail[rail.index("function route()"):rail.index('window.addEventListener("hashchange", route)')] + r"""
@@ -2140,7 +2140,7 @@ console.log(JSON.stringify([...out, lost]));"""
         named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # md.js
         js = FAKE_HISTORY + """const ASSISTANT = "assistant";
-let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
+let topic = "", openChat = () => {}, click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
 const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, plugLeave = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };

@@ -28,9 +28,9 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
   // a question in Design (and an answered one in Bugs): needs-you on Design only; the members poll reads nothing
   log.children = [{ _choices: [], _e: { topic: "a" } }, { _choices: [], _closed: true, _e: { topic: "b" } }];
   noteAsks(); out.push(marks());
-  openTopic("b"); log.children = []; noteAsks(); out.push([marks()[2], savedTab("lead"), savedTab("qa")]);  // a tab not loaded keeps its mark
+  openTopic("b"); log.children = []; noteAsks(); out.push([marks()[2], Object.values(tpStore).some(v => "open" in v)]);  // a tab not loaded keeps its mark; no tab is remembered
   openTopic("a"); noteAsks(); out.push(marks()[2]);  // loaded, and no open question any more
-  // the queue strip: All lists everything and says where each goes, a topic only its own and what it waits for
+  // the queue panel is the chat's: the same under All and under a filter
   queueOpen = true;
   const items = [{ from: "you", ts: "1", text: "x", topic: "a" }, { from: "you", ts: "2", text: "y", topic: "b" }, { from: "qa", ts: "3", text: "z" }];
   const text = n => typeof n === "string" ? n : (n?.kids || []).map(text).join("");
@@ -58,11 +58,11 @@ let reopened = []; const openAsks = b => reopened.push(b._e.topic || ""), settle
         self.assertEqual([removed, left], [["b"], []])
         self.assertEqual(start, [1, 0, None, "working"])
         self.assertEqual(asked, [1, 0, "needs", "working"])
-        self.assertEqual(elsewhere, ["needs", "b", ""])
+        self.assertEqual(elsewhere, ["needs", False])
         self.assertIsNone(loaded)
         self.assertEqual(in_all[0], "▾3 queued")
-        self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [True, True])
-        self.assertEqual(in_topic[0], "▾1 queued here · waits until Lead finishes its turn in Bugs")
+        self.assertEqual(in_topic, in_all)  # not per topic: no "queued here", no "in Design"
+        self.assertEqual([("in Design" in in_all[1]), ("in Bugs" in in_all[1])], [False, False])
         self.assertEqual(created, [[{"member": "lead", "name": "New one"}], ["n"], "New one", None])
         self.assertEqual(renamed, [[{"id": "a", "name": "Looks"}, {"id": "a", "closed": True}], "Looks", None])
 
@@ -134,7 +134,7 @@ const h = (tag, props) => node(props || {}), el = h, st = () => null, readOnly =
 const strip = Object.assign(node(), { contains: n => strip.kids.includes(n), querySelector: s => strip.kids.find(k => s === `[data-f="${k.props["data-f"]}"]`) || null });
 Object.defineProperty(strip, "clientWidth", { get: () => width }); Object.defineProperty(strip, "scrollWidth", { get: () => strip.kids.length * 40 });
 const els = { topics: strip }, $ = id => els[id] ||= node();
-""" + cut("const TOPICS", "function openTopic") + cut("// A closed topic takes nothing", '$("tp-new").onclick') + r"""
+""" + cut("const TOPICS", "function openTopic") + cut("// The tabs under the chat's head", '$("tp-new").onclick') + r"""
 const tabs = () => strip.kids.map(k => k.props["data-f"]), out = [];
 drawTopics(); strip.querySelector('[data-f="a"]').focus();
 for (width of [999, 170, 998]) { drawTopics(); if (width === 998) out.push(document.activeElement.props["data-f"]); else out.push([tabs(), document.activeElement.props["data-f"]]); }
@@ -286,7 +286,7 @@ const out = {};
         self.assertEqual(out["menu"], ["Move to", "No topic", "✓Design", "Bugs"])
         self.assertEqual(out["moves"], [{"name": "lead", "turn": "T2", "topic": "b"}, {"name": "lead", "turn": "T2", "topic": ""}])
         # only a Reply is `fixed`
-        self.assertEqual(out["say"], [["plain", "a", None], ["reply", "a", True]])
+        self.assertEqual(out["say"], [["plain", None, None], ["reply", "a", True]])  # a filter doesn't label what you write; a reply carries its entry's label
         self.assertEqual(out["fileReply"], [["", True]])  # a Reply with a file only is fixed too
         # the answer of a request that the page has moved on from is dropped, the next poll tries again: Show older loaded lines above it
         # (they stay, with no button), a selection or the Move menu begun meanwhile, another chat opened under a stub's jump
@@ -299,27 +299,25 @@ const out = {};
         # the reader's place: the message at the top stays there (here one line higher, as the answer above it went)
         self.assertEqual(out["scroll"][:3], [50, False, False])
 
-    def test_page_chat_topics_closed_reply(self):
-        # a closed topic takes nothing: on its tab, and for a reply from All to one of its messages
+    def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
+        # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar; the reply
+        # goes without the label the server would refuse
         import shutil
         if not shutil.which("node"):
             self.skipTest("node not installed")
-        src = page_text()
+        src, html, css = page_text(), (ROOT / "index.html").read_text(), (ROOT / "app.css").read_text()
+        for gone in ("tp-shut", "tp-reopen", "tp-cancel", "tpin", "drawShut", "savedTab", "tpQueueOpen"):
+            self.assertNotIn(gone, src + html + css, gone)
+        self.assertNotIn("#say.shut", css)
         js = r"""
-let team = "t", current = "lead", topic = "", replyTo = null;
+let team = "t", current = "lead", topic = "";
 const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1" }, { id: "b", name: "Bugs", closed: null }] }];
-const node = () => ({ hidden: null, cls: {}, firstElementChild: {}, classList: { toggle(c, on) { this.o[c] = on; } } }), els = {};
-const $ = id => els[id] ||= (n => (n.classList.o = n.cls, n))(node());
-const topicOf = id => members[0].topics.find(x => x.id === id), readOnly = () => false, teamOf = () => null, pinWhen = s => s;
-const plugEmit = () => {}, plugLeave = () => {}, composerCheck = () => {};
-""" + src[src.index("// A closed topic takes nothing"):src.index("// The tabs under the chat's head")] + r"""
-const out = [], see = () => { drawShut(); out.push([els.say.cls.shut, els.say.cls.byreply, els["tp-cancel"].hidden, els["tp-shut"].firstElementChild.textContent]); };
-see(); replyTo = { topic: "a" }; see(); replyTo = { topic: "b" }; see(); replyTo = null; topic = "a"; see();
-console.log(JSON.stringify(out));
+""" + src[src.index("const topicsOf"):src.index("const chatKey")] + src[src.index("const openTopicId"):src.index("const topicQuery")] + r"""
+topic = "a";
+console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopicId("zz"), openTopicId(undefined), openTopicId("") ]));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [[False, False, True, ""], [True, True, False, "\u201cDesign\u201d is closed; reopen it to send this reply."],
-                               [False, False, True, ""], [True, False, True, "Closed 1. Its messages stay in All; reopen it to write here."]])
+        self.assertEqual(out, [None, "b", None, None, None])
 
     def test_topics_create_rename_close(self):
         self.coteam("hire", "bob", "--role", "x")

@@ -359,12 +359,12 @@ function render() {
 }
 
 function select(name) {
-  if (name !== current) openChat(name, savedTab(name));
+  if (name !== current) openChat(name, "");  // a chat opens whole
 }
-// A member's chat, or one topic of it: each keeps its own log nodes, scroll place and draft.
+// A member's chat, or one topic of it (a filter): each keeps its own log nodes and scroll place; the draft is the chat's.
 function openChat(name, id) {
-  const key = name && chatKey(team, name, id);
-  stash(); swapDraft(key); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); setReply(); closePanels(); closeSearch();
+  const key = name && chatKey(team, name, id), same = name === current;  // only the filter changes: a Reply being written stays
+  stash(); swapDraft(name && chatKey(team, name)); current = name; topic = id; naming = null; $("tp-menu").hidePopover?.(); $("log").removeAttribute("data-empty"); next = 0; oldest = 0; disarm("fire"); if (!same) setReply(); closePanels(); closeSearch();
   pins = []; drawPins(); $("log").replaceChildren(); $("log").removeAttribute("data-nomsg"); $("queue").hidden = true; $("queue").dataset.k = ""; queuedMine = []; thumbWait = []; pin(true); lastIn = null;
   const old = key && saved.get(key);
   if (old) {  // back to a chat we left: same nodes (open tool groups, loaded thumbnails), the loadLog below catches up from old.next
@@ -516,26 +516,20 @@ function viaMark(e) {
 // "via <name>" on it; the plugin's id where the page doesn't know its name.
 function paintVia(n) { n.textContent = n.title = `via ${plug.list.find(p => p.id === n.dataset.via)?.name || n.dataset.via}`; }
 function drawQueue(items) {
-  const m = members.find(x => x.name === current), here = topic ? items.filter(e => e.topic === topic) : items;
-  const open = topic ? tpQueueOpen : queueOpen, running = m?.topics?.find(x => x.running), one = new Set(items.map(e => e.topic)).size === 1 && topicOf(items[0]?.topic);
-  const box = $("queue"), name = current, t = team, k = JSON.stringify([here, open, [...qAll], topic, m?.busy, running?.name, m?.topics?.map(x => x.name)]);
-  box.hidden = !here.length;
+  const open = queueOpen, box = $("queue"), name = current, t = team, k = JSON.stringify([items, open, [...qAll]]);
+  box.hidden = !items.length;
   if (box.dataset.k === k) return;  // polls redraw only on change: scroll and selection survive
   box.dataset.k = k;
   const had = box.contains(document.activeElement);
-  const why = topic ? m?.busy && ` · waits until ${nameOf(name)} finishes its turn${running && running.id !== topic ? ` in ${running.name}` : ""}` : one && ` in ${one.name}`;
   const fold = h("button", { class: "sfold", type: "button", "aria-expanded": String(open), onclick: () => {
-    if (topic) tpQueueOpen = !tpQueueOpen;
-    else {
-      queueOpen = !queueOpen;
-      try { localStorage.setItem("coteam.queueopen", queueOpen ? "1" : "0"); } catch (e) {}
-    }
+    queueOpen = !queueOpen;
+    try { localStorage.setItem("coteam.queueopen", queueOpen ? "1" : "0"); } catch (e) {}
     drawQueue(items);
-  } }, el("span", "chev", open ? "▾" : "▸"), `${here.length} queued${topic ? " here" : ""}`, why ? el("span", "qwhy", why) : null);
-  box.replaceChildren(fold, ...(open ? [h("ol", null, ...here.map(e => {
+  } }, el("span", "chev", open ? "▾" : "▸"), `${items.length} queued`);
+  box.replaceChildren(fold, ...(open ? [h("ol", null, ...items.map(e => {
     const [words, paths] = attached(e.text), key = `${e.ts}|${e.text}`, all = qAll.has(key), long = words.length > 200 || words.split("\n").length > 3;
-    const into = !topic && !one && topicOf(e.topic), via = viaMark(e);
-    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`, via && " · ", via, into ? ` · in ${into.name}` : null),
+    const via = viaMark(e);
+    return h("li", null, h("div", { class: "meta" }, el("b", "", nameOf(e.from)), e.ts && ` · ${time(e.ts)}`, via && " · ", via),
       words && el("div", `qt${all ? " all" : ""}`, words), paths.length > 0 && h("div", { class: "thumbs" }, ...paths.map(attachment)),
       long && h("button", { class: "small", type: "button", onclick: () => { all ? qAll.delete(key) : qAll.add(key); drawQueue(items); } }, all ? "Show less" : "Show all"),
       h("button", { class: "small", type: "button", onclick: guard(async () => {
@@ -553,7 +547,7 @@ function drawQueue(items) {
 }
 async function loadQueue() {
   const name = current, t = team, m = members.find(x => x.name === name);
-  if (view !== "team" || tab !== "chat" || !m || qBusy || (!m.queued && !queuedMine.length && $("queue").hidden)) return;  // hidden may only mean: none for this topic
+  if (view !== "team" || tab !== "chat" || !m || qBusy || (!m.queued && !queuedMine.length && $("queue").hidden)) return;
   qBusy = true;
   try {
     const items = m.queued ? await api(`/api/queue/${name}`) : [];
@@ -585,7 +579,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, true, "choice"); }  // into the question's topic, from All too
+    try { await sendTo(t, name, box._quote + words, [], openTopicId(box._e?.topic), true, "choice"); }  // labelled like the question, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();

@@ -453,16 +453,9 @@
   .tsep::before, .tsep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
   .tsep::before { flex: 0 0 24px; }
   .tsep button { all: unset; cursor: pointer; } .tsep button:hover { color: var(--text); }
-  .tp-in { flex: none; display: flex; align-items: baseline; gap: 4px; max-width: 240px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-  .tp-in b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text); }
-  #queue .qwhy { font-weight: 400; }
   #tp-empty { display: none; position: absolute; inset: 40px 0 8px; margin: auto; width: min(26rem, 100% - 48px); height: fit-content; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
   #tp-empty b { display: block; margin-bottom: 4px; font-size: 14px; color: var(--text); }
   #log[data-empty] ~ #tp-empty { display: block; }
-  .tp-closed { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; }
-  .tp-closed span { flex: 1; }
-  #say.shut :is(#compose, #under, #cmds) { display: none; }  /* a closed topic takes no messages */
-  .conv:has(#say.shut:not(.byreply)) .reply-btn { display: none; }
   /* a member's plan: a section in Details; with them shut, one line above the composer that opens to the list */
   #plan { flex: none; overflow: auto; padding: 8px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
   #plan:not([hidden]) ~ :is(#queue, #say) { border-top: 0; }

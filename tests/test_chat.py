@@ -78,21 +78,45 @@ await send(() => go("t", "b"));  // switched while the files are being read
 out.push(show()); go("t", "a"); out.push(show()); go("t", "b"); out.push(show());
 await send();
 go("t", "a"); go("t", "b"); out.push(show());
-// a topic of a chat has its own draft, and what it sends goes into the topic
-type("plain"); swapDraft("t/b/0badcafe"); out.push(show()); type("in the topic");
+// a topic filter is not another draft: the box keeps its text, what it sends carries no topic, and the view goes back to All
+const opened = []; openChat = (n, id) => { opened.push([n, id]); topic = id; };
+type("plain"); topic = "0badcafe"; out.push(show()); type("in the topic");
 await send();
-swapDraft("t/b"); out.push(show());
-// from All a reply goes into its entry's topic; a command quotes nothing, so doesn't; a topic's tab wins
+out.push(show(), opened.splice(0), topic);
+// a reply goes into its entry's topic (a command quotes nothing, so doesn't), a filter or not; a closed topic's label is left off, the server refuses it
 replyTo = { who: "lead", text: "q", topic: "0c0ffee0" };
-for (const [key, text] of [["t/b", "yes"], ["t/b", "/compact"], ["t/b/0badcafe", "here"]]) { swapDraft(key); type(text); await send(); }
+for (const text of ["yes", "/compact", "here"]) { type(text); await send(); }
+members[1].topics[0].closed = "x"; replyTo = { who: "lead", text: "q", topic: "0c0ffee0" }; type("late"); await send();
 return [out, sent.slice(0, 3), into];""")
-        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["", []], ["plain", []]])
+        self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["plain", []], ["", []], [["b", ""]], ""])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
-        self.assertEqual(into, [None, None, "0badcafe", "0c0ffee0", None, "0badcafe"])
+        self.assertEqual(into, [None, None, None, "0c0ffee0", None, None, None])
         src = page_text()
         self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
-        self.assertIn("const key = name && chatKey(team, name, id);\n  stash(); swapDraft(key); current = name;", src)
+        self.assertIn("stash(); swapDraft(name && chatKey(team, name)); current = name;", src)  # the draft is the chat's, whichever filter is open
+
+    def test_page_chat_filter_keeps_a_reply_and_a_send_returns_to_the_bottom_of_all(self):
+        out = self.page("""
+const out = [], banner = () => $("replyto").children?.[0]?.textContent ?? "";
+loadLog = () => {}; loadMembers = () => {}; arm = () => true; render = () => {}; drawRail = () => {};
+team = "t"; members = [{ name: "a", topics: [{ id: "0c0ffee0", name: "Design" }, { id: "0badcafe", name: "Old", closed: "x" }] }, { name: "b" }];
+current = "a";
+setReply("a", "q", "0c0ffee0"); out.push(banner());
+openChat("a", "0c0ffee0"); out.push(!!replyTo, replyTo?.topic);  // a tab click is a filter: the Reply being written stays, with its label
+openChat("a", ""); out.push(!!replyTo);
+openChat("b", ""); out.push(replyTo);  // another chat drops it
+// a closed topic's entry: the banner says what the request does, no label
+current = "a"; setReply("a", "q", "0badcafe"); out.push(banner());
+// sent from a filter, scrolled up in All: All comes back at its bottom
+current = "a"; openChat("a", ""); pinned = false; lastTop = 100; stash(); openChat("a", "0c0ffee0"); $("msg").value = "hello";
+fake.answer = () => ({}); await sendMessage(); out.push(topic, saved.get(chatKey("t", "a", ""))?.pinned ?? pinned);
+return out;""")
+        self.assertEqual(out[0], "Replying to a in Design: q")
+        self.assertEqual(out[1:4], [True, "0c0ffee0", True])
+        self.assertEqual(out[4], None)
+        self.assertEqual(out[5], "Replying to a: q")
+        self.assertEqual(out[6:], ["", True])
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         out = self.page("""
@@ -847,6 +871,8 @@ const out = {};
   await go("#/teams/t/chat/qa"); await go("#/teams/t/chat/lead"); out.reread = view_();  // nothing unread: the last visit's divider is gone
   await fresh(); await go("#/teams/u/chat/x"); const away_ = seen["t/lead"];
   await go("#/teams/t/chat/lead"); members = [{ name: "lead" }]; select("lead"); await wait(); out.teamBack = [away_, ...view_()];  // as loadMembers does
+  // a filter open, Settings, then ← Chat: the chat is whole again
+  await fresh(); await go("#/teams/t/chat/lead"); openChat("lead", "0c0ffee0"); await wait(); const was_ = topic; await go("#/teams/t/settings"); const stays = topic; await go("#/teams/t/chat/lead"); out.backWhole = [was_, stays, topic];
   await fresh(); await go("#/teams/t/chat/qa"); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i)));
   await go("#/teams/t/chat/lead"); out.cachedMore = [lines()[0], lines().length];  // one unread drawn, more to fetch: the divider stays in view
   await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/settings/lead"); out.notShown = seen["t/lead"];  // picked, but Settings shows
@@ -898,6 +924,7 @@ const out = {};
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
         self.assertEqual(out["reread"], [[], "t4", "t3"])
         self.assertEqual(out["teamBack"], ["t1", ["leadt4"], "t4", "t2"])
+        self.assertEqual(out["backWhole"], ["0c0ffee0", "0c0ffee0", ""])  # Settings leaves the filter; the way back opens All
         self.assertEqual(out["cachedMore"], [["leadt4", 10, False], 1])
         self.assertEqual(out["notShown"], "t1")
         self.assertEqual(out["jumped"], [10, False, True, True, 1])
@@ -912,7 +939,7 @@ const out = {};
         self.assertEqual(all_, ["plain", "| Design", "one", "two", "note", "| No topic", "after"])
         self.assertEqual(in_topic[0], ["one", "two"])
         self.assertTrue(in_topic[1].endswith("limit=200&topic=d"), in_topic[1])
-        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "d", "plain", ""])
+        self.assertEqual([kept[0], other, back, hit, topic], [7, "", "", "plain", ""])  # back in the chat it left in a topic: it opens whole
         self.assertEqual(out["read_"], [[None, None], ["t100#01", "t100"], ["t100#01", "t399"], "t100#01", "t100#01", "t100#01", "t500#01"])
         self.assertEqual(out["earlier"], ["r452"])
         self.assertEqual(out["scrolled"], ["r452", 10, False])
@@ -958,23 +985,22 @@ return out;""")
         self.assertEqual(out, [0, 1, 2, 3, 3])
 
     def test_page_leave_fires_once_when_the_composer_closes(self):
-        # a closed topic or a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them
+        # a fired member closes the composer: `leave` once, not on each redraw; a plugLeave() already told them. A closed topic doesn't close it
         out = self.page("""
-let left = 0, shut = false, state = "active"; const out = [];
+let left = 0, state = "active"; const out = [];
 plugEmit = ev => { if (ev === "leave") left++; };
 team = "t"; current = "a"; view = "team"; tab = "chat"; topic = "x";
-members = [{ name: "a", get state() { return state; }, topics: [{ id: "x", get closed() { return shut ? "x" : null; } }] }];
+members = [{ name: "a", get state() { return state; }, topics: [{ id: "x", closed: "x" }] }];
 const draw = n => { for (let i = 0; i < n; i++) composerCheck(); out.push(left); };
-draw(2);                       // open: nothing
-shut = true; draw(3);          // a closed topic: once
-shut = false; draw(1); shut = true; draw(2);  // reopened and closed again: once more
-shut = false; draw(1); plugLeave(); shut = true; draw(2);  // a leave already fired by plugLeave: not twice
-shut = false; draw(1); state = "fired"; draw(3);  // the member fired, composer gone: once
-state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a topic switch with a reply, a team switch (swapDraft, setReply): one event
+draw(2);                       // open, even in a closed topic: nothing
+state = "fired"; draw(3);      // the member fired, composer gone: once
+state = "active"; draw(1); state = "fired"; draw(2);  // back and gone again: once more
+state = "active"; draw(1); plugLeave(); state = "fired"; draw(2);  // a leave already fired by plugLeave: not twice
+state = "active"; composerCheck(); plugLeave(); plugLeave(); plugLeave(); out.push(left);  // a team switch with a reply (swapDraft, setReply): one event
 composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(); plugLeave(); plugLeave(); out.push(left);  // the chat goes: once; polls and Settings tabs after it: none
 view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
 return out;""")
-        self.assertEqual(out, [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
+        self.assertEqual(out, [0, 1, 1, 2, 2, 3, 4, 5, 6])  # after each run of draws
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,

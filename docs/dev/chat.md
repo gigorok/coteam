@@ -2,7 +2,7 @@
 
 `chat.js` (the log, the header, the inspector), `md.js` (markdown, links, choices, report cards; of the page's state it
 reads only `team` and `members`, for the @name chips, and a report card's screenshots are added to `chat.js`'s
-`thumbWait`), `composer.js` (drafts, sending, attachments, commands) and `search.js` (search and pins). Topics are in
+`thumbWait`), `composer.js` (one draft per chat, sending, attachments, commands) and `search.js` (search and pins). Topics are in
 `topics.md`.
 
 ## Talk rows

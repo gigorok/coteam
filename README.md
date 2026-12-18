@@ -276,13 +276,13 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - Cmd+K (Ctrl+K off Mac), or Go to or message… above the tree, opens a palette to go to a page, a team or a member;
   before you type, members who need you come first.
   Type `@name text`, or press Tab on a member and write, to send them a message from there.
-- A chat can have topics (+ New topic at the top of the chat): tabs, each with its own history, draft and unread count.
-  What you write in a tab goes into its topic. All is the whole chat: what you write there has no topic, except a reply to
-  a topic's message, which goes into that topic. The member stays one session with one memory and one queue; topics only
-  sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
+- A chat can have topics (+ New topic at the top of the chat): tabs that filter it, each with its own unread count.
+  The chat has one message box and one draft; what you write has no topic (the member files it), except a reply to
+  a topic's message, which goes into that topic. Sending from a tab shows All again, with your message at the bottom.
+  The member stays one session with one memory and one queue; topics only sort. ⋯ on the open tab renames or closes it. A closed topic takes no messages; its messages stay in All, and you can
   reopen it from the Closed menu after the tabs. With a topic open, the All tab counts the unread answers for you that have no topic.
-  In a chat with open topics the member files a message you send from a tab into the right topic itself, when it clearly
-  belongs to another one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
+  In a chat with open topics the member files a message you send into the right topic itself, when it clearly
+  belongs to one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
   quiet line by it says "Filed here automatically · from X", and where you sent it a one-line stub links to it. Wrong
   anyway? Move on your message offers No topic and the open topics; moving back is one more choice.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is
