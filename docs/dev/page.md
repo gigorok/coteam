@@ -1,6 +1,6 @@
 # The page
 
-`index.html`, `app.css` and its scripts: routes, the window, history, sizes. The chat is in `chat.md`, topics in
+`index.html`, `app.css` and its scripts: routes, the window, history, sizes. The chat is in `chat.md`, labels in
 `topics.md`, Live in `live.md`, the Plugins page and `coteam` object in `plugins.md`.
 
 ## Files

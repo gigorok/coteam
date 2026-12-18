@@ -31,5 +31,5 @@
 ## The page
 
 - `#/automations` (every team's automations from one `GET /api/schedules`, grouped by team, archived and missing teams'
-  too with why they won't run; a New/Edit dialog, whose Team moves one and whose Topic picks one of the member's chat or
+  too with why they won't run; a New/Edit dialog, whose Team moves one and whose Label picks one of the member's chat or
   makes one (names from each team's `/api/members`, the list shows them too); the team settings panel has none).
