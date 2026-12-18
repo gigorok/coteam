@@ -29,10 +29,12 @@ Keep awake.
   (`GET`/`POST /api/settings`, team=assistant; CLI `settings --name/--character`): name, character, instructions
   (`lead_instructions`); folded groups Runs on (model and effort), Limits (the $ cap, and the token cap and Auto-compact in a
   closed "Advanced" block), MCP servers; then Save, and Turn off. It has no context field and no sandbox: its context and
-  instructions both go into every turn, a read shows its shared.md text after its instructions and writes nothing, and the next save (in the
-  same locked write of team.json, only once team.json parses, and only while the lead is its only active member, since only the lead gets
-  `lead_instructions`; `assistant_context`, `fold`) keeps them there and resets shared.md to the default heading after it (a crash leaves
-  the text in both, never in none); instructions given with that save are taken as the form showed them. It is never sandboxed (`sandboxed("assistant")` is false whatever its team.json says, and
+  instructions both go into every turn, so a context someone wrote (more than shared.md's default heading line, matched as a whole line:
+  `contextText`) is put after the instructions in their box, with a note ("Team context is now part of Instructions; Save to keep it
+  here."), and Save sends `lead_instructions` (the box) and `context: ""` in one request. The server does nothing special: until
+  then nothing on disk changes and shared.md is read each turn as before, a save of only the instructions (CLI, API) leaves the context
+  alone, and `apply_settings` writes team.json (only once it parses) before shared.md, so a refused or interrupted save never touches
+  shared.md first. It is never sandboxed (`sandboxed("assistant")` is false whatever its team.json says, and
   saving a sandbox, domain or command for it is refused, `check_assistant_sandbox`), since sending leads tasks, making teams and
   `git fetch` can't run in one. The team form's fields are the same `FIELDS` (`fieldNodes` words them
   for it, `group` folds them, `values(prefix, ASST_KEYS)` reads them), without folder, repo, base, member groups,

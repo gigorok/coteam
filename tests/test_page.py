@@ -253,6 +253,33 @@ return out;""")
         self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_usd": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
         self.assertEqual(out["again"], [])
 
+    def test_page_assistant_tab_moves_its_context_into_the_instructions_when_saved(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+const note = () => [...form().querySelectorAll("small")].find(e => e.textContent.startsWith("Team context is now")).hidden;
+const was = fake.answer; fake.answer = (url, body) => { if (url.startsWith("/api/settings") && body) Object.assign(settings, body); return was(url, body); };  // the server keeps what it was sent
+const save = async () => { posted.length = 0; await form().onsubmit({ preventDefault() {} }); await fake.settle(); return posted.splice(0); };
+// only the default heading: no field, no note, nothing to send
+await open("#/settings/assistant");
+out.heading = [$("as-context"), note(), $("as-lead_instructions").value, await save()];
+// context somebody wrote: after the instructions, with the note; Save sends the box and an empty context together, once
+settings.context = "# Shared context for every member\n\nOld team text"; await open("#/settings/assistant"); await fake.settle();
+out.prefilled = [note(), $("as-lead_instructions").value];
+out.saved = await save();
+out.after = [note(), $("as-lead_instructions").value, settings.context, await save()];
+// an edit of the box goes along; a first line that only starts like the heading is text; no instructions yet: just the context
+settings.context = "# Shared context for every member, mine\nLine two"; settings.lead_instructions = ""; await open("#/settings/assistant"); await fake.settle();
+out.lookalike = $("as-lead_instructions").value;
+$("as-lead_instructions").value = "Rewritten."; $("as-lead_instructions").oninput?.(); out.edited = await save();
+settings.context = "Plain text"; await open("#/settings/assistant"); await fake.settle(); out.plain = $("as-lead_instructions").value;
+return out;""")
+        self.assertEqual(out["heading"], [None, True, "Short.", []])
+        self.assertEqual(out["prefilled"], [False, "Short.\n\nOld team text"])
+        self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "lead_instructions": "Short.\n\nOld team text", "context": ""}]])
+        self.assertEqual(out["after"], [True, "Short.\n\nOld team text", "", []])
+        self.assertEqual(out["lookalike"], "# Shared context for every member, mine\nLine two")
+        self.assertEqual(out["edited"], [["/api/settings", {"team": "assistant", "lead_instructions": "Rewritten.", "context": ""}]])
+        self.assertEqual(out["plain"], "Rewritten.\n\nPlain text")
+
     def test_page_assistant_tab_effort_menu_follows_the_model_and_a_cli_switch_drops_unsaved_picks(self):
         out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
 modelList.cli.codex = { default: { id: "gpt-a", name: "GPT A", effort: "low" }, models: [{ id: "gpt-a", name: "GPT A", effort: "low", efforts: ["low", "xhigh"] }] };

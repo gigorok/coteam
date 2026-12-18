@@ -121,18 +121,15 @@ def apply_settings(clean):
     check_assistant_sandbox(clean, core.TEAM)
     # a save of only these can't let a waiting turn run, so it must not start an idle member's queued one
     quiet = bool(clean) and set(clean) <= {"favorite", "folder"}
-    if "context" in clean:
-        write_safe(path("shared.md"), (clean.pop("context") or "") + "\n")
-    text = assistant_context() if core.TEAM == "assistant" else ""
+    context = clean.pop("context", None) if "context" in clean else False  # False: not given; None: cleared
 
     def put(info):
-        if text:
+        if context is not False:  # shared.md is written after this: only once team.json is known to parse, so a save that fails leaves it alone
             try:
-                json.loads(read("team.json", strict=True))
+                raw = read("team.json", strict=True)
+                json.loads(raw or "{}")
             except ValueError:
-                raise Err("team.json can't be read: the assistant's context is not moved into its instructions") from None
-            if "lead_instructions" not in clean:  # given, it is what the form showed: the context with them
-                info["lead_instructions"] = fold(info.get("lead_instructions"), text)
+                raise Err("team.json can't be read: nothing was saved") from None
         for k, v in clean.items():
             if v is None:
                 if k != "name":  # a team always keeps its name
@@ -140,8 +137,8 @@ def apply_settings(clean):
             else:
                 info[k] = v
     edit_info(put)
-    if text:  # after team.json: a crash leaves the text in both places, not in none
-        write_safe(path("shared.md"), DEFAULT_SHARED + "\n")
+    if context is not False:
+        write_safe(path("shared.md"), (context or "") + "\n")
     if quiet:
         return
     for n, m in roster().items():  # a raised spend cap releases waiting messages
@@ -152,27 +149,8 @@ def apply_settings(clean):
 DEFAULT_SHARED = "# Shared context for every member"  # what shared.md starts with (roster.py): not something anyone wrote
 
 
-def assistant_context():
-    """The text of the assistant's shared.md that its form doesn't show: its context and instructions both go into every turn, so the form has
-    only the instructions and this is folded into them (`fold`) when it is saved. "" unless the lead is its only active member: only the
-    lead gets lead_instructions, so a legacy member would lose it."""
-    from .roster import roster
-    if [n for n, m in roster().items() if m["state"] == "active"] != ["lead"]:
-        return ""
-    first, _, rest = read("shared.md").partition("\n")
-    return (rest if first.rstrip() == DEFAULT_SHARED else first + "\n" + rest).strip()
-
-
-def fold(have, text):
-    return have if not text or text in (have or "") else f"{have}\n\n{text}" if have else text
-
-
 def settings():
     info = team_info(core.HOME)
-    if core.TEAM == "assistant":  # shown as the save will leave it; nothing is written here
-        text = assistant_context()
-        return {"context": "" if text else read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1]}, "lead_instructions": fold(info.get("lead_instructions"), text) or None,
-                "name": info.get("name") or core.TEAM}
     return {"context": read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1] if k != "character" or core.TEAM == "assistant"},
             "name": info.get("name") or core.TEAM}
 

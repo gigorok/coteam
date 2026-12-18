@@ -135,60 +135,40 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
-    def test_the_assistants_context_is_folded_into_its_instructions_by_a_save_never_by_a_read(self):
+    def test_a_save_writes_team_json_first_and_shared_md_only_after_it_parsed(self):
+        # the page moves the assistant's context into its instructions as one ordinary save of both fields; the server only keeps the order
         self.coteam("new-team", "assistant")
         self.background_api()
         home, main = self.root / "teams" / "assistant", self.root / "teams" / "main"
         shared, info = (lambda h: (h / "shared.md").read_text()), (lambda h: json.loads((h / "team.json").read_text()))
-        default = "# Shared context for every member\n"
         settings = lambda team: self.get_api(f"/api/settings?team={team}")
-        save = lambda **kw: self.post("/api/settings", {"team": "assistant", **kw})
+        save = lambda team="assistant", **kw: self.post("/api/settings", {"team": team, **kw})
         files = lambda: ((home / "shared.md").read_bytes(), (home / "team.json").read_bytes())
-        self.assertEqual(settings("assistant")["context"], "# Shared context for every member")  # nothing to fold: shown as it is
-        # text under the default heading, and instructions already there: a read shows them together and writes nothing
         self.coteam("--team", "assistant", "settings", "--lead-instructions", "Be brief.")
-        (home / "shared.md").write_text(default + "\nThe human's name is Sam.\n")
-        before = files()
-        for _ in range(2):
-            got = settings("assistant")
-            self.assertEqual((got["lead_instructions"], got["context"]), ("Be brief.\n\nThe human's name is Sam.", ""))
-        self.assertEqual(files(), before)
-        # a save of anything else folds it, once: team.json first, then shared.md is back to the default
-        self.assertEqual(save(name="Sam")[0], 200)
-        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be brief.\n\nThe human's name is Sam.", default))
-        self.assertEqual(save(name="Sam")[0], 200)
-        self.assertEqual(info(home)["lead_instructions"], "Be brief.\n\nThe human's name is Sam.")
-        # text with no heading, and no instructions yet
-        (home / "team.json").write_text(json.dumps({k: v for k, v in info(home).items() if k != "lead_instructions"}))
         (home / "shared.md").write_text("Old text\n")
-        self.assertEqual(save(name="Sam")[0], 200)
-        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Old text", default))
-        # instructions given with the save are what the form showed (the context with them): kept as they are, the context is not added again
-        (home / "shared.md").write_text("More text\n")
-        self.assertEqual(save(lead_instructions="Mine only.")[0], 200)
-        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Mine only.", default))
-        # only a first line that is the whole heading is the heading
-        (home / "shared.md").write_text("# Shared context for every member, mine\nLine two\n")
-        self.assertEqual(save(name="Sam")[0], 200)
-        self.assertEqual(info(home)["lead_instructions"], "Mine only.\n\n# Shared context for every member, mine\nLine two")
-        # a team.json that can't be parsed: the save fails, and neither file is touched
+        before = files()
+        got = settings("assistant")
+        self.assertEqual((got["context"], got["lead_instructions"]), ("Old text", "Be brief."))  # shown as they are: a read changes nothing
+        self.assertEqual(files(), before)
+        # a save of only the instructions (the CLI, the API) leaves the context as it is
+        self.assertEqual(save(lead_instructions="Be very brief.")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be very brief.", "Old text\n"))
+        # both together (what the page sends): the instructions are stored and the context is cleared
+        self.assertEqual(save(lead_instructions="Be very brief.\n\nOld text", context="")[0], 200)
+        self.assertEqual((info(home)["lead_instructions"], shared(home)), ("Be very brief.\n\nOld text", "\n"))
+        # a save that is refused (a bad value, a team.json that doesn't parse) leaves shared.md as it was
         (home / "shared.md").write_text("Keep me\n")
+        self.assertEqual(save(context="", cap_usd="x")[0], 400)
+        self.assertEqual(shared(home), "Keep me\n")
         (home / "team.json").write_text("{broken")
         before = files()
-        code, body = save(name="Sam")
+        code, body = save(lead_instructions="x", context="")
         self.assertEqual((code, "team.json can't be read" in body["error"], files()), (400, True, before))
-        self.assertEqual(settings("assistant")["lead_instructions"], "Keep me")  # a read of it writes nothing either
-        self.assertEqual(files(), before)
-        (home / "team.json").write_text(json.dumps({"name": "Assistant"}))
-        # a legacy assistant with another active member keeps its shared.md: only the lead gets instructions
-        self.assistant_member("old")
-        (home / "shared.md").write_text("Legacy text\n")
-        got = settings("assistant")
-        self.assertEqual((got["context"], got["lead_instructions"]), ("Legacy text", None))
+        # a save with no context never looks at it: it is as before
         self.assertEqual(save(name="Sam")[0], 200)
-        self.assertEqual((info(home).get("lead_instructions"), shared(home)), (None, "Legacy text\n"))
-        # another team's context stays its own
-        (main / "shared.md").write_text("Team text\n")
+        (home / "team.json").write_text(json.dumps({"name": "Assistant"}))
+        # another team: its context is its own, saved as before
+        self.assertEqual(save("main", context="Team text")[0], 200)
         got = settings("main")
         self.assertEqual((got["context"], got.get("lead_instructions"), shared(main)), ("Team text", None, "Team text\n"))
 
