@@ -106,8 +106,6 @@ def system_prompt(name, m):
             "their tasks yourself, in the form above, and find out what is going on there yourself.\n"
             "- A message of the human's own (no [from ...] line) that carries coteam's note \"[coteam: said aloud in Talk (or dictated), ...]\" was said "
             "aloud and passed on as it was heard, so it may be misheard: where the words look wrong or cut off, ask before acting.\n"
-            "- Creating a team and sending work only while your sandbox setting is off (a sandboxed turn can't write a team's "
-            "files). If either fails for that reason, tell the human to turn the sandbox off; don't retry or work around it.\n"
             "- A lead's answer goes back into that team's own chat, not here. When the human asks what happened, read that team's status and "
             "log.md.\n"
             "- Don't hire members of your own (coteam refuses it), don't write code, and don't change a team's settings, members, models or caps unless the "

@@ -172,9 +172,6 @@ def members():
 
 # --- overview: everything the dashboard, the teams list and the rail show, for all teams at once ----------
 
-DEFAULT_SHARED = "# Shared context for every member"
-
-
 def tail(p, max_bytes=128 * 1024):
     """The last JSON lines of a log, without reading all of it (the server answers one request at a time)."""
     try:

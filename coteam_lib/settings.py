@@ -100,6 +100,12 @@ def local_host(d):
         return False
 
 
+def check_assistant_sandbox(clean, team):
+    """The personal assistant is never sandboxed: turning it, or a domain or command for it, on is refused (clearing is as good as nothing)."""
+    if team == "assistant" and any(clean.get(k) for k in ("sandbox", "allow_domains", "unsandboxed")):
+        raise Err("the personal assistant has no sandbox: its work (tasks for the leads, new teams, other teams' folders) can't run in one")
+
+
 def check_character(clean, team):
     """`character` is the personal assistant's alone (the team with id `assistant`)."""
     if "character" in clean and team != "assistant":
@@ -112,6 +118,7 @@ def apply_settings(clean):
     from .messages import kick, queued
     from .schedules import edit_info
     check_character(clean, core.TEAM)
+    check_assistant_sandbox(clean, core.TEAM)
     # a save of only these can't let a waiting turn run, so it must not start an idle member's queued one
     quiet = bool(clean) and set(clean) <= {"favorite", "folder"}
     if "context" in clean:
@@ -131,15 +138,42 @@ def apply_settings(clean):
             kick(n)
 
 
+DEFAULT_SHARED = "# Shared context for every member"  # what shared.md starts with (roster.py): not something anyone wrote
+
+
+def fold_assistant_context():
+    """The assistant has one member and its context and instructions both go into every turn, so its form has only the instructions:
+    text left in its shared.md moves to the end of lead_instructions, once. A crash between the two writes leaves it in both, not lost."""
+    ctx = read("shared.md")
+    text = (ctx[len(DEFAULT_SHARED):] if ctx.startswith(DEFAULT_SHARED) else ctx).strip()
+    if not text or core.archived(core.HOME):
+        return
+    from .schedules import edit_info
+
+    def put(info):
+        have = info.get("lead_instructions") or ""
+        if text not in have:
+            info["lead_instructions"] = f"{have}\n\n{text}" if have else text
+    edit_info(put)
+    write_safe(path("shared.md"), DEFAULT_SHARED + "\n")
+
+
 def settings():
+    if core.TEAM == "assistant":
+        fold_assistant_context()
     info = team_info(core.HOME)
     return {"context": read("shared.md"), **{k: info.get(k) for k in SETTINGS[1:-1] if k != "character" or core.TEAM == "assistant"},
             "name": info.get("name") or core.TEAM}
 
 
+def sandboxed(team):
+    """Whether a team's members run sandboxed (Claude's own sandbox, Codex's workspace-write profile). Never the personal assistant: its
+    work (tasks for the leads, new teams, other teams' folders, `git fetch`) can't be done inside one, whatever its team.json says."""
+    return team != "assistant" and team_info(core.home_of(team)).get("sandbox") == "true"
+
+
 def sandbox_on():
-    """Whether this team's members run sandboxed (Claude's own sandbox, Codex's workspace-write profile)."""
-    return team_info(core.HOME).get("sandbox") == "true"
+    return sandboxed(core.TEAM)
 
 
 def sandbox_list(k):

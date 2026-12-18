@@ -343,22 +343,19 @@ function cliState(k) {  // the block's summary and installed pill
 }
 // ---------- the Assistant tab: everything about it, kept in its team.json (/api/settings, team=assistant), its model and effort in the roster ----------
 // The team form's fields, worded for one member; nothing about folders, repos, members or templates.
-const ASST_KEYS = ["context", "lead_instructions", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp"];
+const ASST_KEYS = ["lead_instructions", "cap_usd", "cap_tokens", "autocompact", "mcp"];  // no context (its instructions are it) and no sandbox (never on)
 const asstBy = fieldNodes("as-", {
-  context: ["Team context", "Every turn reads it."],
   lead_instructions: ["Instructions", "What it should know about you and how it should work."],
   autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex isn't affected."],
-  sandbox: ["Sandbox its commands", "Off: Claude as before, Codex unsandboxed. On: writes only in its own folder (not its settings or git and CLI config), network only to the domains below plus any your own Claude settings allow, never localhost, no WebFetch, and it can't change these settings. MCP tools aren't covered. Applies from its next turn."],
   mcp: ["Servers", "Which of the MCP servers Claude knows it gets. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from its next turn."],
 });
-const asstGroups = [...GROUPS.filter(g => g[0] === "Limits"),
-  ["Sandbox", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `on: ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "off"],
-  GROUPS.find(g => g[0] === "MCP servers")];
+// Limits: the $ cap, and the token cap and Auto-compact folded in Advanced
+asstBy.advanced = h("details", { class: "adv" }, el("summary", "", "Advanced"), h("div", { class: "two" }, asstBy.cap_tokens, asstBy.autocompact));
+const asstGroups = [["Limits", false, ["cap_usd", "advanced"], GROUPS.find(g => g[0] === "Limits")[3]], GROUPS.find(g => g[0] === "MCP servers")];
 let asstWas = {}, asstSeq = 0, asstRun = null, asstSig = "";  // as `was` above: a field that differs holds an unsaved edit
 const runSel = (id, label, help) => h("label", null, label, el("small", "", help), h("select", { id }));
 const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value, model: $("as-model").value, effort: $("as-effort").value, ...values("as-", ASST_KEYS) });
-$("as-card").append(asstBy.lead_instructions, asstBy.context);
-asstBy.context.hidden = true;  // only while it has text: it was the team's, and nothing else of the assistant's writes it
+$("as-card").append(asstBy.lead_instructions);
 {
   const runs = group({ model: runSel("as-model", "Model", "The same as the button under its chat."), effort: runSel("as-effort", "Effort", "How long it thinks before it answers.") },
     ["Runs on", true, [["model", "effort"]], v => [CLI_NAMES[asstRun?.cli] || "", v.model ? modelLabel(asstRun?.cli, v.model) : "default model", v.effort].filter(Boolean).join(", ")], asstValues);
@@ -391,14 +388,11 @@ function drawAsstRuns() {
   asstWas.model = row.model_set || ""; asstWas.effort = setE;
   refresh($("asst-form"));
 }
-const DEFAULT_CONTEXT = /^\s*# Shared context for every member\s*$/;  // what shared.md starts with (roster.py): not something anyone wrote
 async function fillAsst() {
   const n = ++asstSeq, [cur, mcp] = await Promise.all([api("/api/settings", undefined, ASSISTANT), api("/api/mcp", undefined, ASSISTANT).catch(() => [])]);
   if (n !== asstSeq) return;  // a newer load, or a save, since
   const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "", ...Object.fromEntries(ASST_KEYS.map(k => [k, cur[k] ?? ""])) };
-  if (DEFAULT_CONTEXT.test(got.context)) got.context = "";  // the field shows only when someone wrote more; an old assistant has the default
   for (const k in got) if (now[k] === asstWas[k]) { setField("as-" + k, got[k]); asstWas[k] = asstValues()[k]; }
-  asstBy.context.hidden = !$("as-context").value;
   asstSig = "";
   asstMcp = mcp; $("as-mcp").value = $("as-mcp").value;  // redraw the list, keeping the picks
   drawAsstRuns();

@@ -27,8 +27,12 @@ Keep awake.
 
 - Settings > Assistant (`#/settings/assistant`, settings.js) is the personal assistant's whole form, kept in its team.json
   (`GET`/`POST /api/settings`, team=assistant; CLI `settings --name/--character`): name, character, instructions
-  (`lead_instructions`), and "Team context" only while it has text (shared.md's default heading line, `DEFAULT_CONTEXT`, doesn't count: old assistants have it); folded groups Runs on (model and effort), Limits,
-  Sandbox, MCP servers; then Save, and Turn off. The team form's fields are the same `FIELDS` (`fieldNodes` words them
+  (`lead_instructions`); folded groups Runs on (model and effort), Limits (the $ cap, and the token cap and Auto-compact in a
+  closed "Advanced" block), MCP servers; then Save, and Turn off. It has no context field and no sandbox: its context and
+  instructions both go into every turn, so reading its settings (`fold_assistant_context`) moves any text left in its shared.md to the
+  end of `lead_instructions`, once; and it is never sandboxed (`sandboxed("assistant")` is false whatever its team.json says, and
+  saving a sandbox, domain or command for it is refused, `check_assistant_sandbox`), since sending leads tasks, making teams and
+  `git fetch` can't run in one. The team form's fields are the same `FIELDS` (`fieldNodes` words them
   for it, `group` folds them, `values(prefix, ASST_KEYS)` reads them), without folder, repo, base, member groups,
   template and Archive. It saves only changed fields, keeps an unsaved edit over a reload of them, and with no
   assistant or an unreadable one shows one line instead. Only the assistant has `character` (`check_character`); new

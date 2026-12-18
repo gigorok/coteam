@@ -256,7 +256,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
     # only in its plain form: not after `cd x &&`, an env prefix or a $(...)); the sender's own drainer kicks it once that turn ends.
     # COTEAM_MEMBER=you is the human (how the assistant sends to another team, whose drainers never look for it).
     # From another team it is the sender's sandbox that counts: no turn of this team would kick a message left queued.
-    if start and not os.environ.get("CODEX_SANDBOX") and not (who() != "you" and team_info(home_of(origin or core.TEAM)).get("sandbox") == "true"):
+    if start and not os.environ.get("CODEX_SANDBOX") and not (who() != "you" and sandboxed(origin or core.TEAM)):
         try:
             kick(name)
         except (Err, OSError) as e:  # it is queued: an error here would make the caller send it twice; resume or the next send starts it

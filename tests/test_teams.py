@@ -135,6 +135,56 @@ class TeamsTest(CoteamTest):
         theirs = self.root / "teams" / "my-projects" / "logs" / "lead.jsonl"
         self.wait_for(lambda: theirs.exists() and '"from": "you"' in theirs.read_text(), "the new lead to get it as the human's")
 
+    def test_the_assistants_context_is_folded_into_its_instructions_once_and_other_teams_keep_theirs(self):
+        self.coteam("new-team", "assistant")
+        self.background_api()
+        home, main = self.root / "teams" / "assistant", self.root / "teams" / "main"
+        shared = lambda h: (h / "shared.md").read_text()
+        default = "# Shared context for every member\n"
+        settings = lambda team: self.get_api(f"/api/settings?team={team}")
+        self.assertEqual((settings("assistant")["context"], shared(home)), ("# Shared context for every member", default))  # nothing written: nothing moves
+        # text under the default heading, and instructions already there: appended after them, the heading is not text; the file is back to the default
+        self.coteam("--team", "assistant", "settings", "--lead-instructions", "Be brief.")
+        (home / "shared.md").write_text(default + "\nThe human's name is Sam.\n")
+        got = settings("assistant")
+        self.assertEqual((got["lead_instructions"], got["context"], shared(home)), ("Be brief.\n\nThe human's name is Sam.", default.strip(), default))
+        self.assertEqual(settings("assistant")["lead_instructions"], "Be brief.\n\nThe human's name is Sam.")  # once
+        # no instructions yet, and text with no heading
+        (home / "team.json").write_text(json.dumps({k: v for k, v in json.loads((home / "team.json").read_text()).items() if k != "lead_instructions"}))
+        (home / "shared.md").write_text("Old text\n")
+        self.assertEqual((settings("assistant")["lead_instructions"], shared(home)), ("Old text", default))
+        # text already in the instructions (a crash between the two writes) is not added twice
+        (home / "shared.md").write_text("Old text\n")
+        self.assertEqual((settings("assistant")["lead_instructions"], shared(home)), ("Old text", default))
+        # another team's context stays its own
+        (main / "shared.md").write_text("Team text\n")
+        got = settings("main")
+        self.assertEqual((got["context"], got.get("lead_instructions"), shared(main)), ("Team text", None, "Team text\n"))
+
+    def test_the_assistant_is_never_sandboxed_and_other_teams_are(self):
+        self.coteam("new-team", "assistant")
+        self.background_api()
+        sandboxed = lambda team: self.coteam("--team", team, "settings").stdout
+        # saving the sandbox on, or a domain or command for it, is refused; clearing is not
+        for key, value in (("sandbox", "on"), ("allow_domains", "example.com"), ("unsandboxed", "docker *")):
+            code, body = self.post("/api/settings", {"team": "assistant", key: value})
+            self.assertEqual((code, "no sandbox" in body.get("error", "")), (400, True), (key, body))
+        self.assertEqual(self.post("/api/settings", {"team": "assistant", "sandbox": "off"})[0], 200)
+        self.assertIn("the personal assistant has no sandbox", self.coteam("--team", "assistant", "settings", "--sandbox", "on", ok=False).stderr)
+        self.assertNotIn("sandbox: true", sandboxed("assistant"))
+        # an old team.json that says sandbox true: its turn runs unsandboxed all the same, the other team's does not
+        info = self.root / "teams" / "assistant" / "team.json"
+        info.write_text(json.dumps({**json.loads(info.read_text()), "sandbox": "true"}))
+        self.coteam("--team", "main", "settings", "--sandbox", "on")
+        for team in ("assistant", "main"):
+            n = len(self.calls_list())
+            self.coteam("--team", team, "say", "lead", "hello")
+            self.wait_for(lambda: len(self.calls_list()) == n + 1, f"{team}'s turn")
+        asst, other = self.calls_list()[-2:]
+        self.assertNotIn("--settings", asst["argv"])
+        self.assertIn("--settings", other["argv"])
+        self.assertNotIn("sandbox setting is off", asst["argv"][asst["argv"].index("--append-system-prompt") + 1])  # the rule for a sandbox that can't be on
+
     def test_the_assistant_is_not_a_team_to_the_command_line_and_hires_nobody(self):
         self.coteam("new-team", "assistant")
         self.assistant_member("old")
