@@ -120,7 +120,7 @@ def talk_unsaid():
             size = f.seek(0, 2)
             mark = max(mark if mark is not None and 0 <= mark <= size else 0, size - TALK_READ)  # never more than TALK_READ
             f.seek(mark)
-            data = f.read()
+            data = f.read(size - mark)  # up to the size the clamp used: what is appended meanwhile waits for the next turn
     except (OSError, Err):
         return []
     data = data[:data.rfind(b"\n") + 1]  # a line being written is next time's

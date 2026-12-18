@@ -1283,6 +1283,44 @@ return out;""")
         self.assertEqual(out["after"], [["bbbb2222", 1]])
         self.assertEqual(out["again"], 1)
 
+    def test_page_assistant_chat_keeps_talk_lines_of_one_second_in_log_order_and_new_rows_in_their_place(self):
+        out = self.page(self.ASST_PAGE + r"""
+modelList = { cli: {} };
+const talk = (n, from, text, id) => ({ ts: TS(n), from, kind: "talk", text, talk: id });
+const msg = (n, text) => ({ ts: TS(n), from: "you", kind: "msg", text });
+// all one second: the log's order is the only order there is
+let windowed = true, LOG = [talk(2, "you", "one", "aaaa1111"), talk(2, "lead", "two", "aaaa1111"), talk(2, "you", "three", "aaaa1111"), talk(2, "lead", "four", "aaaa1111")];
+const base = fake.answer;
+fake.answer = (url, body) => {
+  if (url.startsWith("/api/log/")) {
+    const at = +(/after=(\d+)/.exec(url) || [0, 0])[1], before = /before=(\d+)/.exec(url), lim = /limit=(\d+)/.exec(url);
+    if (before) return { entries: LOG.slice(0, +before[1]), next: LOG.length, start: 0 };
+    if (lim && windowed) return { entries: LOG.slice(2), next: LOG.length, start: 2 };  // the window: the last two lines
+    return { entries: LOG.slice(at).filter(e => !e.hide), next: LOG.length, start: 0 };
+  }
+  return /^\/api\/(pins|topics)/.test(url) ? [] : base(url, body);
+};
+innerWidth = 1200; getSelection = () => null;
+await loadOverview(); await fake.settle();
+location.hash = "#/teams/assistant/chat/lead"; route(); await fake.settle(); await loadMembers(); await fake.settle(); await loadLog(); await fake.settle();
+const log = $("log"), lines = r => [...r.querySelectorAll(".tk-line")].map(n => n.textContent.replace(/^[^:]*: /, ""));
+const out = { window: lines(log.querySelector(".talk")) };
+await older(); await fake.settle();
+out.older = lines(log.querySelector(".talk"));
+// a reread that brings a row older than the messages drawn below the others
+LOG = [msg(1, "m1"), talk(2, "you", "t1", "aaaa1111"), talk(4, "you", "t2", "bbbb2222"), msg(6, "m2"), talk(8, "you", "t3", "cccc3333")];
+windowed = false; LOG[2].hide = true; $("log").replaceChildren(); next = 0; oldest = 0; since = null; await loadLog(); await fake.settle();
+const kinds = () => [...log.children].map(n => n.classList.contains("talk") ? "talk:" + n.dataset.talk : n._e?.text || n.className);
+out.before = kinds();
+delete LOG[2].hide; members.find(m => m.name === "lead").deleted = 1;
+await loadLog(); await fake.settle();
+out.after = kinds();
+return out;""")
+        self.assertEqual(out["window"], ["three", "four"])
+        self.assertEqual(out["older"], ["one", "two", "three", "four"])  # Show older's lines are before the ones read first
+        self.assertEqual(out["before"], ["m1", "talk:aaaa1111", "m2", "talk:cccc3333"])
+        self.assertEqual(out["after"], ["m1", "talk:aaaa1111", "talk:bbbb2222", "m2", "talk:cccc3333"])
+
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
         if not shutil.which("node"):

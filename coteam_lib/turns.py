@@ -168,7 +168,10 @@ def build_prompt(name, msg, topic, to):
         try:
             spoken = talk_unsaid()
         except Exception as e:  # the note is an extra: without it the message goes, and the next turn tries again
-            print(f"coteam: no note of what was said in Talk: {type(e).__name__}: {e}"[:300], file=sys.stderr, flush=True)
+            try:
+                print(f"coteam: no note of what was said in Talk: {type(e).__name__}: {e}"[:300], file=sys.stderr, flush=True)
+            except (OSError, ValueError):  # the diagnostic is an extra too: a closed or full stderr must not fail the turn
+                pass
             spoken = []
         if spoken:
             prompt += TALK_NOTE.format(said="\n".join(f"- {who}: " + unmark(text).translate(str.maketrans("[]", "()")) for who, text in spoken))

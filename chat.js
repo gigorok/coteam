@@ -659,6 +659,7 @@ const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.t
 // Talk's phrases and answers, kept in the assistant's chat (docs/dev/talk.md): one folded row a talk, found again by its id as the talk goes on,
 // so a row that is open stays open and the lines are added where they belong by time. Not messages: no Reply, Pin, unread, answer tick or search hit.
 // shortcut: the phrase count and span are of the lines drawn (Show older may add earlier ones); after a move's reread the row stays above the redrawn messages.
+let seqHi = 0, seqLo = 0;  // a talk line's place in the log, to order lines of one second: later reads count up, Show older's count down
 function talkLine(e, log, t) {
   const root = $("log");
   let row = [...root.querySelectorAll(".talk")].find(r => r.dataset.talk === e.talk);
@@ -668,10 +669,15 @@ function talkLine(e, log, t) {
       el("p", "tk-note", "The assistant is told what was said before its next answer. Talk hears everyone in the room: pause Talk, or delete the talk, when others speak."),
       el("div", "tk-lines"), h("div", { class: "tk-acts" }, del, note));
     row._es = [];
-    log.append(row);
+    // a new row goes by the time of its first line among what is drawn (a reread may bring one older than the messages below); Show older's wrapper is read in order
+    const after = log === root && [...root.children].find(n => (nodeEntry(n)?.ts ?? n._es?.[0].ts) > e.ts);
+    let at = after || null;
+    while (at?.previousElementSibling?.matches(".tsep, .unread-line")) at = at.previousElementSibling;  // a topic line belongs to the node under it
+    at ? at.before(row) : log.append(row);
   }
   if (row._stale) { row._es = []; row._stale = false; }  // a reread brings every line again; each line is one entry, however alike
-  row._es.push(e); row._es.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
+  e._at ??= ++seqHi;
+  row._es.push(e); row._es.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a._at - b._at);
   const n = row._es.filter(x => x.from === "you").length;
   row.firstElementChild.textContent = `Talk ${time(row._es[0].ts, true)}–${time(row._es.at(-1).ts, true)} · ${n} ${n === 1 ? "phrase" : "phrases"}`;
   row.querySelector(".tk-lines").replaceChildren(...row._es.map(x => el("div", "tk-line", `${x.from === "you" ? "You (heard)" : whoOf(x.from)}: ${x.text}`)));
@@ -765,6 +771,7 @@ async function loadOlder() {
   } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
   btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
+  d.entries.forEach((e, i) => { e._at = seqLo - d.entries.length + i; }); seqLo -= d.entries.length;  // before every line read so far
   draw(d.entries, w, name, t, []);
   lastIn = keep;
   w.replaceWith(...w.childNodes);

@@ -2606,6 +2606,45 @@ process.exit(0);
         self.assertIn("- heard: keep me\n- heard: after]", note)
         self.assertNotIn("delete me", note)
 
+    def assistant_in_process(self):
+        self.assistant_on()
+        mod, turns = self.in_process()
+        mod.use_team("assistant")
+        return mod, turns, sys.modules["coteam_lib.messages"]
+
+    def test_the_note_reads_only_up_to_the_size_it_measured(self):
+        mod, turns, messages = self.assistant_in_process()
+        self.talk_lines([{"who": "you", "text": "first"}])
+        path = self.root / "teams" / "assistant" / "logs" / "lead.jsonl"
+        real, grown = messages.open_safe, []
+
+        class Grows:  # the log grows after its size is measured, as a talk goes on while the prompt is built
+            def __init__(self, f): self.f = f
+            def __enter__(self): self.f.__enter__(); return self
+            def __exit__(self, *a): return self.f.__exit__(*a)
+            def seek(self, *a):
+                r = self.f.seek(*a)
+                if a == (0, 2) and not grown:
+                    grown.append(1)
+                    with open(path, "ab") as g:
+                        g.write(json.dumps({"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "talk", "text": "second", "talk": "0123abcd"}).encode() + b"\n")
+                return r
+            def read(self, *a): return self.f.read(*a)
+        with unittest.mock.patch.object(messages, "open_safe", lambda p, m="r": Grows(real(p, m)) if str(p).endswith("lead.jsonl") else real(p, m)):
+            self.assertEqual(messages.talk_unsaid(), [("heard", "first")])
+        self.assertEqual(messages.talk_unsaid(), [("heard", "second")])  # what came meanwhile waits for the next turn
+
+    def test_a_failing_diagnostic_does_not_escape_the_prompt(self):
+        mod, turns, messages = self.assistant_in_process()
+
+        class Dead:
+            def write(self, _): raise OSError("closed")
+            def flush(self): raise OSError("closed")
+        msg = {"kind": "msg", "from": "you", "text": "hello", "ts": "2026-01-01T00:00:00+00:00"}
+        with unittest.mock.patch.object(turns, "talk_unsaid", side_effect=RuntimeError("boom")), unittest.mock.patch.object(sys, "stderr", Dead()):
+            prompt = turns.build_prompt("lead", msg, "", "lead")[0]
+        self.assertEqual(prompt, "hello")
+
     def test_a_note_that_cannot_be_made_does_not_stop_the_assistants_turn(self):
         self.assistant_on()
         self.talk_lines([{"who": "you", "text": "remember this"}])
