@@ -49,8 +49,7 @@ A third voice plugin, `plugins/talk/`, beside the two that hear and speak. Each 
 | Plugin | What changes |
 |---|---|
 | `voice-input` | gets `"run": true`: keeps `whisper-server` loaded, starting at first use, freed after 10 idle minutes; gives other plugins `record({pause})` -> text |
-| `spoken-summaries` | gets `"run": true`: keeps Silero loaded the same way; gives `say(text)`: speak this now |
-| `talk` (new) | a program that stays: one open Haiku process, the teams' data, the orders, the results. A page part: the Talk button and a small panel in the status bar |
+| `talk` (new) | a program that stays: one open Haiku process, the teams' data, the orders, the results; it also keeps Silero loaded the same way (it was `spoken-summaries`' once). A page part: the Talk button and a small panel in the status bar, and the voice, `say(text)`: speak this now |
 
 Loaded, all three take about 3 GB of memory (Whisper 1.9, Silero 0.8, Claude 0.25). The first two changes also make today's Conversation about 2.5 s faster an exchange. `talk` needs Claude Code;
 without Whisper or Silero it uses the browser's own recognition and voice.

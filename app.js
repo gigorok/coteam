@@ -705,7 +705,7 @@ function plugApi(rec) {
       if (!r.ok) throw new Error(d.error || r.statusText);
       return d;
     },
-    feed: after => api(`/api/plugin-feed?id=${encodeURIComponent(rec.id)}${after == null ? "" : `&after=${encodeURIComponent(after)}`}`, null, null),  // {next, items}, as /api/spoken
+    feed: after => api(`/api/plugin-feed?id=${encodeURIComponent(rec.id)}${after == null ? "" : `&after=${encodeURIComponent(after)}`}`, null, null),  // {next, items}, the plugin's own feed
     settings: rec.settings, found: rec.found,
     chat: () => ({ team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden }),  // the open chat
     members: () => members.filter(listed).map(m => m.display),

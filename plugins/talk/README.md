@@ -70,7 +70,7 @@ python3 -m venv ~/silero/venv && ~/silero/venv/bin/pip install torch
 curl -o ~/silero/v5_6_ru.pt https://models.silero.ai/models/tts/ru/v5_6_ru.pt
 ```
 
-Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Talk's card (Silero Python, Silero model). When both are
+Then give both full paths (`…/silero/venv/bin/python` and `…/silero/v5_6_ru.pt`) in Talk's card (Silero Python, Silero model). Saving either ends an open Talk (its program restarts), so set them once, before you talk. When both are
 found, the voices are listed under Voice there.
 
 - Loading the model runs the code inside the `.pt` file, so take it only from Silero, and keep it and the venv where members can't

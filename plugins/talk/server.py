@@ -1345,6 +1345,7 @@ def run():
     data = Path(start["data"])
     os.chdir(data)
     talk = Talk(start["url"], claude_bin(data))
+    # shortcut: the Silero paths come from the start line, so saving them restarts this program and ends an open Talk; upgrade if they get changed often
     silero = Loaded(start["settings"])
 
     def until_stdin_ends():  # coteam is stopping us, or is gone

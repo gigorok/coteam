@@ -3,8 +3,8 @@
   "name": "Talk",
   "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. Talk talks only with your assistant: what you say goes to it at once, as said. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
   "settings": [
-    {"key": "python", "label": "Silero Python", "type": "file", "hint": "Only for Silero voices. Full path to the python of a venv with torch."},
-    {"key": "model", "label": "Silero model", "type": "file", "hint": "Full path to a Russian model file (v5_*_ru.pt). It runs as code, so keep it where members can't write."}
+    {"key": "python", "label": "Silero Python", "type": "file", "hint": "Only for Silero voices. Full path to the python of a venv with torch. Saving ends an open Talk."},
+    {"key": "model", "label": "Silero model", "type": "file", "hint": "Full path to a Russian model file (v5_*_ru.pt). It runs as code, so keep it where members can't write. Saving ends an open Talk."}
   ],
   "run": true,
   "turn": {
