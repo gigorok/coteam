@@ -1173,6 +1173,83 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         self.assertIn("#asst-hint { display: none;", css)
         self.assertIn("#conv-head.asst ~ #logbox > #log[data-nomsg] ~ #asst-hint { display: block; }", css)  # when data-nomsg is set: the log test
 
+    def test_page_assistant_chat_folds_each_talk_into_a_row_that_grows_and_can_be_deleted(self):
+        out = self.page(self.ASST_PAGE + r"""
+modelList = { cli: {} };
+const E = (n, from, kind, text, o) => ({ ts: TS(n), from, kind, text, ...o });
+const talk = (n, from, text, id = "aaaa1111") => E(n, from, "talk", text, { talk: id });
+let LOG = [E(1, "you", "msg", "hi"), talk(2, "you", "what is up"), talk(3, "lead", "All quiet."), E(4, "lead", "msg", "Hello."), talk(5, "you", "other talk", "bbbb2222")];
+const base = fake.answer;
+fake.answer = (url, body) => {
+  if (url.startsWith("/api/log/")) {
+    if (!url.includes("team=assistant")) return { entries: [], next: 0, start: 0 };
+    const at = +(/after=(\d+)/.exec(url) || [0, 0])[1];
+    return { entries: LOG.slice(at), next: LOG.length, start: 0 };
+  }
+  if (url === "/api/talk-delete") { if (fake.fail) throw new Error(fake.fail); return { ok: true, removed: 2 }; }
+  return /^\/api\/(pins|topics)/.test(url) ? [] : base(url, body);
+};
+innerWidth = 1200;
+await loadOverview(); await fake.settle();
+location.hash = "#/teams/assistant/chat/lead"; route(); await fake.settle(); await loadMembers(); await fake.settle(); await loadLog(); await fake.settle();
+const log = $("log"), rows = () => [...log.children].filter(n => n.classList.contains("talk")), lines = r => [...r.querySelectorAll(".tk-line")].map(n => n.textContent);
+const clock = n => time(TS(n), true);
+const out = { kids: [...log.children].map(n => n.classList.contains("talk") ? "talk" : n.className) };
+const [row, other] = rows();
+out.summary = [row.firstElementChild.textContent, other.firstElementChild.textContent];
+out.expect = [`Talk ${clock(2)}\u2013${clock(3)} \u00b7 1 phrase`, `Talk ${clock(5)}\u2013${clock(5)} \u00b7 1 phrase`];
+out.lines = lines(row);
+out.note = row.querySelector(".tk-note").textContent;
+out.noacts = [row.querySelectorAll(".acts, .reply-btn, .pin-btn").length, log.querySelectorAll(".unread-line").length, drawnBoxes().length];
+// the talk goes on: the open row stays, the line comes in its place, the count follows; no jump for the reader
+row.open = true; pinned = false; unseen = false;
+LOG.push(talk(6, "you", "and more"), talk(7, "lead", "Sure."));
+await loadLog(); await fake.settle();
+out.grown = [rows().length, rows()[0] === row, row.open, row.firstElementChild.textContent, lines(row), unseen];
+await loadLog(); await fake.settle();  // nothing new: no second copy
+out.again = [rows().length, lines(row).length];
+LOG.push(E(8, "lead", "msg", "News."));
+await loadLog(); await fake.settle();
+out.news = unseen;
+// a move changes an earlier line: the log is read again from its first line; the rows stay (their lines aren't drawn twice)
+getSelection = () => null; LOG[0] = E(1, "you", "msg", "hi!"); movesSeen.set(logKey, 0); members.find(m => m.name === "lead").moves = 5;
+await loadLog(); await fake.settle();
+out.reread = [rows().length, rows()[0] === row, lines(row).length, drawnBoxes().map(b => b._e.text)];
+// Delete: the first click asks, a lapse puts it back, the second click deletes
+const del = row.querySelector("button");
+fake.asked.length = 0;
+del.onclick(); await fake.settle(); out.ask = [del.textContent, fake.asked.length];
+fake.run(); out.lapse = del.textContent;
+del.onclick(); await fake.settle(); del.onclick(); await fake.settle(); out.sent = fake.asked.filter(a => a[0] === "/api/talk-delete");
+out.gone = [rows().length, row.isConnected];
+// a failure is said in the row, which stays
+const del2 = other.querySelector("button"); fake.fail = "no such talk";
+del2.onclick(); del2.onclick(); await fake.settle();
+out.failed = [rows().length, other.querySelector(".tk-fail").textContent, del2.disabled, del2.textContent];
+// another team's chat never draws them
+const web = document.createElement("div");
+out.web = (() => { const w = $("log"); draw([talk(9, "you", "x", "cccc3333")], w, "lead", "web", []); return rows().length; })();
+return out;""")
+        self.assertEqual(out["kids"], ["entry msg you", "talk", "entry msg", "talk"])
+        self.assertEqual(out["summary"], out["expect"])
+        self.assertEqual(out["lines"], ["You (heard): what is up", "Sam: All quiet."])
+        self.assertIn("The assistant is told what was said before its next answer.", out["note"])
+        self.assertIn("pause Talk, or delete the talk, when others speak.", out["note"])
+        self.assertEqual(out["noacts"], [0, 0, 2])  # not messages: no Reply, Pin or unread line, and not among the drawn boxes
+        self.assertEqual(out["grown"][:3], [2, True, True])
+        self.assertRegex(out["grown"][3], r"· 2 phrases$")
+        self.assertEqual(out["grown"][4], ["You (heard): what is up", "Sam: All quiet.", "You (heard): and more", "Sam: Sure."])
+        self.assertFalse(out["grown"][5])  # a talk going on doesn't ask to be read
+        self.assertEqual(out["again"], [2, 4])
+        self.assertTrue(out["news"])  # a message does
+        self.assertEqual(out["reread"], [2, True, 4, ["hi!", "Hello.", "News."]])
+        self.assertEqual(out["ask"], ["Delete this talk? Click again", 0])
+        self.assertEqual(out["lapse"], "Delete this talk")
+        self.assertEqual(out["sent"], [["/api/talk-delete", {"team": "assistant", "talk": "aaaa1111"}]])
+        self.assertEqual(out["gone"], [1, False])
+        self.assertEqual(out["failed"], [1, "Couldn't delete: no such talk", False, "Delete this talk"])
+        self.assertEqual(out["web"], 1)  # the assistant's own row only: web's lead has none
+
     def test_page_tree_favorites_group_holds_starred_teams(self):
         import shutil
         if not shutil.which("node"):

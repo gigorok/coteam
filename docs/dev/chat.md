@@ -5,6 +5,14 @@ reads only `team` and `members`, for the @name chips, and a report card's screen
 `thumbWait`), `composer.js` (drafts, sending, attachments, commands) and `search.js` (search and pins). Topics are in
 `topics.md`.
 
+## Talk rows
+
+In the assistant's chat the log also has `talk` entries (what Talk heard and said, `talk.md`). They are not messages: `draw` gives each talk
+one folded `details.talk` row (`talkLine`), found again by its `talk` id, so a talk going on adds its lines to the row in place (kept open,
+sorted by time, a repeated line ignored) and a load of only talk entries neither shows the "New messages" jump nor moves the scroll. A row has no
+`_sig`/`_e`: no Reply, Pin, unread line, answer tick, search hit or quote, and `cut` (the reread after a move) neither compares nor removes it.
+Other chats never draw `talk` entries. shortcut: the count and span are of the lines drawn; after a reread a row stays above redrawn messages.
+
 ## Search
 
 - On a chat, ⌘F / Ctrl F (or the header's Search) searches the member's whole log through `/api/search` (search.js); a hit

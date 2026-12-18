@@ -405,7 +405,7 @@ export default function (coteam) {
         const talk = await id;
         if (!talk || s.chat) { await sleep(300); continue; }
         const item = await call("next", { talk }, s.ctl.signal);
-        if (live(s) && s.id === id) { s.looking = item.looking; draw(); }  // at once, though the item may wait
+        if (live(s) && s.id === id) { s.looking = item.looking; if (item.unsaved && s.unsaved !== talk) line("sys", "", item.unsaved); s.unsaved = talk; draw(); }  // at once, though the item may wait; unsaved: once a talk
         // not over the chat's conversation, and not before its number says whether it is cut short
         // nor while the person goes on speaking: what they add may replace the answer
         while (live(s) && s.id === id && (s.chat || s.said && (s.rec?.spoken || s.parts.length) || unnumbered(s, item))) await sleep(300);

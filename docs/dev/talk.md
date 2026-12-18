@@ -144,6 +144,9 @@
   (the assistant turned off, coteam down): the next reply of `next` then carries `unsaved: <why>` once a talk, and Talk goes on.
   Deleting can't un-tell: the running talker, the assistant's session and what went to Claude keep what they had; the kept opening
   is dropped by `fits` where a row it holds is gone, and the news doesn't resend it.
+- What the page shows (`talkLine`, `deleteTalk` in chat.js; the chat's side is in `chat.md`): in the assistant's chat only, each talk is one
+  folded `details.talk` row, "Talk 14:05–14:12 · 9 phrases", opened it lists "You (heard): …" and "<assistant>: …" and has Delete this talk
+  (a second click within 4 s calls `/api/talk-delete`; a failure is said in the row). Talk's window says `unsaved` once a talk (`page.mjs`, `follow`).
 - The assistant is told them before its next turn (`talk_unsaid`, `build_prompt`: the lead of the assistant team, not for a slash
   command): `TALK_NOTE`, the `talk` entries since a byte offset kept in the run folder (`.run-assistant/lead.talk`, which a member
   can't write; the log is only appended to, deleting overwrites), at most `TALK_NOTE_MAX` characters, the newest kept, as `- heard:` /

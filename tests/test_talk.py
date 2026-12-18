@@ -155,6 +155,17 @@ process.exit(0);
         self.assertIn(".talk-btn:not(.off, .noassistant) .disc { box-shadow:", css)  # the ring: Talk is on, its window open or not
         self.assertEqual(css.count("box-shadow: 0 0 0"), 1)
 
+    def test_talk_window_says_once_a_talk_that_what_is_said_is_not_kept(self):
+        out = self.talk_page(r"""
+const out = {}; const sys = () => log().filter(t => /can't be kept/.test(t));
+button.onclick(); await settle();
+await push({ unsaved: "What you say can't be kept in the assistant's chat: the assistant is turned off. Talk goes on." }); out.first = sys();
+await push({ unsaved: "What you say can't be kept in the assistant's chat: the assistant is turned off. Talk goes on." }); out.again = sys();  // the same talk
+console.log(JSON.stringify(out));
+""")
+        self.assertEqual(len(out["first"]), 1)
+        self.assertEqual(out["again"], out["first"])
+
     def test_talk_minimised_goes_on_and_shows_only_a_waiting_order(self):
         out = self.talk_page(r"""
 const out = {}; const less = () => all(panel).find(n => n.attrs["aria-label"] === "Minimise").onclick();
