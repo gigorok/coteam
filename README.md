@@ -279,7 +279,7 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
   chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
   one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
-  message, which gets that label. Sending while a label is open shows All again, with your message at the bottom.
+  message, which keeps that label (for now a reply into a closed label goes without one). Sending while a label is open shows All again, with your message at the bottom.
   The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
   label leaves the row, its messages stay in All, and the Closed menu after the labels reopens it.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly

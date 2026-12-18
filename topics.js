@@ -52,6 +52,7 @@ async function saveName() {
   if (n.busy) return;  // a second Enter must not create it twice
   n.busy = true;
   let r;
+  // shortcut: a server error still says "topic" (e.g. "no such topic"); back's step 4 words them as labels
   try { r = await api("/api/topic", n.id ? { id: n.id, name: text } : { member: name, name: text }, t); }
   catch (e) { n.busy = false; throw e; }
   const m = members.find(m => m.name === name);

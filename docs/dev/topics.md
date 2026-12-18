@@ -59,7 +59,10 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
 - Served entries: a moved turn's lines say their current `topic`; the incoming one has `filed: {by, from, to}`
   (`from`/`to` a topic id or null) where it is not where it was sent; reading the topic it was sent in gives that
   incoming entry alone, with `moved: {to, by}` instead of `filed` (counted nowhere, and the page drops it: `unmoved` in
-  chat.js, until back's step 4), and a move back leaves neither; All has the whole turn.
+  chat.js, until back's step 4: only an object `moved`, only in a filtered read), and a move back leaves neither; All has the
+  whole turn. Until then stubs count toward the page limit, so a label whose last 200 matches are all stubs opens blank
+  with Show older (a `shortcut:` in chat.js). Server errors ("no such topic", "reopen the topic first") still say topic on
+  the page's error line; step 4 rewords them, the page maps none.
 - `/api/members` has `moves` per member, a number that changes with every move in that chat (the page reads the open
   chat's log again).
 - A member's `coteam say` stays in the topic its turn is in now (`say_topic`: the run folder's `<name>.topic`, which

@@ -76,6 +76,14 @@ return out;""")
         for gone in ("tpCount", "allCount", "tpBadge", "tpMark", "tpAsked", "readTopics", "noteAsks", "unreadTimes", "stubOf", "showMoved", "tpStore", "\"tp-n\"", ".tp-n {", ".entry.stub"):
             self.assertNotIn(gone, src + (ROOT / "app.css").read_text(), gone)
 
+    def test_page_drops_only_the_servers_moved_stub_in_a_filtered_read(self):
+        # until back's step 4 a filtered read has a stub entry `moved: {to, by}`; a `moved` of any other kind, or in All, is an ordinary entry
+        out = self.page("""
+const es = () => [{ moved: { to: "a", by: "you" }, text: "stub" }, { moved: "x", text: "string" }, { text: "plain" }];
+const texts = d => d.entries.map(e => e.text);
+return [texts(unmoved({ entries: es() }, true)), texts(unmoved({ entries: es() }, false)), texts(unmoved({ entries: es() }))];""")
+        self.assertEqual(out, [["string", "plain"], ["stub", "string", "plain"], ["stub", "string", "plain"]])
+
     def test_page_calls_topics_labels(self):
         # the human's word is label, wherever the page shows one; the code and the API keep topic
         src, html = page_text(), (ROOT / "index.html").read_text()

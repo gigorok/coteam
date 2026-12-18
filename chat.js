@@ -747,7 +747,9 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
 const WINDOW = 200;
-const unmoved = d => { d.entries = d.entries.filter(e => !e.moved); return d; };  // the server still sends a stub where a message was sent; a label has no such place (until back's step 4)
+// The server still sends a stub ({moved: {to, by}}) where a message was sent, in a filtered read only; a label has no such place (until back's step 4).
+// shortcut: stubs count toward the page limit, so a label whose last 200 matches are all stubs opens blank with Show older; gone with step 4.
+const unmoved = (d, filtered) => { if (filtered) d.entries = d.entries.filter(e => !(e.moved && typeof e.moved === "object")); return d; };
 let oldest = 0, loadingOlder = null;  // oldest: the log line the first drawn entry starts at, 0 = nothing older; loadingOlder: the request in flight (a second caller waits for it)
 function older() {
   const k = chatKey(team, current, topic);
@@ -760,7 +762,8 @@ async function loadOlder() {
   let d, was;
   do {
     was = movesSeen.get(key);
-    d = unmoved(await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${topicQuery()}`));
+    const q = topicQuery();  // before the await: the filter may change meanwhile
+    d = unmoved(await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${q}`), !!q);
     if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
   } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
@@ -823,9 +826,9 @@ async function loadLog() {
   loadPins();
   showThumbs();  // still-pending replies: the list may have caught up
   loadingLog = true;
-  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest;
+  const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest, q = topicQuery();
   try {
-    const d = unmoved(await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${topicQuery()}`));  // the first load: only the last WINDOW lines
+    const d = unmoved(await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${q}`), !!q);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;
