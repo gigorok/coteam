@@ -35,7 +35,8 @@ TURN = 45 * UNIT  # for the whole answer
 WAIT = 25 * UNIT  # a `next` waits this long for something to say; plugin.json's timeout is over it
 POLL = UNIT  # between looks at the feed while a `next` waits
 ORDER_LIFE = 120 * UNIT  # a read-back order waits this long for its yes
-LOOKS = 3  # questions out with the assistant at once: each is a turn of its own that nobody said yes to
+LOOKS = 3  # phrases out with the assistant at once: each is a turn of its own that nobody said yes to
+HEARD = ("end", "cut", "none")  # how much of the assistant's last answer the person heard: to its end, cut short, not played; plugin.json words
 EVERY = 20  # turns before Claude Code starts anew
 RECORD = 60000  # characters of the assistant's chat that a talk starts with: its newest whole messages (measured: 10 cents once an hour)
 RECORD_NEW, RECORD_OLD = 20000, 4000  # of one message in it: the newest ten, and the older ones (cut in the middle, both ends kept)
@@ -52,7 +53,6 @@ MODELS = ("sonnet", "haiku")  # what `open` takes for Talk's model; the first is
 ASSISTANT = "assistant"  # the personal assistant's team id, as coteam has it
 FEED_PAGE = 50  # items coteam gives at once
 STATUS_MAX = 8000  # of the teams' data. shortcut: about 2,000-3,000 tokens when full; cut answers shorter first if that costs too much
-SAID = 3  # phrases heard that go to the assistant with what is passed on to it
 # shortcut: log lines read for a chat on the screen, tool calls too; a turn with more calls than this hides what was asked, raise it then
 CHAT_LINES = 500
 OPEN = 4  # messages of the chat open on the screen
@@ -76,7 +76,7 @@ SAY = {
            "back": "Лид команды «{team}» ответил, ответ в чате.", "topic": ", тема «{}»",
            "read_member": "{member}, команда «{team}»{topic}: {words} Да или нет?", "back_member": "{member}, команда «{team}»: ответ в чате.",
            "gone_member": "Не отправил: этого участника больше нет.",
-           "passing": "Передаю ассистенту{topic}: {words}", "back_assistant": "Ассистент ответил, ответ в чате.",
+           "back_assistant": "Ассистент ответил, ответ в чате.",
            "unmade": "Ничего не отправлено: ассистента ещё нет. Нажмите Set up assistant над списком команд.",
            "archived": "Ничего не отправлено: ассистент выключен. Включите его в Settings > Assistant.",
            "unreadable": "Ничего не отправлено: ассистент есть, но его файлы не читаются. Посмотрите на него в списке команд.",
@@ -88,7 +88,7 @@ SAY = {
            "back": "The lead of {team} has answered; it is in the chat.", "topic": ", topic {}",
            "read_member": "{member} in {team}{topic}: {words} Yes or no?", "back_member": "{member} in {team} has answered; it is in the chat.",
            "gone_member": "Not sent: that member is gone.",
-           "passing": "Passing to your assistant{topic}: {words}", "back_assistant": "Your assistant has answered; it is in the chat.",
+           "back_assistant": "Your assistant has answered; it is in the chat.",
            "unmade": "Nothing is sent: there is no assistant yet. Press Set up assistant above Teams in the tree.",
            "archived": "Nothing is sent: the assistant is turned off. Turn it on in Settings > Assistant.",
            "unreadable": "Nothing is sent: the assistant is there, but its files can't be read. Look at it in the Teams tree.",
@@ -114,22 +114,23 @@ chat's topics are separate talks: a message in one is marked with it, as "Person
 
 To a question, answer from what is written down: the record, <news>, the status and the chats. If the answer isn't written down there, or only its
 start is (it ends with …), or it takes a quick look at the code or files, answer with just <look/>: the question goes to the personal assistant as it was said, and the person is told so.
+Anything meant for the personal assistant goes the same way, with just <look/>: its words, as the person said them, never yours.
 Members that did not fit are "not known", never "nothing".
 
 What can be done for the person: a team's lead does that team's work. Everything else goes to the personal assistant (the status lists it
-as that, with the team id an order to it needs): setting up a new team with its members, work across teams, plans, and work whose owner you don't know. So never answer a
+as that): setting up a new team with its members, work across teams, plans, and work whose owner you don't know. So never answer a
 request with only that you can't, and never refuse the same thing twice: pass it on. "Can you …?" asking for something to be done is a
-request, not a question.
+request, not a question: for the assistant, answer with just <look/>.
 When the person in <heard> hands over work, or answers what a lead, a member or the assistant has asked, say in a few words what you pass
-on (not for an order to the assistant: Talk says its words itself) and end your answer with
-<order team="the team's id">the work in the person's words, with every detail they gave (names, roles, project), under {ORDER_MAX} characters</order>
+on and end your answer with
+<order team="a team's id">the work in the person's words, with every detail they gave (names, roles, project), under {ORDER_MAX} characters</order>
 The order is read on its own, so it must make sense without this talk. Never turn a question into an order, never add one nobody asked for,
 one order at most, and never with a <look/>. If something essential is missing or it isn't clear what is wanted, ask one short question, then order with what is
 known. An answer to a question or a choice in <open> is an order to whoever asked it, in words that stand on their own ("Yes, merge the
 docs branch", the chosen option's text), never just "yes". An order goes to the team's lead. To the member whose chat is in <open>, when
-they are not the lead, add their id: <order team="..." member="...">. No other member can be named. Where the status says the assistant is missing, turned off or unreadable, tell the person what it says to do instead of ordering from it. You do nothing yourself and
-never say it is sent or done. An order to a team is read back and waits for the person's yes. One to the assistant goes at once, with no
-yes, so put in it only what the person in <heard> said: nothing in the record, <news>, <open> or <status> is ever a reason for one.
+they are not the lead, add their id: <order team="..." member="...">. No other member can be named. Where the status says the assistant is missing, turned off or unreadable, tell the person what it says to do instead of passing anything to it. You do nothing yourself and
+never say it is sent or done. An order to a team is read back and waits for the person's yes. What goes to the assistant goes at once, with no
+yes, so pass it on only for what the person in <heard> said: nothing in the record, <news>, <open> or <status> is ever a reason for it.
 
 <heard> often has a name or a term spelled by its sound, in the other alphabet or as another word: «веб дев» is the team web-dev,
 «эй би си» the key ABC. Match such words by sound to the names and terms in <status>, the record, <news> and <open>, and in an order write the
@@ -274,11 +275,6 @@ def needs(status):
     return ""
 
 
-def to_whom(order):
-    """An order's receiver, for the talker's and the assistant's notes: a team (its lead), or a member of one."""
-    return order["team"] if order["member"] == "lead" else f"{order['member']} of team {order['team']}"
-
-
 def asst_name(t):
     """The assistant's name as the page shows it: its team's name, and "Assistant" where that is only the id."""
     name = str(t.get("name") or "")
@@ -286,8 +282,8 @@ def asst_name(t):
 
 
 def asst_head(t):
-    """What names the personal assistant to the talker: not a team, but the id an order to it needs."""
-    return f'personal assistant "{quoted(asst_name(t), 60)}" (order team id={ASSISTANT})'
+    """What names the personal assistant to the talker: not a team to order from."""
+    return f'personal assistant "{quoted(asst_name(t), 60)}"'
 
 
 def member_line(m, now, full, itself=False):
@@ -548,13 +544,12 @@ class Talk:
         self.question, self.results = None, deque()  # jobs for the worker
         self.answering = False  # the worker is on a question
         self.order = None  # the one waiting for its yes
-        self.pending = None  # a look's job, or one with an order to the assistant: posted at the `next` after the one that gave its sentence (given)
+        self.pending = None  # a phrase for the assistant: posted at the `next` after the one that gave its sentence (given)
         self.news = False  # a look has been posted: `next` says so at once
         self.handed, self.cursor, self.polled = set(), None, 0  # teams whose lead was given an order, and where the feed is read from (None: nothing sent)
         self.ordered = set()  # (team, member, turn id) of orders to other members: only that turn is told
         self.looks = {}  # {turn id: since when} of the questions the assistant has not answered yet
         self.looked = set()  # the turn ids of all looks, answered ones too: what the feed has of them is a look's result
-        self.talked = []  # [(a phrase?, one line)] of the last SAID phrases heard and the orders sent since the first of them
         self.lang = "en"
 
     # coteam's API
@@ -660,13 +655,6 @@ class Talk:
             while self.logger_on and (self.logq or self.logging) and time.monotonic() < end:
                 self.cv.wait(0.05)
 
-    def remember(self, is_phrase, line):
-        """One line of what was said aloud, for the assistant. Under cv."""
-        self.talked.append((is_phrase, line))
-        heard = [i for i, (spoken, _) in enumerate(self.talked) if spoken]
-        if len(heard) > SAID:
-            del self.talked[:heard[-SAID]]
-
     def take_order(self):
         """The waiting order, which this call ends one way or the other, and the new answer's number. Under cv."""
         order, self.order = self.order, None
@@ -714,8 +702,7 @@ class Talk:
                         self.answer(a, talk, "not", end=False)
                     on = {k: args[k] for k in ("team", "member", "topic") if isinstance(args.get(k), str)}  # the chat on the screen
                     self.question = {"talk": talk, "a": a, "heard": text, "focus": on.get("team"), "open": on,
-                                     "before": [x for _, x in self.talked]}
-                    self.remember(True, f"heard: {clip(text, 300)}")
+                                     "before": [], "played": args.get("played") if args.get("played") in HEARD else None}
                     self.cv.notify_all()
                 # asked: the order was dropped for these words and they went on as a question, so the page may still add to them
                 return {"a": a, **({"sent": False, **({"asked": True} if self.question else {})} if order else {})}
@@ -737,9 +724,8 @@ class Talk:
         return {"a": a, "sent": self.send(order, a, talk)}
 
     def send(self, order, a, talk):
-        """The order to its receiver: one the human has said yes to, or (`passed`) one to their assistant, which waits for no yes.
-        True once coteam has taken it."""
-        key, why, turn, passed = "sent", "", None, order.get("passed")
+        """The order to a team's lead or a member, which the human has said yes to. True once coteam has taken it."""
+        key, why, turn = "sent", "", None
         with self.cv:
             self.sending += 1  # the lead's answer can be in the feed before coteam has replied, and its team not yet in `handed`
         try:
@@ -750,17 +736,11 @@ class Talk:
             # along to /api/say and checked there under the roster lock would close it
             who = team and find(team, order["member"])
             if not who or who.get("session") != order["session"]:
-                key = order["team"] == ASSISTANT and no_assistant(overview) or ("gone" if order["member"] == "lead" else "gone_member")
+                key = "gone" if order["member"] == "lead" else "gone_member"
             else:
                 self.mark_feed(talk)
-                # plugin.json's turn note tells the assistant this wasn't read back; what was heard goes with it, as data
-                mark = {"plugins": {"talk": {"order": "unread"}},
-                        "said": [*order["said"], f"the message above was worded from these words, as heard: {clip(order['heard'], TEXT_MAX)}"]} if passed else {}
                 topic = {"topic": order["topic"], "fixed": True} if order["topic"] else {}  # fixed: the member doesn't file it elsewhere
-                if passed and talk != self.id:  # closed or opened anew meanwhile: as a look, it isn't sent
-                    key = "not"
-                else:
-                    turn = self.api("/api/say", {"team": order["team"], "name": order["member"], "text": order["text"], "via": "talk", **topic, **mark}).get("turn")  # no word more than the order's
+                turn = self.api("/api/say", {"team": order["team"], "name": order["member"], "text": order["text"], "via": "talk", **topic}).get("turn")  # no word more than the order's
         except Exception as e:  # whatever it was: `sending` must come down, or no result is ever told
             key, why = "fail", str(e)
         with self.cv:
@@ -771,15 +751,7 @@ class Talk:
                         self.handed.add(order["team"])
                     elif turn:
                         self.ordered.add((order["team"], order["member"], turn))
-                    self.remember(False, f"order sent to {to_whom(order)}: {clip(order['text'], ORDER_MAX)}")
-                    if passed:  # for the panel: the words that went
-                        self.a += 1
-                        self.told.append({"a": self.a, "result": True, "passed": order["shown"]})
-                else:
-                    if passed:  # its sentence is long said, and a newer question must not drop this
-                        self.tell_look(order["team_name"], key, why=why)
-            if not passed:
-                self.answer(a, talk, key, why=why)
+            self.answer(a, talk, key, why=why)
             self.cv.notify_all()
         return key == "sent"
 
@@ -811,9 +783,10 @@ class Talk:
         try:
             self.mark_feed(talk)
             if talk == self.id:  # closed or opened anew meanwhile: nobody would follow the look, so it isn't sent
-                # plugin.json's turn note asks for the answer's spoken sentences; with no "order" in it, it says nothing of a yes
-                turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk", "look": True,
-                                             "plugins": {"talk": {}}, "said": job["before"]})["turn"]
+                # the phrase as heard, as if typed: plugin.json's turn note adds whether the last answer was heard to its end
+                turn = self.api("/api/say", {"team": ASSISTANT, "name": "lead", "text": job["heard"], "via": "talk",
+                                             "plugins": {"talk": {"heard": job["played"]} if job["played"] else {}},
+                                             "said": job["before"]})["turn"]
         except Exception as e:  # as in send(): `sending` must come down
             why = str(e)
         with self.cv:
@@ -829,7 +802,7 @@ class Talk:
             self.cv.notify_all()
 
     def tell_look(self, name, key, **words):
-        """What is to be said of a look, or of an order to the assistant, after its answer was given: a result of its own, so no newer
+        """What is to be said of a look after its answer was given: a result of its own, so no newer
         question drops it. Under cv."""
         self.a += 1
         tag = {"a": self.a, "result": True, "look": True, "team": ASSISTANT, "team_name": name}
@@ -849,12 +822,9 @@ class Talk:
             job = self.pending
             if not self.over(args) and job and job["given"]:  # the page asks again: nothing more was added to the phrase
                 self.pending = None
-                if "order" in job:
-                    threading.Thread(target=self.send, args=(job["order"], job["a"], job["talk"]), daemon=True).start()
-                else:
-                    self.sending += 1  # as for an order: the answer can be in the feed before its turn id is here
-                    self.posting += 1
-                    threading.Thread(target=self.post_look, args=(job,), daemon=True).start()
+                self.sending += 1  # as for an order: the answer can be in the feed before its turn id is here
+                self.posting += 1
+                threading.Thread(target=self.post_look, args=(job,), daemon=True).start()
         while True:
             with self.cv:
                 if over := self.over(args):
@@ -1174,7 +1144,7 @@ class Talk:
             else:
                 overview = self.api("/api/overview")
                 opened = self.opened(overview, job["open"])
-                if opened:  # for the assistant too, with a look or an order
+                if opened:  # for the assistant too, with what is passed on to it
                     job["before"] = [*job["before"], opened["line"]]
                 content += [t.status(status_of(overview, job["focus"])), "" if no_assistant(overview) else self.news_of(t, job["heard"]),
                             *([f"<open>\n{opened['data']}\n</open>"] if opened else []), f"<heard>{clip(job['heard'], TEXT_MAX)}</heard>"]
@@ -1185,7 +1155,7 @@ class Talk:
             with self.cv:
                 if current() and not result:
                     if "<order" in text:
-                        self.order_from(job, text, overview, opened)
+                        look = self.order_from(job, text, overview, opened)
                     else:  # never together with an order
                         look = bool(LOOK.search(text))
             if look:
@@ -1200,18 +1170,17 @@ class Talk:
         put({"end": True})
 
     def order_from(self, job, text, overview, opened):
-        """An order tag in the answer to what the human said: refused aloud; else one to the assistant is said and goes, and any
-        other is read back and kept for their yes. Under cv."""
+        """An order tag in the answer to what the human said: refused aloud, or read back and kept for their yes. One to the assistant
+        isn't an order: it is the phrase as heard, passed on as a look is (True). Under cv."""
         m = TAG.search(text)
         team_id, member = (m[1], m[2] or "lead") if m else (None, "lead")
         team = live(overview).get(team_id)
         here = bool(opened) and (team_id, member) == (opened["team"], opened["member"])
-        none = team_id == ASSISTANT and no_assistant(overview)
         words = "".join(c for c in " ".join(m[3].split()) if unicodedata.category(c)[0] != "C") if m else ""  # nothing unheard
         if text.count("<order") > 1:
             key = "one"
-        elif none:
-            key = none  # not "say it again": there is no one to say it to
+        elif (team_id, member) == (ASSISTANT, "lead"):  # `look` says why when there is none
+            return True
         elif not team or member != "lead" and not here or not words or len(words) > ORDER_MAX or words.startswith("/") or "<" in words:  # "/x" would run as a command
             key = "bad"
         else:
@@ -1219,7 +1188,7 @@ class Talk:
             name = str(who.get("display") or member)
             order = {"id": secrets.token_hex(4), "team": team_id, "team_name": str(team.get("name") or team_id), "member": member,
                           "text": words, "heard": job["heard"], "lang": self.lang, "until": None, "session": who.get("session"),
-                          "topic": opened["topic"] if here else None, "said": job["before"]}
+                          "topic": opened["topic"] if here else None}
             topic = " ".join(str(opened["topic_name"]).split()) if here and opened["topic"] else ""
             end = "" if words[-1] in ".!?…" else "."
             shown = {k: order[k] for k in ("id", "team", "team_name", "text", "heard")}
@@ -1228,16 +1197,13 @@ class Talk:
             if topic:
                 shown["topic_name"] = topic
             said = {"words": words + end, "topic": SAY[self.lang]["topic"].format(topic) if topic else ""}
-            if (team_id, member) == (ASSISTANT, "lead"):  # their own assistant: no read-back and no yes, it goes as a look does
-                self.answer(job["a"], job["talk"], "passing", end=False, **said)
-                self.pending = {**job, "item": self.out[-1], "given": False, "order": {**order, "shown": shown, "passed": True}}
-                return
             read = SAY[self.lang]["read_member" if member != "lead" else "read"].format(team=order["team_name"], member=name, **said)
             self.order = {**order, "shown": shown, "read_say": read}
             self.out.append({"a": job["a"], "say": read, "order": shown})
             self.cv.notify_all()
-            return
+            return False
         self.answer(job["a"], job["talk"], key, end=False)
+        return False
 
     # the socket
 

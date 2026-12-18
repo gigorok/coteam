@@ -11,14 +11,16 @@
   in that team), which also counts as the human for starting a sandboxed target.
 - Asked for a new team it shows the name, folder and the text for the new lead, and on a yes runs `coteam new-team` and
   sends that text. It needs the team sandbox off (to create a team too).
-- It asks before it sends; a message with Talk's turn note (`plugins/talk/plugin.json`; the rules quote its first
-  sentence, a test holds them together) it is told may be misheard (what was heard comes with it, whole, and wins over
-  the wording: where they differ in meaning or it looks cut off, it asks): its own work at once, an answer to what was
-  asked goes on, a new order to a team or a new team still waits for a yes.
-- In the assistant's team only, a copy of Talk's mark (`[coteam: sent by Talk`, any case and spacing) in someone's words
-  (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as `(quoted coteam:`
-  (`unmark`, turns.py); the log keeps it as typed, and every other text goes through untouched.
-- Look only: `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
+- It asks before it sends; a message with Talk's turn note (`plugins/talk/plugin.json`; the rules quote its first words
+  `[coteam: said aloud in Talk,`, a test holds them together) it is told may be misheard (where the words don't fit or look
+  cut off, it asks): its own work at once; a new order to a team or a new team it says (team and text) and waits for the human's yes,
+  an ordinary phrase to it; a spoken yes counts only if the note says its last answer was played to its end (`played`, below), else it
+  asks again; their answer to what a team asked goes on.
+- In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
+  and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
+  `(quoted coteam:` (`unmark`, turns.py): the note carries the heard-to-its-end fact a yes rests on, so a copy must not be believed;
+  the log keeps it as typed, and every other text goes through untouched.
+- Look only (Talk no longer uses it: its phrases go to the assistant as typed ones do; kept for other callers): `/api/say {look: true}` (the personal assistant's lead only, no slash command; `look` on the queue line)
   makes the turn add `LOOK_NOTE` to the prompt and set `COTEAM_LOOK=1` (empty otherwise), with which `coteam` refuses
   every command but `ls`, `teams`, `usage`, `templates`, `schedule ls` and a `settings` that sets nothing: an
   allow-list, so a new command is refused until added there.
@@ -26,10 +28,10 @@
   get around it.
 - Its name and character are its team's `name` and `character` settings. The character goes last in its lead's
   `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`).
-- The talker is told of it as `personal assistant "<name>" (order team id=assistant)` (`asst_head`; names between quotes go through `quoted`, which escapes quotes and backslashes), in the status and
+- The talker is told of it as `personal assistant "<name>"` (`asst_head`; names between quotes go through `quoted`, which escapes quotes and backslashes), in the status and
   in `<open>` for its own chat, not as a team; its lead's status line leaves out `lead "lead"`, and the line the assistant
-  reads of the chat on the screen is `open on the screen: your own chat`. The id stays where an order needs it:
-  `<order team="assistant">`. Its other members, if it has any, and every team are shown as before.
+  reads of the chat on the screen is `open on the screen: your own chat`. Nothing is ordered from it: what is for it is a `<look/>`
+  (an `<order team="assistant">` is taken as one). Its other members, if it has any, and every team are shown as before.
 
 ## Talk: the page
 
@@ -78,8 +80,9 @@
 
 ## Looks
 
-- A look (`<look/>`, no words of the model's; only from an answer to what was heard, never beside an order) posts the
-  phrase as heard to the assistant's lead with no yes, `look: true`, at most `LOOKS` (3) out at once, and only once the
+- One path to the assistant: whatever is for it (a question, a look, a request) is a look (`<look/>`, no words of the model's; only
+  from an answer to what was heard, never beside an order) and posts the phrase as heard to the assistant's lead with no yes, as a
+  typed message (no `look: true`, no look-only turn), with `plugins: {talk: {heard: <played>}}`, at most `LOOKS` (3) out at once, and only once the
   phrase has settled: its "Let me look" (or busy) sentence goes out first and the page's following `next` posts it from
   a thread of its own (a newer `say` or `order`, `open` or `close` drops it unposted; a failed post is told as a look's
   result); `poll` makes one result per (team, turn).
@@ -91,10 +94,7 @@
 
 ## Orders
 
-- An order to the assistant's lead (`order_from`) has no read-back and no yes: it is said ("Passing to your assistant:
-  …") and held in `pending` as a look is, then `send`s it from the following `next`, and `next` gives a `passed` item
-  (the panel's record of the words) once coteam took it; only instructions keep its words to what was said.
-- Every other order: only from an answer to what was heard, read back, and sent (`/api/say`, `via: "talk"`, the
+- An order (to a team's lead or a member): only from an answer to what was heard, read back, and sent (`/api/say`, `via: "talk"`, the
   confirmed words alone, to the same receiver `session` as at the read-back, compared just before posting: it can still
   change before `/api/say` queues the order, an accepted shortcut in `server.py`) only on a whole phrase of `YES` words
   and `FILLERS` with a yes word among them (`says`) that names that order, or the button; keep it so.
@@ -107,9 +107,8 @@
 - What no one team's lead owns is ordered from the assistant (team `assistant`): Talk doesn't start without it: `open`
   replies `{"no_assistant": <SHUT's line>}`, no `talk`, no model. The lines for a turned-off one (`archived` in `SAY`, `SHUT` and
   `NO_ASSISTANT`) say to turn it on in Settings > Assistant; their keys, and Telegram's, which match coteam's `is archived`, are unchanged.
-- For one that goes away during a Talk, `status_of` says so and code refuses an order or look to it with what to press
-  (not "say it again"), and only its order carries `plugins: {talk: {order: "unread"}}`, so the manifest's turn note
-  tells it the words weren't read back, and the phrase as heard goes last in its `said`.
+- For one that goes away during a Talk, `status_of` says so and code refuses a look to it with what to press
+  (not "say it again").
 
 ## Memory
 
@@ -158,15 +157,20 @@
 - A deletion revision: `talk_delete` bumps a number in the run folder (`.run-assistant/lead.talkdel`) when it took lines out; `GET
   /api/log/lead?team=assistant` returns it as `deleted`, and `/api/members` as `deleted` on the lead. Blanking changes no line count, so
   a window that sees `deleted` change reads the log again.
-- Memory, both ways and never the other's replies: an order to the assistant and a look carry `said`
-  (`Talk.talked`: the last `SAID` phrases heard before it and the orders sent between them), which `/api/say` keeps for
-  the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin
-  notes (prompt only, unmarked, never logged).
+- Memory, both ways and never the other's replies: the phrase goes with no `said` lines of the earlier phrases (the `talk` entries
+  above are the memory now); a look carries `said` only for `open on the screen: …` (`Talk.opened`), which `/api/say` keeps for the
+  assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin notes (prompt
+  only, unmarked, never logged).
 
 ## One voice
 
-- One voice: both ask for the turn part (`plugins: {talk: {}}` for a look, `{order: "unread"}` for an order to the
-  assistant: only the latter gets "sent by Talk"), its `cut` `spoken`; where every answer of the assistant's turn has a
+- One voice: the phrase asks for the turn part (`plugins: {talk: {heard: end|cut|none}}`; `{}` where the page sent no valid word), its
+  `cut` `spoken`; the manifest's `heard` field has a fixed text for each word (said aloud in Talk, may be misheard, and its last answer
+  played to its end / cut short / not played): code adds it, not the model. The page measures it: `played(s)` in `page.mjs` from `s.last`,
+  the sentences it was told of the assistant's last answer (a result with `look` or `team: "assistant"`, not a member's) against the ones
+  `speak()`'s promise resolved true (all of them, and the answer's `end` seen: `end`; some, or an answer unfinished or cut: `cut`; none or
+  no answer: `none`), sent as `played` in each `say` call; `Talk.say` keeps it in the question's job and `post_look` forwards it. Where
+  every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
   retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.
 - Tests use the `--input-format` branch of `fake_claude.py`, which logs each message to `FAKE_CALLS.talk` (`opening: true` for the record's, which isn't counted as a turn) and answers `ok` to it; with `FAKE_DEAF` set it reads nothing at all.
