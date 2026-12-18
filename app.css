@@ -872,7 +872,7 @@
   .mcp-list label.check small::before { content: "· "; } .mcp:not(:has(input[type=radio][value=only]:checked)) :is(.mcp-list, .mcp-add) { display: none; }
   form.grid label small, form.grid .field small { font-size: 13px; font-weight: 400; color: var(--muted); }
   /* folded settings groups: a card per group, its summary line hidden on a phone */
-  #tab-settings { display: grid; gap: 16px; }
+  :is(#tab-settings, #asst-form > .grid) { display: grid; gap: 16px; }
   .dzone { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding: 14px 18px; border: 1px solid var(--block); border-radius: 10px; background: var(--panel); }
   .dzone h2 { margin: 0; color: var(--block); } .dzone p { margin: 4px 0 0; font-size: 13px; }
   .dzone button { flex: none; }
