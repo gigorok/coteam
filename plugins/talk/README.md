@@ -70,7 +70,7 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   turn, `look` of `/api/say`, is no longer used by Talk).
 - What goes to the assistant always carries a note for it, added by coteam to the message itself (so it is there even if you switch
   Talk off before the assistant gets to it): said aloud in Talk (or dictated) and passed on as heard, so it may be misheard: where it looks wrong,
-  unclear or cut off, it asks before acting. It acts on the rest as on a typed message, at once, **also for a task to a team, with no yes
+  unclear or cut off, it asks before acting. It acts on the rest as on a typed message, at once, **also for a task to a team or a new team, with no yes
   asked first**. A copy of the note's start in what you say is defanged (`unmark`, see `docs/dev/talk.md`).
 - **What the assistant is told of the talk:** before each of its turns (typed, Telegram, an automation or Talk), what was said in Talk since
   its last one (up to 6,000 characters, the newest), as "heard" and "answered" lines apart from your message: data that orders and confirms

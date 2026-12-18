@@ -335,10 +335,10 @@ On Linux and WSL2, see also [Platforms](#platforms).
 
 Your personal assistant is one chat to talk over ideas, plans and priorities across all your teams. It is stored as a
 team with the id `assistant` and shown as one member, above your teams. It reads the other teams' status and logs, and can pass a task or question to another team's lead as
-you, after showing you the text and getting your yes (your answer to a team's "Needs you" that reached your phone through
-[Telegram](plugins/telegram/README.md) it passes on without asking again). Ask it for a new team and it creates it at once and tells you the name, the folder and
+you, at once, typed or spoken, and then tells you which team got what (your answer to a team's "Needs you", also one that reached your phone through
+[Telegram](plugins/telegram/README.md), goes to that team the same way); it asks first where what you ask is unclear, looks wrong or cut off, or would be costly to undo. Ask it for a new team and it creates it at once and tells you the name, the folder and
 what it told the new lead (what to hire and what the work is); it asks first only for what it can't find out (the project's folder). It gets no members
-of its own (`coteam` refuses to hire in it, though ones it already had stay; no template is made of it) and is told not to write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it as you said it, with no read-back and with the chat you have open, marked as possibly misheard: it acts on it as on a typed message, at once (its own work, and a task for a team), and asks first where what it heard looks wrong, unclear or cut off, or would be costly to undo; it creates a team the same way, with no yes first.
+of its own (`coteam` refuses to hire in it, though ones it already had stay; no template is made of it) and is told not to write code itself. What you say to it through [Talk](plugins/talk/README.md) reaches it as you said it, with no read-back and with the chat you have open, marked as possibly misheard: it acts on it as on a typed message, and asks first where the words look wrong or cut off.
 
 - Set it up with Set up assistant above Teams in the tree, or `./coteam new-team assistant`. It then has its own row
   there, and in its chat Pip, the pet in the header, shows what all your teams are doing. It is in no list of live teams.
