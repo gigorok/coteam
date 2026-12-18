@@ -217,7 +217,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 | `on(event, fn)` | the events below |
 | `call(name, args, signal)`, `feed(after)` | its own program (JSON, or a Blob for audio) and its own feed |
 | `settings`, `found` | saved values, and which files are there |
-| `chat()`, `members()` | the open chat: team, member, topic, in view, busy or queued, as of which members list; names, a hint for Whisper |
+| `chat()`, `members()` | the open chat: team, member, topic, in view; names, a hint for Whisper |
 | `assistant()` | the personal assistant's name ("Assistant" unless renamed) |
 | `text()`, `text(v)`, `submit()` | the message box and the form's own submit |
 | `get(id)` | what another plugin returned, or undefined (rules above) |
@@ -225,7 +225,7 @@ and starts each as soon as its file is there. So a slow or stuck one holds up no
 | Event | When |
 |---|---|
 | `send` | before a message is posted; the returned object goes along as this plugin's fields (`/api/say` gets `plugins: {<id>: {...}}`, nothing when none returned any). The handler is synchronous (a promise is junk), and what it returns passes a JSON round trip and must be a plain object. It gets `{by, team, member, topic, fixed, text}`; `by` is `form`, `choice`, `palette` or `compact` |
-| `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed, and `at`: the members list number as of the moment the post ended, so `chat().at > sent.at` means a list asked for after it (one already in flight when it ended doesn't count). A send that fails before it is posted (files over 25 MB, an unreadable file) gives `sent` with `ok: false` and no `send` before it |
+| `sent` | it was posted, or failed: the same object with `ok`, `error` when it failed. A send that fails before it is posted (files over 25 MB, an unreadable file) gives `sent` with `ok: false` and no `send` before it |
 | `leave` | another chat, topic, reply target or page; the composer closed (fires beside the `unmic()` calls of the draft swap, `setReply` and leaving the chat page, and once when the composer goes from open to closed: a closed topic or a fired member; one event for the several calls of a switch, none when the composer was not open, not on each redraw) |
 | `typed`, `members` | the human typed in the box; a new members list was drawn (no argument: ask `chat()`) |
 | `tick`, `settings` | every 3 s, also while the page is hidden; this plugin's settings were saved |

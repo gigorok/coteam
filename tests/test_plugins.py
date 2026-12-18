@@ -680,7 +680,7 @@ class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; th
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat()); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
 const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
 const document = { head: new N("head"), hidden: false }, location = { search: "", pathname: "/", hash: "" };
-let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memAt = 3, members = [{ name: "lead", display: "Lead", busy: true, queued: 2 }];
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", members = [{ name: "lead", display: "Lead", busy: true, queued: 2 }];
 const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 const FILES = {}, MODS = {}, LIST = [], urls = [], sayBodies = [], AUD = [];  // what the server has, per plugin id
 const fetch = async (url, o) => {
@@ -780,7 +780,7 @@ const out = {};
         self.assertEqual(out["again"][1], 1)
         self.assertEqual(out["css"], ["started", 1])
         self.assertEqual(out["switchFail"], ["no save", "started"])
-        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True, "busy": True, "queued": 2, "at": 3})
+        self.assertEqual(out["coteam"][0], {"team": "t", "member": "lead", "topic": "", "shown": True})
         self.assertEqual(out["coteam"][1:], [["Lead"], True, "v", True])
         self.assertEqual(out["bad"], ['no place called "nowhere"', 'no event called "nothing"', 'no event called "tick"'])
         self.assertEqual(out["call"], [{"got": {"a": 1}}, "BLOB", "nope", 3])
@@ -816,7 +816,7 @@ class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; th
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat()); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
 const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
 const document = { head: new N("head"), hidden: false }, location = { search: "", pathname: "/", hash: "" };
-let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memAt = 0, members = [];
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", members = [];
 const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 const LIST = [], LOG = []; let hold = null, unhandled = 0, imp = null;
 process.on("unhandledRejection", () => unhandled++);
@@ -902,7 +902,7 @@ class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; th
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat()); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
 const els = {}, $ = id => els[id] ||= Object.assign(new N("div"), { textContent: "", value: "" });
 const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: "", pathname: "/", hash: "" };
-let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [];
+let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", members = [];
 const listed = () => true, fit = () => {}, guard = f => f, poll = f => f;
 let srv = "/tmp/a", held = null, fail = false; const posts = [];
 const gate = () => { let go; const p = new Promise(r => go = r); return { p, go }; };
@@ -949,7 +949,7 @@ const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const els = {}, $ = id => id in els ? els[id] : (els[id] = Object.assign(new N("div"), { textContent: "", value: "" }));
 const on = {}, addEventListener = (type, f) => on[type] = f;
 const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
-let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", memAt = 0, members = [];
+let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", members = [];
 const listed = () => true, fit = () => {};
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
 const poll = fn => async () => { try { await fn(); } catch (e) { $("err").textContent = e.message; } };
@@ -1054,7 +1054,7 @@ const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...ki
 const els = {}, $ = id => els["v-plugins"]?.all(n => n.props.id === id)[0] || (els[id] ||= new N("div"));
 const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
 const addEventListener = () => {};
-let team = "t", current = "lead", topic = "", view = "plugins", tab = "chat", memAt = 0, members = [];
+let team = "t", current = "lead", topic = "", view = "plugins", tab = "chat", members = [];
 const listed = () => true, fit = () => {}, guard = fn => fn, poll = fn => fn, time = ts => "T(" + ts + ")";
 const plugin = (id, extra) => ({ id, name: "N-" + id, about: "does " + id, shipped: false, path: "/p/" + id, parts: ["page"], on: false, error: null, note: null, settings: [], ...extra });
 const file = (value, found) => [{ key: "k", label: "K", type: "file", value, found }];

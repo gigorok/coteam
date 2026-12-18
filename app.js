@@ -707,10 +707,7 @@ function plugApi(rec) {
     },
     feed: after => api(`/api/plugin-feed?id=${encodeURIComponent(rec.id)}${after == null ? "" : `&after=${encodeURIComponent(after)}`}`, null, null),  // {next, items}, as /api/spoken
     settings: rec.settings, found: rec.found,
-    chat() {  // the open chat; `at`: the members list (members()) these figures come from
-      const m = members.find(x => x.name === current);
-      return { team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden, busy: !!m?.busy, queued: m?.queued || 0, at: memAt };
-    },
+    chat: () => ({ team, member: current, topic, shown: view === "team" && tab === "chat" && !document.hidden }),  // the open chat
     members: () => members.filter(listed).map(m => m.display),
     assistant: () => asstName(),  // the personal assistant's name
     text(v) { if (v === undefined) return $("msg").value; $("msg").value = String(v); fit(); },

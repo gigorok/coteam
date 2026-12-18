@@ -1,11 +1,11 @@
 // ---------- chat tab ----------
 // Before you change this, read docs/dev/chat.md and docs/dev/topics.md.
-let memSeq = 0, memAt = 0;  // memAt: the request the list in members came from
+let memSeq = 0;
 async function loadMembers() {
   if (view !== "team" || !team) return;
   const t = team, n = ++memSeq, list = await api("/api/members");
   if (t !== team || n !== memSeq) return;  // switched team, or a newer load started meanwhile  // the team was switched while this was loading
-  members = list; memAt = n;
+  members = list;
   if (wantMember && members.some(m => m.name === wantMember)) { select(wantMember); wantMember = null; }
   if (!members.some(m => m.name === current)) select(members.find(listed)?.name ?? null);
   const ot = teamOf(team), live = ot?.members.some(m => m.state === "working") || members.some(m => m.busy || m.background?.length);

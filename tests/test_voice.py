@@ -1063,7 +1063,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: { la
 } } } });
 // the page's globals the loader and its `coteam` object read
 const $ = id => els[id] ||= Object.assign(new N("div"), id === "say" ? { requestSubmit: () => formSubmit() } : {});
-let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memSeq = 0, memAt = 0, members = [];
+let team = "t", current = "lead", topic = "", view = "team", tab = "chat", memSeq = 0, members = [];
 const listed = () => true, fit = () => {}, errs = [];
 const guard = f => async (...a) => { try { await f(...a); } catch (e) { errs.push(e.message); } }, poll = f => async () => { try { await f(); } catch (e) { errs.push(e.message); } };
 const location = { search: "", pathname: "/", hash: "" };
@@ -1112,7 +1112,7 @@ async function fresh({ order = [SS, VI], on = [SS, VI], recog = true, speech = t
   Object.assign(SRV, { list: order.map(id => ({ id, name: id, about: "", path: "/p/" + id, parts: ["page"], on: on.includes(id),
     settings: id === VI ? [{ key: "bin", value: "", found: false }, { key: "model", value: "", found: false }] : [] })),
     feed: [], says: [], sayFail: false, feedFail: 0, feedReads: [], requests: [] });
-  members = [{ name: "lead", display: "Lead", busy: false, queued: 0 }]; current = "lead"; memSeq = memAt = 1; errs.length = 0;
+  members = [{ name: "lead", display: "Lead", busy: false, queued: 0 }]; current = "lead"; memSeq = 1; errs.length = 0;
   await plugLoad(); await flush();
 }
 const byId = id => $("plug-composer").find(n => n.props.id === id), mic = () => byId("micbtn");

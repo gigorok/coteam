@@ -45,13 +45,13 @@ let posted = 0; const emitted = [], out = [];
 plugEmit = (ev, info) => { if (ev === "sent") emitted.push([ev, info]); };
 sendTo = async () => { posted++; }; loadLog = () => {}; loadMembers = () => {};
 window.FileReader = class { readAsDataURL(f) { Promise.resolve().then(() => { if (f.bad) { this.error = new Error("unreadable"); this.onerror(); } else { this.result = "data:x,eA=="; this.onload(); } }); } };
-team = "t"; current = "lead"; memSeq = 7; swapDraft("t/lead"); $("msg").value = "  hello ";
+team = "t"; current = "lead"; swapDraft("t/lead"); $("msg").value = "  hello ";
 for (const file of [{ name: "big", size: 26 * 2 ** 20 }, { name: "a", size: 1, bad: true }, { name: "a", size: 1 }]) {
   pending = [file];
   try { await sendMessage(); out.push("ok"); } catch (e) { out.push(e.message); }
 }
 return [out, emitted, posted];""")
-        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False, "at": 7}
+        info = {"by": "form", "team": "t", "member": "lead", "topic": "", "fixed": False, "text": "hello", "ok": False}
         self.assertEqual(out, ["files are over 25 MB", "unreadable", "ok"])
         self.assertEqual(emitted, [["sent", {**info, "error": "files are over 25 MB"}], ["sent", {**info, "error": "unreadable"}]])  # the posted one is sendTo's business
         self.assertEqual(posted, 1)
@@ -975,17 +975,6 @@ composerCheck(); view = "settings"; plugLeave(); composerCheck(); composerCheck(
 view = "team"; composerCheck(); view = "settings"; composerCheck(); composerCheck(); out.push(left);  // the chat is drawn under another view and closes: once
 return out;""")
         self.assertEqual(out, [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7])  # after each run of draws
-
-    def test_page_sent_event_says_which_members_list_it_ended_after(self):
-        # `sent` carries `at`: memSeq when the post ended, so a plugin tells a members list asked for before the post (chat().at) from a later one
-        out = self.page("""
-let fail = false; const events = [];
-plugEmit = (n, o) => events.push([n, o.at, o.ok]);
-fake.answer = () => { memSeq = 9; if (fail) throw new Error("no"); return {}; };  // a members list was asked for while the post was out
-memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t");
-fail = true; memSeq = 5; await postSay("form", { name: "a", text: "x" }, "t").catch(() => {});
-return events;""")
-        self.assertEqual(out, [["sent", 9, True], ["sent", 9, False]])
 
     def test_page_images_open_in_a_viewer_dialog(self):
         # checked in headless Chrome: tall, wide, tiny and broken images, Esc, click outside, Close, focus return,
