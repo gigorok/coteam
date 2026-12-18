@@ -14,7 +14,7 @@
 - It asks before it sends; a message with Talk's turn note (`plugins/talk/plugin.json`; the rules quote its first words
   `[coteam: said aloud in Talk,`, a test holds them together) it is told may be misheard (where the words don't fit or look
   cut off, it asks): its own work at once; a new order to a team or a new team it says (team and text) and waits for the human's yes,
-  an ordinary phrase to it; a spoken yes counts only if the note says its last answer was played to its end (`played`, below), else it
+  an ordinary phrase to it; a spoken yes counts only if the note says its latest answer was heard to its end (One voice, below), else it
   asks again; their answer to what a team asked goes on.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
@@ -82,7 +82,7 @@
 
 - One path to the assistant: whatever is for it (a question, a look, a request) is a look (`<look/>`, no words of the model's; only
   from an answer to what was heard, never beside an order) and posts the phrase as heard to the assistant's lead with no yes, as a
-  typed message (no `look: true`, no look-only turn), with `plugins: {talk: {heard: <played>}}`, at most `LOOKS` (3) out at once, and only once the
+  typed message (no `look: true`, no look-only turn), with `plugins: {talk: {heard: <answer id>}}` (or `{}`), at most `LOOKS` (3) out at once, and only once the
   phrase has settled: its "Let me look" (or busy) sentence goes out first and the page's following `next` posts it from
   a thread of its own (a newer `say` or `order`, `open` or `close` drops it unposted; a failed post is told as a look's
   result); `poll` makes one result per (team, turn).
@@ -164,13 +164,20 @@
 
 ## One voice
 
-- One voice: the phrase asks for the turn part (`plugins: {talk: {heard: end|cut|none}}`; `{}` where the page sent no valid word), its
-  `cut` `spoken`; the manifest's `heard` field has a fixed text for each word (said aloud in Talk, may be misheard, and its last answer
-  played to its end / cut short / not played): code adds it, not the model. The page measures it: `played(s)` in `page.mjs` from `s.last`,
-  the sentences it was told of the assistant's last answer (a result with `look` or `team: "assistant"`, not a member's) against the ones
-  `speak()`'s promise resolved true (all of them, and the answer's `end` seen: `end`; some, or an answer unfinished or cut: `cut`; none or
-  no answer: `none`), sent as `played` in each `say` call; `Talk.say` keeps it in the question's job and `post_look` forwards it. Where
-  every answer of the assistant's turn has a
+- One voice: the phrase asks for the turn part, its `cut` `spoken`, and always gets the `heard` field's text: the rule, as code applies
+  it: a spoken phrase is "heard to its end" only if, as its speech began, the assistant's own spoken sentences for one answer (not a retelling, a fallback line or anything else said after them) had all played to the end and that answer had ended, and that answer is still the assistant's latest answer to the human in its log as the phrase's turn begins.
+  - coteam: each answer gets an id as its result mark is logged (`on_done`: `answer`, 12 hex, on the `result` entry and the feed's
+    `answer` item); `latest_answer(name)` reads the last `result` mark to `you` (in the last `TALK_READ`); a field text keyed
+    `=answer` (`turn_note`) is used only where the word given is that id, so `heard`'s `=answer` text says "heard to its end", and its
+    `""` text (no word, an unknown one, an older answer's) says said aloud and not heard. Checked as `build_prompt` runs: after every
+    earlier turn wrote its mark, so a newer answer (typed, Telegram, an automation) undoes it.
+  - Talk's program: `poll` keeps the feed item's `answer` (the last of the turn's) on a job only where it is spoken as written
+    (`words`), and `turn` tags those items and their `end` with it; a retelling, `tell_look`'s lines and Talk's own sentences carry none.
+    `say` takes the page's `answer` (`heard_answer`: 12 hex, else none) into the job; `post_look` sends it as `heard`.
+  - The page (`page.mjs`): `take` keeps `s.last` (`{id, n, ok, bad, ended}`) for items with `answer`, and any other spoken item sets it to
+    null; `speak()`'s promise counts `ok`/`bad`; `spoke()` takes `heardAnswer(s)` into the recording as speech begins (`r.heard`; a
+    recording with no speech start has none), and the phrase's first part's goes with `say` as `answer`.
+- Where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
   retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.
 - Tests use the `--input-format` branch of `fake_claude.py`, which logs each message to `FAKE_CALLS.talk` (`opening: true` for the record's, which isn't counted as a turn) and answers `ok` to it; with `FAKE_DEAF` set it reads nothing at all.

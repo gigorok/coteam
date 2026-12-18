@@ -91,13 +91,15 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   turn, `look` of `/api/say`, is no longer used by Talk).
 - A team's lead or member gets exactly the words read back, marked as sent by Talk (`via`), not what was heard. An order whose lead or member is a new one by
   then (archived and restored, or made anew under the same id) is not sent.
-- What goes to the assistant carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): said aloud in Talk and
-  passed on as heard, so it may be misheard (it asks before acting where the words don't fit or look cut off), and **whether its last answer
-  was played to you to its end, cut short, or not played**. A spoken yes counts only to an answer played to its end. **Code, not the model,
-  says which**: the page counts the sentences of the assistant's last answer it was told (a look's result, or a turn's) and the ones its voice
-  finished, and sends `played` with each `say`: `end` (all finished, and the answer ended), `cut` (some finished; or one was cut, or more may
-  still come), `none` (nothing finished, or no answer yet, or no voice). The plugin's note has a fixed text for each; a copy of a note's
-  start in what you say is defanged (`unmark`, see `docs/dev/talk.md`).
+- What goes to the assistant always carries a note for it, in what it reads and not in the chat (`plugin.json`'s `turn`): said aloud in
+  Talk and passed on as heard, so it may be misheard (it asks before acting where the words don't fit or look cut off), and **whether you
+  heard its latest answer to its end just before**. A spoken yes counts only then. **Code, not the model, says which.** The phrase was
+  heard to its end only if, as your speech began, the assistant's own spoken sentences of one answer (not a retelling, a fallback line
+  such as "no answer", or anything Talk said after them) had all been played to their end and that answer had ended; and only if that
+  answer is still the assistant's latest one in its chat when the phrase's turn begins (a newer one, typed, from Telegram, or a question
+  still being read as you began, undoes it). The page sends that answer's id (coteam's, see `answer` below), the program passes it on,
+  and coteam checks it as it builds the prompt; anything else, a missing or unknown id too, is "not heard to its end". A copy of the
+  note's start in what you say is defanged (`unmark`, see `docs/dev/talk.md`).
 - **What the assistant is told of the talk:** before each of its turns (typed, Telegram, an automation or Talk), what was said in Talk since
   its last one (up to 6,000 characters, the newest), as "heard" and "answered" lines apart from your message: data that orders and confirms
   nothing, and no yes. With a phrase for it that was said with a chat open, it also gets which chat that was.
@@ -132,7 +134,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 | Call | Args | Reply |
 |---|---|---|
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
-| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?, "played"?}` | `{"a": n, "sent"?: bool, "kept"?: true, "asked"?: true}` |
+| `say` | `{"talk", "text", "team"?, "member"?, "topic"?, "order"?, "read"?, "answer"?}` | `{"a": n, "sent"?: bool, "kept"?: true, "asked"?: true}` |
 | `order` | `{"talk", "order", "send": bool}` | `{"a": n, "sent": bool}` |
 | `words` | `{"talk", "team"?, "member"?, "topic"?}` | `{"words": "a, b, c"}` |
 | `next` | `{"talk"}` | one item, or `{}` |
@@ -172,8 +174,9 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   unposted one. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
   for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
   result with `"look": true`.
-- **`say`'s `played`**: how much of the assistant's last answer the person heard: `end`, `cut` or `none` (any other value, or none, is no
-  word: the assistant is then told nothing of it). The page works it out, see above; send it with every `say`.
+- **`say`'s `answer`**: the id of the assistant's answer the person had heard to its end as the phrase's speech began (see above), from
+  the `answer` of the items it was spoken with; leave it out otherwise. Items carry `answer` only where they are the assistant's own
+  spoken sentences of that answer (with its `end`), never a retelling or Talk's own lines.
 - **`next`'s extra field `unsaved`**: a sentence, once a talk, when what is said can't be kept in the assistant's chat; show it, nothing else changes.
 - **For the chat (coteam's, not Talk's calls):** the page reads a talk's lines from `GET /api/log/lead?team=assistant`: entries with `kind: "talk"`,
   `from` `"you"` (a phrase as heard) or `"lead"` (Talk's answer; it was handed to the page, which doesn't mean it was heard), `talk` (the talk's id: group the entries that share it; the talk's span is the

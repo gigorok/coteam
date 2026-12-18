@@ -5,6 +5,7 @@ import functools
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -41,14 +42,15 @@ def feed_cut(pid, name, m, msg, text, until=None):
         feed_add(pid, turn_fields(name, m, msg), text, until=until)
 
 
-def feed_event(kind, name, m, msg, text, until=None, summary=""):
-    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block."""
+def feed_event(kind, name, m, msg, text, until=None, summary="", answer=""):
+    """One `answer` or `needs` item to the feed of every plugin that is on and asks for it; `summary` is the answer's cut block,
+    `answer` its id (the log's result mark has it too)."""
     with contextlib.suppress(Exception):  # nothing in a plugin or its feed may fail a turn
         pids = event_plugins(kind)
         if pids:
             fields, until = turn_fields(name, m, msg), until or time.monotonic() + FEED_WAIT  # one wait for all of them
             for pid in pids:
-                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary)
+                feed_add(pid, fields, text[:EVENT_MAX], kind, until, summary, answer)
 
 
 # the lead's `Needs you:` status line, read as the page reads it (needsOf in app.js)
@@ -156,8 +158,10 @@ def build_prompt(name, msg, topic, to):
         here = next((t for t in topics if t["id"] == topic), None)
         prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
                                    where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
+    # a note that depends on the member's latest answer (Talk's "heard to its end") reads it now, after every earlier turn wrote its own
+    latest = latest_answer(name) if any("=answer" in texts for part, _ in asked.values() for texts in part["fields"].values()) else None
     for part, given in asked.values():
-        prompt += turn_note(part, given)
+        prompt += turn_note(part, given, latest)
     if msg.get("look") is True:
         prompt += LOOK_NOTE
     if (name == "lead" and core.TEAM == "assistant" and msg.get("page") is True and msg["from"] == "you" and msg["kind"] == "msg"
@@ -329,13 +333,14 @@ class Turn:
         if error:
             log_quietly(self.name, f"an error before the answer: {error}", **topic_tag(self.topic), **turn_tag(self.msg))
         if text.strip():  # the log alone can't tell a result from what was said on the way: mark it for the dashboard feed
+            answer = secrets.token_hex(6)  # this answer's id, in the mark and the feed item: a turn note can check it is still the latest
             try:
-                self.log(self.name, first_line(text.strip())[:200], "result", to=self.to)
+                self.log(self.name, first_line(text.strip())[:200], "result", to=self.to, answer=answer)
             except (Err, OSError):
                 pass  # a lost feed row must not fail a turn whose answer is already out
             if self.to == "you":
                 # the blocks were found from the end, so the last is the first in the answer
-                feed_event("answer", self.name, self.m, self.msg, text, until, next(reversed(list(own.values())), ""))
+                feed_event("answer", self.name, self.m, self.msg, text, until, next(reversed(list(own.values())), ""), answer)
         self.tell_needs()
 
     def on_error(self, text):

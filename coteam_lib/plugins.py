@@ -215,8 +215,8 @@ def check_manifest(m):
             if not SETTING_KEY.fullmatch(f) or not isinstance(values, dict) or len(values) > 30:
                 raise Err(f"turn.fields.{f[:40]} must be an object of at most 30 texts, named a-z, 0-9 and _")
             turn["fields"][f] = {}
-            for v, text in values.items():  # "" and "*" are none and any other word
-                if v not in ("", "*") and not FIELD_VALUE.fullmatch(v):
+            for v, text in values.items():  # "" and "*" are none and any other word; "=answer" the id of the member's latest answer
+                if v not in ("", "*", "=answer") and not FIELD_VALUE.fullmatch(v):
                     raise Err(f"turn.fields.{f}: {v[:40]!r} is not a short word")
                 turn["fields"][f][v] = _text(text, f"turn.fields.{f}", 1000, True)
         if "cut" in t:

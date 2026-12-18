@@ -46,7 +46,7 @@ class PluginsTest(CoteamTest):
         good = {"api": 1, "name": "Good", "about": "does it", "settings": [
             {"key": "model", "label": "Model", "type": "file", "hint": "the file"},
             {"key": "bin", "label": "Program", "type": "program", "default": "python3"}],
-            "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y"}}, "cut": "voice"}}
+            "calls": {"go": {"timeout": 5}}, "turn": {"note": "hi {lang}", "fields": {"lang": {"": "x", "*": "y", "=answer": "z"}}, "cut": "voice"}}
         self.plugin("good", good, server_py="print('{}')", page_mjs="export {}", page_css="a{}")
         self.plugin("css-only", {"api": 1}, page_css="a{}")
         bad = {"bad-api": {"api": 2}, "bool-api": {"api": True}, "no-api": {}, "newer": {"api": 1, "hooks": [], "strings": {}}, "newer-event": {"api": 1, "events": ["answer", "boot"]}, "bad-events": {"api": 1, "events": "answer"},
@@ -56,7 +56,7 @@ class PluginsTest(CoteamTest):
                "rel-path": {"api": 1, "settings": [{"key": "k", "type": "file", "default": "rel/x"}]},
                "dup-key": {"api": 1, "settings": [{"key": "k", "type": "file"}, {"key": "k", "type": "file"}]},
                "cut-topic": {"api": 1, "turn": {"cut": "topic"}}, "turn-list": {"api": 1, "turn": []}, "no-server": {"api": 1, "calls": {"a": {}}},
-               "bad-value": {"api": 1, "turn": {"fields": {"f": {"a b": "x"}}}}, "always-word": {"api": 1, "turn": {"always": "yes"}}, "nan": '{"api": 1, "calls": {"a": {"timeout": NaN}}}',
+               "bad-value": {"api": 1, "turn": {"fields": {"f": {"=answer": "x", "=other": "x"}}}}, "always-word": {"api": 1, "turn": {"always": "yes"}}, "nan": '{"api": 1, "calls": {"a": {"timeout": NaN}}}',
                "not-json": "{", "list": "[]", "deep": "[" * 50000, "huge": json.dumps({"api": 1, "about": "x" * 70000}), "latin": b"\xff"}
         for pid, m in bad.items():
             if isinstance(m, bytes):
@@ -1571,6 +1571,11 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(plugin_turn.turn_note(t, {}), "\n\n" + "{a}{b}{c}" * 3)  # what is put in is not looked at again
         t = {"note": "x {a} {b}", "fields": {"a": {"*": "[{value}]"}, "b": {"": "{a}"}}}
         self.assertEqual(plugin_turn.turn_note(t, {"a": "w-1"}), "\n\nx [w-1] {a}")
+        # "=answer": only where the word is the member's latest answer's id, as the prompt is built; else as any word
+        t = {"note": "{h}", "fields": {"h": {"=answer": "heard", "": "not", "*": "other {value}"}}}
+        note = plugin_turn.turn_note
+        self.assertEqual([note(t, {"h": "abc"}, "abc"), note(t, {"h": "abc"}, "abd"), note(t, {"h": "abc"}), note(t, {}, None), note(t, {}, "abc")],
+                         ["\n\nheard", "\n\nother abc", "\n\nother abc", "\n\nnot", "\n\nnot"])
 
     def test_hold_back_strips_each_tag_once(self):
         from coteam_lib import plugin_turn

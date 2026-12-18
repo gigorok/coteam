@@ -345,7 +345,7 @@ class CoteamTest(unittest.TestCase):
         return {t["id"]: t for t in next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"]}
 
 
-    def talk_note(self, heard=None):
-        """The note Talk's plugin adds to a turn it asks for, with its words for how much of the last answer was heard (end, cut, none)."""
+    def talk_note(self, heard=False):
+        """The note Talk's plugin adds to a phrase it passes on: said aloud, and whether the assistant's latest answer was heard to its end."""
         turn = json.loads((ROOT / "plugins" / "talk" / "plugin.json").read_text())["turn"]
-        return turn["note"].replace("{heard}", turn["fields"]["heard"][heard] if heard else "")
+        return turn["note"].replace("{heard}", turn["fields"]["heard"]["=answer" if heard else ""])
