@@ -110,13 +110,16 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
     <div id="set-asst" hidden>
       <p id="asst-off" hidden></p>
       <form class="grid" id="asst-form" hidden>
-        <div class="grp"><div class="body">
+        <div class="grp"><div class="body" id="as-card">
           <label>Name <small>Shown in the tree, the chat and Talk.</small><input id="as-name" required maxlength="60"></label>
           <label>Character <small>e.g. Calm, a bit ironic, speaks of itself as she. One joke at most. It changes only the tone.</small><textarea id="as-character" rows="4" maxlength="1000"></textarea></label>
         </div></div>
         <div class="actions"><button class="primary" disabled>Save</button><span class="ferr" id="as-err" role="alert"></span></div>
-        <p class="asst-more"><a href="#/teams/assistant/settings">Other settings: instructions, spend cap, sandbox</a></p>
       </form>
+      <div class="asst-off" id="asst-offzone" hidden>
+        <button class="danger" id="asst-offbtn" type="button">Turn off</button>
+        <span class="muted">Its row goes and it stops. The chat and files are kept; you can turn it on again here.</span>
+      </div>
     </div>
     <div id="set-tpl" hidden>
       <div id="tpl-edhead" hidden><a href="#/settings/templates">← Templates</a><h2 id="tpl-title"></h2></div>
@@ -203,9 +206,9 @@ for (const k in TEXT_SIZES) { let v; try { v = +localStorage.getItem(`coteam.${k
       </div>
       <div id="tp-menu" class="tp-menu" popover></div>
       <aside id="insp" aria-label="Details" hidden>
-        <section id="insp-member"><h3>This member</h3><div id="compact" role="status" hidden><span></span><i></i></div><dl></dl></section>
+        <section id="insp-member"><h3 id="insp-mh"><span>This member</span></h3><div id="compact" role="status" hidden><span></span><i></i></div><dl></dl></section>
         <section id="insp-plan" hidden></section>
-        <section id="insp-team"><h3>Team <a class="btn small" id="insp-set">Settings</a></h3></section>
+        <section id="insp-team"><h3 id="insp-th">Team <a class="btn small" id="insp-set">Settings</a></h3></section>
       </aside>
     </div>
 

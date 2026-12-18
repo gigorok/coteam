@@ -199,64 +199,135 @@ console.log(JSON.stringify([first, read()]));"""
     def test_page_settings_groups_hold_every_field(self):
         page = page_text()
         keys = re.findall(r'^  \["(\w+)", "', page[page.index("const FIELDS = ["):page.index("const nLines")], re.M)
-        groups = page[page.index("const GROUPS = ["):page.index("function fields(")]
+        groups = page[page.index("const GROUPS = ["):page.index("// The inputs by key")]
         self.assertGreaterEqual(len(keys), 11)
         for k in keys + ["name"]:
             self.assertEqual(groups.count(f'"{k}"'), 1, k)  # in exactly one folded group, on both pages
 
-    def test_page_assistant_tab_has_its_name_and_character_and_saves_what_changed(self):
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
-        settings, html = (ROOT / "settings.js").read_text(), (ROOT / "index.html").read_text()
-        self.assertIn('<a role="tab" href="#/settings/assistant">Assistant</a>', html)
-        self.assertIn("if (asst) drawAsst(true);", settings)
-        self.assertIn('if (view === "settings") drawAsst();', (ROOT / "rail.js").read_text())  # the first overview, and later changes
-        js = r"""
-const els = {}, $ = id => els[id] ??= { value: "", dataset: {}, textContent: "", kids: [], hidden: id !== "set-asst", isConnected: true, closest: () => null,
-  button: { disabled: true }, querySelector() { return this.button; }, replaceChildren(...k) { this.kids = k; } };
-const h = (tag, p, ...kids) => ({ tag, p, kids }), guard = f => f, poll = f => f, setTimeout = () => {}, loadOverview = () => {}, setupAssistant = () => {};
-let view = "settings";
-const ASSISTANT = "assistant", teamOf = id => over?.teams.find(t => t.id === id);
-let over = null;
-const held = [], api = (url, body, t) => new Promise((ok, no) => held.push({ url, body, t, ok, no }));
-""" + settings[settings.index("function saveFailed("):settings.index("// \"Your models\"")] \
-    + settings[settings.index("// ---------- the Assistant tab"):settings.index("// ---------- Plugins")] + r"""
-const tick = () => new Promise(r => queueMicrotask(() => setImmediate(r)));
-const take = () => held.splice(0).map(c => [c.url, c.body ?? null, c.t]);
-const form = () => [$("as-name").value, $("as-character").value, $("asst-form").querySelector().disabled];
-const save = () => $("asst-form").onsubmit({ preventDefault() {} });
-(async () => {
-  const out = [];
-  drawAsst(true); out.push(held.length);  // no overview yet
-  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push(take.length, held.map(c => [c.url, c.t]));
-  held.shift().ok({ name: "assistant", character: "Calm." }); await tick(); out.push(form());
-  drawAsst(); out.push(held.length);  // a later overview changes nothing
-  // reopened, the character edited, the older of two answers last
-  $("as-character").value = "Dry."; drawAsst(true); drawAsst(true); const [old, fresh] = held.splice(0);
-  fresh.ok({ name: "Sam", character: "Calm." }); await tick(); old.ok({ name: "Old", character: "Old." }); await tick(); out.push(form());
-  // only the changed field goes; what is typed while it is on its way stays, the value from before the save too
-  let done = save(); out.push(take.length, held.map(c => [c.body, c.t])); $("as-name").value = "Pip"; $("as-character").value = "Calm."; held.shift().ok({}); await done;
-  held.shift().ok({ name: "Sam", character: "Dry." }); await tick(); out.push(form());
-  done = save(); const sent = held.shift(); out.push(sent.body); sent.no(new Error("name taken")); await done; out.push([$("as-err").textContent, form(), held.length]);
-  done = save(); view = "team"; held.shift().no(new Error("disk full")); await done;  // left meanwhile: the page's error line
-  out.push([$("err").textContent, $("as-err").textContent]); view = "settings";
-  $("as-name").value = "Sam"; $("as-character").value = "Dry."; await save(); out.push(held.length);  // nothing changed: nothing sent
-  for (const teams of [[], [{ id: "assistant", archived: "1" }], [{ id: "assistant", unreadable: true }]]) {
-    over = { teams }; drawAsst(); const line = $("asst-off");
-    out.push([$("asst-form").hidden, line.hidden, line.kids.map(k => typeof k === "string" ? k : [k.tag, k.kids.join(""), k.p.href ?? k.p.onclick === setupAssistant])]);
-  }
-  over = { teams: [{ id: "assistant" }] }; drawAsst(); out.push([$("asst-form").hidden, $("asst-off").hidden, held.length]);  // back: read again
-  console.log(JSON.stringify(out));
-})();
+    # The Assistant tab holds all its settings; the team form's fields without folder, repo, groups; model and effort go through the member calls.
+    ASST_TAB = r"""
+const sandbox = (on) => ({ allow_domains: on ? "github.com" : "" });
+modelList = { cli: { claude: { default: { id: "opus-x", name: "Opus 5.5", effort: "high" }, models: [{ id: "opus-x", alias: "opus", name: "Opus 5.5", effort: "high", efforts: ["low", "high"] }, { id: "son-x", alias: "sonnet", name: "Sonnet 5.5", effort: "medium", efforts: ["low", "medium", "high"] }] } } };
+effortList = { claude: ["low", "medium", "high"], codex: [] };
+const settings = { name: "Sam", character: "Calm.", context: "", lead_instructions: "Short.", cap_usd: "40", cap_tokens: "", autocompact: "", sandbox: "off", allow_domains: "", unsandboxed: "", mcp: "" };
+const base = fake.answer, posted = [];
+fake.answer = (url, body) => url.startsWith("/api/settings") && !body ? settings : url.startsWith("/api/mcp") ? [{ name: "git", source: "user" }]
+  : url === "/api/archive" ? (old = true, posted.push([url, body]), { notes: [] }) : url === "/api/restore" ? (old = false, posted.push([url, body]), {})
+  : body ? (posted.push([url, body]), {}) : base(url, body);
+const open = async hash => { location.hash = hash; route(); await fake.settle(); };
+const form = () => $("asst-form");
+const vals = () => ["as-name", "as-character", "as-lead_instructions", "as-cap_usd", "as-model", "as-effort"].map(id => $(id).value);
+const opts = id => [...$(id).options].map(o => o.textContent);
+const out = {};
+await loadOverview(); await fake.settle();
 """
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [
-            0, 0, [["/api/settings", "assistant"]], ["Assistant", "Calm.", False], 0, ["Sam", "Dry.", False],
-            0, [[{"character": "Dry."}, "assistant"]], ["Pip", "Calm.", False], {"name": "Pip", "character": "Calm."}, ["name taken", ["Pip", "Calm.", False], 0],
-            ["Couldn't save the assistant: disk full", ""], 0,
-            [True, False, ["There is no assistant yet. ", ["button", "Set up assistant", True]]],
-            [True, False, ["The assistant is archived. To restore it, ", ["a", "open its chat", "#/teams/assistant"], " and press Restore."]],
-            [True, False, ["The assistant's files can't be read."]], [False, True, 1]])
+
+    def test_page_assistant_tab_holds_its_whole_form_and_saves_only_what_changed(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+await open("#/settings/assistant");
+out.groups = [...form().querySelectorAll("summary b")].map(e => e.textContent);
+out.missing = ["as-folder", "as-repo", "as-base", "as-template"].filter(id => $(id));  // the team form's, not here
+out.fields = vals(); out.context = $("as-context").closest("label").hidden;
+out.menus = [opts("as-model"), opts("as-effort")];
+out.summary = [...form().querySelectorAll(".grp > summary")].map(e => e.textContent);
+// Instructions are in the first card, with the name and character
+out.card = [...$("as-card").children].map(e => e.querySelector("textarea, input").id);
+$("as-cap_usd").value = "50"; $("as-model").value = "sonnet"; $("as-effort").value = "low"; $("as-name").value = "Pip";
+await form().onsubmit({ preventDefault() {} }); await fake.settle();
+out.saved = posted.splice(0);
+out.asked = fake.asked.filter(a => a[1]).map(a => [a[0], a[1]]);
+// nothing changed: nothing sent. Its context shows once it has text.
+fake.asked.length = 0; settings.context = "Old team text"; await open("#/settings/assistant");
+out.context2 = [$("as-context").closest("label").hidden, $("as-context").value];
+fake.asked.length = 0; await form().onsubmit({ preventDefault() {} }); out.again = fake.asked.filter(a => a[1]);
+return out;""")
+        self.assertEqual(out["groups"], ["Runs on", "Limits", "Sandbox", "MCP servers"])
+        self.assertEqual(out["missing"], [])
+        self.assertEqual(out["fields"], ["Sam", "Calm.", "Short.", "40", "", ""])
+        self.assertTrue(out["context"])  # empty: not shown
+        self.assertEqual(out["menus"], [["Default (Opus 5.5)", "Opus 5.5", "Sonnet 5.5"], ["Default (high)", "low"]])
+        self.assertEqual(out["card"], ["as-name", "as-character", "as-lead_instructions", "as-context"])
+        self.assertEqual(out["summary"], ["Runs onClaude, default model", "Limits$40 · no token cap", "Sandboxoff", "MCP serversall servers"])
+        self.assertEqual(out["saved"], [["/api/settings", {"team": "assistant", "name": "Pip", "cap_usd": "50"}], ["/api/model", {"team": "assistant", "name": "lead", "model": "sonnet"}], ["/api/effort", {"team": "assistant", "name": "lead", "effort": "low"}]])
+        self.assertEqual(out["context2"], [False, "Old team text"])
+        self.assertEqual(out["again"], [])
+
+    def test_page_assistant_turns_off_and_on_from_its_tab_and_is_listed_nowhere_while_off(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+await open("#/settings/assistant");
+const zone = () => [$("asst-offzone").hidden, form().hidden, $("asst-off").hidden, $("asst-off").textContent];
+out.on = [zone(), $("asst-offbtn").textContent];
+$("asst-offbtn").click(); out.armed = [$("asst-offbtn").textContent, posted.length];  // the first press asks
+$("asst-offbtn").click(); await fake.settle();
+out.off = [zone(), posted.splice(0), [...$("rail-asst").querySelectorAll("a")].map(a => [a.textContent, a.getAttribute("href")]), $("rail-teams").querySelectorAll(".archived").length];
+out.teams = (view = "teams", drawTeams(), $("v-teams").textContent.includes("Sam"));
+view = "settings";
+$("asst-on").click(); await fake.settle();
+out.back = [zone(), posted.splice(0), $("rail-asst").querySelectorAll("a").length];
+return out;""")
+        self.assertEqual(out["on"], [[False, False, True, ""], "Turn off"])
+        self.assertEqual(out["armed"], ["Turn off? Click again", 0])
+        self.assertEqual(out["off"][0], [True, True, False, "Sam is off. Turn on continues the same conversation; nothing was deleted. Turn on"])
+        self.assertEqual(out["off"][1:], [[["/api/archive", {"team": "assistant"}]], [["Sam is off", "#/settings/assistant"]], 0])  # its row's place leads to the tab; no Archived group
+        self.assertFalse(out["teams"])
+        self.assertEqual(out["back"], [[False, False, True, ""], [["/api/restore", {"team": "assistant"}]], 1])
+
+    def test_page_assistant_cap_links_open_its_tab_on_the_cap_field_and_its_team_forms_are_the_tab(self):
+        out = self.page(self.ASST_PAGE + self.ASST_TAB + r"""
+const sam = teamOf("assistant");
+sam.cap_usd = 5; sam.total.cost_usd = 6; sam.over = "cap";
+out.hrefs = [spendFact(sam).querySelector("a").getAttribute("href"), capActs(sam).at(-1).getAttribute("href"), spendFact(teamOf("web")).querySelector("a").getAttribute("href")];
+view = "dash"; await spendFact(sam).querySelector("a").onclick({ preventDefault() {} }); await fake.settle();
+out.landed = [location.hash, view, document.activeElement.id, $("as-cap_usd").closest("details").open];
+// already on the tab: no reload of the form over an edit
+$("as-name").value = "Edited"; spendFact(sam).querySelector("a").onclick({ preventDefault() {} });
+out.kept = $("as-name").value;
+// the team form and the hire form are the tab
+for (const t of ["settings", "hire"]) { location.hash = `#/teams/assistant/${t}`; route(); out[t] = [location.hash, view]; }
+return out;""")
+        self.assertEqual(out["hrefs"], ["#/settings/assistant", "#/settings/assistant", "#/teams/web/settings"])
+        self.assertEqual(out["landed"], ["#/settings/assistant", "settings", "as-cap_usd", True])
+        self.assertEqual(out["kept"], "Edited")
+        self.assertEqual((out["settings"], out["hire"]), (["#/settings/assistant", "settings"], ["#/settings/assistant", "settings"]))
+
+    def test_page_assistant_chat_has_one_details_part_no_star_and_no_folder_or_members_in_the_hint(self):
+        out = self.page(self.ASST_PAGE + r"""
+modelList = { cli: {} };
+const base = fake.answer;
+const usage = { lead: { turns: 2, tokens_in: 1000, tokens_out: 500, cost_usd: 1.5 } };
+fake.answer = (url, body) => /^\/api\/(pins|topics)/.test(url) ? [] : url.startsWith("/api/log") ? { entries: [], more: false }
+  : url.startsWith("/api/overview") ? (o => (o.teams.forEach(t => { t.by_member = usage; }), o))(base(url, body)) : base(url, body);
+const lookAt = async (hash, late) => {  // late: the overview comes after the chat was drawn
+  location.hash = hash; route(); await fake.settle(); await loadMembers(); await fake.settle();
+  if (late) { await loadOverview(); await fake.settle(); await loadMembers(); await fake.settle(); }
+  fit();
+  const insp = $("insp-member");
+  return { head: $("insp-mh").textContent, team: $("insp-team").hidden, facts: $("t-facts").parentNode.id, set: $("insp-set").parentNode.id,
+    rows: [...insp.querySelectorAll("dt")].map(e => e.textContent), star: $("t-fav").hidden, hint: ($("msg").clientWidth = 600, fit(), $("msg").placeholder), short: ($("msg").clientWidth = 300, fit(), $("msg").placeholder),
+    under: [...$("under").children].map(e => e.textContent), status: ($("lead-status").querySelector(".shead") || {}).textContent, own: insp.classList.contains("own"), dz: $("dzone").hidden };
+};
+innerWidth = 1200;
+const out = { asst: await lookAt("#/teams/assistant/chat/lead", true) };
+out.team = await lookAt("#/teams/web/chat/lead");
+out.again = await lookAt("#/teams/assistant/chat/lead");
+old = true; await loadOverview(); out.gone = location.hash;  // turned off while its chat is open: its tab is the one place for it
+return out;""")
+        a = out["asst"]
+        self.assertEqual((a["head"], a["team"], a["facts"], a["set"], a["own"]), ("About SamSettings", True, "insp-member", "insp-mh", True))
+        self.assertEqual(a["rows"], ["Runs on", "Spent", "Sandbox", "Cap"])
+        self.assertEqual((a["star"], a["dz"]), (True, True))
+        self.assertEqual(a["hint"], "Message (Enter sends, Shift+Enter new line, / skills; paste or drop files)")
+        self.assertEqual(a["short"], "Message (/ skills)")
+        self.assertEqual(a["under"], ["no sandbox"])
+        self.assertEqual(a["status"][:6], "Status")
+        t = out["team"]  # a team's are as before
+        self.assertEqual((t["head"], t["team"], t["facts"], t["set"], t["own"]), ("This member", False, "insp-team", "insp-th", False))
+        self.assertEqual(t["rows"], ["Runs on", "Folder", "Spent"])
+        self.assertFalse(t["star"])
+        self.assertIn("@ members", t["hint"] + t["short"])
+        self.assertEqual(t["status"][:11], "Team status")
+        self.assertEqual(out["again"], a)
+        self.assertEqual(out["gone"], "#/settings/assistant")
 
     def test_page_settings_mcp_field_reads_and_writes_the_mcp_setting(self):
         import shutil
@@ -275,7 +346,7 @@ const match = (e, sel) => sel.replace(":not(:disabled)", "[enabled]").split(/(?=
 const document = { createElement: mk }, text = e => typeof e === "string" ? e : (e.kids || []).filter(Boolean).map(text).join(" ");
 """ + page[page.index("function h("):page.index("\n}\n", page.index("function h(")) + 3] + page[page.index("const el = "):page.index("\n", page.index("const el = ")) + 1] \
     + page[page.index("const nLines"):page.index("\n", page.index("const nLines")) + 1] \
-    + page[page.index("let mcpList = [];"):page.index("const setField = ")] + r"""
+    + page[page.index("let mcpList = [], asstMcp = [];"):page.index("const setField = ")] + r"""
 const GROUPS = [""" + re.search(r'^  (\["MCP servers".*\]),$', page, re.M).group(1) + r"""], sum = GROUPS[0][3];
 mcpList = [{ name: "alpha", source: "user" }, { name: "beta", source: "project" }, { name: "claude.ai Docs", source: "claude.ai" }];
 const f = mcpField("s-mcp", "Servers", "help"), w = f.kids[2], radio = v => w.querySelector(`input[value=${v}]`);
@@ -616,7 +687,7 @@ const formValues = () => ({ ...form });
         self.assertIn('$("tab-settings").append($("dzone"))', page)
         fact = page[page.index("function spendFact"):page.index("function drawTeamHead")]
         self.assertIn("none && !t.archived && t.total.cost_usd > 50", fact)
-        self.assertIn('team !== id || tab !== "settings") {', fact)  # already open: route() would reload the forms over unsaved edits
+        self.assertIn('team === id && tab === "settings"', fact)  # already open: route() would reload the forms over unsaved edits
         self.assertEqual(fact.count("route();"), 1)
         head = page[page.index("function drawTeamHead"):]
         self.assertIn('$("dzone").hidden = $("restore").hidden', head[:head.index("return;")])  # a missing team
@@ -864,7 +935,7 @@ console.log(JSON.stringify(out));"""
     # A real team's members named "lead" and "assistant" are left alone.
     ASST_PAGE = r"""
 const TS = n => `2026-12-14T10:00:0${n}+00:00`;
-const M = (name, o) => ({ name, display: name, state: "idle", queued: 0, status_text: "", status: "", cli: "claude", tape: Array(48).fill(""), last: TS(1), topics: [], ...o });
+const M = (name, o) => ({ name, display: name, state: "idle", queued: 0, status_text: "", status: "", cli: "claude", groups: [], workdir: "/h/" + name, branch: name === "lead" ? "" : "b", tape: Array(48).fill(""), last: TS(1), topics: [], ...o });
 const T = (id, name, members, o) => ({ id, name, members, fired: [], folder: "", home: "/h/" + id, total: { tokens_in: 0, tokens_out: 0, cost_usd: 0 }, by_member: {}, week_usd: 1, context: "", last: TS(1), ...o });
 const sams = () => M("lead", { state: "working", since: { ts: TS(1) }, answer: { ts: TS(5), text: "done" }, tape: Array(48).fill("done") });
 let old = false, asstCalled = "Sam";  // the assistant archived
@@ -912,7 +983,7 @@ return out;""")
         self.assertEqual(out["palette"][:3], [["Sam", ""], ["Web", "team"], ["lead", "Web"]])
         self.assertEqual(out["typed"], [["Sam", ""]])  # once: no team of that name beside it
         self.assertEqual(out["lit"], [[], ["teams"]])
-        self.assertEqual(out["archived"], [[[], ["Web"]], []])  # archived: a team under Archived (folded), no row, no rename
+        self.assertEqual(out["archived"], [[["Sam is off"], ["Web"]], []])  # turned off: its row says so (a link to its tab), and nothing under Archived
 
     def test_page_assistant_is_one_member_in_chat_activity_artifacts_live_and_automations(self):
         out = self.page(self.ASST_PAGE + r"""
@@ -1032,8 +1103,8 @@ Promise.all([setup.a.onclick(), setup.a.onclick()]).then(async () => {
         self.assertEqual(shown, ["asst", "favs", "a"])  # pinned above everything, and nowhere else though starred
         self.assertEqual(row, ["#/teams/assistant/chat/lead", "page", "av idle"])
         self.assertEqual(awake, [False, "av", ["4 min"]])
-        # no assistant: the slot offers to make one; an archived one is left alone; two presses make one team and open its chat
-        self.assertEqual((loading, without, archived), ([], ["asst-setup", "a"], ["archived"]))
+        # no assistant: the slot offers to make one; a turned-off one is a link to its tab; two presses make one team and open its chat
+        self.assertEqual((loading, without, archived), ([], ["asst-setup", "a"], ["off"]))
         self.assertEqual(setup, [["Set up assistant"], [["/api/teams", {"name": "Assistant"}, None]], "#/teams/assistant/chat/lead", True])  # same focus key as the row
         self.assertEqual(offline, "#/teams/assistant/chat/lead")
         # a drawing for every state and both faces, in the page's template
@@ -1172,7 +1243,7 @@ team = null; view = "dash"; folded[FAVS] = true;  // as the drop below expects i
 const els = {}, $ = id => els[id] ||= {id, attrs: {}, dataset: {}, classList: {toggle(c, on) { this[c] = on; }}, setAttribute(k, v) { this.attrs[k] = v; }, focus() { document.activeElement = this; },
   contains(n) { return n === this; }, append(n) { n.parentNode = this; }, before(n) { n.parentNode = $("conv-head"); }};
 const docked = () => false;
-const document = {activeElement: null}, location = {hash: ""}, window = {scrollTo() {}};
+const document = {activeElement: null}, location = {hash: "", replace(h) { this.hash = h; }}, window = {scrollTo() {}};
 const h = (tag, props, ...kids) => ({props, text: kids.filter(k => typeof k === "string").join(""), kids}), el = (tag, cls, text) => text;
 let view = "dash", team = null, tab = "chat", flash = "", wantMember = null, current = null, over = null;
 const link = () => ({shown: true, getClientRects() { return this.shown ? [1] : []; }, focus() { document.activeElement = this; }}), hireLink = link(), chevron = link();
@@ -1195,9 +1266,10 @@ const cancel = () => { at("#/teams/t/hire"); document.activeElement = $("hire-ca
 delete links['[data-k="h:t"]']; out.push(cancel());  // the team was folded meanwhile
 chevron.shown = false; out.push(cancel());  // the whole tree is
 at("#/artifacts"); out.push($("main").classList.chat);
-// the assistant's chat: the gear, and the panel's Settings link, lead to the app's Assistant tab; archived, to its own settings
+// the assistant's chat: the gear, and the panel's Settings link, lead to the app's Assistant tab, turned off too; its team form and hire form are that tab
 const gear = p => { at("#/teams/assistant/" + p); return [$("t-gear").href, $("insp-set").href, $("t-gear").attrs["aria-label"]]; };
-out.push(gear("chat"), gear("settings")); gone = "1"; out.push(gear("chat"));
+out.push(gear("chat")); gone = "1"; out.push(gear("chat"));
+for (const p of ["settings", "hire"]) { location.hash = "#/teams/assistant/" + p; route(); out.push(location.hash); }
 console.log(JSON.stringify(out));
 """
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
@@ -1206,7 +1278,8 @@ console.log(JSON.stringify(out));
             chat_view, ["settings", "settings", False, False, "page", "#/teams/t/settings", "t-head"], ["hire", "hire", False, False, "false", "#/teams/t/settings", "t-head"],
             chat_view, chat_view,  # old tab names are just the chat
             "t-gear", "+ Hire", "+ Hire", "chevron", "t-gear", False,
-            ["#/settings/assistant"] * 2 + ["Assistant settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"], ["#/teams/assistant/settings"] * 2 + ["Team settings"]])
+            ["#/settings/assistant"] * 2 + ["Assistant settings"], ["#/settings/assistant"] * 2 + ["Assistant settings"],
+            "#/settings/assistant", "#/settings/assistant"])
         css = (ROOT / "app.css").read_text()
         self.assertIn('#v-team[data-tab="chat"]:not(.missing, .unreadable) .thead:not(:has(.over, .warn)) { display: none; }', css)  # a spend warning still shows
         self.assertIn('#v-team:is(.unreadable, :has(#t-head :is(.over, .warn))) :is(#c-team, #c-team + span) { display: none; }', css)  # the team's name once
@@ -1820,7 +1893,8 @@ console.log(JSON.stringify([...out, lost]));"""
         opened = re.search(r"\n(if \(!location\.hash\)[^\n]*)\n", src)[1]  # index.html, before the first route()
         named = re.search(r"\n(  if \(name && view[^\n]*history\.replaceState[^\n]*)\n", src)[1]  # select()'s own line
         mention = re.search(r"\n(const mention = [^\n]*)\n", src)[1]  # md.js
-        js = FAKE_HISTORY + """let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
+        js = FAKE_HISTORY + """const ASSISTANT = "assistant";
+let click, view = "dash", tab = "chat", team = null, current = null, wantMember = null, members = [], over = null, flash = "", journalTeam, artTeam;
 const document = { addEventListener: (type, f) => { click = f; } };
 const $ = () => ({ classList: { toggle() {} } }), h = (tag, props) => props, setTitle = () => {}, drawPanel = () => {}, plugLeave = () => {}, composerCheck = () => {}, TEAM_PANELS = ["chat", "settings", "hire"];
 const switchTeam = t => { team = t; current = wantMember = null; members = []; };

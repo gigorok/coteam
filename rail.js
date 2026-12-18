@@ -205,11 +205,12 @@ async function setupAssistant() {
     location.hash = `#/teams/${id}/chat/lead`;
   } finally { settingUp = false; }
 }
-// The slot above the "Teams" heading: the assistant's row, a button to set one up while there is none, nothing for an archived one.
+// The slot above the "Teams" heading: the assistant's row, a button to set one up while there is none, a link to its tab
+// ("<name> is off") while it is turned off.
 function asstSlot(all) {
-  const t = all.find(isAssistant);
-  const top = t ? asstRow(t) : over && !all.some(t => t.id === ASSISTANT)
-    && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
+  const t = all.find(isAssistant), off = all.find(x => x.id === ASSISTANT && x.archived);
+  const top = t ? asstRow(t) : off ? h("a", { class: "m asst off", href: "#/settings/assistant", "data-k": `t:${ASSISTANT}`, title: "Turn it on in Settings" }, pipArt("av idle"), el("span", "nm", `${asstName(off)} is off`))
+    : over && h("button", { class: "small asst-setup", type: "button", "data-k": `t:${ASSISTANT}`, onclick: guard(setupAssistant) }, "Set up assistant");  // the row's data-k: focus moves to it when it takes the button's place
   return top ? [top] : [];
 }
 const favLabel = on => on ? "Remove from favorites" : "Add to favorites";
@@ -430,8 +431,9 @@ function drawTeams() {
 }
 
 // The spend, linking to the cap field in Settings (plain text in an archived team: its settings are read-only).
+const capHref = id => id === ASSISTANT ? "#/settings/assistant" : `#/teams/${id}/settings`;  // its settings are one tab of the app's
 function spendFact(t) {
-  const none = t.cap_usd == null && t.cap_tokens == null, href = `#/teams/${t.id}/settings`;
+  const none = t.cap_usd == null && t.cap_tokens == null, href = capHref(t.id);
   const p = capUsed(t), low = !t.over && !t.archived && Math.round(p * 100) >= 70;  // the meter's amber threshold
   const left = low ? `${Math.round(p * 100) < 100 ? 100 - Math.round(p * 100) : "<1"}% left` : "";
   const full = spendText(t) + (t.over ? `, ${spendUnknown(t) ? t.over : "cap reached"}: new turns wait` : none ? ", no cap" : " cap") + (left && `, ${left}`);
@@ -446,11 +448,12 @@ function spendFact(t) {
 const toCap = id => e => {
   if (e.metaKey || e.ctrlKey || e.shiftKey) return;  // open in a new tab or window as any link
   e.preventDefault();
-  if (view !== "team" || team !== id || tab !== "settings") {  // already open: route() would reload the forms over unsaved edits
-    history.pushState(null, "", `#/teams/${id}/settings`);
+  const at = id === ASSISTANT ? view === "settings" && !$("set-asst").hidden : view === "team" && team === id && tab === "settings";
+  if (!at) {  // already open: route() would reload the forms over unsaved edits
+    history.pushState(null, "", capHref(id));
     route();  // now, not on hashchange: the field must be visible to take focus
   }
-  showCap();
+  showCap(id);
 };
 // A reached spend cap can be raised where it's reported. +$ goes above what is spent, so turns run even after an overshoot.
 // No +$ for a reached token cap or an unreadable ledger: more dollars can't help there.
@@ -465,7 +468,7 @@ function capActs(t) {
     if (usdHelps(now)) await api("/api/settings", { cap_usd: String(Math.round((Math.max(now.cap_usd ?? 0, now.total.cost_usd) + n) * 100) / 100) }, id);  // this key only
     poll(loadOverview)();
   }) }, `+$${n}`);
-  return [...usdHelps(t) ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: `#/teams/${id}/settings`, "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
+  return [...usdHelps(t) ? [raise(20), raise(50)] : [], h("a", { class: "btn small", href: capHref(id), "data-k": `cap:${id}`, onclick: toCap(id) }, "Settings")];
 }
 
 // The team's facts: a line beside its name, or, in the chat's Details panel, labelled rows with the spend's meter.
@@ -475,11 +478,12 @@ function drawFacts() {
   const dock = docked(), spendFocused = document.activeElement?.id === "t-spend";
   const sandbox = t.allow_domains && { title: "network only to allowed domains" }, n = t.allow_domains?.length;
   const repo = t.repo && el("span", "mono", `${t.repo.split("/").pop()}${t.base ? ` @ ${t.base}` : ""}`);
-  const rows = dock && !t.unreadable && [
-    ["Repo", repo || "none"],
-    ["Sandbox", sandbox ? h("span", sandbox, `on, ${n || "no"} domain${n === 1 ? "" : "s"} allowed`) : "off"],
+  const sandboxRow = ["Sandbox", sandbox ? h("span", sandbox, `on, ${n || "no"} domain${n === 1 ? "" : "s"} allowed`) : "off"];
+  const spend = [spendFact(t), (t.cap_usd != null || t.cap_tokens != null || t.over) && meter(t)];
+  const rows = dock && !t.unreadable && (t.id === ASSISTANT ? [sandboxRow, ["Cap", spend]] : [  // what it has of a team's: no repo, no members; its spend is above, in "About"
+    ["Repo", repo || "none"], sandboxRow,
     ["Members", `${t.members.length}`],
-    ["Spend", [spendFact(t), (t.cap_usd != null || t.cap_tokens != null || t.over) && meter(t)]]];
+    ["Spend", spend]]);
   box.replaceChildren(...t.unreadable ? [el("span", "muted", "unreadable files")] : rows ? [h("dl", null, rows.map(([k, v]) => [el("dt", "", k), h("dd", null, v)]))] : [
     sandbox ? h("span", sandbox, "sandbox on") : el("span", "muted", "no sandbox"),
     repo || el("span", "", "No default repo"),
@@ -501,15 +505,17 @@ function drawTeamHead() {
     $("dzone").hidden = $("restore").hidden = $("archived-note").hidden = $("t-fav").hidden = true;  // not the last team's
     return;
   }
+  if (t.archived && t.id === ASSISTANT) return void location.replace("#/settings/assistant");  // turned off: its tab is the one place for it
   $("t-name").textContent = $("t-name").title = $("c-team").textContent = $("c-team").title = t.name; setTitle(`${t.name} · coteam`);
   $("v-team").classList.toggle("unreadable", !!t.unreadable);  // nothing to hire into or archive
+  inspPlace();  // the overview may come after the chat was drawn
   drawFacts();
   const old = !!t.archived;
   if ($("v-team").classList.contains("archived") !== old) { $("v-team").classList.toggle("archived", old); setGear(); render(); }  // the chat list depends on it
   const fav = $("t-fav"), starred = !!t.favorite;
-  fav.hidden = old || !!t.unreadable; fav.textContent = starred ? "★" : "☆"; fav.title = favLabel(starred);
+  fav.hidden = old || !!t.unreadable || t.id === ASSISTANT; fav.textContent = starred ? "★" : "☆"; fav.title = favLabel(starred);
   fav.setAttribute("aria-pressed", String(starred)); fav.setAttribute("aria-label", `Favorite ${t.name}`);
-  $("dzone").hidden = old || !!t.unreadable; $("restore").hidden = $("archived-note").hidden = !old;
+  $("dzone").hidden = old || !!t.unreadable || t.id === ASSISTANT; $("restore").hidden = $("archived-note").hidden = !old;
   $("archived-note").textContent = old ? `Archived ${new Date(t.archived).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}` : "";
   $("settings-form").inert = $("mg-box").inert = old || !!t.unreadable;
   if (tab === "hire" && (old || t.unreadable)) location.replace(`#/teams/${team}/chat`);  // nothing to hire into
@@ -529,6 +535,7 @@ document.addEventListener("click", e => {
 function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
+  if (page === "teams" && id === ASSISTANT && (tb === "settings" || tb === "hire")) return location.replace("#/settings/assistant");  // no team form, no hiring: its settings are one tab
   const was = view;
   view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "plugins" ? "plugins" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
   for (const v of ["dash", "teams", "new", "settings", "automations", "plugins", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
@@ -563,9 +570,9 @@ window.addEventListener("hashchange", e => { if (!history.state) history.replace
 // The team page shows one of these: the chat, or in its place the settings (the header's gear) or the hire form (the tree's + Hire).
 // The chat has one header line, so the gear, Restore and the archived note move into it from the team's.
 const TEAM_PANELS = ["chat", "settings", "hire"];
-// The assistant's name and character are in the app's Settings: its chat's gear (the panel's link when docked) goes there.
+// All its settings are a tab of the app's Settings: its chat's gear (the panel's link when docked) goes there.
 function setGear() {
-  const own = tab === "chat" && team === ASSISTANT && !teamOf(team)?.archived, gear = $("t-gear");
+  const own = team === ASSISTANT, gear = $("t-gear");
   gear.href = $("insp-set").href = own ? "#/settings/assistant" : `#/teams/${team}/settings`;
   gear.title = own ? "Assistant settings" : "Team settings"; gear.setAttribute("aria-label", gear.title);
 }

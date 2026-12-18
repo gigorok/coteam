@@ -97,7 +97,7 @@ function drawStatus(box, m, o, which) {
     box.dataset.k = k; box.className = `status ${sc}${folded ? " sfolded" : ""}`;
     const line = h(dock ? "div" : "button", { class: "sfold", type: !dock && "button", "aria-expanded": !dock && String(!folded), title: folded ? head + (need && `  Needs you: ${need}`) : false, onclick: !dock && (() => toggleStatus(which)) },
       !dock && el("span", "chev", folded ? "▸" : "▾"), sc && st(sc), headline(head || (which === "lead" ? "team status" : "status"), dock && age != null ? "" : age), need && el("span", "tag", "Needs you"), need && el("span", "nt", need));
-    box.replaceChildren(...[dock && h("div", { class: "shead" }, "Team status", el("span", "when")), line,
+    box.replaceChildren(...[dock && h("div", { class: "shead" }, isAssistant(teamOf(team)) ? "Status" : "Team status", el("span", "when")), line,
       !folded && el("div", "live ticker"), !folded && notes && h("div", { class: "notes entry" }, ...md(notes, true))].filter(Boolean));
     if (had) box.querySelector("button")?.focus();
   }
@@ -120,9 +120,10 @@ function drawInsp() {
   $("inspbtn").hidden = noDock();
   $("inspbtn").setAttribute("aria-expanded", String(!inspShut));
   $("insp").hidden = !on;
+  inspPlace();
   if (on === docked()) return;  // only on a change: a moved node loses focus
   $("tab-chat").classList.toggle("docked", on);
-  if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); $("insp-team").append($("t-facts")); }
+  if (on) { $("insp-member").before($("lead-status")); $("insp-team").before($("bg"), $("pins")); inspPlace(on); }
   else { $("conv-head").after($("lead-status")); $("status").before($("bg")); $("logbox").prepend($("pins")); $("t-name").after($("t-facts")); }
   pinsOpen = false; drawPins();
   if (!on && at === $("insp-set")) $("t-gear").focus();  // the panel's Settings link hid with it
@@ -140,18 +141,28 @@ $("inspbtn").onclick = () => {
   drawInsp();
 };
 window.addEventListener("resize", drawInsp);  // a new interface size fires this too
+// The assistant has one part in Details, "About <name>", with the Settings link and the facts in it; a team's has "This member" and "Team".
+// Run on each draw: the chat of another team may be next. Docked: whether the facts are inside the panel now.
+function inspPlace(dock = docked()) {
+  const own = isAssistant(teamOf(team)), mem = $("insp-member");
+  mem.classList.toggle("own", own); $("insp-team").hidden = own;
+  $("insp-mh").firstChild.textContent = own ? `About ${asstName()}` : "This member";
+  const link = $("insp-set"), want = own ? $("insp-mh") : $("insp-th");
+  if (link.parentNode !== want) { const f = document.activeElement === link; want.append(link); if (f) link.focus(); }
+  if (dock) { const to = own ? mem : $("insp-team"); if ($("t-facts").parentNode !== to) to.append($("t-facts")); }
+}
 // The inspector's "This member": what the header, the composer's tools and the line under it know, as rows.
 function drawAbout(m, o, usage) {
-  const box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
+  const own = isAssistant(teamOf(team)), box = $("insp-member"), c = m?.context, cut = c?.limit || c?.window, dflt = o && effortChoices(m.cli, o.model_set, o.ran).dflt;
   const rows = m ? [["Runs on", [`${CLI_NAMES[m.cli]}, ${modelLabel(m.cli, shownModel(m, o))}`, m.effort || dflt && `${dflt} (default)`].filter(Boolean).join(" · ")],
     c && ["Context", cut ? `${tok(c.tokens)} of ${tok(cut)} (${ctxText(m).pct}%)` : `${tok(c.tokens)} tokens`],
-    ["Folder", folderOf(m), m.workdir], m.branch && ["Branch", m.branch],
-    m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
+    !own && ["Folder", folderOf(m), m.workdir], !own && m.branch && ["Branch", m.branch],
+    !own && m.groups.length && ["Groups", m.groups.join(", ")], usage && ["Spent", usage]].filter(Boolean) : [];
   box.hidden = !m;
   const since = compacting(m, o), cbox = $("compact"), was = cbox.querySelector(".ctime")?.dataset.since;
   cbox.hidden = !since;
   if (since && was !== since) cbox.firstChild.replaceChildren("Compacting context… ", ctime(since));  // not on every poll: the bar's animation would restart
-  const dl = box.lastElementChild;
+  const dl = box.querySelector("dl");  // the first: the assistant's facts are another, after it
   rows.flatMap(([name, v, title]) => [["dt", name], ["dd", v, title]]).forEach(([tag, text, title], i) => {
     const e = dl.children[i] || dl.appendChild(el(tag));
     if (e.textContent !== text) e.textContent = text;  // only what changed: a poll must not drop a selection

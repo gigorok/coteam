@@ -122,7 +122,8 @@ function drawTools(m, ot) {
     if (open._name !== m?.name || open._team !== team || (open.id === "runpop" ? run.disabled : !c)) closePanels();
     else open.id === "runpop" ? drawRuns() : drawCtx();
   }
-  $("under").replaceChildren(...(m ? [h("span", { title: m.workdir }, folderOf(m)), m.branch && h("span", { title: m.branch }, m.branch),
+  const own = isAssistant(ot);  // its folder and branch are none of the human's business: the sandbox line stays
+  $("under").replaceChildren(...(m ? [!own && h("span", { title: m.workdir }, folderOf(m)), !own && m.branch && h("span", { title: m.branch }, m.branch),
     ot && h("span", {}, ot.allow_domains ? "sandbox on" : "no sandbox")].filter(Boolean) : []));
 }
 // Context used, in words: for the ring's tooltip and its panel.
@@ -306,7 +307,8 @@ function pickCmd(c) {
 let ghost;
 const hint = () => {
   if (suggestion) return suggestion;
-  const base = $("msg").clientWidth < 480 ? MSG_SHORT : MSG_HINT, in_ = topic && topicOf(topic);  // the hint has a short form when narrow
+  const short = $("msg").clientWidth < 480, own = isAssistant(teamOf(team)), in_ = topic && topicOf(topic);  // the hint has a short form when narrow
+  const base = (short ? MSG_SHORT : MSG_HINT).replace(own ? ", @ members" : "", "");  // it has no members to mention
   return in_ ? base.replace(/^Message/, `Message in ${in_.name}`) : base;
 };
 function fit() {

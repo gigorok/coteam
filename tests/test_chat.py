@@ -416,7 +416,7 @@ const label = textContent => ({ textContent, icon: null, querySelector() { retur
 const rows = ["Back", "@qa (reviews)", "Branch"].map(label);
 const box = { dataset: {}, kids: [], parentNode: { id: "insp" }, contains: () => false, replaceChildren(...k) { this.kids = k; }, querySelectorAll: () => rows, querySelector(s) { return find({ kids: this.kids }, s.slice(1)); } };
 let ov = { members: [{ name: "back", display: "Back", state: "working" }, { name: "qa", display: "QA", state: "queued" }] };
-const team = "a", teamOf = () => ov, members = [];
+const team = "a", teamOf = () => ov, members = [], isAssistant = () => false;
 """ + "".join(line("const " + n) for n in ("stateOf", "asOf", "headline", "liveState", "teamState")) + fn("mateIcons") + fn("drawStatus") + r"""
 const out = {}, lead = { name: "lead", status: "working: x\nBack: y", status_ts: "t" };
 ov.members.forEach(m => m.state = "idle");
@@ -435,7 +435,7 @@ const time = () => "10:00", now = new Date(), early = new Date(now.getFullYear()
 out.when = [pinWhen(now), pinWhen(early).includes(String(now.getFullYear())), pinWhen(new Date(2001, 4, 5, 12)).includes("2001")];
 // the team's facts: a line in the team's header, labelled rows with the meter in the panel
 const facts = { kids: [], replaceChildren(...k) { this.kids = k; this.textContent = k.map(text).join(" "); } }, $ = () => facts;
-let dock = false; const docked = () => dock, spendFact = () => h("span", null, "$1 of $2 cap"), meter = () => h("div", { class: "meter" });
+let dock = false; const ASSISTANT = "assistant", docked = () => dock, spendFact = () => h("span", null, "$1 of $2 cap"), meter = () => h("div", { class: "meter" });
 """ + fn("drawFacts") + r"""
 ov = { repo: "/x/web", base: "origin/main", allow_domains: ["a", "b"], members: [1, 2], cap_usd: 2, last: "t" };
 drawFacts(); out.line = [facts.kids.map(text), facts.title === facts.textContent];
@@ -570,7 +570,7 @@ const h = (tag, a, ...kids) => ({ a: a || {}, kids, text: kids.join("") }), el =
 const document = { activeElement: null, documentElement: { clientWidth: 1100 }, querySelector: () => null, addEventListener: listen("document") };
 const window = { innerHeight: 700, addEventListener: listen("window") };
 let pending = [], suggestion = "", team = "t", current = "dev", row = { name: "dev", display: "Dev", cli: "claude", session: "s1", model: "default", model_set: null, effort: "high" };
-const teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
+const isAssistant = () => false, teamOf = () => ({ members: [row, { ...row, name: "lead" }] }), m = (id, alias, name) => ({ id, alias, name }), modelList = { cli: { claude: { models: [m("claude-opus-5-5", "opus", "Opus 5.5"), m("claude-sonnet-5-5", "sonnet", "Sonnet 5.5")], default: null } } }, effortList = { claude: ["low", "medium", "high"] };
 const errs = [], guard = f => (...a) => { const p = f(...a); p?.catch?.(e => errs.push(e.message)); return p; }, poll = f => () => f(), loadOverview = async () => {}, loadMembers = async () => {};
 const uiZoom = () => 1;
 let cfg = {}, reloaded = 0, view = "team", tab = "chat", elsewhere = null;  // elsewhere: a config change made in another tab
@@ -1217,8 +1217,8 @@ console.log(JSON.stringify([span(t), ago(t)]));"""
             self.skipTest("node not installed")
         src = page_text()
         cut = lambda a, b: src[src.index(a):src.index(b, src.index(a))]  # noqa: E731
-        js = """const usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => tag === "span" ? [a.class, b, ...a.title ? [a.title] : []] : b ? [b.class, a] : a;
-""" + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("function spendFact", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
+        js = """const ASSISTANT = "assistant", usd = n => "$" + n, tok = String, el = (tag, cls, text) => [cls, text], h = (tag, a, b) => tag === "span" ? [a.class, b, ...a.title ? [a.title] : []] : b ? [b.class, a] : a;
+""" + cut("const spendText", "\n") + "\n" + cut("const capUsed", "function meter") + cut("function meter", "// Fold the teams tree") + cut("const capHref", "function drawTeamHead").replace('return h("span", null, h("a", { id', 'return [cls, text]; h("span", null, h("a", { id') + """
 const t = (cost, o) => spendFact({ id: "a", total: { cost_usd: cost, tokens_in: 900, tokens_out: 50 }, cap_usd: 100, cap_tokens: null, ...o });
 console.log(JSON.stringify([t(69), t(70), t(86), t(100, { over: "$100.00 of $100.00" }), t(86, { archived: 1 }), t(1, { cap_usd: null, cap_tokens: 1000 }), t(60, { cap_usd: null }),
   t(10, { cap_tokens: 1000 }), t(80, { cap_tokens: 10000 }), t(99.6)]));
@@ -1251,8 +1251,8 @@ console.log(JSON.stringify([t("872.01", { cap_usd: "1000.00" }), t("99.60"), t("
 const h = (tag, p, ...kids) => ({ tag, ...p, textContent: kids.join("") }), guard = fn => fn, poll = fn => fn, loadOverview = () => {};
 let stored;  // what the server's overview says now; null: the same as the page's
 const posts = [], api = async (url, body, t) => url === "/api/overview" ? { teams: [stored || teams.a] } : void posts.push([url, body, t]);
-const teams = {}, teamOf = id => teams[id];
-""" + cut("const spendUnknown", "function meter") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"spend cap reached\" note", "const paintBlocks") + """
+const teams = {}, teamOf = id => teams[id], ASSISTANT = "assistant";
+""" + cut("const spendUnknown", "function meter") + cut("const capHref", "function spendFact") + cut("// A plain click on a link to a team's cap", "// The team's facts") + cut("// The \"spend cap reached\" note", "const paintBlocks") + """
 const t = (o = {}) => teams.a = { id: "a", over: "$10.00 of $10.00", cap_usd: 10, cap_tokens: null, total: { cost_usd: 12.3456, tokens_in: 900, tokens_out: 100 }, members: [{ name: "lead", queued: 1 }], ...o };
 const labels = o => capActs(t(o)).map(a => a.textContent);
 console.log(JSON.stringify([labels(), labels({ cap_tokens: 5000 }), labels({ cap_tokens: 1000 }), labels({ over: "spend unknown (bad ledger)" }), labels({ over: null }), labels({ archived: true })]));

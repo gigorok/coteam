@@ -555,7 +555,7 @@ function drawLive() {
     });
     const head = own && list.length ? "" : name;  // the assistant's lane says who: a heading is only for its cap or bad files
     const rows = own && list.length && !note ? [] : [h("div", { class: "lv-row lv-grp" }, h("div", { class: "lv-name", title: head }, lvName(head)), h("div", { class: "nw" }, h("span", {}, sums)),
-      h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: `#/teams/${t.id}/settings`, "data-k": `cap:${t.id}` }, note))))];
+      h("div", { class: "lv-track" }, note && (t.unreadable ? h("span", { class: "lv-cap", title: note }, note) : h("a", { class: "lv-cap", title: note, href: capHref(t.id), "data-k": `cap:${t.id}` }, note))))];
     y += 28 * rows.length;
     const lane = r => {
       const { m, s, kind } = r, state = kind === "answer" ? s.st : kind, spans = lvSpans(m.turns, X, now, min), bars = m.turns.map((u, i) => lvBar(t, m, u, spans[i]));

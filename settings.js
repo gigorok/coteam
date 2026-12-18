@@ -24,20 +24,27 @@ const GROUPS = [
   ["Security", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `sandbox on · ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "sandbox off"],
   ["MCP servers", false, ["mcp"], v => v.mcp === "" ? "all servers" : v.mcp === "none" ? "no servers" : `${nLines(v.mcp)} server${nLines(v.mcp) === 1 ? "" : "s"}`],
 ];
-function fields(prefix, name) {
-  const f = ([k, label, help, kind, ph]) => kind === "mcp" ? mcpField(prefix + k, label, help) : kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
-    kind === "textarea" ? h("textarea", { id: prefix + k, rows: k === "context" ? 6 : 3, placeholder: ph })
-      : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: k === "cap_usd" ? "0.01" : "1" } : {}) }));
-  const by = Object.fromEntries(FIELDS.map(x => [x[0], f(x)]));
-  by.name = name;
-  return GROUPS.map(([title, open, keys, sum]) => {
-    const span = el("span", "muted", ""), d = h("details", { class: "grp", open }, h("summary", null, el("b", "", title), span),
-      h("div", { class: "body" }, keys.map(k => Array.isArray(k) ? h("div", { class: "two" }, k.map(x => by[x])) : by[k])));
-    d.refresh = () => { span.textContent = sum({ ...values(prefix), name: $(prefix + "name").value }); };
-    return d;
-  });
+// The inputs by key; over[key] = [label, help] words them differently (the assistant's tab). The groups put them together.
+function fieldNodes(prefix, over = {}) {
+  const f = ([k, label, help, kind, ph]) => { [label = label, help = help] = over[k] || [];
+    return kind === "mcp" ? mcpField(prefix + k, label, help) : kind === "checkbox" ? h("label", { class: "check hint" }, h("input", { id: prefix + k, type: "checkbox" }), h("span", null, label, el("small", "", help))) : h("label", null, label, help ? el("small", "", help) : null,
+      kind === "textarea" ? h("textarea", { id: prefix + k, rows: k === "context" ? 6 : 3, placeholder: ph })
+        : h("input", { id: prefix + k, placeholder: ph, ...(k === "folder" ? { list: "folders" } : {}), ...(kind === "number" ? { type: "number", min: 0, step: k === "cap_usd" ? "0.01" : "1" } : {}) })); };
+  return Object.fromEntries(FIELDS.map(x => [x[0], f(x)]));
 }
-let mcpList = [];  // /api/mcp for the team in the settings panel: [{name, source}]
+// One folded group; read() gives the values its summary says. d.refresh() draws it again.
+function group(by, [title, open, keys, sum], read) {
+  const span = el("span", "muted", ""), d = h("details", { class: "grp", open }, h("summary", null, el("b", "", title), span),
+    h("div", { class: "body" }, keys.map(k => Array.isArray(k) ? h("div", { class: "two" }, k.map(x => by[x])) : by[k])));
+  d.refresh = () => { span.textContent = sum(read()); };
+  return d;
+}
+function fields(prefix, name) {
+  const by = fieldNodes(prefix);
+  by.name = name;
+  return GROUPS.map(g => group(by, g, () => ({ ...values(prefix), name: $(prefix + "name").value })));
+}
+let mcpList = [], asstMcp = [];  // /api/mcp for the team in the settings panel, and for the assistant: [{name, source}]
 const MCP_NAME = /^[A-Za-z0-9_-]{1,100}$/;  // the server's rule; other names (claude.ai connectors, spaces) can't be picked one by one
 // The mcp setting as a field: its value ("" every server, "none", or names one per line) lives in the radios and checkboxes,
 // so values(), setField() and a form reset treat it like any input.
@@ -59,14 +66,14 @@ function mcpField(id, label, help) {
   const mode = () => w.querySelector("input[type=radio]:checked")?.value || "all";
   const draw = v => {
     check();  // a redraw (setField, the /api/mcp list arriving) keeps the error while refused text is left
-    const known = id === "s-mcp" ? mcpList : [], names = v && v !== "none" ? v.split("\n") : [];  // a new team has no list yet
+    const known = id === "s-mcp" ? mcpList : id === "as-mcp" ? asstMcp : [], names = v && v !== "none" ? v.split("\n") : [];  // a new team has no list yet
     w.querySelector(`input[type=radio][value=${v === "" ? "all" : v === "none" ? "none" : "only"}]`).checked = true;
     // stored names first, in their stored order (a name the list lost is kept, so a save doesn't drop it), so the value reads back unchanged
-    const rows = [...names.map(n => known.find(m => m.name === n) || { name: n, source: id === "s-mcp" ? "not found" : "by name" }), ...known.filter(m => !names.includes(m.name))];
+    const rows = [...names.map(n => known.find(m => m.name === n) || { name: n, source: id === "n-mcp" ? "by name" : "not found" }), ...known.filter(m => !names.includes(m.name))];
     const off = m => m.source === "claude.ai" || !MCP_NAME.test(m.name);
     box.replaceChildren(...rows.map(m => h("label", { class: "check" }, h("input", { type: "checkbox", value: m.name, checked: names.includes(m.name), disabled: off(m) }),
       m.name, el("small", "", m.source))),
-      ...rows.length ? [] : [el("small", "", id === "s-mcp" ? "No servers found for this team." : "No servers named yet.")],
+      ...rows.length ? [] : [el("small", "", id === "n-mcp" ? "No servers named yet." : "No servers found for this team.")],
       ...rows.some(off) ? [el("small", "", "Greyed out: claude.ai connectors and names with other characters than letters, digits, - and _ can't be picked one by one; they come only with All servers.")] : []);
   };
   Object.defineProperty(w, "value", { get: () => mode() === "all" ? "" : mode() === "none" ? "none" : [...box.querySelectorAll("input:checked")].map(i => i.value).join("\n") || "none", set: draw });
@@ -74,7 +81,7 @@ function mcpField(id, label, help) {
   return h("div", { class: "field" }, label, el("small", "", help), w);
 }
 const setField = (id, v) => { const e = $(id); if (e.type === "checkbox") e.checked = /^(on|true|yes|1)$/i.test(v ?? ""); else e.value = v ?? ""; };
-const values = prefix => Object.fromEntries(FIELDS.map(([k]) => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
+const values = (prefix, keys = FIELDS.map(f => f[0])) => Object.fromEntries(keys.map(k => [k, $(prefix + k).type === "checkbox" ? ($(prefix + k).checked ? "on" : "off") : $(prefix + k).value]));
 const refresh = form => form.querySelectorAll(".grp").forEach(d => d.refresh?.());
 const foldForm = (form, title, sum) => { const span = el("span", "muted", sum);  // a group around a separate form (templates, groups)
   $("tab-settings").append(h("details", { class: "grp", id: form.id + "-grp" }, h("summary", null, el("b", "", title), span), h("div", { class: "body" }, form))); return span; };
@@ -148,8 +155,8 @@ $("mg-new").onsubmit = guard(async ev => {
   mgCount();
 });
 $("tab-settings").append($("dzone"));  // last, after the groups foldForm appended
-function showCap() {
-  const e = $("s-cap_usd");
+function showCap(id) {
+  const e = $(id === ASSISTANT ? "as-cap_usd" : "s-cap_usd");
   e.closest("details").open = true; e.focus({ preventScroll: true }); e.scrollIntoView({ block: "center" });
 }
 let setFor = null;  // the team whose values the settings forms hold
@@ -334,38 +341,91 @@ function cliState(k) {  // the block's summary and installed pill
   $(`cfg-${k}-state`).className = `cli-state ${!c.installed && c.on ? "warn" : "muted"}`;
   $(`cfg-${k}-state`).textContent = c.installed ? "installed" : "not found";
 }
-// ---------- the Assistant tab: its name and character, kept in its team.json (/api/settings, team=assistant) ----------
-let asstWas = { name: "", character: "" }, asstSeq = 0;  // as `was` above: a field that differs holds an unsaved edit
-const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value });
+// ---------- the Assistant tab: everything about it, kept in its team.json (/api/settings, team=assistant), its model and effort in the roster ----------
+// The team form's fields, worded for one member; nothing about folders, repos, members or templates.
+const ASST_KEYS = ["context", "lead_instructions", "cap_usd", "cap_tokens", "autocompact", "sandbox", "allow_domains", "unsandboxed", "mcp"];
+const asstBy = fieldNodes("as-", {
+  context: ["Team context", "Every turn reads it."],
+  lead_instructions: ["Instructions", "What it should know about you and how it should work."],
+  autocompact: ["Auto-compact at (tokens)", "It summarizes its chat at this size, 50000 to 1000000. Lower: cheaper turns, more frequent summaries. Applies from its next turn; Codex isn't affected."],
+  sandbox: ["Sandbox its commands", "Off: Claude as before, Codex unsandboxed. On: writes only in its own folder (not its settings or git and CLI config), network only to the domains below plus any your own Claude settings allow, never localhost, no WebFetch, and it can't change these settings. MCP tools aren't covered. Applies from its next turn."],
+  mcp: ["Servers", "Which of the MCP servers Claude knows it gets. Fewer servers: a faster turn start and fewer tokens for tool lists. Applies from its next turn."],
+});
+const asstGroups = [...GROUPS.filter(g => g[0] === "Limits"),
+  ["Sandbox", false, ["sandbox", ["allow_domains", "unsandboxed"]], v => v.sandbox === "on" ? `on: ${nLines(v.allow_domains)} domains · ${nLines(v.unsandboxed)} commands outside` : "off"],
+  GROUPS.find(g => g[0] === "MCP servers")];
+let asstWas = {}, asstSeq = 0, asstRun = null, asstSig = "";  // as `was` above: a field that differs holds an unsaved edit
+const runSel = (id, label, help) => h("label", null, label, el("small", "", help), h("select", { id }));
+const asstValues = () => ({ name: $("as-name").value, character: $("as-character").value, model: $("as-model").value, effort: $("as-effort").value, ...values("as-", ASST_KEYS) });
+$("as-card").append(asstBy.lead_instructions, asstBy.context);
+asstBy.context.hidden = true;  // only while it has text: it was the team's, and nothing else of the assistant's writes it
+{
+  const runs = group({ model: runSel("as-model", "Model", "The same as the button under its chat."), effort: runSel("as-effort", "Effort", "How long it thinks before it answers.") },
+    ["Runs on", true, [["model", "effort"]], v => [CLI_NAMES[asstRun?.cli] || "", v.model ? modelLabel(asstRun?.cli, v.model) : "default model", v.effort].filter(Boolean).join(", ")], asstValues);
+  const gs = [runs, ...asstGroups.map(g => group(asstBy, g, asstValues))];
+  $("asst-form").insertBefore(h("div", { class: "grid" }, gs), $("asst-form").querySelector(".actions"));
+  $("asst-form").oninput = () => refresh($("asst-form"));
+}
+asstWas = asstValues();  // every field empty: the first load fills them all
+// The model and effort menus, from its lead's row: what it can run depends on its CLI. An edit stays; the rest follows the row.
+function drawAsstRuns() {
+  const row = teamOf(ASSISTANT)?.members.find(m => m.name === "lead");
+  if (!row) return;
+  asstRun = row;
+  const m = $("as-model"), e = $("as-effort"), { dflt, levels } = effortChoices(row.cli, row.model_set, row.ran, row.effort), dm = unsetModel(row.cli, row.ran);
+  const sig = JSON.stringify([row.cli, row.model_set, row.ran, row.effort, dflt, levels, modelChoices(row.cli, row.model_set)]);
+  if (sig === asstSig) return;  // a redraw would close an open menu
+  asstSig = sig;
+  const setE = row.effort && row.effort !== dflt ? row.effort : "";
+  const mv = m.value !== asstWas.model ? m.value : row.model_set || "", ev = e.value !== asstWas.effort ? e.value : setE;
+  m.replaceChildren(...modelOptions(row.cli, mv, `Default${dm ? ` (${modelLabel(row.cli, dm)})` : ""}`)); m.value = mv;
+  e.replaceChildren(h("option", { value: "" }, `Default${dflt ? ` (${dflt})` : ""}`), ...levels.filter(x => x !== dflt).map(x => h("option", { value: x }, x))); e.value = ev;
+  asstWas.model = row.model_set || ""; asstWas.effort = setE;
+  refresh($("asst-form"));
+}
 async function fillAsst() {
-  const n = ++asstSeq, cur = await api("/api/settings", undefined, ASSISTANT);
+  const n = ++asstSeq, [cur, mcp] = await Promise.all([api("/api/settings", undefined, ASSISTANT), api("/api/mcp", undefined, ASSISTANT).catch(() => [])]);
   if (n !== asstSeq) return;  // a newer load, or a save, since
-  const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "" };
-  for (const k in got) if (now[k] === asstWas[k]) { $("as-" + k).value = got[k]; asstWas[k] = $("as-" + k).value; }
+  const now = asstValues(), got = { name: cur.name === ASSISTANT ? "Assistant" : cur.name, character: cur.character || "", ...Object.fromEntries(ASST_KEYS.map(k => [k, cur[k] ?? ""])) };
+  for (const k in got) if (now[k] === asstWas[k]) { setField("as-" + k, got[k]); asstWas[k] = asstValues()[k]; }
+  asstBy.context.hidden = !$("as-context").value;
+  asstSig = "";
+  asstMcp = mcp; $("as-mcp").value = $("as-mcp").value;  // redraw the list, keeping the picks
+  drawAsstRuns();
   $("asst-form").querySelector(".primary").disabled = false;
 }
 // On opening, and when the overview changes: the form, or one line on why there is none.
 function drawAsst(opened) {
   if (!over || $("set-asst").hidden) return;  // the first overview calls again
-  const t = teamOf(ASSISTANT), state = !t ? "none" : t.archived ? "archived" : t.unreadable ? "unreadable" : "";
+  const t = teamOf(ASSISTANT), state = !t ? "none" : t.archived ? "off" : t.unreadable ? "unreadable" : "";
   const form = $("asst-form"), line = $("asst-off"), appeared = !state && form.hidden;
-  form.hidden = !!state; line.hidden = !state;
+  form.hidden = !!state; line.hidden = !state; $("asst-offzone").hidden = !!state;
   if (line.dataset.state !== state) {  // only on a change: a redraw would take the button's focus
     line.dataset.state = state;
     line.replaceChildren(...state === "none" ? ["There is no assistant yet. ", h("button", { class: "small", type: "button", onclick: guard(setupAssistant) }, "Set up assistant")]
-      : state === "archived" ? ["The assistant is archived. To restore it, ", h("a", { href: `#/teams/${ASSISTANT}` }, "open its chat"), " and press Restore."]
+      : state === "off" ? [`${asstName(t)} is off. Turn on continues the same conversation; nothing was deleted. `, h("button", { class: "small primary", type: "button", id: "asst-on", onclick: guard(turnOnAssistant) }, "Turn on")]
       : state ? ["The assistant's files can't be read."] : []);
   }
+  if (!state && !appeared && !opened) drawAsstRuns();
   if (!state && (opened || appeared)) poll(fillAsst)();
 }
+const turnOnAssistant = async () => { await api("/api/restore", {}, ASSISTANT); await poll(loadOverview)(); await loadMembers(); };
+$("asst-offbtn").onclick = guard(async () => {
+  if (!arm("asst-offbtn", "Turn off? Click again")) return;
+  await api("/api/archive", { team: ASSISTANT }, null);
+  await poll(loadOverview)(); await loadMembers();
+});
 $("asst-form").onsubmit = async ev => {
   ev.preventDefault();
-  const err = $("as-err"), sent = Object.fromEntries(Object.entries(asstValues()).filter(([k, v]) => v !== asstWas[k]));
+  const err = $("as-err"), sent = Object.fromEntries(Object.entries(asstValues()).filter(([k, v]) => v !== asstWas[k])), runs = ["model", "effort"].filter(k => k in sent);
   err.textContent = "";
   if (Object.keys(sent).length) {
-    try { await api("/api/settings", sent, ASSISTANT); }
-    catch (e) { saveFailed(err, "the assistant", e); return; }
-    Object.assign(asstWas, sent);  // what the field differs from now is an edit, typed back to the old value too
+    try {
+      const { model, effort, ...rest } = sent;
+      if (Object.keys(rest).length) await api("/api/settings", rest, ASSISTANT);
+      Object.assign(asstWas, rest);  // what the field differs from now is an edit, typed back to the old value too
+      for (const k of runs) { await saveRun(k, "lead", k === "effort" ? sent[k] || "default" : sent[k], ASSISTANT, asstRun.cli); asstWas[k] = sent[k]; }
+    } catch (e) { saveFailed(err, "the assistant", e); return; }
     poll(loadOverview)(); poll(fillAsst)();  // drops a load from before the save
   }
   const b = $("asst-form").querySelector(".primary");
