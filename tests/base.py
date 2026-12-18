@@ -194,7 +194,7 @@ class CoteamTest(unittest.TestCase):
         self.wait_for(lambda: pidfile.exists() and pidfile.read_text() and drainfile.exists(), f"{member}'s turn")
         return int(drainfile.read_text()), int(pidfile.read_text().split()[0])
 
-    VOICE = "voice-test"  # not "spoken-summaries": the repo ships that one (a shipped plugin wins over a test manifest of the same id)
+    VOICE = "voice-test"  # a fixture plugin that asks for a spoken summary: no shipped plugin does
     ASK = {VOICE: {}}  # what the page sends to ask for a summary
 
     def plugins_on(self, ons):
@@ -205,9 +205,9 @@ class CoteamTest(unittest.TestCase):
         p.write_text(json.dumps(cur))
 
     def voice_plugin(self, pid=VOICE, cut="voice", on=True):
-        """A fixture plugin (the shipped Spoken summaries has no turn part any more) whose turn part asks for a spoken summary, with the block in <cut>, switched on."""
+        """A fixture plugin (no shipped one asks for a spoken summary) whose turn part asks for one, with the block in <cut>, switched on."""
         woman = " It is spoken in a woman's voice: where the language marks the speaker's gender, use feminine forms for yourself in the summary (not in the answer)."
-        self.plugin(pid, {"api": 1, "name": "Spoken summaries", "turn": {
+        self.plugin(pid, {"api": 1, "name": "Voice test", "turn": {
             "note": f"[coteam: the human also hears a spoken summary of this answer. Write the answer as usual, then end it with <{cut}>...</{cut}>: "
                     "1-3 short sentences in plain words, in {lang}, with no code, paths, ids, numbers, lists or markdown.{gender}]",
             "fields": {"lang": {"": "the language of the question", "*": "the language with the tag {value}, even if the question or the answer is in another language"},

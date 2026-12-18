@@ -46,11 +46,11 @@
   (in place `status`, fixed over the page; titled with the assistant's name, a link to the assistant lead's chat; the time
   since `looking` is counted there) and the loop, which records
   nothing before `open` has replied a `talk` (a `{no_assistant: line}` reply shows the line, and only starting Talk
-  again asks again): it listens with voice-input's `record()` and speaks with spoken-summaries' `say()`, both reached
-  through `coteam.get`, keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
+  again asks again): it listens with voice-input's `record()` and speaks with its own voice (`speaker()`; voice-input reaches its `hold`, `hush` and `lang` through
+  `coteam.get("talk")`), keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
   that voice is audible, since the next one posts a look (`record({keep})`): speech before its voice is heard joins the
   sentence, speech over its voice cuts it; it pauses when the
-  chat's mic starts (`onUse`), keeps nothing but the Pause, Interrupt by voice and Model settings
+  chat's mic starts (`onUse`), keeps nothing but the Pause, Interrupt by voice, Model and Voice settings
   (localStorage `coteam.talkpause`, `coteam.talkinterrupt`, `coteam.talkmodel`), and is tested under node by `TALK_JS`
   in the tests).
 - Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),
@@ -125,7 +125,7 @@
   when the log was read are touched, so a turn appending meanwhile isn't hurt; a blank line is skipped as a bad one is). A phrase that is
   also sent to the assistant as a look is in the log twice (a `talk` entry and the message; not deduplicated: the note says "heard"
   and the message follows). A `talk` entry is data: it starts no turn (`starts_turn`: not a `msg`), is no answer
-  (the unread count reads `result` marks), is in no feed (so none for Telegram or Spoken summaries), is left out of the search
+  (the unread count reads `result` marks), is in no feed (so none for Telegram), is left out of the search
   (`search_log` reads `msg`, `reply`, `error`, `event`) and out of a member's state, `last` and `answer` (`member_view`), and Talk
   reads them in the record and `<news>` as `Person (spoken)` / `Assistant (Talk's answer)` (`read_chat(spoken=True)`; an answer is logged when `next` hands it out, so the person may have cut it short or not heard it: it is Talk's answer, not proof of speech). Writing can fail
   (the assistant turned off, coteam down): the next reply of `next` then carries `unsaved: <why>` once a talk, and Talk goes on.

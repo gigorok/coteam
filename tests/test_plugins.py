@@ -1465,14 +1465,14 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.plugins_on({"no-turn": True})
         self.coteam("hire", "rita", "--role", "r")
         self.background_api()
-        parts = {"spoken-summaries": {"note": "n", "fields": {"lang": {"": "-", "*": "{value}"}, "gender": {"f": "F"}}}}
+        parts = {"voice-note": {"note": "n", "fields": {"lang": {"": "-", "*": "{value}"}, "gender": {"f": "F"}}}}
         ask = plugin_turn.asked_plugins
-        self.assertEqual(ask({"spoken-summaries": {"lang": "ru-RU", "gender": "f", "extra": "x", "x y": "z"}}, parts), {"spoken-summaries": {"lang": "ru-RU", "gender": "f"}})
-        self.assertEqual(ask({"spoken-summaries": {"lang": "ru RU", "gender": ["f"]}, "off-one": {}, "no-turn": {}, 5: {}}, parts), {"spoken-summaries": {}})
-        self.assertEqual([ask(v, parts) for v in (None, 5, "x", [], [1], {"spoken-summaries": 5}, {"spoken-summaries": None})],
-                         [{}, {}, {}, {}, {}, {"spoken-summaries": {}}, {"spoken-summaries": {}}])
+        self.assertEqual(ask({"voice-note": {"lang": "ru-RU", "gender": "f", "extra": "x", "x y": "z"}}, parts), {"voice-note": {"lang": "ru-RU", "gender": "f"}})
+        self.assertEqual(ask({"voice-note": {"lang": "ru RU", "gender": ["f"]}, "off-one": {}, "no-turn": {}, 5: {}}, parts), {"voice-note": {}})
+        self.assertEqual([ask(v, parts) for v in (None, 5, "x", [], [1], {"voice-note": 5}, {"voice-note": None})],
+                         [{}, {}, {}, {}, {}, {"voice-note": {}}, {"voice-note": {}}])
         note = plugin_turn.turn_note
-        t = parts["spoken-summaries"]
+        t = parts["voice-note"]
         self.assertEqual(note({**t, "note": "a {lang} b {gender} c {nope}"}, {"lang": "ru", "gender": "f"}), "\n\na ru b F c {nope}")
         self.assertEqual(note({**t, "note": "{lang}|{gender}"}, {"gender": "q"}), "\n\n-|")  # no word: the "" text; one not listed: none
         self.assertEqual(note({**t, "note": ""}, {}), "")

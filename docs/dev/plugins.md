@@ -4,9 +4,9 @@
 
 ## What ships
 
-- Plugins (contract: design/plugins/PLAN.md section 2; seven plugins ship, all off: `plugins/spoken-summaries/` and
-  `plugins/voice-input/` (each with a `plugin.json`, a `page.mjs` and a program `server.py` that holds the Silero and
-  the Whisper code), `plugins/talk/` (a program that stays, and a page part; see `talk.md`), `plugins/telegram/` (see
+- Plugins (contract: design/plugins/PLAN.md section 2; six plugins ship, all off: `plugins/voice-input/` (a `plugin.json`,
+  a `page.mjs` and a program `server.py` that holds the Whisper code), `plugins/talk/` (a program that stays, and a page part, with the
+  Silero code and the voice; see `talk.md`), `plugins/telegram/` (see
   Telegram below), and three colour themes, `plugins/walnut/`, `plugins/high-contrast/` and `plugins/dusk/` (only a
   `plugin.json`); turns and the page use them).
 
@@ -152,16 +152,13 @@
   the queue line, in `/api/queue/<name>` and on the turn's incoming log entry in `/api/log`, only where `from` is `you`
   and only in a plugin id's shape (`via_tag`). Members write both files, so it is a note, not a proof.
 
-## Spoken summaries
+## Talk's voice
 
-- Spoken summaries: `plugins/spoken-summaries/` (shipped; the voice Talk speaks with, no turn part; its README.md has the page side, the `voices`/`speak` calls
-  and Silero's program, setup and limits).
-- Its `page.mjs` uses only the `coteam` object and is tested by `test_spoken_summaries_page`; its program that stays
-  keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
-  model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the
-  socket.
-- A call's `timeout` is 60 s plus the program's `WAIT`, and the page's deadline is over it: change them together; the
-  plugin is off until the human switches it on.
+- Talk's voice (`speaker()` in `plugins/talk/page.mjs`, the Silero section of its `server.py`; Talk's README.md has the page side, the
+  `voices`/`speak` calls and Silero's program, setup and limits) is tested by `test_talk_voice_page` and `test_silero_*`; the program
+  that stays keeps Silero's Python with the model loaded, and `speak` asks it over `silero.sock` in the data folder, loading the
+  model itself on any failure there (keep it so), and it runs only what its own settings name, never a path from the socket.
+- `speak`'s `timeout` is 60 s plus the program's `SILERO_WAIT`, and the page's deadline is over it: change them together.
 
 ## Voice input
 

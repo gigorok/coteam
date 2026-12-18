@@ -16,7 +16,7 @@ Only turn on code you trust. This one ships with coteam.
   Silence sends nothing. The members' names go along as a hint to spell them. One transcription runs at a time: while another window has the
   program, this one asks again for up to 70 s.
 - Typing in the box, changing chat, topic or reply, Escape, or turning the plugin off lets the mic go at once, and an unsent transcription is dropped.
-- The mic language is picked in this plugin's card (Mic language); by default it is the language of the voice picked in **Spoken summaries**, else the
+- The mic language is picked in this plugin's card (Mic language); by default it is the language of the voice picked in **Talk**'s card, else the
   browser's.
 
 ## Whisper (optional)
@@ -55,7 +55,7 @@ Limits: a Whisper set up or turned off in another window shows after a reload; t
   from a click: WebKit keeps an `AudioContext` made elsewhere silent. It ends a dictation that is going on (the words shown
   stay in the box); typing, changing chat and Escape are the caller's to handle. `onUse(fn)` calls
   `fn` when the chat's mic button is about to start, so a plugin that listens in a loop (Talk) gets out of the way.
-- `page.mjs` uses only the `coteam` object. Browser storage keeps the old name `coteam.miclang`. Spoken summaries
-  is asked through `coteam.get("spoken-summaries")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
+- `page.mjs` uses only the `coteam` object. Browser storage keeps the old name `coteam.miclang`. Talk's voice
+  is asked through `coteam.get("talk")` in handlers, each time anew, never while starting: `hush()` before listening, `hold(bool)`
   while the mic records (a `keep` recording with `aside()`: only once speech has begun), `lang()` for the mic's default. A call into it that throws counts as "not there".
 - Shortcut: a send that never reaches the server (no `sent` event) holds the mic button for 30 s.

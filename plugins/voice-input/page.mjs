@@ -3,7 +3,7 @@
 // plugin's settings: then this page records and the plugin's program (the `transcribe` call) writes the text.
 // Other plugins get `record({pause, signal, onTaken, prompt, ...})`, `release()`, `wake()`, `beside()` and `onUse(fn)` from the default function
 // (coteam.get("voice-input")): the same ears, nothing written or sent; onUse tells them when the chat's own mic button starts.
-// Only the `coteam` object is used. Spoken summaries is reached through coteam.get("spoken-summaries"), each time anew and never while starting:
+// Only the `coteam` object is used. Talk's voice is reached through coteam.get("talk"), each time anew and never while starting:
 // it may be off, not loaded yet, or broken, and then the mic works alone.
 // shortcut: a Whisper set up or turned off in another window is seen after a reload (the settings event comes from this window's own list).
 // shortcut: a send that never reaches the server (no `sent` event) holds the mic button for SEND_WAIT, then it works again.
@@ -18,7 +18,7 @@ const LANG = "coteam.miclang", MIC_ERRORS = {
 // shortcut: a fixed level and pauses; measure the room's noise, or make them settings, if speech is missed or a noisy room never goes quiet
 const LOUD = 0.01, PAUSE = 1700, NOBODY = 8000, LONGEST = 60000, EVERY = 1800;  // a chunk comes each second: every second one
 // One request that never answers is given up after ASK_WAIT (over the call's 60 s), or no later recording gets its turn.
-const ASK_WAIT = 70000, SEND_WAIT = 30000, OTHER = "spoken-summaries";
+const ASK_WAIT = 70000, SEND_WAIT = 30000, OTHER = "talk";
 // Another plugin's recording is given up after this long: an unanswered permission prompt, or a recognition that never says `end`, would hold what
 // is read for ever. Counted again from when the microphone opens, so it leaves LONGEST whole; the transcription has its own limit (ASK_WAIT).
 const HEAR_WAIT = 2 * LONGEST;
@@ -54,7 +54,7 @@ export default function (coteam) {
   const asked = new Set();  // each unsettled record()'s cancel, those being written too
   let posting = 0, dead = false, ears = null, asking = null, wired = null;  // posting: when a send began and had no answer yet
 
-  // ---------- Spoken summaries, if it is there: a call into it that throws counts as "not there" ----------
+  // ---------- Talk's voice, if Talk is there: a call into it that throws counts as "not there" ----------
   let started = false;  // coteam.get is for handlers, not for the start: the first `plugins` event, which comes right after it, opens it
   const other = () => started ? coteam.get(OTHER) : undefined;
   function via(f, none) {
@@ -354,7 +354,7 @@ export default function (coteam) {
   coteam.on("leave", () => unmic());  // another chat or topic, a reply, a closed composer: nothing recorded is sent there
   coteam.on("typed", () => unmic(true));  // typing in the box takes over: the words are kept
   coteam.on("members", draw);
-  coteam.on("plugins", () => { started = true; fillLangs(); draw(); });  // spoken summaries came, went, or failed
+  coteam.on("plugins", () => { started = true; fillLangs(); draw(); });  // Talk came, went, or failed
   coteam.on("settings", () => { fillLangs(); draw(); });
   coteam.on("off", () => {  // turned off: the mic is let go at once and nothing unsent is written
     dead = true; unmic(); asked.forEach(f => f()); release(); removeEventListener("keydown", onKey);
