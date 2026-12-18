@@ -357,6 +357,17 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
         self.assertEqual(self.post("/api/topic", {"member": "lead", "name": "x"})[0], 400)
         self.assertEqual(store.read_text(), "{not json")
+        # nested too deep to parse (RecursionError): read as no topics, never saved over, and a schedule's run is still sent, unlabelled
+        deep = "[" * 100000 + "]" * 100000
+        store.write_text(deep)
+        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["topics"], [])
+        self.assertEqual(self.post("/api/topic", {"member": "lead", "name": "x"})[0], 400)
+        self.assertEqual(store.read_text(), deep)
+        mod, _ = self.in_process()
+        with self.assertRaisesRegex(mod.Err, "can't read the topics"):
+            mod.schedule_add("lead", "09:00", "daily", "ping", topic="0a1b2c3d")
+        mod.post("lead", "ping", topic="0a1b2c3d")
+        self.assertNotIn("topic", json.loads((self.home / "queue" / "lead.jsonl").read_text().splitlines()[-1]))
 
     def test_topic_follows_a_delegated_answer(self):
         self.coteam("hire", "bob", "--role", "x")

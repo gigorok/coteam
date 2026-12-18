@@ -41,7 +41,7 @@ def read_topics(strict=False, team=None):
             return [t for t in json.load(f) if topic_id(t.get("id")) and all(isinstance(t.get(k), str) for k in ("name", "member", "created"))]
     except FileNotFoundError:
         return []
-    except (Err, OSError, ValueError, TypeError, AttributeError) as e:
+    except (Err, OSError, ValueError, TypeError, AttributeError, RecursionError) as e:  # RecursionError: a list nested too deep to parse
         if strict:  # a save over an unreadable list would lose it
             raise Err(f"can't read the topics: {e}") from None
         return []

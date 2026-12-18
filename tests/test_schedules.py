@@ -133,8 +133,9 @@ let fail = false;
 const sc = (id, team, error, o) => ({ id, team, to: "lead", at: "09:00", days: "daily", text: "go\\nmore", last: null, next: null, error, topic: tps[id] ?? null, ...o });
 let tps = {}; const inChat = { a: { id: "t1", name: "Nightly", closed: null }, c: { id: "t2", name: "Old", closed: "2026-12-01" } };
 const api = async (url, body, t) => { if (url === "/api/schedule-run") return new Promise(r => release = r); asked.push([url, t]); if (fail) throw new Error("boom");
-  if (url === "/api/members") { if (!inChat[t]) throw new Error("no team"); return [{ topics: [inChat[t]] }]; }
-  return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt })]; };
+  if (url === "/api/members") { if (!inChat[t]) throw new Error("no team"); return [{ name: "lead", topics: [inChat[t]] }, { name: "rita", topics: [{ id: "t9", name: "Rita's", closed: null }] }]; }
+  return [sc("3", "gone", "no team named gone"), sc("2", "c", "team c is archived"), sc("1", "a", null, { paused: true, next: nxt }), ...extra]; };
+let extra = [];
 let nxt = null, now = 0; Date.now = () => now;
 """ + page_assistant(page) + code + """
 (async () => {
@@ -158,7 +159,7 @@ let nxt = null, now = 0; Date.now = () => now;
   const runs = all(drawn, n => n.p?.["aria-label"]?.startsWith("Run now")).map(n => n.p.disabled);
   all(drawn, n => n.tag === "button" && txt(n) === "Edit")[1].p.onclick();
   const heads = all(drawn, n => n.tag === "h2").map(txt);
-  tps = { 1: "t1", 2: "t2", 3: "t3" }; const from = asked.length; await drawAutomations(); const topical = [txt(drawn), asked.slice(from + 1).sort()]; tps = {};
+  tps = { 1: "t1", 2: "t2", 3: "t3" }; extra = [sc("4", "a", null, { topic: "t9", text: "lead's, Rita's topic" })]; const from = asked.length; await drawAutomations(); const topical = [txt(drawn), asked.slice(from + 1).sort()]; tps = {}; extra = [];
   fail = true; await drawAutomations();
   console.log(JSON.stringify([...first_, stale, off, toasts, runs, opened, heads, txt(drawn), hired, ran, topical]));
 })();
@@ -172,6 +173,7 @@ let nxt = null, now = 0; Date.now = () => now;
         self.assertEqual(asked, [["/api/schedules", None]])  # one request, no team
         self.assertIn("go|A · Lead · daily · 09:00 · in Nightly|", topical)
         self.assertIn("C · Chief · daily · 09:00 · in Old (closed)|", topical)
+        self.assertIn("lead's, Rita's topic|A · Lead · daily · 09:00|", topical)  # another member's topic: no label, as the server sends it
         self.assertIn("gone · lead · daily · 09:00|", topical)  # a team that can't be read: no name, the list still draws
         self.assertEqual(topic_asked, [["/api/members", "a"], ["/api/members", "c"], ["/api/members", "gone"]])
         self.assertEqual(heads, ["A", "gone", "C"])  # live teams first, then archived and missing ones that have some
