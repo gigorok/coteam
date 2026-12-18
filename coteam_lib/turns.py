@@ -163,6 +163,8 @@ def build_prompt(name, msg, topic, to):
             and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
         # round brackets: a "]" in a phrase would end the note early
         prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
+    if name == "lead" and core.TEAM == "assistant" and not SLASH.match(msg["text"]) and (spoken := talk_unsaid()):
+        prompt += TALK_NOTE.format(said="\n".join(f"- {who}: " + unmark(text).translate(str.maketrans("[]", "()")) for who, text in spoken))
     return prompt, feeds, cuts, offered
 
 

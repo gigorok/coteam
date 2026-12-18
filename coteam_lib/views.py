@@ -223,7 +223,7 @@ def member_view(name, m, now):
     """A member's state for the overview, from their log, status file, queue and run lock."""
     marked = tail(path("logs", f"{name}.jsonl"))
     # shortcut: the mark, like any later tool line, can push an answer of about 128 KB out of the tail (answer: null; the chat has it); read further back if that bites
-    entries = [e for e in marked if e["kind"] != "result"]  # the result marks are only for the feed
+    entries = [e for e in marked if e["kind"] not in ("result", "talk")]  # the result marks are only for the feed; Talk's words are no turn's
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
     working, waiting = busy(name), queued(name)

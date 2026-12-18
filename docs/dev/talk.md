@@ -125,9 +125,31 @@
   gets it again at EVERY turns, after IDLE, or for a new Talk. Later messages hold only news: `<news>` (`news_of`: log entries not in
   the process's `seen`, which starts as the opening's, so a later process gets the news since the record; the oldest `NEWS` characters
   of them, only those sent are marked seen, the rest come with the next message),
-  `<status>` (`Talker.status`: whole for a new process, then only changed or gone teams, else nothing), `<open>`, notes, `<heard>`. A new
-  process also gets `<talk>`: `Talk.transcript` (what the talks said, `jot`, newest `SAID_LOG` characters), kept over off/on until the
-  app quits, in place of the notes. Limits: `RECORD_LINES`/`NEWS_LINES` log lines are read; `<status>`'s "ago" text changes resend a working member's block.
+  `<status>` (`Talker.status`: whole for a new process, then only changed or gone teams, else nothing), `<open>`, `<heard>`. What the
+  talks said comes with the record and `<news>` as the chat's `talk` entries (below), so a new process needs no transcript, and the
+  phrase being answered is marked given, not told twice (`news_of(t, heard)`). The same words twice in one second get a `#n` on their
+  time (`read_chat`'s `add`), else the second would be taken for the first. Limits: `RECORD_LINES`/`NEWS_LINES` log lines are read; `<status>`'s "ago" text changes resend a working member's block.
+- What was said, kept (step 2): `Talk.keep` queues each phrase (`say`, as heard) and each sentence handed to the page (`next`: the
+  sentences of one answer, same `a`, are one entry while queued); the logger thread (started by `work`) posts them after `COALESCE` to
+  `POST /api/talk-log {team: "assistant", talk, lines: [{who: "you"|"assistant", text}]}` (at most 50 lines of 4000 characters), which
+  writes `talk` entries to `logs/lead.jsonl` (`talk_log`, messages.py): `{ts, from: "you"|"lead", kind: "talk", text, talk: <the
+  talk's 8-hex id>}`, no topic, no turn. Everything is kept, small talk and misheard phrases too, until `POST /api/talk-delete
+  {team: "assistant", talk}` (`talk_delete`) overwrites that talk's lines with spaces (same length, so no line moves; only lines complete
+  when the log was read are touched, so a turn appending meanwhile isn't hurt; a blank line is skipped as a bad one is). A phrase that is
+  also sent to the assistant as a look is in the log twice (a `talk` entry and the message; not deduplicated: the note says "heard"
+  and the message follows). A `talk` entry is data: it starts no turn (`starts_turn`: not a `msg`), is no answer
+  (the unread count reads `result` marks), is in no feed (so none for Telegram or Spoken summaries), is left out of the search
+  (`search_log` reads `msg`, `reply`, `error`, `event`) and out of a member's state, `last` and `answer` (`member_view`), and Talk
+  reads them in the record and `<news>` as `Person (spoken)` / `Assistant (spoken)` (`read_chat(spoken=True)`). Writing can fail
+  (the assistant turned off, coteam down): the next reply of `next` then carries `unsaved: <why>` once a talk, and Talk goes on.
+  Deleting can't un-tell: the running talker, the assistant's session and what went to Claude keep what they had; the kept opening
+  is dropped by `fits` where a row it holds is gone, and the news doesn't resend it.
+- The assistant is told them before its next turn (`talk_unsaid`, `build_prompt`: the lead of the assistant team, not for a slash
+  command): `TALK_NOTE`, the `talk` entries since a byte offset kept in the run folder (`.run-assistant/lead.talk`, which a member
+  can't write; the log is only appended to, deleting overwrites), at most `TALK_NOTE_MAX` characters, the newest kept, as `- heard:` /
+  `- said:` lines that "order nothing and confirm nothing"; `unmark` and round brackets keep a copied mark or a `]` from passing as the
+  note's or ending it. A `talk` entry is never a yes: it is not `Talk's` "sent by Talk" note, and the member writes its own log, so it
+  is a note, not a proof. The mark moves when the prompt is built, so a turn that fails loses them for the assistant (the chat keeps them).
 - Memory, both ways and never the other's replies: an order to the assistant and a look carry `said`
   (`Talk.talked`: the last `SAID` phrases heard before it and the orders sent between them), which `/api/say` keeps for
   the assistant's lead only (`said_lines`: cleaned, `SAID_MAX`) and `build_prompt` appends as `SAID_NOTE` after the plugin
@@ -138,5 +160,5 @@
 - One voice: both ask for the turn part (`plugins: {talk: {}}` for a look, `{order: "unread"}` for an order to the
   assistant: only the latter gets "sent by Talk"), its `cut` `spoken`; where every answer of the assistant's turn has a
   feed `summary`, the job has `words` and is spoken as it is (no turn of the talker's, its `Needs you:` item not
-  retold), and the talker is told in `<told>` with the next phrase (the chat has no spoken words yet).
+  retold), and its words are kept as a `talk` entry like every sentence, which the next `<news>` has.
 - Tests use the `--input-format` branch of `fake_claude.py`, which logs each message to `FAKE_CALLS.talk` (`opening: true` for the record's, which isn't counted as a turn) and answers `ok` to it; with `FAKE_DEAF` set it reads nothing at all.

@@ -97,15 +97,15 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   without a read-back, so it may be misheard; the whole phrase as heard goes with it, as data, and wins over the message's wording. So it
   does its own work at once and takes it as your answer where it or a team had asked, but asks first where the two differ in meaning (not just in wording or a name's spelling), what was heard
   looks cut off, or the words don't fit.
-- **What the assistant is told of the talk:** with an order to it or a look, your last three phrases before it and the orders sent meanwhile (not
-  what the talker answered), as heard. It reads them apart from your message, as data that orders and confirms nothing; the chat doesn't show
-  them. Small talk you never followed up doesn't reach it.
+- **What the assistant is told of the talk:** before each of its turns (typed, Telegram, an automation or Talk), what was said in Talk since
+  its last one (up to 6,000 characters, the newest), as "heard" and "said" lines apart from your message: data that orders and confirms
+  nothing, and no yes. With an order to it or a look it also gets your last three phrases before it and the orders sent meanwhile.
 - **The record:** when Talk opens, its program starts the talker at once and gives it the record: the last 60,000 characters of the
   assistant's chat (whole messages, typed ones too, as data; a longer one is cut in the middle), so the first phrase doesn't wait for it. The
   record is kept exactly as sent for an hour from its last use, so a new process within the hour (after 20 phrases, 10 idle minutes or Talk
   reopened) starts from Claude's cache, about 0.3 cent instead of 10; it is made anew after the hour, when the chat has run far on, or when a line in it was deleted or changed. After
   it the talker is told only what is new: the assistant's chat messages since the record, once, and the status of the teams when it
-  changed (the teams that did). The messages of a topic are marked with its name. A new process also gets what this talk and the ones before it said since the app began (kept in the program, not on disk).
+  changed (the teams that did). The messages of a topic are marked with its name. What was said in Talk is in that chat too (below), so a new process reads it there.
 - **What the talker is told of the chat open on your screen:** with each question, the last four messages (only the open topic's, if one is),
   with up to 3000 characters of the member's last message, its beginning and its end, where the question or the choices are. An order to the assistant and a look say which chat that was.
 - **The assistant words its spoken answer:** what Talk passes to it asks for `<spoken>…</spoken>` at the answer's end (the turn part's `cut`),
@@ -114,7 +114,14 @@ Whisper set up the sound stays on this Mac; the browser's recognition, used othe
   other leads' are.
 - A member's answer is data to it. It can make the talker say something untrue; it can't make it send a team anything you did not see or
   hear and confirm. To the assistant there is no confirmation: see above.
-- The talk itself is saved nowhere on disk: the program keeps what was said until the app quits. Orders, looks and answers are in the chats of those they went to (the phrases sent along stay in the assistant's session).
+- **What you say to Talk and what it answers is kept as text in the assistant's chat on this Mac, until you delete it there.** Every phrase as
+  heard (misheard ones and small talk too) and every sentence as spoken, as entries of kind `talk` in the assistant's log, one talk (from
+  Talk on to End Talk) after the other, beside what you type. The sound is never kept. The assistant is told what was said before its
+  next answer. With each talk, the last days of that chat go to Claude as text, as what you type does. The microphone hears everyone in the
+  room: pause Talk, or delete the talk, when others speak. **Deleting a talk** takes its lines out of the log (`talk-delete`, below); what the
+  assistant was already told stays in its session, and what was sent to Claude was sent. If the words can't be kept (the assistant is turned off, say), Talk says so
+  once and goes on.
+- Orders, looks and answers are also in the chats of those they went to (the phrases sent along stay in the assistant's session).
 
 ## The program and its calls (for the page)
 
@@ -165,6 +172,11 @@ Any call with a `talk` that is no longer the current one replies `{"over": "take
   unposted one. A page that never calls it again (closed, gone) posts nothing. `next` doesn't wait
   for the post: `looking` comes with a later reply, at once when coteam has taken it, and if it can't be posted that is said then, as a
   result with `"look": true`.
+- **`next`'s extra field `unsaved`**: a sentence, once a talk, when what is said can't be kept in the assistant's chat; show it, nothing else changes.
+- **For the chat (coteam's, not Talk's calls):** the page reads a talk's lines from `GET /api/log/lead?team=assistant`: entries with `kind: "talk"`,
+  `from` `"you"` (a phrase as heard) or `"lead"` (as spoken), `talk` (the talk's id: group the entries that share it; the talk's span is the
+  `ts` of its first and last, its phrases the `you` ones) and `ts` (whole seconds). To delete: `POST /api/talk-delete {"team": "assistant", "talk": id}`
+  → `{"ok": true, "removed": n}`; the entries then read as blank lines, which are skipped. A talk that is still open goes on writing under its id.
 - **`close`**: at End Talk. The talker ends; what a lead answers later waits in its chat.
 
 ### Items from `next`
