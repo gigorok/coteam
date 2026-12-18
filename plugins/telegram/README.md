@@ -51,8 +51,8 @@ comes back as a normal message.
 - **To answer a team's question, just write** (`yes, merge`). With your next message the assistant gets, as data beside your words, what
   teams needed from you since you last wrote: the latest of each team, of at most 5 teams, and only what reached your phone before you
   wrote. If you use Telegram's Reply on one of the bot's messages, that message goes too. The
-  assistant sends your answer to that team's lead without asking again, and asks first where it isn't clear which question you mean. A new
-  order it still shows you first. After a restart of coteam the list of earlier
+  assistant sends your answer to that team's lead without asking again, and asks first where it isn't clear which question you mean. Any other task
+  it sends at once too, and says afterwards which team got what. After a restart of coteam the list of earlier
   questions is gone, so it has the teams' status files to go by; a message you Reply to still goes along.
 - **Plain text only.** For a photo, voice, sticker, file or a message with formatting only Telegram's rich editor makes, the bot answers
   `Only plain text can be sent to coteam for now.`; a caption is not sent either. What a bot or a channel wrote, forwarded by you or made through
