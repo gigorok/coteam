@@ -159,8 +159,9 @@ def main():
             return
         if a.cmd == "restore":
             use_team(a.name, archived_ok=True)
+            kept = keeps_lead()
             restore()
-            print(f"restored {a.name} with a new lead")
+            print(f"restored {a.name} with its lead and conversation" if kept else f"restored {a.name} with a new lead")
             return
         if a.cmd == "schedule" and a.sub not in ("add", "ls"):  # by id alone: no team needed
             if a.sub == "rm":

@@ -175,7 +175,7 @@ class TelegramTest(CoteamTest):
 
         # no assistant yet: said, with what to do
         write("anyone there")
-        self.assertEqual(tg.sent[-1]["text"], "Not sent: there is no assistant yet, so press Set up assistant on coteam's Teams page and send it again.")
+        self.assertEqual(tg.sent[-1]["text"], "Not sent: there is no assistant yet, so press Set up assistant in coteam and send it again.")
         self.coteam("new-team", "Assistant")
         del tg.sent[:]
         # other teams work and need the human: that they are needed goes to the phone, their answers don't
@@ -226,7 +226,7 @@ class TelegramTest(CoteamTest):
         self.wait_idle("lead", self.root / "teams" / "assistant")
         self.coteam("archive", "assistant")
         write("still there")
-        self.assertEqual(tg.sent[-1]["text"], "Not sent: your assistant is archived, so press Restore for it on coteam's Teams page and send it again.")
+        self.assertEqual(tg.sent[-1]["text"], "Not sent: your assistant is turned off, so turn it on in Settings > Assistant in coteam and send it again.")
         self.assertEqual({c[2] for c in tg.calls}, {self.TG_TOKEN})
         self.assertNotIn("SeCrEt", self.web("/api/plugins")[2].decode())
 

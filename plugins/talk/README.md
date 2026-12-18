@@ -9,7 +9,7 @@ once, with no yes. Off until you switch it on on the Plugins page.
 
 Switch on **Voice input** and **Spoken summaries** too: Talk hears with the one and speaks with the other (Read aloud may stay off). Talk
 works through your [personal assistant](../../README.md#personal-assistant): with none yet, press **Set up assistant** above Teams in the
-tree (an archived one: **Restore** under Archived). Then press **Talk** on the left rail, under the logo. Its window, titled with the
+tree (a turned-off one: **Turn on** in Settings > Assistant). Then press **Talk** on the left rail, under the logo. Its window, titled with the
 assistant's name (a link to its chat), opens at the bottom right, above the message box, and Talk listens. Without an assistant it shows one
 line saying what to press, with the mic off; close it and press **Talk** again after that.
 

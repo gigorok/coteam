@@ -9,6 +9,12 @@
   counts only when there is no other; `coteam teams` lists it last, marked).
 - The team `assistant` is one member, its lead: `hire()` refuses any other (`new_team` before it makes anything), and
   `save_template` refuses it. Members it already has work on and can be fired.
+- The assistant's Turn off is `archive()` and Turn on is `restore()`, with one difference: `archive()` marks its
+  `team.json` `turned_off` (`keeps_lead()`), and `restore()` then turns the fired lead's roster entry active again (the
+  same `session_id`, `started`, model, effort, `gen`; `fired_at` goes) instead of hiring a new one, so its next turn
+  resumes the conversation, Claude's or Codex's. `fire()` clears neither the session nor the entry. An assistant
+  archived before the mark has none: it gets a new lead, as every team does. A message to it while off is refused as
+  to any archived team (`team assistant is archived`), whose words Telegram and Talk read.
 - Archived teams (`archived`, or `disbanded` from older code, in `team.json`) are read-only: `use_team` refuses them
   unless the caller passes `archived_ok`, which only GETs, `/api/overview` and restore do.
 - A team whose `roster.json` is unreadable is skipped by `resume`/`shutdown` and listed as unreadable by

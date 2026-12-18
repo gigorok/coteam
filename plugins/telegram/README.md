@@ -12,7 +12,7 @@ phone and turn on Telegram's two-step verification.
 
 ## Set up
 
-1. On coteam's Teams page press **Set up assistant**, if you have none.
+1. In coteam press **Set up assistant**, if you have none.
 2. In Telegram, open **@BotFather**, send `/newbot` and answer its two questions. It gives you a token.
 3. On the Plugins page, turn Telegram on, paste the token into **Bot token** and save it.
 4. In Telegram, open your new bot, press **Start** and write anything to it.
@@ -63,7 +63,7 @@ comes back as a normal message.
 - **Over an hour old** when coteam gets to it (the Mac slept): not sent, and the bot replies `Too old, so it was not sent to the assistant.`
   Telegram keeps what nobody read for 24 hours only: after a longer break it is gone without a word. What waited when coteam first began to
   read the bot is passed over.
-- Where coteam won't take it, the bot replies `Not sent:` and why: with no assistant, or an archived one, what to press on the Teams page.
+- Where coteam won't take it, the bot replies `Not sent:` and why: with no assistant, or one turned off, what to press in coteam.
 - **Only you:** a message counts only from your id, in your private chat with the bot. Anyone else gets no answer and nothing of theirs is kept;
   the Plugins page shows how many were refused.
 
