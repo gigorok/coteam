@@ -579,7 +579,7 @@ function wireChoices(box, asks, who, text, name, t) {
   const answer = async words => {
     if (box._closed) return;
     closeAsks(box, words);  // at once: a second click must not send twice
-    try { await sendTo(t, name, box._quote + words, [], openTopicId(box._e?.topic), true, "choice"); }  // labelled like the question, from All too
+    try { await sendTo(t, name, box._quote + words, [], topicOf(box._e?.topic)?.id, "choice"); }  // labelled like the question, closed or not, from All too
     catch (e) { openAsks(box); throw e; }
     if (name === current && t === team) toBottom();
     loadLog(); loadMembers();
@@ -615,8 +615,8 @@ function settleChoices() {
 }
 const readOnly = (m, ot) => m?.state === "fired" || !!ot?.archived || !!ot?.unreadable;  // a chat that takes no messages
 function lockChoices() {  // disabled, not only dimmed: Enter on a focused button must not send
-  const m = members.find(m => m.name === current), ro = readOnly(m, teamOf(team)), shut = new Set(m?.topics?.filter(x => x.closed).map(x => x.id));
-  for (const f of $("log").querySelectorAll("fieldset.choice")) f.disabled = ro || shut.has(f.closest?.(".entry")?._e?.topic);
+  const ro = readOnly(members.find(m => m.name === current), teamOf(team));
+  for (const f of $("log").querySelectorAll("fieldset.choice")) f.disabled = ro;
 }
 
 // Consecutive tool entries share one <details>; the last group in the log takes the next step. Closed unless the reader opened it.
@@ -747,9 +747,6 @@ function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfte
 // The log shows its last WINDOW lines; Show older loads the WINDOW before the oldest drawn one and puts them above it.
 // shortcut: a tool group or an answer tag cut by the boundary stays as it was (two groups, one entry less tagged); a reload starts at the bottom again.
 const WINDOW = 200;
-// The server still sends a stub ({moved: {to, by}}) where a message was sent, in a filtered read only; a label has no such place (until back's step 4).
-// shortcut: stubs count toward the page limit, so a label whose last 200 matches are all stubs opens blank with Show older; gone with step 4.
-const unmoved = (d, filtered) => { if (filtered) d.entries = d.entries.filter(e => !(e.moved && typeof e.moved === "object")); return d; };
 let oldest = 0, loadingOlder = null;  // oldest: the log line the first drawn entry starts at, 0 = nothing older; loadingOlder: the request in flight (a second caller waits for it)
 function older() {
   const k = chatKey(team, current, topic);
@@ -763,7 +760,7 @@ async function loadOlder() {
   do {
     was = movesSeen.get(key);
     const q = topicQuery();  // before the await: the filter may change meanwhile
-    d = unmoved(await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${q}`), !!q);
+    d = await api(`/api/log/${name}?limit=${WINDOW}&before=${oldest}${q}`);
     if (name !== current || t !== team || !btn.isConnected || view !== "team" || tab !== "chat") return;  // left meanwhile (a hidden log has no scroll position to keep)
   } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
@@ -828,7 +825,7 @@ async function loadLog() {
   loadingLog = true;
   const name = current, t = team, after = next, opened = openSeq, key = logKey, gen = movesNow(), re = rereadable(), from = oldest, q = topicQuery();
   try {
-    const d = unmoved(await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${q}`), !!q);  // the first load: only the last WINDOW lines
+    const d = await api(`/api/log/${name}?${re ? `after=${oldest}` : after ? `after=${after}` : `limit=${WINDOW}`}${q}`);  // the first load: only the last WINDOW lines
     if (name !== current || t !== team || opened !== openSeq || after !== next) return;  // opened: left and came back meanwhile
     if (re && (oldest !== from || holding())) return;  // Show older, a selection or the menu came meanwhile: what was read starts from a line no longer the first
     const log = $("log"), was = pinned, first = next === 0, fresh = [], seenAt = since;

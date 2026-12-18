@@ -66,10 +66,10 @@ def needs_line(status):
     return ""
 
 
-# Added to the prompt of a page message sent into a chat that has open topics: the member files it, in its answer's first words
-TOPIC_NOTE = ("\n\n[coteam: the human's chat with you has these topics:\n{topics}\nThis message was sent {where}. Before anything else, "
-              "before any tool call, if it clearly belongs to another of these topics, begin your answer with <topic>ID</topic> "
-              "(the 8-character id) and go on as usual. If it fits where it was sent, or none, write no tag. Never invent an id.]")
+# Added to the prompt of a plain page message (no label yet) in a chat that has open labels: the member files it, in its answer's first words
+TOPIC_NOTE = ("\n\n[coteam: the human sorts this chat by labels:\n{topics}\nBefore anything else, before any tool call, if this message "
+              "clearly belongs to one of them, begin your answer with <topic>ID</topic> (the 8-character id) and go on as usual. "
+              "If none fits, write no tag. Never invent an id.]")
 # Added to a message that only asks to look (Talk's question to the personal assistant, sent with no yes). The turn's
 # COTEAM_LOOK makes `coteam` refuse every change; the rest is the member's word. A turn takes one queued message, so no other
 # message shares the limit.
@@ -157,13 +157,12 @@ def build_prompt(name, msg, topic, to):
         cuts = cut_tags(r[name].get("cuts"))
         if new:
             r[name]["cuts"] = cuts = list(dict.fromkeys([*cuts, *new]))
-    # a plain message from the page into a chat with open topics: the member files it (never a reply, a slash command or an automation)
+    # a plain message from the page (no label: a Reply or a choice's answer has its entry's) into a chat with open labels: the member files it
+    # (never a slash command or an automation)
     topics = [t for t in read_topics() if t["member"] == name and not t.get("closed")]
-    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and msg.get("fixed") is not True and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
+    offered = bool(topics) and msg["from"] == "you" and msg.get("page") is True and topic is None and not SLASH.match(msg["text"]) and turn_tag(msg) != {}
     if offered:
-        here = next((t for t in topics if t["id"] == topic), None)
-        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics),
-                                   where=f"in the topic '{unmark(here['name'])}' ({topic})" if here else "with no topic (in All)")
+        prompt += TOPIC_NOTE.format(topics="\n".join(f"- {t['id']}: {unmark(t['name'])}" for t in topics))
     if spoken:
         prompt += SPOKEN_NOTE
     for part, given in asked.values():

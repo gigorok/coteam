@@ -279,11 +279,11 @@ On Linux and WSL2, see also [Platforms](#platforms).
 - A chat can have labels (+ New label at the top of the chat): a row under its head that filters it (All shows the whole
   chat; a click on a label shows only that label's messages and their answers). The chat has one message box, one draft,
   one queue and one unread mark; what you write has no label (the member files it), except a reply to a labelled
-  message, which keeps that label (for now a reply into a closed label goes without one). Sending while a label is open shows All again, with your message at the bottom.
+  message, which keeps that label, even a closed one. Sending while a label is open shows All again, with your message at the bottom.
   The member stays one session with one memory; labels only sort. ⋯ on the open label renames or closes it; a closed
   label leaves the row, its messages stay in All, and the Closed menu after the labels reopens it.
   In a chat with open labels the member files a message you send under the right label itself, when it clearly
-  belongs to one (a Reply or a choice's answer stays where it is). The message and its whole answer move there; a
+  belongs to one (a Reply or a choice's answer to a labelled message keeps that label; to an unlabelled one it is filed like any message). The message and its whole answer move there; a
   quiet line by it says "Filed in X automatically" in All. Wrong anyway? Move on your message offers No label and the
   open labels; moving back is one more choice.
 - While a member works from a plan (a checklist: Claude's to-do list, Codex's plan), their row shows how much of it is

@@ -43,7 +43,7 @@ def read_topics(strict=False, team=None):
         return []
     except (Err, OSError, ValueError, TypeError, AttributeError, RecursionError) as e:  # RecursionError: a list nested too deep to parse
         if strict:  # a save over an unreadable list would lose it
-            raise Err(f"can't read the topics: {e}") from None
+            raise Err(f"can't read the labels: {e}") from None
         return []
 
 
@@ -52,7 +52,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
     if name is not None or id is None:
         name = " ".join(name.split()) if isinstance(name, str) else ""
         if not 0 < len(name) <= TOPIC_NAME_MAX:
-            raise Err(f"a topic name is 1 to {TOPIC_NAME_MAX} characters")
+            raise Err(f"a label name is 1 to {TOPIC_NAME_MAX} characters")
     if closed is not None and type(closed) is not bool:
         raise Err("closed must be true or false")
     with locked("topics", at=run_file("topics.lock")):
@@ -64,7 +64,7 @@ def save_topic(id=None, name=None, of=None, closed=None):
         else:
             t = next((t for t in saved if t["id"] == id), None)
             if not t:
-                raise Err("no such topic")
+                raise Err("no such label")
             if name is not None:
                 t["name"] = name
             if closed is not None:
@@ -121,9 +121,9 @@ def move(name, turn, topic, by):
         if topic is not None:
             found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
             if not found:
-                raise Err("no such topic in this chat")
-            if found.get("closed"):
-                raise Err("reopen the topic first")
+                raise Err("no such label in this chat")
+            if found.get("closed") and by == "auto":  # the member's pick of a closed label is ignored; the human may move a turn into one
+                raise Err("that label is closed")
         if by == "you" and not any(e.get("turn") == turn and e.get("incoming") and e.get("from") == "you" for e in turn_lines(name, turn)):
             raise Err("no such message in this chat")
         with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):

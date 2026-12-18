@@ -31,17 +31,17 @@ const dropTeamDrafts = t => [draftKey, ...drafts.keys()].forEach(k => k?.startsW
 // Every /api/say from the page: the plugins' `send` handlers add their fields (`plugins: {id: {...}}`, nothing when none gave any) and `sent` says how it ended.
 // by: where it came from (form, choice, palette, compact).
 async function postSay(by, body, t) {
-  const info = { by, team: t, member: body.name, topic: body.topic || "", fixed: !!body.fixed, text: body.text };
+  const info = { by, team: t, member: body.name, topic: body.topic || "", text: body.text };
   const extra = plugFields(info);
   try { await inRunQ(() => api("/api/say", { ...body, ...extra }, t)); }
   catch (e) { plugEmit("sent", { ...info, ok: false, error: e.message }); throw e; }
   plugEmit("sent", { ...info, ok: true });
 }
 // The one way a message is sent (the composer and the Cmd+K palette).
-// topic, fixed: only a Reply or a choice's answer has them: it is labelled like the entry it answers; the others are filed by the member.
+// topic: only a Reply or a choice's answer has one: it is labelled like the entry it answers; the others are filed by the member.
 // spoken: the plugin that sent it from what it heard (coteam.submit()); the personal assistant's lead gets it as `via`, which makes its prompt say so.
-async function sendTo(t, name, text, files = [], topic, fixed, by = "palette", spoken = null) {
-  await postSay(by, { name, text, files, ...topic && { topic }, ...fixed && { fixed: true }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
+async function sendTo(t, name, text, files = [], topic, by = "palette", spoken = null) {
+  await postSay(by, { name, text, files, ...topic && { topic }, ...spoken && t === "assistant" && name === "lead" && { via: spoken } }, t);
 }
 
 let spokenBy = null;  // while a plugin's coteam.submit() runs: its id (read once, at the start of sendMessage)
@@ -69,19 +69,17 @@ async function sendMessage() {
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // the composer writes to the chat, whatever filter is on; a reply is labelled like its entry (a command quotes nothing, so isn't one)
-  // shortcut: a reply to a closed topic's entry goes without its label, the server refuses a closed topic; until it stops (back, step 4)
-  const into = !text.startsWith("/") && openTopicId(reply?.topic);
-  const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
-  if (fixed && text) text = quoted(replyTo, text);
+  const into = !text.startsWith("/") && topicOf(reply?.topic)?.id;  // a label of this chat, closed or not
+  if (replyTo && !text.startsWith("/") && text) text = quoted(replyTo, text);
   let files;
   try {
     if (sent.reduce((n, f) => n + f.size, 0) > 25 * 2 ** 20) throw new Error("files are over 25 MB");
     files = await Promise.all(sent.map(async f => ({ name: f.name, data: await b64(f) })));
   } catch (e) {  // no `send` came: `sent` says it failed, with the fields a postSay one has
-    plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", fixed, text, ok: false, error: e.message });
+    plugEmit("sent", { by: "form", team: t, member: name, topic: into || "", text, ok: false, error: e.message });
     throw failed(e);
   }
-  try { await sendTo(t, name, text, files, into, fixed, "form", spoken); } catch (e) { throw failed(e); }
+  try { await sendTo(t, name, text, files, into, "form", spoken); } catch (e) { throw failed(e); }
   // take out only what was sent: text or files added since stay
   const here = draftKey === key, d = here ? { text: $("msg").value, files: pending } : drafts.get(key);
   const left = d && { text: d.text === typed ? "" : d.text, files: d.files.filter(f => !sent.includes(f)) };
@@ -102,7 +100,7 @@ let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
   if (who || replyTo) plugLeave();  // a plugin's work was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
-  const into = who && topicOf(openTopicId(id))?.name;  // the label the answer will carry: none for a closed topic
+  const into = who && topicOf(id)?.name;  // the label the answer will carry
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${shownAs(who)}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();

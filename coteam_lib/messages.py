@@ -148,9 +148,9 @@ def talk_unsaid():
     return got[::-1]
 
 
-def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None, via=None, look=False, said=None):
-    """The human's message from the page, optionally inside one of this chat's topics. fixed: it stays in that topic (a Reply
-    or a choice's answer), so the member isn't asked to file it. mid: its queue id. plugins: {id: {field: word}}, the plugins
+def page_say(name, text, files, topic=None, mid=None, plugins=None, via=None, look=False, said=None):
+    """The human's message from the page, optionally labelled with one of this chat's topics, open or closed (a Reply or a
+    choice's answer is labelled like its entry; a plain message has none, and the member files it). mid: its queue id. plugins: {id: {field: word}}, the plugins
     that ask something of this turn (a phone summary, say); only plugins that are on and have a turn part, and only what their
     manifest names, go on the queue line, and anything else is dropped (the message is worth more than the extras). via: the
     plugin that sends it for the human (see via_tag); only one that is on. look: a question to look into and change nothing for
@@ -160,15 +160,11 @@ def page_say(name, text, files, topic=None, fixed=False, mid=None, plugins=None,
         raise Err("only the personal assistant can be asked to look")
     if look and text.lstrip().startswith("/"):
         raise Err("a look takes words, not a command")
-    if topic is not None:  # both checks before attach() saves anything
-        found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
-        if not found:
-            raise Err("no such topic in this chat")
-        if found.get("closed"):
-            raise Err("reopen the topic first")
+    if topic is not None and not any(t["id"] == topic and t["member"] == name for t in read_topics()):  # before attach() saves anything
+        raise Err("no such label in this chat")
     from .plugin_turn import asked_plugins, on_plugin, turn_plugins  # plugins sit above messages
     said = said_lines(said) if core.TEAM == "assistant" and name == "lead" else []
-    return send(name, attach(name, text, files), topic=topic, page=True, fixed=fixed is True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=via if via in SPOKEN_VIA else on_plugin(via), look=look, said=said)  # a spoken one's mark never falls off: only makes the assistant more careful
+    return send(name, attach(name, text, files), topic=topic, page=True, mid=mid, plugins=asked_plugins(plugins, turn_plugins()), via=via if via in SPOKEN_VIA else on_plugin(via), look=look, said=said)  # a spoken one's mark never falls off: only makes the assistant more careful
 
 
 def attach(name, text, files):
@@ -211,7 +207,7 @@ def brief_message(text):
     return " ".join(f"{words} [{names}]".split())  # a typed file name may hold \\r or U+2028
 
 
-def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, fixed=False, mid=None, plugins=None, via=None, look=False, said=None):
+def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, start=True, into=None, page=False, mid=None, plugins=None, via=None, look=False, said=None):
     """Queue a message for a member and make sure a drainer is running. Returns at once. held: the caller holds the queue lock.
     Raises only before the message is queued; False: queued, but no drainer could be started. start=False: the caller starts it.
     topic is the sender's; into: a topic of this team to put the message in, whoever sends it. page: typed on the page."""
@@ -228,7 +224,7 @@ def send(name, text, frm=None, kind="msg", first=False, held=False, topic=None, 
         if origin:  # where the answer goes: kept where members can't write, so a queue line can't send text into another team
             write_json(run_file(f"{mid}.from"), {"to": name, "team": origin, "from": frm, "topic": topic})
             frm, topic = f"{frm}@{origin}", None  # not a member name here; the sender's topic is not one of this team's
-        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"fixed": True} if fixed else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {}), **({"look": True} if look else {}), **({"said": said} if said else {})}) + "\n"
+        q, line = path("queue", f"{name}.jsonl"), json.dumps({"id": mid, "ts": now(), "from": frm, "kind": kind, "text": text, **topic_tag(into or topic), **({"page": True} if page else {}), **({"plugins": plugins} if plugins else {}), **({"via": via} if via else {}), **({"look": True} if look else {}), **({"said": said} if said else {})}) + "\n"
         if first:  # next up, ahead of what already waits
             rewrite(name, line + read("queue", f"{name}.jsonl", strip=False, strict=True))
         else:

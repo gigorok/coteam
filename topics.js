@@ -5,7 +5,6 @@ let naming = null, tpInput = null;  // naming: {id} of the tab being renamed, id
 const topicsOf = name => members.find(m => m.name === name)?.topics || [];
 const topicOf = id => topicsOf(current).find(x => x.id === id);  // of the chat shown; none for another member's id on a line
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
-const openTopicId = id => { const x = topicOf(id); return x && !x.closed ? x.id : undefined; };  // a label the server takes
 const topicQuery = () => topic ? `&topic=${topic}` : "";
 function openTopic(id) {
   if (!current) return;
@@ -145,10 +144,10 @@ function filedMark(f) {
   const what = topic ? (you ? "Moved here by you" : "Filed here automatically") : `${you ? "Moved to" : "Filed in"} ${to?.name ?? "No label"}${you ? " by you" : " automatically"}`;
   return `${what} · from ${from}`;
 }
-// A message of yours can move into an open label, or out of any, by its turn (every line of its answer goes with it).
+// A message of yours can move into any label (open ones first, then closed ones), or out of any, by its turn (every line of its answer goes with it).
 function moveRows(e) {
   const here = topicOf(e.topic)?.id || "", row = (id, name) => menuRow(guard(() => moveTurn(e, id)), h("span", { class: "g" }, id === here ? "✓" : ""), el("span", "tn", name));
-  return [el("div", "hd", "Move to"), row("", "No label"), ...topicsOf(current).filter(x => !x.closed || x.id === here).map(x => row(x.id, x.name))];
+  return [el("div", "hd", "Move to"), row("", "No label"), ...[false, true].flatMap(shut => topicsOf(current).filter(x => !!x.closed === shut).map(x => row(x.id, shut ? `${x.name} (closed)` : x.name)))];
 }
 async function moveTurn(e, id) {
   if (id === (topicOf(e.topic)?.id || "")) return;

@@ -448,7 +448,6 @@ class ViewsTest(CoteamTest):
         with log.open("a") as f:
             f.write(line("bob", "msg", "s5") + line("bob", "result", "s6", to="bob"))
         self.assertEqual(sidebar(), ("s5", "bob"))  # no dot for it
-        self.assertEqual(bob(self.get_api("/api/members"), lambda m: m["answers"]), ["s3"])  # nor a count
 
     def test_successful_output_quoting_the_phrase_is_not_a_block(self):
         self.coteam("settings", "--sandbox", "on")

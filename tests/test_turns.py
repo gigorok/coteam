@@ -1254,7 +1254,6 @@ class TurnsTest(CoteamTest):
             f.write("[" * 100000 + "\n")
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW next"})[0], 200)
         self.assertEqual([q["text"] for q in self.get_api("/api/queue/lead")], ["dropped", "SLOW next"])
-        self.assertEqual(self.lead_topics()[a]["queued"], 1)
         self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": "nope"}), (400, {"error": "already started or gone"}))
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
         self.wait_idle("lead")

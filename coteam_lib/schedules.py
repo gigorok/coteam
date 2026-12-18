@@ -166,7 +166,7 @@ def live_team(team):
 
 def no_topic(to):
     """The page shows this verbatim, so no raw id and no CLI hint."""
-    return Err(f"the topic isn't in {to}'s chat; pick another or none")
+    return Err(f"that label isn't in {to}'s chat; pick another or none")
 
 
 def target(team, to, topic=None):
