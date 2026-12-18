@@ -20,8 +20,8 @@ from .topics import *
 
 MAX_UPLOAD = 25 * 2**20  # bytes of files per message
 MAX_SERVE = 50 * 2**20  # shortcut: whole file is read into memory to serve it; stream if members make bigger ones
-SAID_MAX = 8  # lines of `said`: three phrases heard and the orders sent between them
-SAID_LINE = 5000  # characters of one: all Talk heard for an order (its TEXT_MAX) and the words around it
+SAID_MAX = 8  # lines of `said`: the phrases heard and the open chat's
+SAID_LINE = 5000  # characters of one: all Talk heard in a phrase (its TEXT_MAX) and the words around it
 TALK_ID = re.compile(r"[0-9a-f]{8}")  # a talk's id, as Talk's program makes it
 TALK_LINES, TALK_TEXT = 50, 4000  # `talk` entries in one call, and characters of one
 TALK_NOTE_MAX = 6000  # characters of what Talk said that the assistant's next turn is told

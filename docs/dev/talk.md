@@ -15,7 +15,9 @@
   `[coteam: said aloud in Talk,`, a test holds them together) it is told may be misheard (where the words don't fit or look
   cut off, it asks): its own work at once; a new order to a team or a new team it shows (team and text) and waits for the human's yes
   **typed in the chat**: a spoken yes, or any message with that note, never counts as it, whatever it says, also for an answer to what
-  a team asked. Voice orders to teams don't go through it: Talk sends them itself after its own read-back and coded yes.
+  a team asked. Talk talks only with the assistant (no order of its own to a team or member): whatever the person wants done goes
+  to it as the phrase heard, and it gives teams their tasks and finds out what goes on in them; its rules (`clis.py`) say that the
+  `open on the screen: …` line of a note is the chat "this" and "here" mean.
 - In the assistant's team only, a copy of Talk's mark (`[coteam: said aloud in Talk` or the old `[coteam: sent by Talk`, any case
   and spacing) in someone's words (a message of any kind, slash commands too, and topic names in the filing note) reaches the CLI as
   `(quoted coteam:` (`unmark`, turns.py): a forged spoken note could say what the real one never does;
@@ -35,8 +37,7 @@
   `system_prompt()` only and sets only the tone. Talk's window and page lines show the name (`coteam.assistant()`).
 - The talker is told of it as `personal assistant "<name>"` (`asst_head`; names between quotes go through `quoted`, which escapes quotes and backslashes), in the status and
   in `<open>` for its own chat, not as a team; its lead's status line leaves out `lead "lead"`, and the line the assistant
-  reads of the chat on the screen is `open on the screen: your own chat`. Nothing is ordered from it: what is for it is a `<look/>`
-  (an `<order team="assistant">` is taken as one). Its other members, if it has any, and every team are shown as before.
+  reads of the chat on the screen is `open on the screen: your own chat`. What is for it is a `<look/>`. Its other members, if it has any, and every team are shown as before.
 
 ## Talk: the page
 
@@ -48,16 +49,13 @@
   again asks again): it listens with voice-input's `record()` and speaks with spoken-summaries' `say()`, both reached
   through `coteam.get`, keeping the mic open while it speaks, and after an answer's sentence calling no `next` until
   that voice is audible, since the next one posts a look (`record({keep})`): speech before its voice is heard joins the
-  sentence, speech over its voice cuts it, and a spoken yes counts only from a recording begun after the read-back
-  played out, with no speech given up unwritten since that order showed (speech that came to no words counts, so the yes
-  is asked about again; one that cut the read-back has it read once more, and a yes after that counts; where the
-  read-back ends in the middle of a sound, `onLoud`, that recording goes on rather than cut it); it pauses when the
+  sentence, speech over its voice cuts it; it pauses when the
   chat's mic or Conversation starts (`onUse`), keeps nothing but the Pause, Interrupt by voice and Model settings
   (localStorage `coteam.talkpause`, `coteam.talkinterrupt`, `coteam.talkmodel`), and is tested under node by `TALK_JS`
   in the tests).
 - Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),
-  "–" and Escape in the window with nothing to cut short minimise: the panel is hidden but for a waiting order's card
-  (`.mini`), which takes no focus. In a low window the log gives way first, then the card scrolls under its buttons. `pause(…, calm)` tells "Mic off" from "Stopped". The window stands on the log by CSS
+  "–" and Escape in the window with nothing to cut short minimise: the panel is hidden
+  (`.mini`). In a low window the log gives way. `pause(…, calm)` tells "Mic off" from "Stopped". The window stands on the log by CSS
   anchor positioning (`#logbox`; Safari 26), which also keeps it in the chat's column beside Details; its bottom is never lower than the message
   box's top (`--saytop`, app.js: measured, as WebKit's anchors don't follow a page that scrolls); dragged by its head, its place from the right and bottom edges is kept
   (localStorage `coteam.talkplace`) and page.css clamps it into the page.
@@ -78,38 +76,23 @@
   talker `<open>`: the last `OPEN` messages of that chat (the open topic's only), the member's last in `OPEN_LAST`
   characters with its END kept, data through `clip` (the assistant's own chat too: its open topic's messages, as the record and `<news>` mark every message with its topic); `said` gets an
   `open on the screen: …` line (`your own chat` for the assistant's).
-- An order may name `member=` only for that chat's member (`order_from`), else it goes to the lead; to the open chat it
-  goes into its topic with `fixed: true`, and the read-back, card and page lines name that topic (`topic_name`); of a
-  member who isn't the lead `poll` tells only the order's turn (`ordered`, by the id `/api/say` replies), of a lead
-  given an order everything from then on.
-
 ## Looks
 
-- One path to the assistant: whatever is for it (a question, a look, a request) is a look (`<look/>`, no words of the model's; only
-  from an answer to what was heard, never beside an order) and posts the phrase as heard to the assistant's lead with no yes, as a
+- One path to the assistant: whatever is for it (a question, a request, work for a team or member, a new team, an answer to what a lead asked) is a look (`<look/>`, no words of the model's; only
+  from an answer to what was heard) and posts the phrase as heard to the assistant's lead with no yes, as a
   typed message (no `look: true`, no look-only turn), with `via: "talk"` and `plugins: {talk: {}}`, at most `LOOKS` (3) out at once, and only once the
   phrase has settled: its "Let me look" (or busy) sentence goes out first and the page's following `next` posts it from
-  a thread of its own (a newer `say` or `order`, `open` or `close` drops it unposted; a failed post is told as a look's
+  a thread of its own (a newer `say`, `open` or `close` drops it unposted; a failed post is told as a look's
   result); `poll` makes one result per (team, turn).
-- Looks are followed by turn id (only a confirmed order subscribes a team), kept after the answer so later items of that
+- Looks are followed by turn id (only the assistant lead's turns of looks are told), kept after the answer so later items of that
   turn are look results too; a look closes on its answer or a changed `Needs you:` line, and `nolook` is said once its
   turn is over with neither (`over`: not in the lead's queue and the lead not working, or its overview `running` is
   another turn; with an unreadable queue, the lead neither working nor queued; queue, overview, feed are read in that
   order); every `next` reply has `looking` while one is out.
 
-## Orders
-
-- An order (to a team's lead or a member): only from an answer to what was heard, read back, and sent (`/api/say`, `via: "talk"`, the
-  confirmed words alone, to the same receiver `session` as at the read-back, compared just before posting: it can still
-  change before `/api/say` queues the order, an accepted shortcut in `server.py`) only on a whole phrase of `YES` words
-  and `FILLERS` with a yes word among them (`says`) that names that order, or the button; keep it so.
-- A phrase that can't count but is close to a yes (only `AGREE`, `FILLERS` and `ALSO` words, none a no) sends nothing
-  and keeps the order (`ask_again`: the brief `again` question once the page has said `read` for it, else the whole
-  read-back; its two minutes start anew); every other phrase drops it.
-
 ## Without the assistant
 
-- What no one team's lead owns is ordered from the assistant (team `assistant`): Talk doesn't start without it: `open`
+- Talk talks only with the assistant (team `assistant`): it doesn't start without it: `open`
   replies `{"no_assistant": <SHUT's line>}`, no `talk`, no model. The lines for a turned-off one (`archived` in `SAY`, `SHUT` and
   `NO_ASSISTANT`) say to turn it on in Settings > Assistant; their keys, and Telegram's, which match coteam's `is archived`, are unchanged.
 - For one that goes away during a Talk, `status_of` says so and code refuses a look to it with what to press

@@ -5,9 +5,6 @@
 .talk-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 /* the ring says Talk is on (the mic may be live), its window open or minimised */
 .talk-btn:not(.off, .noassistant) .disc { box-shadow: 0 0 0 2px var(--sunk), 0 0 0 4px var(--c); }
-.talk-btn.order { --c: var(--work); }
-.talk-btn.order .disc { color: var(--on-work); }
-.talk-btn.order .word { font-weight: 700; }
 .talk-btn.micoff { --c: var(--muted); }
 .talk-btn.error { --c: var(--block); }
 .talk-btn.error .word { color: var(--block); }
@@ -15,8 +12,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .talk-btn.listening path { transform-box: fill-box; transform-origin: center; animation: talk-bars .9s ease-in-out infinite alternate; }
   @keyframes talk-bars { from { transform: scaleY(.45); } }
-  .talk-btn.order .disc::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--c); animation: talk-call 1.6s ease-out infinite; }
-  @keyframes talk-call { to { transform: scale(1.5); opacity: 0; } }
 }
 
 /* The window floats over the page at the bottom right of the chat's column, on the end of its log, so a message box, a plan or a queue
@@ -29,7 +24,7 @@
 @media (max-width: 1000px) { .talk-panel { bottom: max(calc(var(--limh, 0px) + 8px), calc(var(--saytop, 0px) + 8px)); } }
 /* moved by hand (--r, --b: from the right and bottom edges): kept inside the page, also one made smaller since */
 .talk-panel.moved { --h: min(460px, calc(100 * var(--vh) - 16px)); top: 8px; max-height: var(--h); right: clamp(8px, var(--r), calc(100 * var(--vw) - 312px)); bottom: max(clamp(8px, var(--b), calc(100 * var(--vh) - var(--h) - 8px)), calc(var(--saytop, 0px) + 8px)); }
-.talk-panel[hidden], .talk-order[hidden] { display: none; }
+.talk-panel[hidden] { display: none; }
 .talk-panel > :not(.talk-head, .talk-foot) { margin-inline: 12px; }
 .talk-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; padding: 6px 6px 7px 12px; background: var(--sunk); border-bottom: 1px solid var(--line); cursor: move; -webkit-user-select: none; user-select: none; touch-action: none; }
 .talk-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }  /* the assistant's name can be long */
@@ -47,11 +42,6 @@
 .talk-log b { font-weight: 600; }
 .talk-you, .talk-sys { color: var(--muted); }
 .talk-err { color: var(--block); }
-.talk-order { flex: 0 1 auto; min-height: 54px; max-height: calc(35 * var(--vh)); overflow-y: auto; margin-block: 2px 10px; padding: 8px 10px; border: 2px solid var(--work); border-radius: 8px; overflow-wrap: anywhere; }
-.talk-order p { margin: 0; }
-.talk-words { margin: 6px 0; font-weight: 600; white-space: pre-wrap; }
-.talk-heard { font-size: 12px; color: var(--muted); }
-.talk-acts { display: flex; gap: 8px; position: sticky; bottom: -8px; margin: 0 -10px -8px; padding: 8px 10px; background: var(--panel); }
 .talk-note { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-block: 0; }
 .talk-note:not(:empty) { margin-block: 2px 10px; }  /* never display:none, or its first text isn't read out */
 .talk-note a { text-decoration: underline; }
@@ -62,8 +52,4 @@
 .talk-panel.none { top: auto; height: auto; }
 .talk-panel.none .talk-log { display: none; }
 .talk-panel.none .talk-note { margin-block: 10px; }
-/* minimised: while an order waits, its card alone stands in the window's place */
-.talk-panel.mini { height: auto; max-height: fit-content; border: 0; border-radius: 8px; }  /* as tall as the card, or as the room */
-.talk-panel.mini > :not(.talk-order) { display: none; }
-.talk-panel.mini > .talk-order { margin: 0; }
 .talk-interrupt, .talk-model { margin-top: 12px; }  /* a plugin's settings have no gap between them */

@@ -2,8 +2,8 @@
 
 Nothing here is built yet. Base: main at 0e9ebe4. The plugin contract is in [PLAN.md](PLAN.md), section 2.
 
-**In short.** You speak; a small fast model (Haiku) answers at once from what coteam already knows. Real work goes to a team's lead, after the order
-was read back and you said yes (to the personal assistant at once, marked as not read back); when the lead answers, the talker tells you. Hearing (Whisper) and speaking (Silero) stay on this Mac;
+**In short.** You speak; a small fast model (Haiku) answers at once from what coteam already knows. Everything else goes to the personal assistant at once, as heard (this design first had orders read back to a team's lead; Talk no longer
+talks to teams); when it answers, the talker tells you. Hearing (Whisper) and speaking (Silero) stay on this Mac;
 only text goes to Claude, through the same Claude Code login the members use.
 
 ## 1. Measured

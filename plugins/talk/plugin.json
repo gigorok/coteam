@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "Talk",
-  "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. An order to a team waits for your yes; what you say to your assistant goes at once, as said. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
+  "about": "Speak, and a fast model (through your Claude Code) answers from your teams' doings. Talk talks only with your assistant: what you say goes to it at once, as said. What you say, your teams' doings, your assistant's last messages and the open chat's go to Claude. Costs tokens.",
   "run": true,
   "turn": {
     "note": "[coteam: the human hears this answer in Talk. Write the answer as usual, then as the very last thing, after any choice block, add <spoken>...</spoken>: 1-3 short plain sentences in your own words, in the language of the message: what you did or found, and what you need from them, if anything. No code, paths, ids, lists or markdown.]",
@@ -11,7 +11,6 @@
   "calls": {
     "open": {"wait": 5},
     "say": {"timeout": 45, "wait": 5},
-    "order": {"timeout": 45, "wait": 5},
     "next": {"timeout": 45, "wait": 5},
     "words": {"timeout": 45, "wait": 5},
     "close": {"wait": 5}
