@@ -537,7 +537,7 @@ function route() {
   const hash = location.hash.slice(1);
   const [, page = "", id, tb = "chat", member] = hash.split("/").map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });  // a stray % stays as typed: not found
   if (page === "teams" && id === ASSISTANT && (tb === "settings" || tb === "hire")) return location.replace("#/settings/assistant");  // no team form, no hiring: its settings are one tab
-  const was = view;
+  const was = view, wasTab = tab;
   view = page === "teams" && id ? "team" : page === "teams" ? "teams" : page === "new" ? "new" : page === "settings" ? "settings" : page === "automations" ? "automations" : page === "plugins" ? "plugins" : page === "activity" ? "activity" : page === "live" ? "live" : page === "artifacts" ? "artifacts" : "dash";
   for (const v of ["dash", "teams", "new", "settings", "automations", "plugins", "activity", "live", "artifacts", "team"]) $(`v-${v}`).hidden = v !== view;
   $("err").textContent = flash; flash = "";
@@ -546,6 +546,7 @@ function route() {
     if (id !== team) switchTeam(id);
     tab = TEAM_PANELS.includes(tb) ? tb : "chat";
     if (member && member !== current) members.some(m => m.name === member) ? select(member) : (wantMember = member);
+    if (tab === "chat" && !(was === "team" && wasTab === "chat") && topic && current) openChat(current, "");  // a chat opens whole, back from Settings too
     drawPanel();  // after select: showing the log reads it, so the member must be the one that ends up shown
   } else team = null;
   if (view !== "team" || tab !== "chat") plugLeave();  // at once

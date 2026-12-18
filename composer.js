@@ -90,8 +90,10 @@ async function sendMessage() {
     if (replyTo === reply) { replyTo = null; setReply(); }  // sent, not cancelled: a conversation goes on
     toBottom();
   } else if (left) drafts.set(key, left);
-  if (topic && current === name && team === t) openChat(name, "");  // a filter shows only some of the chat: your message is in All
-  else loadLog();
+  if (topic && current === name && team === t) {  // a filter shows only some of the chat: your message is in All, at its bottom
+    const all = saved.get(chatKey(t, name, "")); if (all) all.pinned = true;
+    openChat(name, "");
+  } else loadLog();
   loadMembers();
 }
 
@@ -100,7 +102,7 @@ let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
   if (who || replyTo) plugLeave();  // a plugin's work was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
-  const into = who && topicOf(id)?.name;  // the label the answer will carry
+  const into = who && topicOf(openTopicId(id))?.name;  // the label the answer will carry: none for a closed topic
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${shownAs(who)}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();

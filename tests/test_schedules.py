@@ -609,7 +609,8 @@ keepFocus(box, () => { nodes = [node("cap:a"), node("tp:a/lead")]; });
 document.activeElement = nodes[1]; keepFocus(box, () => { nodes = [node("cap:a")]; });  // gone: nothing takes focus
 document.activeElement = {}; keepFocus(box, () => {});  // focus elsewhere: left alone
 const plugLeave = () => {};
-let view = "automations", team = null, flash = "", current = null, journalTeam, artTeam, nextDue = 9, nextGot = ["old"], over = {}, seenAtDraw;
+let topic = ""; const openChat = () => {};
+let view = "automations", tab = "chat", team = null, flash = "", current = null, journalTeam, artTeam, nextDue = 9, nextGot = ["old"], over = {}, seenAtDraw;
 const location = { hash: "#/" }, el = () => ({ classList: { toggle() {} } }), $ = el, window = { scrollTo() {} }, setTitle = () => {}, paintBlocks = () => {}, drawRail = () => {}, loadNext = () => {}, poll = f => f;
 const drawDash = () => { seenAtDraw = [nextGot, nextDue]; };
 """ + cut("function route() {", 'window.addEventListener("hashchange", route)') + """

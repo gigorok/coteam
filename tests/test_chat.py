@@ -96,6 +96,28 @@ return [out, sent.slice(0, 3), into];""")
         self.assertIn("stash(); swapDraft(null); team = t;", src)
         self.assertIn("stash(); swapDraft(name && chatKey(team, name)); current = name;", src)  # the draft is the chat's, whichever filter is open
 
+    def test_page_chat_filter_keeps_a_reply_and_a_send_returns_to_the_bottom_of_all(self):
+        out = self.page("""
+const out = [], banner = () => $("replyto").children?.[0]?.textContent ?? "";
+loadLog = () => {}; loadMembers = () => {}; arm = () => true; render = () => {}; drawRail = () => {};
+team = "t"; members = [{ name: "a", topics: [{ id: "0c0ffee0", name: "Design" }, { id: "0badcafe", name: "Old", closed: "x" }] }, { name: "b" }];
+current = "a";
+setReply("a", "q", "0c0ffee0"); out.push(banner());
+openChat("a", "0c0ffee0"); out.push(!!replyTo, replyTo?.topic);  // a tab click is a filter: the Reply being written stays, with its label
+openChat("a", ""); out.push(!!replyTo);
+openChat("b", ""); out.push(replyTo);  // another chat drops it
+// a closed topic's entry: the banner says what the request does, no label
+current = "a"; setReply("a", "q", "0badcafe"); out.push(banner());
+// sent from a filter, scrolled up in All: All comes back at its bottom
+current = "a"; openChat("a", ""); pinned = false; lastTop = 100; stash(); openChat("a", "0c0ffee0"); $("msg").value = "hello";
+fake.answer = () => ({}); await sendMessage(); out.push(topic, saved.get(chatKey("t", "a", ""))?.pinned ?? pinned);
+return out;""")
+        self.assertEqual(out[0], "Replying to a in Design: q")
+        self.assertEqual(out[1:4], [True, "0c0ffee0", True])
+        self.assertEqual(out[4], None)
+        self.assertEqual(out[5], "Replying to a: q")
+        self.assertEqual(out[6:], ["", True])
+
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
         out = self.page("""
 let release; const calls = [], out = [];
@@ -849,6 +871,8 @@ const out = {};
   await go("#/teams/t/chat/qa"); await go("#/teams/t/chat/lead"); out.reread = view_();  // nothing unread: the last visit's divider is gone
   await fresh(); await go("#/teams/u/chat/x"); const away_ = seen["t/lead"];
   await go("#/teams/t/chat/lead"); members = [{ name: "lead" }]; select("lead"); await wait(); out.teamBack = [away_, ...view_()];  // as loadMembers does
+  // a filter open, Settings, then ← Chat: the chat is whole again
+  await fresh(); await go("#/teams/t/chat/lead"); openChat("lead", "0c0ffee0"); await wait(); const was_ = topic; await go("#/teams/t/settings"); const stays = topic; await go("#/teams/t/chat/lead"); out.backWhole = [was_, stays, topic];
   await fresh(); await go("#/teams/t/chat/qa"); say("lead", ...Array.from({ length: 30 }, (_, i) => "t4" + (10 + i)));
   await go("#/teams/t/chat/lead"); out.cachedMore = [lines()[0], lines().length];  // one unread drawn, more to fetch: the divider stays in view
   await fresh(); await go("#/teams/t/chat/qa"); await go("#/teams/t/settings/lead"); out.notShown = seen["t/lead"];  // picked, but Settings shows
@@ -900,6 +924,7 @@ const out = {};
         self.assertEqual(out["cached"], [["leadt4"], "t4", "t3"])
         self.assertEqual(out["reread"], [[], "t4", "t3"])
         self.assertEqual(out["teamBack"], ["t1", ["leadt4"], "t4", "t2"])
+        self.assertEqual(out["backWhole"], ["0c0ffee0", "0c0ffee0", ""])  # Settings leaves the filter; the way back opens All
         self.assertEqual(out["cachedMore"], [["leadt4", 10, False], 1])
         self.assertEqual(out["notShown"], "t1")
         self.assertEqual(out["jumped"], [10, False, True, True, 1])

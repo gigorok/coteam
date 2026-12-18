@@ -87,8 +87,8 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   where it is; a closed topic only where it already is) and `POST /api/move` from `moveTurn`; a move back is one more
   choice.
 - `sendTo` posts `fixed: true` and the entry's `topic` (`openTopicId`: only an open one, the server still refuses a
-  closed one, so that reply goes unlabelled until back's step 4) for a Reply (`replyTo`) and for a choice's answer,
-  nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member
+  closed one: a Reply to its entry goes unlabelled, and its banner (`setReply`) leaves "in <topic>" off, until back's
+  step 4; a choice's answer there is disabled instead) for a Reply (`replyTo`) and for a choice's answer, nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member
   files it).
 - A different `moves` (the open member's, from `/api/members`) than the one the drawn log was read at (`movesSeen`, per
   chat key) makes the next poll of the open chat read it from its first drawn line (`rereadable`, `cut`:
@@ -108,8 +108,9 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   no topics there is only + New topic in the head. A tab only changes what you read (log `?topic=`, kept nodes, scroll
   place, `chatKey(team, name, id)`).
 - The composer, its draft (`chatKey(team, name)`), and the queue panel are the chat's, not a tab's: a message sent
-  with a tab open carries no topic, and `sendMessage` then opens the chat on All (`openChat(name, "")`), where it is; a
-  chat always opens on All (no tab is remembered; the old `open` in `coteam.topics` is ignored); a closed topic has no
+  with a tab open carries no topic, and `sendMessage` then opens the chat on All (`openChat(name, "")`) pinned to its
+  bottom, where it is; a chat always opens on All (from the rail, from Settings' ← Chat; no tab is remembered, the old
+  `open` in `coteam.topics` is ignored); a tab click keeps a Reply being written (`openChat` clears it only for another chat); a closed topic has no
   Reopen bar (its menu entry reopens it); the queue panel lists every queued message and says nothing of topics.
 - A tab's unread count is the `answers` times newer than its `seen` mark (`t/name/<topic>`: a time plus how many answers
   carried that second; `20+` when all 20 are), which `loadLog` (`readTopics`) writes once it has drawn a log asked for
