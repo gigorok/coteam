@@ -871,8 +871,9 @@ async function drawAutomations() {
   const n = ++autoSeq, teams = asstFirst(over.teams.filter(t => !t.archived));
   autoSig = autoKey(); autoDue = Infinity;
   const { list = [], err } = await api("/api/schedules", undefined, null).then(list => ({ list }), e => ({ err: e.message }));
+  // by team, member and id: a topic of another member's chat isn't this automation's label (the server sends it unlabelled); a team that can't be read: its rows say why
   const topics = new Map((await Promise.all([...new Set(list.filter(x => x.topic).map(x => x.team))]
-    .map(id => api("/api/members", undefined, id).catch(() => [])))).flat().flatMap(m => m.topics).map(t => [t.id, t]));  // a team that can't be read: its rows say why
+    .map(id => api("/api/members", undefined, id).then(ms => ms.flatMap(m => m.topics.map(t => [`${id}/${m.name}/${t.id}`, t])), () => [])))).flat());
   if (n !== autoSeq || view !== "automations") return;
   const due = list.filter(x => x.next).map(x => Date.parse(x.next));
   if (due.length) autoDue = Math.max(Math.min(...due), Date.now() + 3e4);  // a due run goes within a minute: look again, but not on every poll
@@ -884,7 +885,7 @@ async function drawAutomations() {
     h("div", { class: "head" }, h("div", null, el("h1", "", "Automations"),
       el("p", "lede", list.length ? `${list.length} automation${list.length > 1 ? "s" : ""}, sent while coteam runs.` : err ? "" : "Nothing scheduled.")), make),
     err ? el("p", "muted", `Could not load: ${err}`) : groups.length ? h("div", { class: "autos" }, groups.flatMap(g => [el("h2", "folder-h", isAssistant(g.t) ? asstName(g.t) : g.t.name), h("ul", { class: "tpl-members" }, g.mine.map(x => h("li", { class: x.paused ? "paused" : false },
-      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", [inTeam(g.t), isAssistant(g.t) && x.to === "lead" ? "" : g.t.members.find(m => m.name === x.to)?.display ?? x.to, x.days, x.at].filter(Boolean).join(" · ") + inTopic(topics.get(x.topic))),
+      h("span", null, h("b", null, x.name || first(x.text)), el("span", "muted", [inTeam(g.t), isAssistant(g.t) && x.to === "lead" ? "" : g.t.members.find(m => m.name === x.to)?.display ?? x.to, x.days, x.at].filter(Boolean).join(" · ") + inTopic(topics.get(`${x.team}/${x.to}/${x.topic}`))),
         x.error ? el("span", "muted", x.error) : null),  // why it won't run
       x.next ? el("span", "muted", "next run " + nextRun(x.next)) : null,
       x.paused ? el("span", "ptag", "paused") : null,
@@ -902,7 +903,7 @@ async function drawAutomations() {
       h("button", { type: "button", class: "small", "aria-label": `Remove automation: ${x.name || first(x.text)}`, onclick: guard(async () => { await api("/api/schedule-rm", { id: x.id }); await drawAutomations(); }) }, "Remove"))))]))
     : h("div", { class: "empty" }, el("p", "", "An automation is a message sent to a member at a set local time, while coteam runs."), h("button", { class: "primary", type: "button", disabled: !teams.length, onclick: () => openAutomation(teams) }, "New automation")));
 }
-const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (closed, a run reopens it)" : ""}` : "";
+const inTopic = t => t ? ` · in ${t.name}${t.closed ? " (closed)" : ""}` : "";
 // The dialog keeps its text when Create fails; the member list follows the team.
 // The name an automation gets from its prompt: the first line, markdown marks stripped, cut at a word boundary near 50 characters.
 function autoName(text) {

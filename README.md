@@ -390,7 +390,7 @@ across all teams.
 
 - `schedule run ID` (Run now on the page) sends one right away, paused or not; its next run is unchanged.
 - `schedule pause ID` and `schedule resume ID` skip a schedule until resumed; a run missed while paused isn't sent.
-- `schedule add` and `edit` take `--topic ID`: runs get that label of the member's chat (reopened if closed);
+- `schedule add` and `edit` take `--topic ID`: runs get that label of the member's chat (open or closed, none reopened);
   `edit ID --topic ''` drops it.
 - `schedule edit ID [--team T] [--to M] [--at HH:MM] [--days D] [--name N] [--text TEXT]` changes one; `--team`
   moves it (its member, or `--to`, must be in that team). `schedule add` and `ls` use the current team. A new text that starts

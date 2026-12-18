@@ -179,9 +179,9 @@ def target(team, to, topic=None):
 
 
 def problem(sc):
-    """Why the runner skips it (its team, member or topic), or None."""
+    """Why the runner skips it (its team or member), or None."""
     try:
-        target(sc.get("team"), sc.get("to"), sc.get("topic"))
+        target(sc.get("team"), sc.get("to"))
     except (Err, TypeError, AttributeError) as e:
         return str(e)
 
@@ -291,7 +291,7 @@ def next_run(sc, at_time):
         return None
     try:
         days, at = check_days(sc["days"]), check_at(sc["at"])
-        target(sc["team"], sc["to"], sc.get("topic"))
+        target(sc["team"], sc["to"])
         sc["id"], "" + sc["text"]  # run_schedules needs both
     except (Err, OSError, KeyError, TypeError, AttributeError):
         return None
@@ -318,27 +318,12 @@ def schedule_due(sc, at_time):
 
 def post(to, text, frm="you", topic=None):
     """A schedule's message, with a "[schedule] " prefix to show where it came from. A due run goes like a human's (a sender
-    like "schedule" would get the member's answer routed to it). Into `topic` of the current team's chat with `to`, under the
-    topic lock so no Close slips in between: a closed one is reopened, and closed again if the message couldn't be queued.
+    like "schedule" would get the member's answer routed to it). Labelled with `topic` if it is one of this chat's, open or
+    closed (the label only sorts; nothing reopens it); any other, or an unreadable list, sends it without a label.
     False: queued, but no drainer started. Raises only before the message is queued."""
-    if not topic:
-        return send(to, "[schedule] " + text, frm)
-    with locked("topics", at=run_file("topics.lock")):
-        saved = read_topics(strict=True)
-        t = next((t for t in saved if t["id"] == topic and t["member"] == to), None)
-        if not t:
-            raise no_topic(to)
-        was = t.get("closed")
-        if was:  # before the send: a failed write here must not come after the message is queued, or it is sent again
-            t["closed"] = None
-            write_json(run_file("topics.json"), saved)
-        try:
-            return send(to, "[schedule] " + text, frm, into=topic)
-        except Exception:
-            if was:
-                t["closed"] = was
-                write_json(run_file("topics.json"), saved)
-            raise
+    if topic and not any(t["id"] == topic and t["member"] == to for t in read_topics()):
+        topic = None
+    return send(to, "[schedule] " + text, frm, into=topic)
 
 
 def schedule_run(sid, frm):
@@ -348,7 +333,7 @@ def schedule_run(sid, frm):
     turn in the team ends."""
     sc = find(automations(), sid)
     to, text = sc.get("to"), sc.get("text")
-    switch_team(target(sc.get("team"), to, sc.get("topic")))
+    switch_team(target(sc.get("team"), to))
     if not isinstance(text, str) or not text.strip():
         raise Err(f"schedule {sid} has no message")
     return to, post(to, text, frm, sc.get("topic")) is not False
@@ -386,8 +371,6 @@ def run_schedules(at_time=None):
                     member(cur["to"])
                 except Err:  # fired: skip it today, a retry every minute won't help
                     cur["last"] = at_time.date().isoformat()
-                    return
-                if cur.get("topic") and problem(cur):  # its topic is gone or unreadable: kept, not sent; the list's error says why
                     return
                 # sent under the lock (a second server can't send it too); send raises only before the line is appended, so
                 # marked if and only if it was queued: a failed queue write leaves the store as it was and retries next minute
