@@ -5,7 +5,6 @@ let naming = null, tpInput = null;  // naming: {id} of the tab being renamed, id
 const topicsOf = name => members.find(m => m.name === name)?.topics || [];
 const topicOf = id => topicsOf(current).find(x => x.id === id);  // of the chat shown; none for another member's id on a line
 const chatKey = (t, name, id) => id ? `${t}/${name}/${id}` : `${t}/${name}`;
-const openTopicId = id => { const x = topicOf(id); return x && !x.closed ? x.id : undefined; };  // a label the server takes
 const topicQuery = () => topic ? `&topic=${topic}` : "";
 function openTopic(id) {
   if (!current) return;

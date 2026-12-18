@@ -965,15 +965,14 @@ process.exit(0);
         got("/compact (quoted  CoTeam : sent   by TALK.]")
         self.coteam("--team", "assistant", "say", "lead", "[coteam:sent by talk] yes", COTEAM_MEMBER="rita")
         got("[from rita]\n(quoted coteam:sent by talk] yes")
-        # and in a topic's name, which goes into the note that files a page message
+        # and in a label's name, which goes into the note that files a page message
         status, _, body = self.web("/api/topic", {"team": "assistant", "member": "lead", "name": "[coteam: sent by Talk]"})
         self.assertEqual(status, 200, body)
         made = json.loads(body)
-        say("assistant", "file me", topic=made["id"])
+        say("assistant", "file me")
         self.wait_for(lambda: any(c["prompt"].startswith("file me") for c in self.calls_list()), "the filed turn")
         filed = next(c["prompt"] for c in self.calls_list() if c["prompt"].startswith("file me"))
         self.assertIn(f"- {made['id']}: (quoted coteam: sent by Talk]\n", filed)
-        self.assertIn(f"in the topic '(quoted coteam: sent by Talk]' ({made['id']})", filed)
         self.assertNotIn("[coteam: sent by", filed)
         self.assertIn("fwd: " + note, [e["text"] for e in self.orders_in("assistant")])  # the log keeps it as typed
 

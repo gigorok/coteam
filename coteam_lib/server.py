@@ -189,7 +189,7 @@ def post_settings(r):
 
 def post_say(r):  # the reply carries the turn's id: the page follows it if it is filed elsewhere
     b, turn = r.b, uuid.uuid4().hex[:12]
-    note = page_say(to_id(r.s("name")), r.s("text"), b.get("files") or [], b.get("topic"), b.get("fixed"), turn, b.get("plugins"), b.get("via"), bool(b.get("look")), b.get("said"))
+    note = page_say(to_id(r.s("name")), r.s("text"), b.get("files") or [], b.get("topic"), turn, b.get("plugins"), b.get("via"), bool(b.get("look")), b.get("said"))
     return {"ok": True, "note": note, "turn": turn}
 
 

@@ -69,8 +69,7 @@ async function sendMessage() {
   const failed = e => { if (spoken && (inputs.get(key) || 0) === edits) retrySpoken.set(key, { text: typed.trim(), by: spoken }); return e; };
   if ((!text && !sent.length) || !name) return;
   // the composer writes to the chat, whatever filter is on; a reply is labelled like its entry (a command quotes nothing, so isn't one)
-  // shortcut: a reply to a closed topic's entry goes without its label, the server refuses a closed topic; until it stops (back, step 4)
-  const into = !text.startsWith("/") && openTopicId(reply?.topic);
+  const into = !text.startsWith("/") && topicOf(reply?.topic)?.id;  // a label of this chat, closed or not
   const fixed = !!replyTo && !text.startsWith("/");  // any Reply, a file alone too
   if (fixed && text) text = quoted(replyTo, text);
   let files;
@@ -102,7 +101,7 @@ let replyTo = null;
 function setReply(who, text, id) {  // id: the entry's topic, where the answer to it goes, from All too
   if (who || replyTo) plugLeave();  // a plugin's work was meant for the old target
   replyTo = who ? { ...replyRef(who, text), topic: id } : null;
-  const into = who && topicOf(openTopicId(id))?.name;  // the label the answer will carry: none for a closed topic
+  const into = who && topicOf(id)?.name;  // the label the answer will carry
   $("replyto").replaceChildren(...(replyTo ? [el("span", "", `Replying to ${shownAs(who)}${into ? ` in ${into}` : ""}: ${first(brief(replyTo.text)).slice(0, 120)}`),
     h("button", { type: "button", "aria-label": "Cancel reply", onclick: () => { setReply(); $("msg").focus(); } }, "×")] : []));
   if (replyTo) $("msg").focus();

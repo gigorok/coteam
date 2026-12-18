@@ -83,14 +83,14 @@ const opened = []; openChat = (n, id) => { opened.push([n, id]); topic = id; };
 type("plain"); topic = "0badcafe"; out.push(show()); type("in the topic");
 await send();
 out.push(show(), opened.splice(0), topic);
-// a reply goes into its entry's topic (a command quotes nothing, so doesn't), a filter or not; a closed topic's label is left off, the server refuses it
+// a reply goes into its entry's topic (a command quotes nothing, so doesn't), a filter or not; a closed topic's label too
 replyTo = { who: "lead", text: "q", topic: "0c0ffee0" };
 for (const text of ["yes", "/compact", "here"]) { type(text); await send(); }
 members[1].topics[0].closed = "x"; replyTo = { who: "lead", text: "q", topic: "0c0ffee0" }; type("late"); await send();
 return [out, sent.slice(0, 3), into];""")
         self.assertEqual(out, [["", []], ["", []], ["for a", ["f"]], ["for b", []], ["", []], ["for b", []], ["", []], ["plain", []], ["", []], [["b", ""]], ""])
         self.assertEqual(sent, [["t", "a", "for a", ["f"]], ["t", "b", "for b", []], ["t", "b", "in the topic", []]])
-        self.assertEqual(into, [None, None, None, "0c0ffee0", None, None, None])
+        self.assertEqual(into, [None, None, None, "0c0ffee0", None, None, "0c0ffee0"])  # the last: a reply into a closed label is labelled
         src = page_text()
         self.assertIn("setReply(sentName(e.from), e.text, e.topic)", src)
         self.assertIn("stash(); swapDraft(null); team = t;", src)
@@ -106,7 +106,7 @@ setReply("a", "q", "0c0ffee0"); out.push(banner());
 openChat("a", "0c0ffee0"); out.push(!!replyTo, replyTo?.topic);  // a tab click is a filter: the Reply being written stays, with its label
 openChat("a", ""); out.push(!!replyTo);
 openChat("b", ""); out.push(replyTo);  // another chat drops it
-// a closed topic's entry: the banner says what the request does, no label
+// a closed topic's entry: its label too
 current = "a"; setReply("a", "q", "0badcafe"); out.push(banner());
 // sent from a filter, scrolled up in All: All comes back at its bottom
 current = "a"; openChat("a", ""); pinned = false; lastTop = 100; stash(); openChat("a", "0c0ffee0"); $("msg").value = "hello";
@@ -115,7 +115,7 @@ return out;""")
         self.assertEqual(out[0], "Replying to a in Design: q")
         self.assertEqual(out[1:4], [True, "0c0ffee0", True])
         self.assertEqual(out[4], None)
-        self.assertEqual(out[5], "Replying to a: q")
+        self.assertEqual(out[5], "Replying to a in Old: q")
         self.assertEqual(out[6:], ["", True])
 
     def test_page_chat_send_and_fire_leave_newer_drafts_and_other_chats_alone(self):
@@ -1396,7 +1396,7 @@ const mine = (text, topic = "") => ({ text, topic });
 queuedMine = [mine("hello"), mine(w._quote + "120 a minute")]; show(w, other); settleChoices();
 const read = [off()[0]]; home.teams[0].archived = true; settleChoices(); read.push(off()[0]);
 print([state(w), state(other), read]);
-// an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons are off
+// an answer in another topic closes nothing; a click answers into the question's topic; a closed topic's buttons stay on
 home.teams[0].archived = false; queuedMine = []; sent = [];
 members[0].topics = [{ id: "aaaaaaaa" }, { id: "bbbbbbbb", closed: "2026-01-01T00:00:00+00:00" }];
 const asked = entry(one), elsewhere = entry(one), shut = entry(one);
@@ -1426,7 +1426,7 @@ return printed;""")
         self.assertEqual(renamed, ["> [Assistant]", [["off", "off chosen"]], "quote reply", "Pip", "Vimes", "120 a minute", "quote reply"])
         for call in ("setReply(sentName(e.from), ", "wireChoices(box, asks, sentName(e.from), "):  # what draw() writes into a Reply
             self.assertIn(call, src)
-        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, True]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
+        self.assertEqual(topics, [[[["on", "on"]], [["on", "on"]], [False, False]], [[], "aaaaaaaa", True, "choice"], [[["on", "on"]], [["off", "off chosen"]]]])  # a choice answer is fixed: it stays in its topic
         self.assertEqual(parsed[0], [["Which limit?", [["60 a minute", True], ["120 a minute", False]]]])
         self.assertEqual(parsed[1], [["Ship?", [["Yes", False], ["Yes, with logs", False]]], ["Tag?", [["Yes", False], ["No", False]]]])
         self.assertEqual(parsed[2], ["60 a minuterecommended", "120 a minute"])

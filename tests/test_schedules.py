@@ -401,7 +401,7 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         runs, hers = mod.save_topic(None, "Runs", "lead"), mod.save_topic(None, "Hers", "rita")
         closed = lambda: next(t for t in mod.read_topics() if t["id"] == runs)["closed"]
         for bad in (hers, "00000000", "nope"):
-            with self.assertRaisesRegex(mod.Err, "the topic isn't in"):
+            with self.assertRaisesRegex(mod.Err, "that label isn't in"):
                 mod.schedule_add("lead", "09:00", "daily", "ping", topic=bad)
         sid = mod.schedule_add("lead", "09:00", "daily", "ping", topic=runs)
         # a due run: the queue line carries the label, whether the topic is open or closed; a closed one stays closed
@@ -452,7 +452,7 @@ console.log(JSON.stringify([autoName("## Check **the** `dashboard`\\nmore"), aut
         self.coteam("schedule", "edit", sid, "--to", "rita", ok=False)
         self.coteam("schedule", "edit", sid, "--to", "rita", "--topic", "")
         self.assertIsNone(listed()["topic"])
-        self.assertIn("the topic isn't in", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
+        self.assertIn("that label isn't in", self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", hers, "x", ok=False).stderr)
         out = self.coteam("--team", "main", "schedule", "add", "lead", "--at", "09:00", "--topic", runs, "x").stdout
         self.assertEqual(listed(out.split()[1].rstrip(":"))["topic"], runs)
         # ls: the topic by name; a gone topic or another member's shows its id, and is no error (the run goes unlabelled)

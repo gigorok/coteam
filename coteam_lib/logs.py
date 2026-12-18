@@ -3,14 +3,13 @@
 import json
 import os
 import re
-from collections import Counter, deque
+from collections import deque
 
 from . import core
 from .core import *
 from .roster import *
 from .topics import *
 from .messages import *
-from .stop import turn_topic
 
 
 DRAFT_MAX = 256 * 1024  # bytes of the draft file read: the 20000 characters it holds, even all emoji (12 bytes each as json.dumps escapes them); a longer file is the member's, not coteam's
@@ -53,10 +52,6 @@ def is_entry(e):  # what the page and the overview need from a log line; anythin
     return isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("ts", "from", "kind", "text"))
 
 
-MARKS = {}  # log path -> (what stat said, last, answers): an unchanged log isn't reread on each members poll
-ANSWERS = 20  # answer times kept per topic, and with none; the page shows a longer unread count as "20+"
-
-
 def starts_turn(e, name):
     """Whether a line of name's log is what a turn answers: marked `incoming`; in logs from before the mark, a reply or
     someone else's message."""
@@ -64,61 +59,6 @@ def starts_turn(e, name):
 
 
 TURN_IN_LINE = re.compile(r'"turn": "([0-9a-f]{12})"')  # as log() writes it
-
-
-def log_marks(name):
-    """({topic: time of its last log line}, {topic: times of its latest answers, newest first}). Under None: the answers
-    with no topic, which count as the tree's badge does (unreadForYou, app.js): any of the lead's, else those of turns the
-    human started (a result's `to` is "you" after another member's reply too, not after the lead's)."""
-    p = path("logs", f"{name}.jsonl")
-    try:
-        st = os.lstat(p)  # before the read: a line added in between changes it, so the next poll reads again
-        key = (st.st_ino, st.st_size, st.st_mtime_ns, moves_gen(name))  # a turn moved to another topic counts there
-        if p in MARKS and MARKS[p][0] == key:
-            return MARKS[p][1:]
-        moves = read_moves(name)
-        text = read("logs", f"{name}.jsonl", strict=True)  # a failed read isn't remembered
-    except (OSError, Err):
-        return {}, {}
-    last, answers, asker = {}, {}, "you"  # asker: whose line started the turn; unknown counts as the human
-    # shortcut: a changed log is reread whole, for every active member; keep the times apart if logs get big
-    for line in text.splitlines():
-        if not any(word in line for word in ('"topic"', '"turn"', '"result"', '"incoming"', '"msg"', '"reply"')):  # tool lines are most of a log
-            continue
-        try:
-            e = log_entry(line)
-        except ValueError:
-            continue
-        if not is_entry(e):
-            continue
-        if starts_turn(e, name):
-            asker = e["from"]
-        if e.get("topic") is not None and not topic_id(e["topic"]) and e.get("turn") not in moves:
-            continue
-        topic = eff_topic(e, moves)
-        if topic:
-            last[topic] = e["ts"]
-        if e["kind"] == "result" and (e.get("to") == "you" and (topic or asker == "you") or not topic and name == "lead"):
-            times = answers.setdefault(topic, [])
-            times.insert(0, e["ts"])
-            del times[ANSWERS:]
-    MARKS[p] = key, last, answers
-    return last, answers
-
-
-def topic_marks(name, on, topics):
-    """The member's topics, each with what its tab is marked by: the time of its last log line, of its last answer to the
-    human and of those before it (the page counts the ones it hasn't seen), how many messages wait in it, and whether the
-    running turn is in it."""
-    mine = [t for t in topics if t["member"] == name]
-    if not mine:
-        return []
-    last, answers = log_marks(name)
-    moves = read_moves(name) if on else {}
-    waiting = Counter(line_topic(l, moves) for l in read("queue", f"{name}.jsonl").splitlines()) if on else {}
-    running = turn_topic(name) if on and busy(name) and read_pid(run_file(f"{name}.pid")) else None
-    return [{**t, "last": last.get(t["id"], t["created"]), "answered": answers.get(t["id"], [None])[0], "answers": answers.get(t["id"], []), "queued": waiting.get(t["id"], 0),
-             "running": running == t["id"]} for t in mine]
 
 
 def read_log(name, after, limit=0, before=None, topic=None):
@@ -153,10 +93,6 @@ def read_log(name, after, limit=0, before=None, topic=None):
             e.update(topic_tag(now_in))
             if e.get("incoming") and now_in != was:
                 e["filed"] = {"by": mv["by"], "from": was, "to": now_in}
-        if topic and was == topic and now_in != topic and e.get("incoming") and mv:  # moved away: the line alone, for the page to link on
-            e.pop("filed", None)
-            e["moved"] = {"to": now_in, "by": mv["by"]}
-            now_in = topic
         if not topic or now_in == topic:
             entries.append(e)
             at.append(i)

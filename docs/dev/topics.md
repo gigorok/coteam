@@ -9,14 +9,12 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
 - The list is `topics.json` in the team's run folder (members can't write it), `{id, name, member, created, closed}`
   (`id` 8 hex, `closed` a time or null), written under a lock beside it (`topics.lock`, not in the member-writable
   `locks/`); `POST /api/topic` creates (`member`, `name`; replies `id`) or, with `id`, renames and/or closes/reopens
-  (`name`, `closed` bool); `/api/members` serves each member's own as `topics`, adding `last`, `answered` (last result
-  for the human, null if none), `answers` (the times of the last 20 such results, newest first), `queued`, `running` (`last`
-  and the answers are cached by the log's inode, size and mtime). The page reads none of these but `id`, `name`, `closed`
-  and `created`: one unread mark per chat, no counts or marks on the row (back's step 4 stops sending them).
-- Each member also has `answers`, the same for answers with no topic (`[]` for a fired member or an archived team); the
-  page doesn't read it.
+  (`name`, `closed` bool); `/api/members` serves each member's own as `topics` (the list's own keys, nothing per topic:
+  no counts, `last`, `queued` or `running`; one unread mark per chat).
 - A queue line and every log line of the turn it starts carry `topic` (absent, not null, for a plain message):
-  `/api/say` takes `topic` (one of that chat's; a closed one is refused, "reopen the topic first"), the turn's env has
+  `/api/say` takes `topic` (one of that chat's, open or closed: a Reply or a choice's answer is labelled like its entry and
+  nothing reopens a closed label; any other is refused, "no such label in this chat"; a queued line's old `fixed` is
+  ignored), the turn's env has
   `COTEAM_TOPIC` (empty without one, so an inherited value never sticks), a member's `coteam say` stamps it on its line
   (not with `COTEAM_MEMBER=you`), and `tell_sender` sends the answer back in it; other members' chats carry the id but
   don't list it.
@@ -30,10 +28,10 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
 - Filing (automatic topics): a page message into a chat with open topics is filed by the member itself, in the turn that
   answers it, no extra call.
 - `build_prompt` adds `TOPIC_NOTE` to the prompt (not the log) when the message is a plain one from the page (`from` you,
-  `page: true`, no `fixed` (a Reply or a choice answer: `/api/say {fixed: true}`; stays in its topic), not a slash
-  command), has a queue id and the member has an open topic: the open topics' ids and names, where it was sent, and a
-  request to begin the answer with `<topic>id</topic>` before any tool call if it clearly belongs to another one, else
-  no tag.
+  `page: true`, no `topic` (a Reply or a choice's answer has its entry's), not a slash command), has a queue id and the
+  member has an open label: "the human sorts this chat by labels", the open labels' ids and names, and a request to begin
+  the answer with `<topic>id</topic>` before any tool call if the message clearly belongs to one, else no tag. A message
+  with a label gets no note and its answer's tag isn't read (`offered`).
 - A chat with no open topic gets no note (no tokens). Never a new topic.
 - `split_topic` cuts a leading tag from the log, the reply and the draft (`tag_pending` holds back a draft that is still
   only a tag, by `TAG_START`, which is `TOPIC_TAG`'s own pieces each cut short; the tag goes first, then `split_cuts`
@@ -44,8 +42,7 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
   move takes them along), and `/api/say` replies it as `turn`.
 - A move is `{topic: id or "" for none, by: "auto" | "you"}` in `<name>.moves.json` of the run folder, one file and lock
   per member (queue ids are unique only within one queue; a damaged file is never saved over), keyed by turn; the log
-  keeps where a line was written, `eff_topic` says where it is now, which `read_log`, `log_marks` (so unread, `last`,
-  `answers`, badges) and the draft follow, the draft by the `topic` and `turn` in its file when it is served.
+  keeps where a line was written, `eff_topic` says where it is now, which `read_log` and the draft follow, the draft by the `topic` and `turn` in its file when it is served.
 - `<name>.topic` holds the topic the running turn started in and its id (`turn_state`); `turn_topic`, which Stop,
   `running` and `say_topic` use, works the current topic out from the moves, so a pick or a move rewrites nothing.
 - Stop drops the whole queue whatever the topics (`stop.py`), so a move doesn't wait for it: `move` takes the topics
@@ -54,15 +51,12 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
   id, so a move since counts), for the `queued` counts and the queue listing; `drop`'s match of a line with
   no id, and what `tell_sender` answers into, use the topic it was sent in.
 - `POST /api/move {name, turn, topic}` (the human's, any turn whose incoming entry is in that chat's log, even one
-  nobody filed; topic an open one of that chat, or ""/null for none; a closed one: "reopen the topic first") is final:
-  the member's pick never replaces it, a move back to where it was sent too.
+  nobody filed; topic one of that chat (a closed one too), or ""/null for none) is final:
+  the member's pick never replaces it (and never picks a closed label), a move back to where it was sent too.
 - Served entries: a moved turn's lines say their current `topic`; the incoming one has `filed: {by, from, to}`
-  (`from`/`to` a topic id or null) where it is not where it was sent; reading the topic it was sent in gives that
-  incoming entry alone, with `moved: {to, by}` instead of `filed` (counted nowhere, and the page drops it: `unmoved` in
-  chat.js, until back's step 4: only an object `moved`, only in a filtered read), and a move back leaves neither; All has the
-  whole turn. Until then stubs count toward the page limit, so a label whose last 200 matches are all stubs opens blank
-  with Show older (a `shortcut:` in chat.js). Server errors ("no such topic", "reopen the topic first") still say topic on
-  the page's error line; step 4 rewords them, the page maps none.
+  (`from`/`to` a topic id or null) where it is not where it was sent; the topic it was sent in
+  keeps nothing of it (no stub), and a move back leaves no `filed` either; All has the whole turn. Server errors say
+  "label" ("no such label in this chat", "no such label", "that label is closed" for a member's pick); the page maps none.
 - `/api/members` has `moves` per member, a number that changes with every move in that chat (the page reads the open
   chat's log again).
 - A member's `coteam say` stays in the topic its turn is in now (`say_topic`: the run folder's `<name>.topic`, which
@@ -81,9 +75,8 @@ topic a **label** (+ New label, No label, Move to a label, the automations' Labe
   (`.mv-btn`, the Reply and Pin ones' kind) opening the topics popover with No topic and the open topics (`moveRows`; ✓
   where it is; a closed topic only where it already is) and `POST /api/move` from `moveTurn`; a move back is one more
   choice.
-- `sendTo` posts `fixed: true` and the entry's `topic` (`openTopicId`: only an open one, the server still refuses a
-  closed one: a Reply to its entry goes unlabelled, and its banner (`setReply`) leaves "in <topic>" off, until back's
-  step 4; a choice's answer there is disabled instead) for a Reply (`replyTo`) and for a choice's answer, nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member
+- `sendTo` posts the entry's `topic` (`topicOf`: one of this chat's, closed or not; its banner (`setReply`) names it, and
+  a choice's answer there is enabled) for a Reply (`replyTo`) and for a choice's answer, nothing else: the composer writes to the chat, whatever tab is open, and a plain message carries no topic (the member
   files it).
 - A different `moves` (the open member's, from `/api/members`) than the one the drawn log was read at (`movesSeen`, per
   chat key) makes the next poll of the open chat read it from its first drawn line (`rereadable`, `cut`:

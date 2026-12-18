@@ -76,14 +76,6 @@ return out;""")
         for gone in ("tpCount", "allCount", "tpBadge", "tpMark", "tpAsked", "readTopics", "noteAsks", "unreadTimes", "stubOf", "showMoved", "tpStore", "\"tp-n\"", ".tp-n {", ".entry.stub"):
             self.assertNotIn(gone, src + (ROOT / "app.css").read_text(), gone)
 
-    def test_page_drops_only_the_servers_moved_stub_in_a_filtered_read(self):
-        # until back's step 4 a filtered read has a stub entry `moved: {to, by}`; a `moved` of any other kind, or in All, is an ordinary entry
-        out = self.page("""
-const es = () => [{ moved: { to: "a", by: "you" }, text: "stub" }, { moved: "x", text: "string" }, { text: "plain" }];
-const texts = d => d.entries.map(e => e.text);
-return [texts(unmoved({ entries: es() }, true)), texts(unmoved({ entries: es() }, false)), texts(unmoved({ entries: es() }))];""")
-        self.assertEqual(out, [["string", "plain"], ["stub", "string", "plain"], ["stub", "string", "plain"]])
-
     def test_page_calls_topics_labels(self):
         # the human's word is label, wherever the page shows one; the code and the API keep topic
         src, html = page_text(), (ROOT / "index.html").read_text()
@@ -151,7 +143,6 @@ const mem = () => members[0];
 const serve = tid => RAW.flatMap(e0 => {  // the server's read_log for these lines
   const mv = MOVES[e0.turn], was = e0.topic || "", now = mv ? mv.topic : was, e = { ...e0 };
   if (mv) { delete e.topic; if (now) e.topic = now; if (e.incoming && now !== was) e.filed = { by: mv.by, from: was || null, to: now || null }; }
-  if (tid && was === tid && now !== tid && e.incoming) { delete e.filed; e.moved = { to: now || null, by: mv.by }; return [e]; }
   return !tid || now === tid ? [e] : [];
 });
 api = async (url, body) => {
@@ -242,8 +233,8 @@ const out = {};
         self.assertEqual((out["selected"], out["menuOpen"]), ([1, 5], [2, 5]))
         # then the log is read from its first line, the lines before the move stay the same nodes, the moved turn is gone from this topic
         # (the server's stub is dropped), with nothing counted unread, and the next poll goes back to after=
-        self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q"], "/api/log/lead?after=3&topic=a", True, False])
-        self.assertEqual(out["settled"], [["/api/log/lead?after=3&topic=a"], 2])
+        self.assertEqual(out["stub"], [["you: ", "lead: ↳ you: old q"], "/api/log/lead?after=2&topic=a", True, False])
+        self.assertEqual(out["settled"], [["/api/log/lead?after=2&topic=a"], 2])
         # the mark: in the topic it went to, and in All where it names both
         self.assertEqual(out["bugs"], [["you: ", "tools", "lead: ↳ you: fix the login"], "Filed here automatically · from Design"])
         self.assertEqual([x for x in out["all"][0] if x], ["Moved to No label by you · from Design", "Filed in Bugs automatically · from Design"])
@@ -263,24 +254,12 @@ const out = {};
         self.assertEqual(out["scroll"][:3], [0, False, False])
 
     def test_page_chat_topics_closed_topic_has_no_reopen_bar(self):
-        # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar; the reply
-        # goes without the label the server would refuse
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("node not installed")
+        # the composer is the chat's: a closed topic's tab and a reply to its entries don't replace it with a Reopen bar, and the reply is
+        # labelled like any other (the server takes a closed label); no stub filter and no open/closed check of a label is left
         src, html, css = page_text(), (ROOT / "index.html").read_text(), (ROOT / "app.css").read_text()
-        for gone in ("tp-shut", "tp-reopen", "tp-cancel", "tpin", "drawShut", "savedTab", "tpQueueOpen"):
+        for gone in ("tp-shut", "tp-reopen", "tp-cancel", "tpin", "drawShut", "savedTab", "tpQueueOpen", "openTopicId", "unmoved"):
             self.assertNotIn(gone, src + html + css, gone)
         self.assertNotIn("#say.shut", css)
-        js = r"""
-let team = "t", current = "lead", topic = "";
-const members = [{ name: "lead", topics: [{ id: "a", name: "Design", closed: "1" }, { id: "b", name: "Bugs", closed: null }] }];
-""" + src[src.index("const topicsOf"):src.index("const chatKey")] + src[src.index("const openTopicId"):src.index("const topicQuery")] + r"""
-topic = "a";
-console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopicId("zz"), openTopicId(undefined), openTopicId("") ]));
-"""
-        out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(out, [None, "b", None, None, None])
 
     def test_topics_create_rename_close(self):
         self.coteam("hire", "bob", "--role", "x")
@@ -289,27 +268,33 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         a = self.new_topic("  Deploy\n plan ")
         self.assertRegex(a, "^[0-9a-f]{8}$")
         t = self.lead_topics()[a]
-        self.assertEqual((t["name"], t["member"], t["closed"], t["queued"], t["running"], t["answered"]), ("Deploy plan", "lead", None, 0, False, None))
-        self.assertEqual(t["last"], t["created"])
+        self.assertEqual((t["name"], t["member"], t["closed"]), ("Deploy plan", "lead", None))
+        self.assertEqual(set(t), {"id", "name", "member", "created", "closed"})  # no per-topic marks: counts, last, queued, running
         for body in ({"member": "lead"}, {"member": "lead", "name": " "}, {"member": "lead", "name": "x" * 81}, {"member": "nobody", "name": "x"},
                      {"member": "../lead", "name": "x"}, {"name": "x"}, {"id": "00000000", "name": "x"}, {"id": a, "name": ""}, {"id": a, "closed": "false"}):
             self.assertEqual(self.post("/api/topic", body)[0], 400, body)
         self.assertEqual(self.post("/api/topic", {"id": a, "name": "Release", "closed": True}), (200, {"ok": True, "id": a}))
         self.assertEqual(self.lead_topics()[a]["name"], "Release")
         self.assertTrue(self.lead_topics()[a]["closed"])
-        self.assertEqual(self.post("/api/say", {"name": "lead", "text": "hi", "topic": a, "files": [{"name": "a.txt", "data": ""}]}),
-                         (400, {"error": "reopen the topic first"}))
-        self.assertFalse((self.home / "uploads").exists())
         self.assertEqual(self.post("/api/topic", {"id": a, "closed": False})[0], 200)
         self.assertEqual((self.lead_topics()[a]["name"], self.lead_topics()[a]["closed"]), ("Release", None))
+        self.assertEqual(self.post("/api/topic", {"id": a, "closed": True})[0], 200)
         # a topic belongs to one chat: say refuses another's and an unknown one, and keeps nothing
         files = [{"name": "a.txt", "data": ""}]
         for body in ({"name": "bob", "text": "hi", "topic": a}, {"name": "lead", "text": "hi", "topic": "00000000", "files": files},
                      *({"name": "lead", "text": "hi", "topic": v} for v in (1, 0, False, "", [], {}))):
-            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such topic in this chat"}), body)
+            self.assertEqual(self.post("/api/say", body), (400, {"error": "no such label in this chat"}), body)
         self.assertFalse((self.home / "uploads").exists())
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "plain", "topic": None})[0], 200)  # null is no topic, like no key
         self.wait_idle("lead")
+        # a closed label labels what is sent into it (a Reply to its entry); nothing reopens it
+        status, out = self.post("/api/say", {"name": "lead", "text": "hi", "topic": a})
+        self.assertEqual(status, 200, out)
+        self.wait_for(lambda: any(e.get("turn") == out["turn"] and e["kind"] == "result" for e in self.log("lead")), "the reply to run")
+        self.assertEqual(next(e for e in self.log("lead") if e.get("turn") == out["turn"] and e.get("incoming"))["topic"], a)
+        self.assertTrue(self.lead_topics()[a]["closed"])
+        self.wait_idle("lead")
+        self.assertEqual(self.post("/api/topic", {"id": a, "closed": False})[0], 200)
         # the list's lock is beside it: one in the team folder could be swapped, and two servers would each save over the other
         self.assertTrue((self.root / "teams" / ".run-main" / "topics.lock").is_file())
         self.assertFalse((self.home / "locks" / "topics").exists())
@@ -327,7 +312,7 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.assertEqual(self.post("/api/topic", {"member": "lead", "name": "x"})[0], 400)
         self.assertEqual(store.read_text(), deep)
         mod, _ = self.in_process()
-        with self.assertRaisesRegex(mod.Err, "can't read the topics"):
+        with self.assertRaisesRegex(mod.Err, "can't read the labels"):
             mod.schedule_add("lead", "09:00", "daily", "ping", topic="0a1b2c3d")
         mod.post("lead", "ping", topic="0a1b2c3d")
         self.assertNotIn("topic", json.loads((self.home / "queue" / "lead.jsonl").read_text().splitlines()[-1]))
@@ -344,9 +329,6 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.assertEqual([(c["member"], c["topic"]) for c in self.calls_list()], [("lead", a), ("bob", a), ("lead", a)])
         for name in ("lead", "bob"):  # every line of those turns
             self.assertEqual({e.get("topic") for e in self.log(name) if e["kind"] != "event"}, {a}, name)
-        t = self.lead_topics()[a]
-        self.assertTrue(t["answered"])
-        self.assertGreaterEqual(t["last"], t["answered"])
         # the drainers above inherited the topic in their environment: a plain message has none, and neither has the human's say
         self.coteam("say", "bob", "plain", COTEAM_TOPIC=a)
         self.wait_for(lambda: any(c["prompt"] == "plain" for c in self.calls_list()), "the plain turn")
@@ -372,30 +354,28 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.assertEqual(self.post("/api/topic", {"id": c, "closed": True})[0], 200)
         gen = lambda: next(m for m in self.get_api("/api/members") if m["name"] == "lead")["moves"]  # noqa: E731
         before = gen()
-        # sent in a, filed in b: the note lists the open topics and says where it was sent
-        turn = self.say(f"PICK {b} please", a)
+        # sent plain, filed in b: the note lists the open labels (not the closed one) and no "where it was sent"
+        turn = self.say(f"PICK {b} please")
         prompt = self.calls_list()[-1]["prompt"]
-        self.assertIn(f"- {a}: Deploy\n- {b}: Docs\n", prompt)
+        self.assertIn(f"[coteam: the human sorts this chat by labels:\n- {a}: Deploy\n- {b}: Docs\nBefore anything else, before any tool call, if this message "
+                      "clearly belongs to one of them, begin your answer with <topic>ID</topic> (the 8-character id) and go on as usual. "
+                      "If none fits, write no tag. Never invent an id.]", prompt)
         self.assertNotIn("Old", prompt)
-        self.assertIn(f"in the topic 'Deploy' ({a})", prompt)
-        self.assertEqual(self.calls_list()[-1]["topic"], a)  # the CLI started in the topic it was sent in
+        self.assertNotIn("sent", prompt.split("\n\n[coteam")[1])
+        self.assertEqual(self.calls_list()[-1]["topic"], "")  # the CLI started with no label
         shown = self.entries(b)
         incoming = shown[0]
-        self.assertEqual((incoming["text"], incoming["turn"], incoming["topic"], incoming["filed"]), (f"PICK {b} please", turn, b, {"by": "auto", "from": a, "to": b}))
+        self.assertEqual((incoming["text"], incoming["turn"], incoming["topic"], incoming["filed"]), (f"PICK {b} please", turn, b, {"by": "auto", "from": None, "to": b}))
         self.assertTrue(all(e["topic"] == b and e["turn"] == turn for e in shown))
         self.assertTrue(all(e["text"].startswith("echo: ") for e in shown if e["from"] == "lead" and e["kind"] == "msg"))  # the tag is cut from the log
-        # the topic it was sent in keeps the message alone, as a line pointing to where it went: nothing else, and no count
-        self.assertEqual([(e["text"], e["moved"]) for e in self.entries(a)], [(f"PICK {b} please", {"to": b, "by": "auto"})])
-        self.assertNotIn("filed", self.entries(a)[0])
-        topics = self.lead_topics()
-        self.assertEqual((topics[a]["answers"], topics[a]["last"]), ([], topics[a]["created"]))
-        self.assertEqual(len(topics[b]["answers"]), 1)
-        self.assertEqual(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["answers"], [])  # not All's own either
+        self.assertEqual(self.entries(a), [])  # no stub where it was sent: it was sent to the chat
+        self.assertEqual({k for t in self.lead_topics().values() for k in t}, {"id", "name", "member", "created", "closed"})  # no marks per label
+        self.assertNotIn("answers", next(m for m in self.get_api("/api/members") if m["name"] == "lead"))
         self.assertNotEqual(gen(), before)  # the page reads the open chat's log again
         # All shows the whole turn, in its new topic
         self.assertEqual({e["topic"] for e in self.entries() if e.get("turn") == turn}, {b})
-        self.assertEqual(next(e for e in self.log("lead") if e.get("turn") == turn and e.get("incoming"))["topic"], a)  # the log keeps where it was sent
-        self.assertEqual((self.root / "teams" / ".run-main" / "lead.topic").read_text(), f"{a}\n{turn}")  # where it started and its id; the move is in moves
+        self.assertNotIn("topic", next(e for e in self.log("lead") if e.get("turn") == turn and e.get("incoming")))  # the log keeps where it was sent: nowhere
+        self.assertEqual((self.root / "teams" / ".run-main" / "lead.topic").read_text(), f"\n{turn}")  # where it started and its id; the move is in moves
         # from All: filed into a topic the same way; the tag only in the result counts too
         turn = self.say(f"PICKR {a} again")
         self.assertEqual([e["text"] for e in self.entries(a) if e.get("turn") == turn][:1], [f"PICKR {a} again"])
@@ -408,8 +388,8 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
             turn = self.say(text, where)
             self.assertEqual({e["topic"] for e in self.entries(where) if e.get("turn") == turn}, {where}, text)
             self.assertFalse(any("filed" in e or "moved" in e for e in self.entries(where)[-4:]), text)
-        # no note: a reply or choice answer (fixed), a slash command, no open topic, someone else's chat, not from the page
-        self.say("fixed", a, fixed=True)
+        # no note: a reply or choice answer (it has its entry's label), a slash command, no open topic, someone else's chat, not from the page
+        self.say("reply", a)
         self.assertNotIn("coteam: the human", self.calls_list()[-1]["prompt"])
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "/compact", "topic": a})[0], 200)
         self.wait_for(lambda: any(e["text"].startswith("context compacted") for e in self.log("lead")), "compacted")
@@ -429,21 +409,17 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
         move = lambda turn, topic: self.post("/api/move", {"name": "lead", "turn": turn, "topic": topic})  # noqa: E731
-        # a turn the member didn't file (no tag) moves too; the topic it was sent in keeps a line
+        # a turn the member didn't file (no tag) moves too; nothing is left where it was sent
         turn = self.say("plain", a)
         self.assertEqual(move(turn, b)[0], 200)
         self.assertEqual(self.entries(b)[0]["filed"], {"by": "you", "from": a, "to": b})
-        self.assertEqual(self.entries(a)[0]["moved"], {"to": b, "by": "you"})
-        self.assertEqual(len(self.entries(a)), 1)
-        self.assertEqual(self.lead_topics()[a]["answers"], [])
-        self.assertEqual(len(self.lead_topics()[b]["answers"]), 1)
+        self.assertEqual(self.entries(a), [])
         # to none: it shows in All with no topic
         self.assertEqual(move(turn, "")[0], 200)
         self.assertEqual(self.entries(b), [])
-        self.assertEqual(self.entries(a)[0]["moved"], {"to": None, "by": "you"})
+        self.assertEqual(self.entries(a), [])
         first = next(e for e in self.entries() if e.get("turn") == turn and e.get("incoming"))
         self.assertEqual((first.get("topic"), first["filed"]), (None, {"by": "you", "from": a, "to": None}))
-        self.assertEqual(len(next(m for m in self.get_api("/api/members") if m["name"] == "lead")["answers"]), 1)  # All counts it now
         # back to where it was sent: no line left, and no mark
         self.assertEqual(move(turn, a)[0], 200)
         self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries(a)))
@@ -457,7 +433,8 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.coteam("hire", "bob", "--role", "x")  # another member's chat has none of the lead's turns, or the lead's topics
         self.assertEqual(self.post("/api/move", {"name": "bob", "turn": turn, "topic": a})[0], 400)
         self.assertEqual(self.post("/api/topic", {"id": b, "closed": True})[0], 200)
-        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b}), (400, {"error": "reopen the topic first"}))
+        self.assertEqual(move(turn, b)[0], 200)  # a closed label takes a turn too (it only sorts)
+        self.assertEqual(move(turn, a)[0], 200)
         # only the human's messages: a line a member wrote with a turn id is no message to move
         forged = {"ts": "2026-01-01T00:00:00+00:00", "from": "lead", "kind": "msg", "text": "x", "turn": "1" * 12, "incoming": True}
         with open(self.home / "logs" / "lead.jsonl", "a") as f:
@@ -475,30 +452,29 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         with unittest.mock.patch.dict(self.env, {"FAKE_GATE": str(gate), "FAKE_HOLD": str(hold)}):  # the server's turns need them
             self.background_api()
             a, b = self.new_topic("a"), self.new_topic("b")
-            # the draft hides the tag and follows the pick: the topic it was sent in has none
-            status, out = self.post("/api/say", {"name": "lead", "text": f"STREAM1 PICK {b}", "topic": a})
+            # the draft hides the tag and follows the pick: a plain message is in no label until then
+            status, out = self.post("/api/say", {"name": "lead", "text": f"STREAM1 PICK {b}"})
             self.wait_for(lambda: self.get_api(f"/api/log/lead?topic={b}")["draft"], "the draft in the topic it is filed in")
             self.assertEqual(self.get_api(f"/api/log/lead?topic={b}")["draft"]["text"], "Hel")
             self.assertIsNone(self.get_api(f"/api/log/lead?topic={a}")["draft"])
-            self.assertEqual((self.lead_topics()[a]["running"], self.lead_topics()[b]["running"]), (False, True))  # "running" (and Stop) follow the pick
             gate.touch()
             self.wait_for(lambda: self.log("lead")[-1]["kind"] == "result", "the turn's end")
             self.assertEqual(self.entries(b)[0]["filed"]["by"], "auto")
             # the human moves a turn before the member's tag comes: the tag is cut, the choice stays
-            status, out = self.post("/api/say", {"name": "lead", "text": f"HOLDTAG PICK {b}", "topic": a})
+            status, out = self.post("/api/say", {"name": "lead", "text": f"HOLDTAG PICK {b}"})
             turn = out["turn"]
             self.wait_for(lambda: any(e.get("turn") == turn and e.get("incoming") for e in self.log("lead")), "the message to be logged")
-            self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": ""})[0], 200)
+            self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
             hold.touch()
             self.wait_for(lambda: any(e.get("turn") == turn and e["kind"] == "result" for e in self.log("lead")), "the turn's end")
         self.assertEqual([e["text"] for e in self.entries(b) if e.get("turn") == turn], [])
         shown = [e for e in self.entries() if e.get("turn") == turn]
-        self.assertEqual((shown[0]["filed"], "topic" in shown[-1], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": a, "to": None}, False, True))
-        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you"})
-        # a move back to where it was sent is a choice too: a later tag doesn't change it
-        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
+        self.assertEqual((shown[0]["filed"], shown[-1]["topic"], shown[-1]["text"].startswith("echo: ")), ({"by": "you", "from": None, "to": a}, a, True))
         self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": a, "by": "you"})
-        self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries(a) if e.get("turn") == turn))
+        # a move back to where it was sent is a choice too: a later tag doesn't change it
+        self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": ""})[0], 200)
+        self.assertEqual(json.loads((self.root / "teams" / ".run-main" / "lead.moves.json").read_text())[turn], {"topic": "", "by": "you"})
+        self.assertTrue(all("moved" not in e and "filed" not in e for e in self.entries() if e.get("turn") == turn))
 
     def test_topic_tag_with_voice(self):
         gate = self.tmp / "gate"
@@ -508,15 +484,15 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.coteam("hire", "rita", "--role", "x")
         a, b = self.new_topic("a", "rita"), self.new_topic("b", "rita")
         feed = lambda: [i["text"] for i in self.get_api(f"/api/plugin-feed?id={self.VOICE}&after=0")["items"]]
-        turn = self.say(f"VOICEBLOCK PICK {b}", a, name="rita", plugins=self.ASK)
+        turn = self.say(f"VOICEBLOCK PICK {b}", name="rita", plugins=self.ASK)
         answer = [e for e in self.entries(b, "rita") if e["kind"] == "msg" and e["from"] == "rita"][-1]
         self.assertEqual((answer["text"].startswith("echo: "), "voice" in answer, feed()), (True, False, ["All done."]))
         self.assertNotIn("<", answer["text"].replace("<topic>", "", 0).split("[coteam")[0])  # no tag, no block
         # the tag in the result, the block after it
-        self.say(f"VOICERESULT PICKR {a}", b, name="rita", plugins=self.ASK)
+        self.say(f"VOICERESULT PICKR {a}", name="rita", plugins=self.ASK)
         self.assertEqual((self.entries(a, "rita")[-1]["text"].startswith("echo: VOICERESULT"), feed()[-1]), (True, "At the end."))  # only the feed has it
         # the draft: the tag is cut first, then the block
-        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "topic": a, "plugins": self.ASK})[0], 200)
+        self.assertEqual(self.post("/api/say", {"name": "rita", "text": f"STREAM1 STREAMVOICE PICK {b}", "plugins": self.ASK})[0], 200)
         self.wait_for(lambda: self.get_api(f"/api/log/rita?topic={b}")["draft"], "the draft")
         self.assertEqual(self.get_api(f"/api/log/rita?topic={b}")["draft"]["text"], "Hi ")
         gate.touch()
@@ -541,7 +517,7 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
             self.assertGreaterEqual(len(self.get_api("/api/log/lead" + q)["entries"]), 1, q)
         # a turn moved into a topic shows there, and the other turns' lines are skipped unparsed
         self.assertEqual([e["turn"] for e in self.entries(b) if e.get("incoming")], [turn])
-        self.assertEqual(len([e for e in self.entries(a) if isinstance(e.get("turn"), str) and e.get("incoming")]), 2)  # the stub and the forged "xyz"
+        self.assertEqual(len([e for e in self.entries(a) if isinstance(e.get("turn"), str) and e.get("incoming")]), 1)  # the forged "xyz" (no stub of the moved turn)
 
     def test_topic_tag_pieces(self):
         load_coteam("coteam_tagpieces")
@@ -566,8 +542,6 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": text, "topic": t})[0], 200)
         # the human moves the running turn from a to b: it is in b for Stop, "running" and the draft
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": b})[0], 200)
-        topics = self.lead_topics()
-        self.assertEqual((topics[a]["running"], topics[b]["running"]), (False, True))
         (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", "topic": a, "turn": turn}))
         self.assertEqual([bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]) for t in (a, b)], [False, True])
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
@@ -596,8 +570,6 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         with open(self.home / "queue" / "lead.jsonl", "a") as f:
             f.write(json.dumps(again) + "\n")
         self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW qa", "topic": a})[0], 200)
-        topics = self.lead_topics()
-        self.assertEqual((topics[a]["queued"], topics[b]["queued"]), (1, 1))
         self.assertEqual([q.get("topic") for q in self.get_api("/api/queue/lead")], [b, a])
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
         self.wait_for(lambda: not self.alive(cli), "the CLI to die")
@@ -688,45 +660,22 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         self.coteam("shutdown")
         self.assertEqual((self.log("lead")[-1]["text"], self.log("lead")[-1].get("topic"), self.log("lead")[-1].get("turn")), ("stopped: app closed", b, turn))
 
-    def test_topic_lists_its_latest_answers(self):
+    def test_an_old_log_with_moves_shows_the_same_labels(self):
+        # written as before this change: lines with `topic` (where it was sent), a stub-era moves.json; nothing is migrated
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
+        line = lambda n, who, kind, topic, **more: json.dumps({"ts": f"t{n}", "from": who, "kind": kind, "text": f"{who} {n}", **({"topic": topic} if topic else {}), **more}) + "\n"
+        t1, t2, t3 = "1" * 12, "2" * 12, "3" * 12
         log = self.home / "logs" / "lead.jsonl"
         log.parent.mkdir(exist_ok=True)
-        lines = [{"ts": f"t{i:02}", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "you"} for i in range(22)]
-        lines.append({"ts": "t99", "from": "lead", "kind": "result", "text": "r", "topic": a, "to": "bob"})  # not for the human
-        log.write_text("".join(json.dumps(e) + "\n" for e in lines))
-        t = self.lead_topics()
-        self.assertEqual(t[a]["answers"], [f"t{i:02}" for i in range(21, 1, -1)])
-        self.assertEqual(t[a]["answered"], "t21")
-        self.assertEqual((t[b]["answers"], t[b]["answered"]), ([], None))
-
-    def test_members_list_the_latest_answers_with_no_topic(self):
-        self.coteam("hire", "bob", "--role", "x")
-        self.background_api()
-        a = self.new_topic("a")
-        logs = self.home / "logs"
-        logs.mkdir(exist_ok=True)
-        answers = lambda: {m["name"]: m["answers"] for m in self.get_api("/api/members")}
-        line = lambda who, kind, ts, **more: json.dumps({"ts": ts, "from": who, "kind": kind, "text": "x", **more}) + "\n"
-        result = lambda who, ts, to="you", **more: line(who, "result", ts, to=to, **more)
-        (logs / "lead.jsonl").write_text("".join(result("lead", f"t{i:02}") for i in range(22))
-                                         + result("lead", "t90", "bob") + result("lead", "t99", topic=a))
-        # whose line started the turn: only the human's count for a member, though a turn on a reply is marked "you" too
-        turns = [("you", "msg", "you", "1"), ("lead", "msg", "lead", "2"), ("lead", "reply", "you", "3"),
-                 ("coteam", "msg", "you", "4"), ("you", "msg", "you", "5")]
-        (logs / "bob.jsonl").write_text(result("bob", "u0")  # its start is unknown
-                                        + "".join(line(frm, kind, f"u{n}", incoming=True) + result("bob", f"u{n}", to) for frm, kind, to, n in turns))
-        got = answers()
-        self.assertEqual(got["lead"], ["t90"] + [f"t{i:02}" for i in range(21, 2, -1)])  # to anyone; none of a topic's
-        self.assertEqual(got["bob"], ["u5", "u1", "u0"])
-        self.assertEqual(self.lead_topics()[a]["answers"], ["t99"])
-        # a log from before the mark: a reply, or someone else's message, starts a turn
-        (logs / "bob.jsonl").write_text("".join(line(frm, kind, f"o{n}") + line("bob", "msg", f"o{n}") + result("bob", f"o{n}")
-                                                for n, frm, kind in ((1, "you", "msg"), (2, "lead", "reply"), (3, "lead", "msg"))))
-        self.assertEqual(answers()["bob"], ["o1"])
-        self.coteam("fire", "bob")
-        self.assertEqual(answers()["bob"], [])  # the badge has no fired members
+        log.write_text(line(1, "you", "msg", a, turn=t1, incoming=True) + line(2, "lead", "msg", a, turn=t1)
+                       + line(3, "you", "msg", a, turn=t2, incoming=True) + line(4, "lead", "msg", a, turn=t2)
+                       + line(5, "you", "msg", None, turn=t3, incoming=True) + line(6, "lead", "msg", None, turn=t3))
+        (self.root / "teams" / ".run-main" / "lead.moves.json").write_text(json.dumps({t2: {"topic": b, "by": "auto"}, t3: {"topic": a, "by": "you"}}))
+        texts = lambda topic=None: [(e["text"], e.get("topic"), e.get("filed")) for e in self.entries(topic)]
+        self.assertEqual(texts(a), [("you 1", a, None), ("lead 2", a, None), ("you 5", a, {"by": "you", "from": None, "to": a}), ("lead 6", a, None)])
+        self.assertEqual(texts(b), [("you 3", b, {"by": "auto", "from": a, "to": b}), ("lead 4", b, None)])  # and no stub of it left in a
+        self.assertEqual([(e["text"], e.get("topic")) for e in self.entries()], [("you 1", a), ("lead 2", a), ("you 3", b), ("lead 4", b), ("you 5", a), ("lead 6", a)])
 
     def test_topic_log_pages_and_queue_drop(self):
         self.background_api()
@@ -747,15 +696,10 @@ console.log(JSON.stringify([openTopicId("a"), openTopicId("b") ?? null, openTopi
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.get_api("/api/log/lead?topic=nope")
         self.assertEqual(e.exception.code, 400)
-        self.assertEqual(self.lead_topics()[a]["answered"], "t")
-        # an unchanged log (size and time) isn't reread for the topic marks; a changed one is, past a line too deep to parse
-        was, st = log.read_text(), log.stat()
-        log.write_text(was.replace('"ts": "t", "from": "lead", "kind": "result"', '"ts": "u", "from": "lead", "kind": "result"'))
-        os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns))
-        self.assertEqual(self.lead_topics()[a]["answered"], "t")
-        with log.open("a") as f:
+        was = log.read_text()
+        with log.open("a") as f:  # a line too deep to parse is skipped
             f.write('{"topic": ' + "[" * 100000 + "\n")
-        self.assertEqual(self.lead_topics()[a]["answered"], "u")
+        self.assertEqual(page("")[0], ["0", "3", "5"])
         log.write_text(was)
         # a queued message of a topic removed by the human: the note stays in the topic
         self.coteam("say", "lead", "waiting", COTEAM_MEMBER="bob", COTEAM_TOPIC=b, CODEX_SANDBOX="1")
