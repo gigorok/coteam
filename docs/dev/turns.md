@@ -63,15 +63,15 @@ needs its method. Stop, shutdown and the page count on the order of these steps 
   (`SystemExit`, which drain's `except Exception` lets through), so the next send or `coteam resume` retries it);
   nothing is signalled unless ps still shows that pid with that start time (a stale pid file can't hit an unrelated
   process); if ps fails during shutdown, halt TERMs the CLI's group unchecked rather than orphan it.
-- Stop checks the running turn, reads and sorts the queue before the TERM (a line too deeply nested to parse is a
-  damaged one, as for `pop`; an unreadable queue never blocks Stop: it is left alone and the error reported after) and
-  drops, under the queue lock and only if the TERM reached the CLI (so a failed Stop drops nothing), the queued messages
-  of the running turn's topic (no topic is one of its own; the others keep waiting and run next; the topic is the one
-  `turn_topic` works out from `teams/.run-<team>/<name>.topic`, written by `start_cli` with the pid file, and the member's
-  moves: where a pick or the human's move has put the turn); then it sets `<name>.stopped` (run_file), which the drainer
-  reads under the same lock before delivering a result or reporting the turn, so a CLI that finished before a missed
-  TERM still gets its reply out; the page sends back the CLI pid it saw (`turn` in `/api/members`; `/api/stop` refuses
-  none, `coteam stop` needn't send one), so a late Stop for a turn that already ended leaves the next one alone.
+- Stop, all under the queue lock: checks the running turn, reads the queue before the TERM (an unreadable queue never blocks
+  Stop: it is left alone and the error reported after; a line too deeply nested to parse is only a damaged one), TERMs the CLI,
+  sets `<name>.stopped` (run_file; the drainer reads it under the same lock before delivering a result or reporting the turn, so a CLI
+  that finished before a missed TERM still gets its reply out), then unlinks the queue, so every queued message of the chat goes,
+  whatever its topic, and only if the TERM reached the CLI (a failed Stop drops nothing). An error in that cleanup after a
+  successful TERM leaves the marker in place. The log line says how many were dropped ("stopped by you; 2 queued messages
+  dropped") and carries the turn's topic, from `<name>.topic` and the moves. The page sends back the CLI pid it saw (`turn` in
+  `/api/members`; `/api/stop` refuses none, `coteam stop` needn't send one), so a late Stop for a turn that already ended leaves
+  the next one alone.
 - The KILL thread starts right after the TERM, before the marker, the queue drop and the log line (written quietly), so
   none of them failing can skip the KILL.
 - `coteam shutdown` writes a `shutdown` marker (time) in the root; a drainer kicked before it starts no turn and leaves

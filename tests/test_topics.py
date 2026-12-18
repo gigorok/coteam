@@ -582,7 +582,7 @@ console.log(JSON.stringify(out));
                               ("<topic> 0a1b2c3d </topi", True), ("  <topic>\n0a1b2c3d  ", True), ("<topic>0a1b2c3d1", False), ("<topic>0a1</topic>", False),
                               ("<topic>0a1b2c3d</topic>", False), ("<topic> 0a1b2c3d </topic> ", False), ("Hi", False), ("<b>", False), ("<topic>zz long enough to be words about it", False)):
             self.assertEqual(turns.tag_pending(part), pending, part)
-    def test_stop_after_a_move_follows_the_topic_the_turn_is_in_now(self):
+    def test_stop_notice_follows_the_topic_the_turn_is_in_now(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
         run = self.root / "teams" / ".run-main"
@@ -600,32 +600,16 @@ console.log(JSON.stringify(out));
         self.assertEqual([bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]) for t in (a, b)], [False, True])
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
         self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-        self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("SLOW qa"), "a's message to run")  # b's was dropped
-        self.assertEqual(self.get_api("/api/queue/lead"), [])
-        self.assertFalse(any(c["prompt"].startswith("SLOW qb") for c in self.calls_list()))
+        self.assertEqual(self.get_api("/api/queue/lead"), [])  # both are dropped, whatever their topic
+        self.wait_idle("lead")
+        self.assertFalse(any(c["prompt"].startswith("SLOW q") for c in self.calls_list()))
         stopped = [e for e in self.log("lead") if e["text"].startswith("stopped by")][-1]
         self.assertEqual((stopped.get("topic"), stopped.get("turn")), (b, turn))
         # the notice follows the turn when it is moved on again
         self.assertEqual(self.post("/api/move", {"name": "lead", "turn": turn, "topic": a})[0], 200)
-        self.assertIn("stopped by you", [e["text"] for e in self.entries(a) if e.get("turn") == turn])
-        self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
-        self.coteam("stop", "lead")
-        self.wait_idle("lead")
+        self.assertIn("stopped by you; 2 queued messages dropped", [e["text"] for e in self.entries(a) if e.get("turn") == turn])
 
-    def test_a_move_waits_for_a_stop_in_progress(self):
-        mod, _ = self.in_process()
-        a, b = mod.save_topic(of="lead", name="a"), mod.save_topic(of="lead", name="b")
-        done = threading.Event()
-        worker = threading.Thread(target=lambda: (mod.move("lead", "0123456789ab", b, "auto"), done.set()))
-        with mod.locked("lead.queue"):  # a Stop holds it from reading the turn's topic to dropping what waits in it
-            worker.start()
-            self.assertFalse(done.wait(0.5), "the pick landed in the middle of a Stop")
-        self.assertTrue(done.wait(10))
-        worker.join()
-        self.assertEqual(mod.read_moves("lead")["0123456789ab"]["topic"], b)
-        self.assertNotEqual(a, b)
-
-    def test_stop_and_the_queue_use_the_topic_a_queued_turn_is_in_now(self):
+    def test_the_queue_lists_a_queued_turn_in_the_topic_it_is_in_now(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
         run = self.root / "teams" / ".run-main"
@@ -645,62 +629,9 @@ console.log(JSON.stringify(out));
         self.assertEqual([q.get("topic") for q in self.get_api("/api/queue/lead")], [b, a])
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
         self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-        self.wait_for(lambda: any(c["prompt"].startswith("old again") for c in self.calls_list()), "the moved turn to run")
-        self.assertFalse(any(c["prompt"].startswith("SLOW qa") for c in self.calls_list()))  # a's message went, b's stayed
+        self.assertEqual(self.get_api("/api/queue/lead"), [])  # both dropped
         self.wait_idle("lead")
-
-    def test_stop_leaves_the_queue_alone_when_it_cant_tell_the_topic(self):
-        self.background_api()
-        a = self.new_topic("a")
-        run = self.root / "teams" / ".run-main"
-        for damage in ("dir", "bad record"):
-            moves = run / "lead.moves.json"
-            if damage == "dir":
-                moves.mkdir()
-            else:
-                moves.write_text(json.dumps({"0123456789ab": {"topic": "", "by": "you"}, "nonsense": 1}))
-            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
-            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
-            cli = int((run / "lead.pid").read_text().split()[0])
-            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued in a", "topic": a})[0], 200)
-            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, damage)
-            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-            self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("queued in a"), "the queued message to run")  # kept
-            self.wait_idle("lead")
-            self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], damage)
-            moves.rmdir() if moves.is_dir() else moves.unlink()
-
-    def test_a_pick_after_a_stop_does_not_move_the_turn(self):
-        mod, _ = self.in_process()
-        b = mod.save_topic(of="lead", name="b")
-        run = self.root / "teams" / ".run-main"
-        turn = "0123456789ab"
-        (run / "lead.stopped").write_text("")  # Stop's mark: it has dropped the queue of the topic the turn was in
-        self.assertFalse(mod.move("lead", turn, b, "auto"))
-        self.assertEqual(mod.read_moves("lead"), {})
-        line = {"ts": "2026-01-01T00:00:00+00:00", "from": "you", "kind": "msg", "text": "hi", "turn": turn, "incoming": True}
-        (self.home / "logs" / "lead.jsonl").write_text(json.dumps(line) + "\n")
-        self.assertTrue(mod.move("lead", turn, b, "you"))  # the human's own move still goes
-        self.assertEqual(mod.read_moves("lead")[turn]["topic"], b)
-
-    def test_stop_leaves_the_queue_alone_for_a_malformed_topic_file(self):
-        self.background_api()
-        a = self.new_topic("a")
-        run = self.root / "teams" / ".run-main"
-        queued = 0
-        for junk in ("not a topic\n", f"{a}\nnot a turn", "\n\nmore"):
-            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": a})[0], 200)
-            self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
-            cli = int((run / "lead.pid").read_text().split()[0])
-            (run / "lead.topic").write_text(junk)
-            self.assertEqual(self.post("/api/say", {"name": "lead", "text": "queued, no topic"})[0], 200)
-            self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200, junk)
-            self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-            # the queued message of an earlier round is also the last call: wait for this round's own run
-            self.wait_for(lambda: len([c for c in self.calls_list() if c["prompt"].startswith("queued, no topic")]) > queued, "the queued message to run")
-            queued += 1
-            self.wait_idle("lead")
-            self.assertIn("so the queue was left alone", [e["text"] for e in self.log("lead") if e["text"].startswith("stopped by")][-1], junk)
+        self.assertFalse(any(c["prompt"].startswith(("old again", "SLOW qa")) for c in self.calls_list()))
 
     def test_a_damaged_moves_record_is_not_saved_over(self):
         mod, _ = self.in_process()
@@ -760,39 +691,25 @@ console.log(JSON.stringify(out));
         with unittest.mock.patch.dict(os.environ, {**env, "COTEAM_MEMBER": "you"}):
             self.assertIsNone(turns.say_topic())
 
-    def test_stop_drops_only_its_topic(self):
+    def test_stop_drops_every_queued_message_and_logs_it(self):
         self.background_api()
         a, b = self.new_topic("a"), self.new_topic("b")
-        for running, waiting, left in ((a, [a, b, None], ["b", "plain"]), (None, [a, None], ["a"])):
+        run = self.root / "teams" / ".run-main"
+        for running, waiting in ((a, [a, b, None]), (None, [a, None])):
             self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": running})[0], 200)
-            run = self.root / "teams" / ".run-main"
             self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text(), "the turn")
             cli = int((run / "lead.pid").read_text().split()[0])
-            for t in waiting:  # SLOW again, so what survives is still there to look at
-                self.assertEqual(self.post("/api/say", {"name": "lead", "text": "SLOW " + ("a" if t == a else "b" if t == b else "plain"), "topic": t})[0], 200)
-            queue = self.get_api("/api/queue/lead")
-            self.assertEqual([q.get("topic") for q in queue], waiting)
-            topics = self.lead_topics()
-            self.assertEqual((topics[a]["running"], topics[a]["queued"]), (running == a, waiting.count(a)))
-            # the draft shows in All and in its own topic only, by the topic in the file: not the running turn's marker, which a
-            # poll may have read before the next turn (b here) began writing
-            for of in (running, b):
-                (self.home / "logs" / "lead.draft.json").write_text(json.dumps({"text": "Hel", "ts": "t", **({"topic": of} if of else {})}))
-                self.assertEqual(self.get_api("/api/log/lead")["draft"], {"text": "Hel", "ts": "t"})
-                for t in (a, b):
-                    self.assertEqual(bool(self.get_api(f"/api/log/lead?topic={t}")["draft"]), of == t, (of, t))
+            for i, t in enumerate(waiting):
+                self.assertEqual(self.post("/api/say", {"name": "lead", "text": f"SLOW q{i}", "topic": t})[0], 200)
+            self.assertEqual([q.get("topic") for q in self.get_api("/api/queue/lead")], waiting)
             self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
             self.wait_for(lambda: not self.alive(cli), "the CLI to die")
-            self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1], ("stopped by you", running))
-            # the next of the other topics runs; stop until nothing is left
-            ran = []
-            while left:
-                self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("SLOW " + left[0]), left[0])
-                self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")
-                ran.append(left.pop(0))
-                self.coteam("stop", "lead")
             self.wait_idle("lead")
+            self.assertEqual([(e["text"], e.get("topic")) for e in self.log("lead") if e["text"].startswith("stopped by")][-1],
+                             (f"stopped by you; {len(waiting)} queued messages dropped", running))
             self.assertEqual(self.get_api("/api/queue/lead"), [])
+            self.assertFalse((self.home / "queue" / "lead.jsonl").exists())
+            self.assertFalse(any(c["prompt"].startswith("SLOW q") for c in self.calls_list()))  # none of them ran
         # shutdown's note is the running turn's too
         turn = self.post("/api/say", {"name": "lead", "text": "SLOW", "topic": b})[1]["turn"]
         self.wait_for(lambda: (run / "lead.pid").exists() and (run / "lead.pid").read_text().split(), "the turn")

@@ -49,17 +49,11 @@ The human's threads in a member's chat: `topics.py`, the pick in `turns.py`, the
   `answers`, badges) and the draft follow, the draft by the `topic` and `turn` in its file when it is served.
 - `<name>.topic` holds the topic the running turn started in and its id (`turn_state`); `turn_topic`, which Stop,
   `running` and `say_topic` use, works the current topic out from the moves, so a pick or a move rewrites nothing.
-- Stop reads it under the queue lock, the moves without a lock (atomic replace), and `move` takes the topics lock, then
-  the member's queue lock, then its moves lock (`schedules.post` queues under the topics lock, so the queue lock can't
-  come before it), so a pick or a move happens wholly before or after a Stop and none is nested the other way; a pick
-  (`by` auto) that finds Stop's `<name>.stopped` mark under that lock is not recorded (the human's move is).
+- Stop drops the whole queue whatever the topics (`stop.py`), so a move doesn't wait for it: `move` takes the topics
+  lock, then its moves lock; Stop reads `<name>.topic` and the moves only to give its log line the turn's topic.
 - A queued line's topic is where its turn is now (`line_topic(line, moves)`: a message put back in the queue keeps its
-  id, so a move since counts), for Stop's drop, the `queued` counts and the queue listing; `drop`'s match of a line with
+  id, so a move since counts), for the `queued` counts and the queue listing; `drop`'s match of a line with
   no id, and what `tell_sender` answers into, use the topic it was sent in.
-- Stop reads the topic strictly (`turn_state(strict=True)`, `read_moves(strict=True)`: a missing moves file is no moves,
-  an unreadable one, a record that isn't well formed or a `.topic` file whose lines aren't a topic id and a turn id (or
-  empty) is an error, as for `move`, which never saves over it): where it can't tell, it still stops the turn, drops
-  nothing and says so in its log line.
 - `POST /api/move {name, turn, topic}` (the human's, any turn whose incoming entry is in that chat's log, even one
   nobody filed; topic an open one of that chat, or ""/null for none; a closed one: "reopen the topic first") is final:
   the member's pick never replaces it, a move back to where it was sent too.

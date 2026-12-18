@@ -117,9 +117,7 @@ def move(name, turn, topic, by):
     member(name)
     if not turn_id(turn):
         raise Err("bad turn id")
-    # topics, then the queue (schedules.post queues under the topics lock), then moves: the queue lock makes a move happen wholly
-    # before or after a Stop, which drops the queued messages of the topic the turn is in
-    with locked("topics", at=run_file("topics.lock")), locked(f"{name}.queue"):  # a topic can't be closed between the check and the save
+    with locked("topics", at=run_file("topics.lock")):  # a topic can't be closed between the check and the save
         if topic is not None:
             found = next((t for t in read_topics() if t["id"] == topic and t["member"] == name), None)
             if not found:
@@ -128,8 +126,6 @@ def move(name, turn, topic, by):
                 raise Err("reopen the topic first")
         if by == "you" and not any(e.get("turn") == turn and e.get("incoming") and e.get("from") == "you" for e in turn_lines(name, turn)):
             raise Err("no such message in this chat")
-        if by == "auto" and run_file(f"{name}.stopped").exists():  # the pick waited out a Stop, which has dropped the queue it knew: the turn stays
-            return False
         with locked(f"{name}.moves", at=run_file(f"{name}.moves.lock")):
             moves = read_moves(name, strict=True)
             if by == "auto" and turn in moves:

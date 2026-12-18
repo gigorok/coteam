@@ -1257,13 +1257,10 @@ class TurnsTest(CoteamTest):
         self.assertEqual(self.lead_topics()[a]["queued"], 1)
         self.assertEqual(self.post("/api/queue-drop", {"name": "lead", "id": "nope"}), (400, {"error": "already started or gone"}))
         self.assertEqual(self.post("/api/stop", {"name": "lead", "turn": cli})[0], 200)
-        self.wait_for(lambda: self.calls_list()[-1]["prompt"].startswith("SLOW next"), "the plain message to run")
-        texts = [e["text"] for e in self.log("lead")]
-        self.assertIn("stopped by you", texts)
-        self.assertTrue(any(t.startswith("dropped a damaged queue line") for t in texts))
-        self.assertNotIn("dropped", [c["prompt"] for c in self.calls_list()])
-        self.coteam("stop", "lead")
         self.wait_idle("lead")
+        self.assertIn("stopped by you; 3 queued messages dropped", [e["text"] for e in self.log("lead")])  # the damaged line goes with the rest
+        self.assertFalse(queue.exists())
+        self.assertFalse(any(c["prompt"].startswith(("dropped", "SLOW next")) for c in self.calls_list()))
         # a queue that can't be read at all never blocks Stop (a member could make itself unstoppable), and is left alone
         cli = turn("SLOW")
         queue.unlink(missing_ok=True)

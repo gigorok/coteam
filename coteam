@@ -74,7 +74,7 @@ def main():
     s = sub.add_parser("say", help="queue a message for a member; returns at once")
     s.add_argument("name")
     s.add_argument("text", nargs="+")
-    sub.add_parser("stop", help="stop a member's current turn and drop the queued messages of its topic").add_argument("name")
+    sub.add_parser("stop", help="stop a member's current turn and drop its queued messages").add_argument("name")
     mo = sub.add_parser("model", help="change a member's model from their next turn")
     mo.add_argument("name")
     mo.add_argument("model", help="e.g. sonnet, or 'default' for the CLI's default")
