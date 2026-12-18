@@ -15,6 +15,7 @@
   "calls": {
     "open": {"wait": 5},
     "say": {"timeout": 45, "wait": 5},
+    "cancel": {"timeout": 45, "wait": 5},
     "next": {"timeout": 45, "wait": 5},
     "words": {"timeout": 45, "wait": 5},
     "close": {"wait": 5},

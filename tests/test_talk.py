@@ -42,7 +42,7 @@ const items = [], takers = [];
 const push = async (...xs) => { for (const x of xs) takers.length ? takers.shift()(x) : items.push(x); await settle(); };
 let a = 0, opens = 0, reply = {};
 const fake = {
-  open: async () => ({ talk: `T${++opens}` }), say: async () => ({ a: ++a }), close: async () => ({}),
+  open: async () => ({ talk: `T${++opens}` }), say: async () => ({ a: ++a }), cancel: async () => ({}), close: async () => ({}),
   words: async () => ({ words: "" }),
   next: (args, signal) => items.length ? Promise.resolve(items.shift()) : Promise.race([new Promise(r => takers.push(r)), abortable(signal)]),
 };
@@ -346,6 +346,44 @@ process.exit(0);
         self.assertEqual(out["said"], ["T1", "I am back"])
         self.assertEqual(out["reset"], ["false", "Listening…", "talk-btn listening", 1])
         self.assertIn('.talk-foot button[aria-pressed="true"] {', (ROOT / "plugins" / "talk" / "page.css").read_text())  # the pressed button shows
+
+    def test_talk_mic_off_drops_the_unfinished_request_and_says_so_while_speaking(self):
+        out = self.talk_page(r"""
+const out = {}, mute = () => btn("Mic off"), cancels = () => named("cancel").map(c => c.talk);
+button.onclick(); await settle();
+out.idle = (mute().onclick(), await settle(), cancels());  // nothing was asked: nothing to drop
+mute().onclick(); await settle();
+// a phrase sent whose sentence waits for the voice: dropped whole, and what comes of it is not read
+await hear("where is it"); mute().onclick(); await settle();
+await push({ a: 1, say: "Let me look." }, { a: 1, end: true }); await voiced();
+out.sent = [cancels(), says.length, state(), named("say").length];
+mute().onclick(); await settle();
+// the `say` still on its way: the cancel follows it, and its answer is dropped too
+let back; reply.say = () => new Promise(r => back = r); const c0 = cancels().length;
+await hear("and then"); mute().onclick(); await settle(); out.flying = cancels().length - c0;
+back({ a: 2 }); await fire(); await fire(); await fire(); out.after = [cancels().length - c0, named("say").length];
+delete reply.say; mute().onclick(); await settle();
+// an answer already being read is not dropped: the rest of it is read, with Mic off said
+await hear("tell me"); await push({ a: 3, say: "First." }); await voiced(); const was = cancels().length;
+mute().onclick(); await settle(); await push({ a: 3, say: "Second." }, { a: 3, end: true }); await voiced();
+out.reading = [cancels().length - was, says.map(x => x.text).slice(-2), state(), button.attrs.class];
+await sayDone(); out.done = state();
+// the program was restarted and could not be reopened while muted: Mic on opens it again
+reply.open = async () => { throw new Error("down"); }; await push({ over: "closed" }); await fire(); await settle();
+out.down = [state(), note().slice(0, 18)];
+const before = named("open").length; delete reply.open; mute().onclick(); await settle(); await fire();
+out.reopen = [named("open").length - before, state(), live()];
+console.log(JSON.stringify(out));
+process.exit(0);
+""")
+        self.assertEqual(out["idle"], [])
+        self.assertEqual(out["sent"], [["T1"], 0, "Mic off", 1])
+        self.assertEqual(out["flying"], 0)  # not before the say is answered
+        self.assertEqual(out["after"], [1, 2])
+        self.assertEqual(out["reading"], [0, ["First.", "Second."], "Speaking · Mic off", "talk-btn micoff"])
+        self.assertEqual(out["done"], "Mic off")
+        self.assertEqual(out["down"], ["Mic off", "Talk didn't start:"])
+        self.assertEqual(out["reopen"], [1, "Listening…", 1])
 
     def test_talk_sends_the_chat_open_as_the_speech_began(self):
         out = self.talk_page(r"""
@@ -1437,6 +1475,22 @@ process.exit(0);
         meanwhile.append(lambda: talk.call("open", {}))  # while the post is being made ready
         self.settle(talk, tid)
         self.assertEqual((posted, talk.looks, talk.sending), ([], {}, 0))
+
+    def test_talk_cancel_drops_an_unposted_look_and_the_answer_being_made(self):
+        posted = []
+        api, overview = self.assistant_api([], lambda path, body: body and posted.append(body))
+        _, talk, tid = self.talk_module(api)
+        talk.call("say", {"talk": tid, "text": "where is it"})
+        job = talk.question
+        talk.look(job, overview)
+        self.assertEqual(talk.next({"talk": tid})["say"], "Let me look.")  # given: the next `next` would post it
+        talk.call("cancel", {"talk": tid})
+        talk.look(job, overview)  # the worker, late with its answer to the phrase that was dropped
+        self.assertEqual((talk.pending, talk.question, list(talk.out)), (None, None, []))
+        talk.next({"talk": tid})
+        time.sleep(0.2)
+        self.assertEqual((posted, talk.looks, talk.sending), ([], {}, 0))  # nothing was said to the assistant
+        self.assertEqual(talk.call("cancel", {"talk": "gone"}), {"over": "taken"})
 
     def test_talk_says_a_look_could_not_be_posted_after_saying_it_would_look(self):
         def refused(path, body):

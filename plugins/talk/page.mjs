@@ -74,7 +74,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   const listening = s => !!s.rec && (s.rec.spoken || !s.sound && !s.answering && !s.parts.length);
   const busy = s => !listening(s) && (s.sound > 0 || !s.paused);  // something to cut short
   // what the button shows
-  const face = s => !s ? "off" : s.none ? "noassistant" : s.rec?.spoken ? "listening" : s.sound && !s.said ? "speaking"
+  const face = s => !s ? "off" : s.none ? "noassistant" : s.muted ? "micoff" : s.rec?.spoken ? "listening" : s.sound && !s.said ? "speaking"
     : s.paused ? s.broke ? "error" : "micoff" : !s.talk || s.sound || s.answering || s.parts.length ? "thinking"
     : !s.rec && voice()?.busy() ? "speaking" : s.looking ? "looking" : "listening";
   let shown;  // the face on the button: redrawn only when it changes, so its animation isn't restarted
@@ -89,7 +89,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
     if (!s) return;
     settle();
     if (s.rec && (s.sound || s.answering || s.parts.length)) s.rec.quiet = false;
-    set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
+    set(state, s.rec?.spoken ? "Listening…" : s.sound && !s.said ? s.muted ? "Speaking · Mic off" : s.rec && beside() ? "Speaking: speak to interrupt" : "Speaking…"
       : s.none ? "" : s.muted ? "Mic off" : s.paused ? "Paused" : !s.talk ? "Starting…" : s.sound || s.answering || s.parts.length ? "Thinking…" : !s.rec && voice()?.busy() ? "Speaking…" : "Listening…");
     main.hidden = listening(s) || s.muted && !busy(s);  // muted: only to stop what is being read
     mute.setAttribute("aria-pressed", String(!!s.muted));
@@ -275,6 +275,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
     draw();
   }
   function heard(s, r, text) {
+    // shortcut: a Whisper request already sent can't be cancelled (voice-input finishes it): its late text, after Mic off or any stop, lands here and is dropped
     if (r.ctl.signal.aborted) return;
     if (s.rec === r) s.rec = null;
     r.text = text; if (text) s.tries = 0;
@@ -316,10 +317,21 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   }
   // The person's own Mic off: the mic is let go of (not just ignored), what was being said is dropped, an answer on its way is still read.
   // Only the button or End Talk end it: a pause that comes later (the chat's mic, a page left) never turns the mic on.
-  function silence(s) { s.muted = true; pause(s, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", false, true); }
+  // A request not yet voiced (its sentence waits for the voice, a first part for what may follow it) is dropped whole: nothing said before is posted.
+  function silence(s) {
+    const unfinished = s.said || s.flying.size;
+    s.muted = true; pause(s, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", false, true);
+    if (unfinished && s.talk) { newTurn(s); cancel(s, s.talk); }
+  }
+  async function cancel(s, talk) {  // after a `say` still on its way, which it must not overtake
+    while (s.flying.size && live(s)) await sleep(50);
+    if (live(s) && s.talk === talk) call("cancel", { talk }, s.ctl.signal).catch(() => {});
+  }
   function unmute(s) {  // no hush: an answer being read goes on, and the mic opens when it can
     Object.assign(s, { paused: "", chat: false, muted: false }); set(note, "");
-    ears()?.wake?.(); watch(ears()); draw(); resume(s);
+    ears()?.wake?.(); watch(ears());
+    if (!s.id) openTalk(s);  // the program was restarted and the reopening failed meanwhile
+    draw(); resume(s);
   }
   // What was on its way for an earlier answer is dropped from now on.
   function newTurn(s) { s.min = s.max + 1; return ++s.turn; }

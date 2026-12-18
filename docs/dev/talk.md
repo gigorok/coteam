@@ -55,7 +55,7 @@
   in the tests).
 - Only End Talk ends it. The button (`face()`: its word and shape; the ring is every class but `off` and `noassistant`),
   "–" and Escape in the window with nothing to cut short minimise: the panel is hidden
-  (`.mini`). In a low window the log gives way. `pause(…, calm)` tells "Mic off" from "Stopped". The Mic off button (`s.muted`, `silence`/`unmute`) is a pause the person made: only it or End Talk end it (Escape and Stop cut the voice but don't listen), `unmute` doesn't hush an answer being read. The window stands on the log by CSS
+  (`.mini`). In a low window the log gives way. `pause(…, calm)` tells "Mic off" from "Stopped". The Mic off button (`s.muted`, `silence`/`unmute`) is a pause the person made: only it or End Talk end it (Escape and Stop cut the voice but don't listen), `unmute` doesn't hush an answer being read and reopens the talk if its program is gone. Muting with a request unfinished (`s.said`, or a `say` in flight) calls `cancel` (after that `say`): the worker's answer, the unposted look and the numbers it would be told under are dropped; a look already posted isn't. The window stands on the log by CSS
   anchor positioning (`#logbox`; Safari 26), which also keeps it in the chat's column beside Details; its bottom is never lower than the message
   box's top (`--saytop`, app.js: measured, as WebKit's anchors don't follow a page that scrolls); dragged by its head, its place from the right and bottom edges is kept
   (localStorage `coteam.talkplace`) and page.css clamps it into the page.

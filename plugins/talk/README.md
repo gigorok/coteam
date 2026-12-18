@@ -53,7 +53,8 @@ line saying what to press, with the mic off; close it and press **Talk** again a
 - **Mic off** in the window (pressed: the mic is off) is for when you need a minute to talk to someone: the mic is let go of, so nothing is recorded, recognised or
   sent (what you were saying is dropped), and the window and the rail button say "Mic off". The same button turns it on in the same talk, with nothing
   lost. An answer already on its way is still read, and Escape or **Stop** cut it without turning the mic on; the chat's mic or a left page don't turn it on
-  either. **End Talk** forgets it: the next Talk listens.
+  either. **End Talk** forgets it: the next Talk listens. A phrase that was sent but not yet answered aloud is dropped with it (nothing of it goes to the assistant, `cancel`);
+  words Whisper is already writing can't be called back: they arrive later and are thrown away.
   Quiet while the assistant looks doesn't count, for up to 5 minutes from when it began to, so you can answer by voice once you are told.
 - The chat's own mic button pauses Talk. Opening Talk in another window takes it over.
 - Only **End Talk** ends it: the window closes and the talk is forgotten.
@@ -141,6 +142,7 @@ An error is `{"error": "…"}` with status 400, as for every plugin. "Talk isn't
 |---|---|---|
 | `open` | `{"model"?}` | `{"talk": "<id>"}`, or `{"no_assistant": "<one line>"}` |
 | `say` | `{"talk", "text", "team"?, "member"?, "topic"?}` | `{"a": n}` |
+| `cancel` | `{"talk"}` | `{}` |
 | `words` | `{"talk", "team"?, "member"?, "topic"?}` | `{"words": "a, b, c"}` |
 | `next` | `{"talk"}` | one item, or `{}` |
 | `close` | `{"talk"}` | `{}` |
