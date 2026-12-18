@@ -456,7 +456,7 @@ $("asst-form").onsubmit = async ev => {
   b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save"; }, 1500);
 };
 
-// ---------- Plugins (#/plugins): a row per plugin that opens on its details, from GET /api/plugins; core's side is app.js ----------
+// ---------- Plugins (#/plugins): a card per plugin that opens in a dialog with its details, from GET /api/plugins; core's side is app.js ----------
 const PLUG_TRUST = "A plugin can do everything you can: its page part runs inside coteam's page and can call every API, starting agents included, and its program runs as your user. Turn on only plugins you trust.";
 const PLUG_COLOURS = "Only colours, checked by coteam: a theme runs no code.";
 // What the window does with a plugin that is on: nodes for its state line.
@@ -469,9 +469,23 @@ function plugStateNodes(p) {
   if (r?.state === "started") return [p.on ? "Running." : ["Turned off elsewhere, still running here. ", reload], r.last && el("span", "ferr", ` Last error: ${r.last}`)];
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
-const plugOpen = new Set(), plugWasBad = new Set();  // ids: rows that are open; plugins last seen on and in trouble
-const plugOpenedAt = new Map();  // id -> when a press on a shut row opened it
-const plugWord = p => p.error ? "can't be used" : !p.on ? "" : plug.run.get(p.id)?.state === "failed" ? "failed" : p.run?.state === "waiting" ? "stopped" : "";  // on and off: the box says it
+const plugIsTheme = p => p.parts.includes("theme");
+let plugBox, plugId = "";  // the dialog every plugin opens in (made on first use), and the id of the plugin in it
+// A card's foot, short: [the mark, the words, in trouble]; the dialog says it all.
+function plugCardState(p) {
+  const r = plug.run.get(p.id), s = p.settings.find(q => q.value && !q.found);
+  if (p.error) return ["failed", "Can't be used", true];
+  if (!p.on) return [];
+  if (plugIsTheme(p)) return ["done", "In use"];
+  if (s) return ["failed", `${s.label}: not found`, true];
+  if (p.run?.state === "waiting") return ["blocked", p.run.next ? `Stopped. Starts again at ${time(p.run.next, true)}` : "Stopped", true];
+  if (r?.state === "failed") return ["failed", "Failed to start", true];
+  if (r?.last) return ["failed", "Hit an error", true];
+  if (r?.state === "starting") return ["queued", "Starting…"];
+  if (p.parts.includes("page") && r?.state !== "started") return plug.off ? ["idle", "Not loaded in this window"] : ["queued", "Reload the page to start it"];
+  if (p.run?.state === "locked") return ["idle", "Another coteam runs its program"];
+  return p.run || p.parts.includes("page") ? ["done", "Running"] : ["done", "On"];
+}
 // What the server says about a program that stays (`run`); nothing while the plugin is off.
 function plugRunText(p) {
   const r = p.on && p.run;
@@ -480,23 +494,84 @@ function plugRunText(p) {
   return r?.state === "locked" ? "Another coteam runs its program." : "";
 }
 const plugShow = (n, text) => { if (n.textContent !== text) n.textContent = text; };  // unchanged: not announced again, a selection stays
-function plugFold(id, open) {
-  plugOpen[open ? "add" : "delete"](id);
-  $(`plug-body-${id}`).hidden = !open;
-  $(`plug-open-${id}`).setAttribute("aria-expanded", String(open));
-  if (!open) $(`plug-first-${id}`).textContent = "";
-}
-// A row as it should be now: its word, and open when the human opened it or when the plugin, on, has just got into trouble (seen without a click).
+// A card as it should be now, and the open plugin's dialog (when it is that one).
 function plugRow(p) {
-  $(`plug-sum-${p.id}`).textContent = plugWord(p);
-  const bad = p.on && !!(plug.run.get(p.id)?.last || p.run?.state === "waiting" || p.settings.some(s => s.value && !s.found));
-  if (bad && !plugWasBad.has(p.id)) plugOpen.add(p.id);
-  plugWasBad[bad ? "add" : "delete"](p.id);
-  plugFold(p.id, plugOpen.has(p.id));
+  const card = $(`plug-card-${p.id}`);
+  if (!card) return;  // not drawn yet
+  const [mark, text = "", bad] = plugCardState(p), key = `${mark}|${text}|${bad}`, st = $(`plug-cs-${p.id}`);
+  card.className = `pcard ${p.on ? "on" : "off"}${p.error || bad ? " bad" : ""}`;
+  if (st.dataset.k !== key) {  // only when it says something else: the list is read again every 10 s
+    st.dataset.k = key; st.className = `pc-state${bad ? " bad" : ""}`;
+    st.replaceChildren(...mark ? [el("span", `st ${mark}`, ""), el("span", "", text)] : []);
+  }
+  for (const b of document.querySelectorAll("input[data-plug]")) {  // the card's switch and the dialog's; a disabled one is waiting for its own answer
+    if (b.dataset.plug !== p.id || b.disabled && !p.error) continue;
+    b.checked = p.on; b.disabled = !!p.error; b.parentNode.lastChild.textContent = p.on ? "On" : "Off";
+  }
+  if (plugId === p.id) plugDlgPaint(p);
+}
+function plugRows() {
+  plug.list.forEach(plugRow);
+  const n = $("plug-count");
+  if (n) n.textContent = `${plug.list.filter(p => p.on).length} of ${plug.list.length} on`;
+}
+// What changes while a plugin is open: the trust text's weight, the state lines, the controls its page part adds.
+function plugDlgPaint(p) {
+  const first = !p.on && !plugIsTheme(p) && !p.error;  // code is never switched on with this text unseen
+  $(`plug-trust-${p.id}`).classList.toggle("first", first);
+  plugShow($(`plug-first-${p.id}`), first ? "Not switched on yet: switch it on above." : "");
   const text = plugRunText(p);
   plugShow($(`plug-run-${p.id}`), text); plugShow($(`plug-lines-${p.id}`), text && p.run.lines.join("\n"));
+  const state = $(`plug-state-${p.id}`), nodes = plugStateNodes(p).flat().filter(Boolean);
+  if (state.textContent !== nodes.map(n => n.textContent ?? n).join("")) state.replaceChildren(...nodes);  // a focused Reload stays
+  const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`), want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
+  if (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n)) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
 }
-function plugCard(p) {
+function plugDlgOpen(id) {
+  const p = plug.list.find(x => x.id === id);
+  if (!p) return;
+  if (!plugBox) {  // like Archive's: Esc closes, the browser keeps the focus in it
+    plugBox = h("dialog", { class: "modal pdlg", "aria-labelledby": "plug-h" });
+    plugBox.onclose = () => { const was = plugId; plugId = ""; plugBox.replaceChildren(); if (document.activeElement === document.body) $(`plug-open-${was}`)?.focus(); };
+    document.body.append(plugBox);
+    addEventListener("hashchange", () => plugBox.open && plugBox.close());
+  }
+  plugId = id;
+  plugBox.replaceChildren(...plugDetails(p));
+  plugBox.showModal(); plugRow(p);
+}
+// The switch: a checkbox, with On or Off in a word too.
+function plugSw(p, id) {
+  const flip = guard(async e => {
+    const box = e.target;
+    // code is never switched on with its trust text unseen: a card's switch only opens it, with the text on top, and the dialog's switch turns it on
+    if (box.checked && !plugIsTheme(p) && !box.closest("dialog")) { box.checked = false; return plugDlgOpen(p.id); }
+    box.parentNode.lastChild.textContent = box.checked ? "On" : "Off"; box.disabled = true;
+    try { await plugSwitch(p.id, box.checked, plugIsTheme(p)); }
+    finally {  // in place from the list (a failed save shows what the server says): the card is not drawn again
+      const q = plug.list.find(x => x.id === p.id);
+      box.disabled = false;
+      if (q && plugIsTheme(q) !== plugIsTheme(p)) { plugBox?.open && plugBox.close(); drawPlugins(); }  // the folder changed under the card: drawn again for the right trust text and group
+      else if (q) plugRow(q);
+      if (document.activeElement === document.body) (box.isConnected ? box : $(`plug-on-${p.id}`))?.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
+    }
+  });
+  return h("label", { class: "sw" }, h("input", { type: "checkbox", role: "switch", id, "data-plug": p.id, checked: p.on, disabled: !!p.error, "aria-label": p.name, onchange: flip }), el("i", "", ""), el("span", "", p.on ? "On" : "Off"));
+}
+// A theme as two small pages, light and dark, in its own colours (checked #hex values from its plugin.json).
+function plugLook(p) {
+  const half = c => {
+    const d = h("div", null, el("span", "r", ""), h("span", { class: "p" }, h("span", null, el("span", "l", ""), el("span", "l", "")), h("span", { class: "d" }, el("i", "", ""), el("i", "", ""), el("i", "", ""), el("b", "", ""))));
+    for (const [k, v] of Object.entries(c || {})) if (/^#[0-9a-f]{3,8}$/i.test(v)) d.style.setProperty(`--t-${k}`, v);
+    return d;
+  };
+  return h("div", { class: "pc-look", role: "img", "aria-label": `${p.name}: its light and dark colours` }, half(p.look?.light), half(p.look?.dark));
+}
+const plugCard = p => h("article", { class: "pcard", id: `plug-card-${p.id}` },
+  h("header", null, h("h3", null, h("button", { type: "button", class: "pc-open", id: `plug-open-${p.id}`, "aria-haspopup": "dialog", onclick: () => plugDlgOpen(p.id) }, p.name)), plugSw(p, `plug-on-${p.id}`)),
+  plugIsTheme(p) && plugLook(p), el("p", "pc-about", p.error || p.about),
+  h("footer", null, h("span", { class: "pc-state", id: `plug-cs-${p.id}` }), el("span", "pc-from", p.shipped ? "Shipped" : "Your own")));
+function plugDetails(p) {  // the dialog's parts: its head and body
   const found = (s, v) => !v ? "not set" : s.found ? "found" : "not found";
   const fields = p.settings.map(s => {
     // the id: a prefix no row part has, and a key holds no "-", so the last one splits id from key
@@ -556,49 +631,23 @@ function plugCard(p) {
     return h("div", { class: "field" }, h("label", { for: id }, name), hint, h("div", { class: "addrow" }, input, clear), err);  // a button in a label would take its clicks
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
-  const theme = q => q.parts.includes("theme");
-  const box = h("input", { type: "checkbox", id: `plug-on-${p.id}`, checked: p.on, disabled: !!p.error, "aria-label": `On: ${p.name}`, "aria-describedby": `plug-trust-${p.id}`, onchange: guard(async e => {
-    const box = e.target;
-    // code is never switched on with its trust text unseen: on a shut row the first press opens it instead
-    if (box.checked && !theme(p) && !plugOpen.has(p.id)) {
-      box.checked = false; plugFold(p.id, true); plugOpenedAt.set(p.id, e.timeStamp);
-      $(`plug-first-${p.id}`).textContent = "Not switched on yet: press On again to switch it on.";
-      return;
-    }
-    if (box.checked && e.timeStamp - plugOpenedAt.get(p.id) < 500) return void (box.checked = false);  // a double click: no time to read
-    box.disabled = true; $(`plug-first-${p.id}`).textContent = "";
-    try { await plugSwitch(p.id, box.checked, theme(p)); }
-    finally {  // in place from the list (a failed save shows what the server says): the row is not drawn again, so a field being typed in stays
-      const q = plug.list.find(x => x.id === p.id);
-      box.checked = !!q?.on; box.disabled = !!q?.error;
-      if (q && theme(q) !== theme(p)) {  // the folder changed under the row: drawn again for the right trust text and group, code shut
-        if (!theme(q)) plugOpen.delete(q.id);
-        drawPlugins();
-      } else if (q) plugRow(q);
-      if (document.activeElement === document.body) $(`plug-on-${p.id}`)?.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
-    }
-  }) });
-  return h("li", { class: "plug" },
-    h("div", { class: "plug-row" },
-      h("button", { type: "button", class: "plug-open", id: `plug-open-${p.id}`, "aria-expanded": "false", "aria-controls": `plug-body-${p.id}`, onclick: () => plugFold(p.id, !plugOpen.has(p.id)) },
-        el("b", "", p.name), el("span", p.error ? "plug-about ferr" : "plug-about muted", p.error || p.about), h("span", { class: "plug-sum ferr", id: `plug-sum-${p.id}` })),
-      h("label", { class: "check" }, box, "On")),
-    h("form", { class: "grid plug-body", id: `plug-body-${p.id}`, hidden: true, onsubmit: e => e.preventDefault() },
-      p.about && el("div", "", p.about),
-      el("div", "muted plug-path", `${p.shipped ? "Shipped with coteam: " : ""}${p.path}`),
-      p.note && el("div", "muted", p.note),
-      p.error && el("div", "ferr", p.error),
-      h("div", { class: "plug-trust", id: `plug-trust-${p.id}` }, theme(p) ? PLUG_COLOURS : PLUG_TRUST, " ", h("b", { id: `plug-first-${p.id}`, role: "status" })),
-      h("div", { class: "plug-state", id: `plug-state-${p.id}`, role: "status" }, ...plugStateNodes(p)),
-      h("div", { id: `plug-run-${p.id}`, role: "status" }), h("pre", { class: "plug-lines", id: `plug-lines-${p.id}` }),
-      ...fields, slot));
+  return [
+    h("div", { class: "ps-head" }, h("h2", { id: "plug-h" }, p.name), plugSw(p, `plug-dlg-${p.id}`), h("button", { type: "button", class: "small x", "aria-label": "Close", onclick: () => plugBox.close() }, "×")),
+    h("div", { class: "ps-body" },
+      h("div", { class: "ps-trust", id: `plug-trust-${p.id}` }, plugIsTheme(p) ? PLUG_COLOURS : PLUG_TRUST, h("b", { id: `plug-first-${p.id}`, role: "status" })),
+      plugIsTheme(p) && plugLook(p), p.about && el("p", "", p.about), p.note && el("p", "muted", p.note),
+      p.error && h("div", { class: "ps-state bad" }, el("div", "", `Can't be used: ${p.error}`)),
+      h("div", { class: "ps-state" }, h("div", { id: `plug-state-${p.id}`, role: "status" }), h("div", { id: `plug-run-${p.id}`, role: "status" }), h("pre", { class: "plug-lines", id: `plug-lines-${p.id}` })),
+      h("section", { class: "ps-set" }, h("h3", null, "Settings", el("span", "", "Saved as you change them")), h("form", { class: "grid", onsubmit: e => e.preventDefault() }, ...fields, slot)),
+      h("div", { class: "ps-path" }, h("div", null, p.shipped ? "Shipped with coteam" : "Your own plugin", el("span", "mono", p.path)))),
+  ];
 }
 function drawPlugins() {
   if (view !== "plugins") return;
-  const themes = plug.list.filter(p => p.parts.includes("theme")), code = plug.list.filter(p => !themes.includes(p));
-  const list = ps => ps.length && h("ul", { class: "tpl-members plugs" }, ps.map(plugCard));
+  const themes = plug.list.filter(plugIsTheme), code = plug.list.filter(p => !plugIsTheme(p));
+  const list = ps => ps.length && h("div", { class: "pcards" }, ps.map(plugCard));
   $("v-plugins").replaceChildren(...[
-    h("div", { class: "head" }, h("div", null, el("h1", "", "Plugins"), el("p", "lede", "For every team. Each is off until you switch it on."))),
+    h("div", { class: "head" }, h("div", null, el("h1", "", "Plugins"), el("p", "lede", "For every team. Each is off until you switch it on.")), h("span", { class: "muted", id: "plug-count" })),
     plug.off && h("p", { class: "muted" }, "Plugins are off in this window: it was opened with ?plugins=off. ", h("a", { href: "/", onclick: plugBack }, "Open it with plugins")),
     plug.error && el("p", "ferr", plug.error),
     !plug.list.length && el("p", "muted", "No plugins yet. A plugin is a folder with a plugin.json: copy it into the plugins folder of coteam's home (~/coteam, unless COTEAM_HOME says otherwise), then open this page again."),
@@ -606,7 +655,7 @@ function drawPlugins() {
     themes.length && el("h2", "folder-h", "Colour themes"),
     themes.length && h("p", { class: "muted" }, "Colours only. You can also choose one in ", h("a", { href: "#/settings" }, "Settings > General > Colours"), "."),
     list(themes)].filter(Boolean));
-  plug.list.forEach(plugRow);
+  plugRows();
 }
 let plugsSeq = 0;
 async function openPlugins() {  // on opening: the list is read again
@@ -616,21 +665,9 @@ async function openPlugins() {  // on opening: the list is read again
   if (n !== plugsSeq) return;
   v.inert = false; drawPlugins();
 }
-function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the rows' words and state lines, so a field being typed in stays
+function plugPaint() {  // a plugin started, failed or went off, or hit an error: only the cards' words and the open plugin's state lines, so a field being typed in stays
   paintColours();
-  if (view !== "plugins") return;
-  for (const p of plug.list) {
-    const box = $(`plug-on-${p.id}`);
-    if (!box) continue;  // not drawn yet
-    if (!box.disabled) box.checked = p.on;  // switching a theme on turns the others off; a disabled box is waiting for its own answer
-    plugRow(p);
-    const state = $(`plug-state-${p.id}`), nodes = plugStateNodes(p).flat().filter(Boolean);
-    // only when it says something else: the list is read again every 10 s, and a focused Reload stays
-    if (state && state.textContent !== nodes.map(n => n.textContent ?? n).join("")) state.replaceChildren(...nodes);
-    const r = plug.run.get(p.id), slot = $(`plug-set-${p.id}`);
-    const want = r && r.state !== "off" && r.state !== "failed" ? [r.host] : [];
-    if (slot && (slot.childNodes.length !== want.length || want.some((n, i) => slot.childNodes[i] !== n))) slot.replaceChildren(...want);  // a host in place stays (it may hold the focus)
-  }
+  if (view === "plugins") plugRows();
 }
 // While the page is open and a plugin with a program that stays is on, the list is read again (index.html's pollers, every 10 s).
 let readingRuns = false;  // a slow server gets no second read behind the first

@@ -35,6 +35,7 @@ def plugins_view():
                            **({"default": s["default"]} if "default" in s else {})}
                           for s in (m["settings"] if m else []) for v in [_setting_value(s, e, secret)]]
         it["run"] = _run_view(it["id"], it["on"]) if m and m["run"] else None
+        it["look"] = m["theme"] if m else None  # a theme's checked colours, {half: {name: #hex}}: its card shows them
         out.append(it)
     return {"plugins": out, "error": "; ".join(filter(None, (why, secrets_why))) or None}
 

@@ -981,24 +981,62 @@
   /* what a plugin adds (app.js): its own nodes sit in the bar's grid, one column each after the fixed ones; its composer buttons in the tool row, its rail ones under the logo */
   #lims:not([hidden]) { grid-template-rows: auto; grid-auto-flow: column; }
   .limplug, #plug-composer, #plug-rail { display: contents; }
-  /* the Plugins page (settings.js): Automations' rows, each opening on its details */
+  /* the Plugins page (settings.js): a card per plugin, and a dialog for the one that is open */
   #v-plugins { transition: opacity .15s .3s; } #v-plugins[inert] { opacity: .5; }
-  #v-plugins .folder-h { margin: 18px 0 4px; } #v-plugins > p { margin: 0 0 8px; } #v-plugins > p a { text-decoration: underline; }
-  .tpl-members li.plug { display: block; padding: 0; }
-  .plug-row { display: flex; align-items: center; }
-  .plug-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; padding: 8px 10px; border: 0; background: none; text-align: left; }
-  .plug-open::before { content: "▸"; width: 10px; flex: none; color: var(--muted); } .plug-open[aria-expanded="true"]::before { content: "▾"; }
-  .plug-open b { flex: 0 1 12em; min-width: 0; overflow-wrap: anywhere; }
-  .plug-about { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .plug-sum { flex: none; font-size: 12px; }
-  .plug-row > .check { flex: none; display: flex; align-items: center; gap: 6px; align-self: stretch; padding: 0 12px; }
-  .plug-body { max-width: 760px; padding: 4px 12px 14px 32px; }
-  .plug-trust { color: var(--muted); font-size: 12px; } .plug-trust b { color: var(--text); }
-  @media (max-width: 600px) { .plug-about { display: none; } .plug-open b { flex: 1 1 0; } }
-  .plug-path { font-size: 12px; overflow-wrap: anywhere; }
-  .plug-lines { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--panel); color: var(--muted); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .plug-body > [role=status]:empty, .plug-lines:empty { display: none; }
-  .plug-set { display: grid; gap: 16px; } .plug-state:empty, .plug-set:empty, .plug-host:empty { display: none; }
+  #v-plugins .folder-h { margin: 22px 0 4px; } #v-plugins > p { margin: 0 0 8px; } #v-plugins > p a { text-decoration: underline; }
+  .pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .pcard { position: relative; display: flex; flex-direction: column; gap: 8px; min-height: 148px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .pcard:hover { border-color: var(--muted); }
+  .pcard header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pcard h3 { min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .pc-open { all: unset; cursor: pointer; }
+  .pc-open::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }  /* the whole card opens it; the switch sits above */
+  .pc-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .pc-about { margin: 0; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .pcard footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 4px; font-size: 12px; color: var(--muted); }
+  .pc-state { display: flex; align-items: center; gap: 7px; min-width: 0; } .pc-state > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pc-state.bad { color: var(--block); } .pc-from { flex: none; }
+  .pcard.off { background: none; } .pcard.off h3 { color: var(--muted); }  /* off: flat on the page, so the ones that are on stand out */
+  .pcard.bad { border-color: color-mix(in srgb, var(--block) 55%, var(--line)); }
+  /* the switch: On or Off in a word too, never by colour alone */
+  .sw { position: relative; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .sw input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .sw i { position: relative; width: 30px; height: 18px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--idle); }
+  .sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--idle); }
+  .sw input:checked + i { background: var(--focus); border-color: var(--focus); }
+  .sw input:checked + i::after { left: 14px; background: var(--on-focus); }
+  .sw input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .sw input:disabled + i { opacity: .45; } .sw:has(input:disabled) { cursor: default; color: var(--muted); }
+  .sw span { min-width: 2.1em; } .sw:has(input:not(:checked)) span { color: var(--muted); }
+  /* a theme's card: its colours, light and dark, as a small page (--t-*: the theme's own; the page's where it sets none) */
+  .pc-look { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: -2px 0 2px; }
+  .pc-look > div { display: grid; grid-template-columns: 14px 1fr; height: 58px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); background: var(--t-bg, var(--bg)); }
+  .pc-look .r { background: var(--t-sunk, var(--sunk)); }
+  .pc-look .p { margin: 7px 8px; padding: 6px 7px; display: grid; align-content: space-between; border-radius: 4px; background: var(--t-panel, var(--panel)); border: 1px solid var(--t-line, var(--line)); }
+  .pc-look .l { display: block; height: 4px; border-radius: 2px; background: var(--t-text, var(--text)); width: 62%; } .pc-look .l + .l { margin-top: 4px; width: 40%; background: var(--t-muted, var(--muted)); }
+  .pc-look .d { display: flex; align-items: center; gap: 4px; } .pc-look .d i { width: 7px; height: 7px; border-radius: 50%; }
+  .pc-look .d i:nth-child(1) { background: var(--t-work, var(--work)); } .pc-look .d i:nth-child(2) { background: var(--t-done, var(--done)); } .pc-look .d i:nth-child(3) { background: var(--t-block, var(--block)); }
+  .pc-look .d b { margin-left: auto; width: 22px; height: 8px; border-radius: 4px; background: var(--t-focus, var(--focus)); }
+  .pdlg .pc-look > div { height: 84px; }
+  /* the open plugin */
+  .modal.pdlg { width: min(600px, calc(100 * var(--vw) - 32px)); max-width: none; max-height: calc(100vh - 80px); padding: 0; overflow: auto; }
+  .ps-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .ps-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
+  .ps-head .x { padding: 2px 8px; font-size: 14px; }
+  .ps-body { display: grid; gap: 14px; padding: 16px 20px 20px; } .ps-body > p { margin: 0; }
+  .ps-state { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+  .ps-state > :empty, .ps-state:not(.bad):not(:has(> :not(:empty))) { display: none; } .ps-state .small { margin-left: 8px; }
+  .ps-state.bad { background: color-mix(in srgb, var(--block) 10%, var(--bg)); color: var(--block); }
+  .plug-lines { margin: 0; color: var(--muted); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* the trust text goes last, and first (as a warning) while the plugin is off: code is never switched on with it unseen */
+  .ps-trust { order: 8; font-size: 12px; color: var(--muted); } .ps-trust b { display: block; margin-top: 6px; color: var(--text); } .ps-trust b:empty { display: none; }
+  .ps-trust.first { order: -1; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--work) 55%, var(--line)); background: color-mix(in srgb, var(--work) 9%, var(--panel)); color: var(--text); }
+  .ps-set { display: grid; gap: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .ps-set:not(:has(form > label, form > .field, .plug-host > *)) { display: none; }
+  .ps-set h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; } .ps-set h3 span { font-weight: 400; }
+  .ps-set form.grid { gap: 14px; }
+  .ps-path { order: 9; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; } .ps-path .mono { display: block; margin-top: 2px; }
+  .plug-set { display: grid; gap: 16px; } .plug-set:empty, .plug-host:empty { display: none; }
   .plug-found { font-weight: 400; color: var(--muted); font-size: 12px; } .plug-found.ferr { color: var(--block); }
   /* over the page, not in the bar's flow: the bar keeps its height, so --limh doesn't change and a long chat isn't laid out again on every click; they open upward */
   .limnote { position: absolute; left: 8px; width: max-content; max-width: calc(100% - 16px); bottom: calc(100% + 4px); z-index: 5; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--bg); border-radius: 4px; border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .15); }

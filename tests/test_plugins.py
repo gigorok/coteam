@@ -3,6 +3,20 @@
 from base import *
 
 
+# What the Plugins page needs of a fake DOM on top of each harness's N: a parent, a dataset, classList, style, a dialog's open and close.
+FAKE_DOM = r"""
+const paintVia = () => {};  // app.js repaints the chat's via marks for every list it reads
+{ const append = N.prototype.append;
+  N.prototype.append = function (...k) { append.apply(this, k); for (const n of k) if (n && n.tag) n.parent = this; };
+  Object.defineProperties(N.prototype, {
+    parentNode: { get() { return this.parent; } }, lastChild: { get() { return this.kids[this.kids.length - 1]; } }, isConnected: { get() { return true; } },
+    dataset: { get() { return this._ds ||= this.props["data-plug"] ? { plug: this.props["data-plug"] } : {}; } },
+    classList: { get() { const n = this; return { toggle: (c, on) => { const l = (n.className || "").split(" ").filter(x => x && x !== c); if (on) l.push(c); n.className = l.join(" "); } }; } },
+    style: { get() { return this._st ||= { vars: {}, setProperty(k, v) { this.vars[k] = v; } }; } } });
+  Object.assign(N.prototype, { closest(t) { for (let n = this; n; n = n.parent) if (n.tag === t) return n; return null; }, focus() { this.focused = (this.focused || 0) + 1; },
+    showModal() { this.open = true; }, close() { this.open = false; this.onclose?.(); } }); }
+"""
+
 # The lead's `Needs you:` line: (status file, what it asks for; "" for nothing). One rule with three copies (needs_line in
 # turns.py, needs in plugins/talk/server.py, needsOf in app.js), which all run this list.
 NEEDS = [
@@ -374,6 +388,7 @@ class PluginsTest(CoteamTest):
         self.assertIsNone(why)
         shipped = {p: by[p] for p in by if (ROOT / "plugins" / p / "plugin.json").is_file() and "theme" in json.loads((ROOT / "plugins" / p / "plugin.json").read_text())}
         self.assertEqual(sorted(shipped), ["dusk", "high-contrast", "walnut"])
+        self.assertIsNone(by["talk"]["look"])
         source = (ROOT / "coteam_lib" / "plugins.py").read_text()
         known = sorted(re.findall(r'"([\w-]+)"', re.search(r"^THEME_COLOURS = \((.*)\)$", source, re.M)[1]))
 
@@ -385,6 +400,7 @@ class PluginsTest(CoteamTest):
             self.assertEqual((p["error"], p["note"], p["parts"], p["shipped"], p["on"]), (None, None, ["theme"], True, False), pid)
             theme = json.loads((ROOT / "plugins" / pid / "plugin.json").read_text())["theme"]
             self.assertEqual(sorted(theme), ["dark", "light"], pid)
+            self.assertEqual(p["look"], theme, pid)  # the card shows these colours; a plugin with code has none
             for half, colours in theme.items():
                 self.assertEqual(sorted(colours), known, (pid, half))
                 for text in ("text", "muted"):
@@ -913,7 +929,7 @@ const api = async (url, body) => {
 """ + app[app.index("// ---------- plugins:"):] + "\n" + st[st.index("const PLUG_TRUST"):st.index("function drawPlugins")] + r"""
 (async () => {
   plugList(await api("/api/plugins"));
-  const card = plugCard(plug.list[0]), find = n => n.props?.id === "plugf-p-k" ? n : n.kids.map(k => k && k.kids && find(k)).find(Boolean);
+  const card = h("div", null, ...plugDetails(plug.list[0])), find = n => n.props?.id === "plugf-p-k" ? n : n.kids.map(k => k && k.kids && find(k)).find(Boolean);
   const input = find(card); input.value = input.props.value;
   const typ = v => { input.value = v; return input.props.onchange({ target: input }); };
   held = gate(); const g1 = held; const one = typ("/tmp/b"); await new Promise(r => setTimeout(r, 5));
@@ -944,11 +960,12 @@ class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; th
   all(f) { return this.kids.flatMap(k => k.all ? [...f(k) ? [k] : [], ...k.all(f)] : []); }
   setAttribute(k, v) { this.props[k] = v; }
   querySelectorAll() { return this.all(n => n.tag === "input"); } }
+""" + FAKE_DOM + r"""
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k !== false)); if (tag === "input") Object.assign(n, { value: props.value, checked: !!props.checked, disabled: !!props.disabled }); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
 const text = n => typeof n === "string" ? n : n.kids.map(text).join(" ");
 const els = {}, $ = id => id in els ? els[id] : (els[id] = Object.assign(new N("div"), { textContent: "", value: "" }));
 const on = {}, addEventListener = (type, f) => on[type] = f;
-const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
+const document = { head: new N("head"), hidden: false, activeElement: null, querySelectorAll: sel => sel !== "input[data-plug]" ? [] : Object.values(els).filter(n => n?.all).flatMap(n => [n, ...n.all(() => true)]).filter(n => n.props["data-plug"]) }, location = { search: SEARCH, pathname: "/", hash: "" };
 let team = "t", current = "lead", topic = "", view = "settings", tab = "chat", members = [];
 const listed = () => true, fit = () => {};
 const guard = fn => async (...a) => { try { $("err").textContent = ""; await fn(...a); } catch (e) { $("err").textContent = e.message; } };
@@ -996,11 +1013,12 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
   LIST[1].on = LIST[2].on = true; await readColours(); await pick(""); out.two = [posts.splice(0), picked(), LIST.filter(p => p.on).length];
   // the Plugins page: a theme's row says what it is; switching one there unticks the other and moves the radios
   LIST[2].on = true; LIST[1].note = "skipped, coteam has no such colour: `glow`"; await readColours();
-  const card = p => plugCard(plug.list.find(q => q.id === p)), words = p => card(p).all(n => n.props.class === "plug-trust" || n.props.class === "muted" || n.props.class === "plug-state").map(text);
+  const card = p => h("div", null, ...plugDetails(plug.list.find(q => q.id === p))), words = p => card(p).all(n => n.props.class === "ps-trust" || n.props.class === "muted").map(text);
   out.cards = [words("warm"), words("pale"), words("x").some(t => t.startsWith(PLUG_TRUST))];
-  view = "plugins"; for (const p of plug.list) els["plug-set-" + p.id] = null;
-  for (const id of ["warm", "pale"]) els["plug-on-" + id] = h("input", { checked: plug.list.find(p => p.id === id).on });
-  await plugSwitch("warm", true); out.synced = [els["plug-on-warm"].checked, els["plug-on-pale"].checked, picked()];
+  out.state = plugStateNodes(plug.list.find(p => p.id === "pale")).length;  // a theme on has no "no page part" line
+  view = "plugins";
+  for (const id of ["warm", "pale"]) { const p = plug.list.find(q => q.id === id); els["sw-" + id] = plugSw(p, "plug-on-" + id); els["plug-on-" + id] = els["sw-" + id].kids[0]; }
+  await plugSwitch("warm", true); out.synced = [els["plug-on-warm"].checked, els["plug-on-pale"].checked, picked(), els["sw-warm"].lastChild.textContent, els["sw-pale"].lastChild.textContent];
   out.note = box.all(n => n.tag === "small").map(text);
   console.log(JSON.stringify(out));
 })();
@@ -1023,9 +1041,9 @@ const tick = () => new Promise(r => setTimeout(r, 5)), out = {};
             warm, pale, plain = o["cards"]
             self.assertIn("Only colours, checked by coteam: a theme runs no code.", " ".join(warm))
             self.assertIn("skipped, coteam has no such colour: `glow`", warm)
-            self.assertNotIn("no page part", " ".join(warm + pale))  # pale is on
+            self.assertEqual(o["state"], 0)  # pale is on, and says nothing more
             self.assertTrue(plain)
-            self.assertEqual(o["synced"], [True, False, ["warm"]])
+            self.assertEqual(o["synced"], [True, False, ["warm"], "On", "Off"])
             self.assertEqual(o["note"][0], "For every browser, unlike the rest here.")  # Appearance says "for this browser"
             self.assertEqual(len(o["note"]), 2 if off else 1)
             if off:
@@ -1050,9 +1068,11 @@ class N { constructor(tag, props) { this.tag = tag; this.props = props || {}; th
   get childNodes() { return this.kids; } setAttribute(k, v) { this.props[k] = v; }
   get textContent() { return this.kids.map(k => k.tag ? k.textContent : k).join(""); } set textContent(v) { this.kids = [v]; }
   all(f) { return this.kids.flatMap(k => k.all ? [...f(k) ? [k] : [], ...k.all(f)] : []); } }
+""" + FAKE_DOM + r"""
 const h = (tag, props, ...kids) => { const n = new N(tag, props); n.append(...kids.flat(Infinity).filter(k => k !== false && k !== 0)); if (tag === "input") Object.assign(n, { value: props.value, checked: !!props.checked, disabled: !!props.disabled }); return n; }, el = (tag, cls, text) => h(tag, { class: cls }, text);
-const els = {}, $ = id => els["v-plugins"]?.all(n => n.props.id === id)[0] || (els[id] ||= new N("div"));
-const document = { head: new N("head"), hidden: false, activeElement: null }, location = { search: SEARCH, pathname: "/", hash: "" };
+const els = {}, $ = id => els["v-plugins"]?.all(n => n.props.id === id)[0] || plugBox?.all(n => n.props.id === id)[0] || (els[id] ||= new N("div"));
+const document = { head: new N("head"), body: new N("body"), hidden: false, activeElement: null,
+  querySelectorAll: sel => sel !== "input[data-plug]" ? [] : [els["v-plugins"], plugBox].filter(Boolean).flatMap(r => r.all(n => n.props["data-plug"])) }, location = { search: SEARCH, pathname: "/", hash: "" };
 const addEventListener = () => {};
 let team = "t", current = "lead", topic = "", view = "plugins", tab = "chat", members = [];
 const listed = () => true, fit = () => {}, guard = fn => fn, poll = fn => fn, time = ts => "T(" + ts + ")";
@@ -1060,7 +1080,7 @@ const plugin = (id, extra) => ({ id, name: "N-" + id, about: "does " + id, shipp
 const file = (value, found) => [{ key: "k", label: "K", type: "file", value, found }];
 let LIST = [plugin("off", { settings: file("", false) }), plugin("broke", { on: true }), plugin("fine", { on: true }),
   plugin("bad", { about: "", parts: [], error: "needs a newer coteam" }), plugin("lost", { on: true, settings: file("/gone", false) }),
-  plugin("kept", { settings: file("/gone", false) }), plugin("warm", { parts: ["theme"] })], down = false;
+  plugin("kept", { settings: file("/gone", false) }), plugin("warm", { parts: ["theme"], look: { light: { bg: "#fff", text: "red;x" }, dark: { bg: "#000", text: "#a1b2c3" } } })], down = false;
 const posts = [], said = [], gates = [], saved = []; let holding = false, refuse = false, gets = 0;
 const api = async (url, body) => {
   if (down) throw new Error("down");
@@ -1082,63 +1102,69 @@ const api = async (url, body) => {
 function paintColours() {}
 for (const id of ["broke", "fine"]) plug.run.set(id, { id, name: id, state: "started", on: {}, nodes: [], host: el("div"), settings: {}, found: {}, err: "", last: "" });
 Object.assign(plug.run.get("broke"), { state: "failed", err: "boom", last: "failed to start: boom" });
-const page = () => $("v-plugins"), ids = () => page().all(n => n.props.class === "plug-row").map(r => r.kids[0].props.id.slice(10));
-const open = () => ids().filter(id => !$("plug-body-" + id).hidden), word = id => $("plug-sum-" + id).textContent;
-const press = (id, at) => { const box = $("plug-on-" + id); box.checked = !box.checked; return box.props.onchange({ target: box, timeStamp: at }); };
-const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-first-" + id).textContent, out = {};
+const page = () => $("v-plugins"), ids = () => page().all(n => n.tag === "article").map(a => a.props.id.slice(10));
+const state = id => $("plug-cs-" + id).textContent, cls = id => $("plug-card-" + id).className, sw = id => $("plug-on-" + id), word = id => sw(id).parent.lastChild.textContent;
+const press = box => { box.checked = !box.checked; return box.props.onchange({ target: box }); };
+const click = id => $("plug-open-" + id).props.onclick(), shut = () => { document.activeElement = document.body; plugBox.close(); };
+const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id).textContent, firstCls = id => $("plug-trust-" + id).className, out = {};
 (async () => {
   await openPlugins();
-  out.drawn = [ids(), open(), ids().map(word)];
-  out.field = [$("plugf-lost-k").props.value, $("plugf-lost-k").props.disabled];
-  out.groups = page().kids.map(k => k.tag === "ul" ? k.all(n => n.props.class === "plug").length : k.tag === "div" ? "head" : k.textContent);
-  out.about = [$("plug-open-off").textContent, $("plug-open-bad").textContent];
-  click("off"); const shown = [open(), $("plug-open-off").props["aria-expanded"]]; click("off"); out.click = [shown, open(), $("plug-open-off").props["aria-expanded"]];
-  // a press on a shut row of code only opens it, the trust text in view; the next one switches it on
-  await press("off"); out.gate = [posts.splice(0), $("plug-on-off").checked, open(), first("off"), $("plug-trust-off").textContent.startsWith(PLUG_TRUST)];
+  out.drawn = [ids(), ids().map(cls), ids().map(state), $("plug-count").textContent];
+  out.groups = page().kids.map(k => k.props.class === "pcards" ? k.all(n => n.tag === "article").length : k.props.class === "head" ? "head" : k.textContent);
+  out.about = ["off", "bad"].map(id => $("plug-card-" + id).all(n => n.props.class === "pc-about")[0].textContent);
+  out.look = $("plug-card-warm").all(n => n.props.class === "pc-look")[0].kids.map(half => half.style.vars);  // a value that is no #hex is not used
+  // a click opens the plugin in the dialog, with the trust text on top while it is off; shutting it gives the focus back to the card
+  click("lost"); out.field = [$("plugf-lost-k").props.value, $("plugf-lost-k").props.disabled]; shut();
+  click("off"); out.click = [dlg(), plugBox.all(n => n.tag === "h2")[0].textContent, firstCls("off"), first("off"), $("plug-dlg-off").checked];
+  document.activeElement = document.body; shut(); out.closed = [dlg(), $("plug-open-off").focused];
+  // a card's switch turns code on only by opening the plugin; the dialog's own switch does it
+  await press(sw("off")); out.gate = [posts.splice(0), sw("off").checked, word("off"), dlg(), firstCls("off"), first("off"), $("plug-trust-off").textContent.startsWith(PLUG_TRUST)];
   const field = $("plugf-off-k"); field.value = "typing";
-  await press("off"); out.on = [posts.splice(0), $("plug-on-off").checked, word("off"), open(), first("off"), $("plugf-off-k") === field, field.value];
-  await press("fine"); out.shutOff = [posts.splice(0), open()];
-  await press("warm"); out.theme = [posts.splice(0), word("warm"), open()];
-  // a repaint keeps what is open; a plugin that breaks while on opens once, and stays shut when the human shuts it
-  await press("fine"); posts.splice(0); click("fine");  // that press only opened the row: shut it, still off
-  LIST[2].on = true; await plugRead(); plugPaint(); const before = open();
-  plugBad(plug.run.get("fine"), new Error("bang"), "tick"); const broke = open(); click("fine"); plugPaint(); out.later = [before, broke, open(), word("fine"), $("plugf-off-k") === field && field.value];
-  // a double click on a shut row of code: the second press is too soon to have read anything
-  posts.splice(0); await press("kept", 1000); await press("kept", 1400); out.double = [posts.splice(0), $("plug-on-kept").checked, open().includes("kept")];
-  await press("kept", 1600); out.read = posts.splice(0); await press("kept", 1700); out.quickOff = posts.splice(0);
-  // a theme whose folder holds code now, under a row that still says "only colours": refused, drawn again as code, shut
-  const warm = LIST[6], trust = () => $("plug-trust-warm").textContent.startsWith(PLUG_TRUST), groups = () => page().all(n => n.tag === "h2").length;
-  const became = () => [posts.splice(0), $("plug-on-warm").checked, open().includes("warm"), trust(), groups(), $("err").textContent];
+  await press($("plug-dlg-off")); out.on = [posts.splice(0), sw("off").checked, word("off"), $("plug-dlg-off").checked, firstCls("off"), first("off"), $("plugf-off-k") === field, field.value, cls("off"), $("plug-count").textContent];
+  shut();
+  await press(sw("fine")); out.shutOff = [posts.splice(0), dlg(), cls("fine"), word("fine"), $("plug-count").textContent];  // off needs no reading, and opens nothing
+  await press(sw("warm")); out.theme = [posts.splice(0), dlg(), cls("warm"), state("warm"), word("warm")];  // colours only: straight on
+  await press(sw("warm")); out.themeOff = [posts.splice(0), cls("warm"), state("warm")];
+  // a repaint keeps the cards; a plugin that breaks while on turns red
+  await press(sw("fine")); out.openOnly = [posts.splice(0), dlg()]; shut();
+  LIST[2].on = true; await plugRead(); plugPaint(); const before = [cls("fine"), state("fine")];
+  plugBad(plug.run.get("fine"), new Error("bang"), "tick"); out.later = [before, cls("fine"), state("fine"), dlg()];
+  // a press on a card of code twice: the plugin opens twice, nothing is switched on; in the dialog it goes on and off
+  posts.splice(0); await press(sw("kept")); await press(sw("kept")); out.twice = [posts.splice(0), sw("kept").checked, dlg()];
+  await press($("plug-dlg-kept")); out.read = [posts.splice(0), word("kept"), $("plug-dlg-kept").checked]; await press($("plug-dlg-kept")); out.quickOff = [posts.splice(0), word("kept")]; shut();
+  // a theme whose folder holds code now, under a card that still says "only colours": refused, drawn again as code, shut
+  const warm = LIST[6], groups = () => page().all(n => n.tag === "h2").length;
+  const became = () => [posts.splice(0), sw("warm").checked, dlg(), groups(), $("err").textContent];
   const guarded = fn => fn().catch(e => { $("err").textContent = e.message; });
-  await press("warm"); posts.splice(0); said.length = 0;  // it was on
-  Object.assign(warm, { parts: ["page"] }); await guarded(() => press("warm")); out.shutTheme = [became(), said.splice(0)];
-  await press("warm", 5000); out.thenGate = [posts.splice(0), open().includes("warm")];
-  // the same with the row open and the list read again since (the window got the focus)
-  $("err").textContent = ""; click("warm"); warm.parts = ["theme"]; await openPlugins(); click("warm");
-  warm.parts = ["page"]; await plugRead(); plugPaint(); const stale = trust(); await guarded(() => press("warm")); out.openTheme = [stale, ...became()];
-  // drawn as code, a theme by now: a press still switches it on
-  LIST[5].parts = ["theme"]; click("kept"); await plugRead(); said.length = 0; await press("kept", 8000); await press("kept", 9000);
-  out.nowTheme = [posts.splice(0), said.splice(0), $("plug-on-kept").checked, groups(), $("plug-trust-kept").textContent.startsWith(PLUG_COLOURS)];
+  said.length = 0; Object.assign(warm, { parts: ["page"] }); await guarded(() => press(sw("warm"))); out.shutTheme = [became(), said.splice(0)];
+  await press(sw("warm")); out.thenGate = [posts.splice(0), dlg()]; shut();
+  // the same from the dialog of the theme, the list read again since (the window got the focus)
+  $("err").textContent = ""; warm.parts = ["theme"]; await openPlugins(); click("warm");
+  warm.parts = ["page"]; await plugRead(); plugPaint(); const stale = $("plug-trust-warm").textContent.startsWith(PLUG_COLOURS);
+  await guarded(() => press($("plug-dlg-warm"))); out.openTheme = [stale, ...became()];
+  // drawn as code, a theme by now: it goes on, and the dialog gives way to the new drawing
+  click("kept"); LIST[5].parts = ["theme"]; await plugRead(); said.length = 0; await press($("plug-dlg-kept"));
+  out.nowTheme = [posts.splice(0), said.splice(0), sw("kept").checked, groups(), dlg()];
   // left and opened again while the list loads: the first answer draws nothing and leaves the page inert, a plugin's own settings stay
-  const host = el("div"), mine = el("input"), was = $("plug-on-fine"), tick = () => new Promise(r => setTimeout(r, 5));
+  const host = el("div"), mine = el("input"), was = sw("fine"), tick = () => new Promise(r => setTimeout(r, 5));
   plug.run.set("off", { id: "off", name: "off", state: "started", on: {}, nodes: [], host, settings: {}, found: {}, err: "", last: "" });
   host.append(mine); plugPaint(); holding = true; const a = openPlugins(), b = openPlugins(); await tick(); gates.shift()(); await a;
-  const early = [$("v-plugins").inert, $("plug-on-fine") === was]; await tick(); gates.shift()(); await b; holding = false;
-  out.reopen = [early, $("v-plugins").inert, $("plug-on-fine") === was, $("plug-set-off").kids[0] === host, host.kids[0] === mine];
+  const early = [$("v-plugins").inert, sw("fine") === was]; await tick(); gates.shift()(); await b; holding = false;
+  click("off"); out.reopen = [early, $("v-plugins").inert, sw("fine") === was, $("plug-set-off").kids[0] === host, host.kids[0] === mine]; shut();
   plug.error = "plugins.json is damaged"; down = true; await openPlugins(); out.down = [$("err").textContent, ids().length];
   // a program that stays, a secret and a line of text
   const tele = plugin("tele", { parts: ["program"], on: true, run: { state: "running", since: null, next: null, lines: [] }, settings: [
     { key: "token", label: "Token", type: "secret", value: "", set: false, found: false }, { key: "chat", label: "Chat", type: "text", value: "42", found: true }] });
-  LIST.push(tele); plug.error = null; down = false; $("err").textContent = ""; await openPlugins();
+  LIST.push(tele); plug.error = null; down = false; $("err").textContent = ""; await openPlugins(); click("tele");
   const token = $("plugf-tele-token"), chat = $("plugf-tele-chat"), run = () => [$("plug-run-tele").textContent, $("plug-lines-tele").textContent];
-  const clear = page().all(n => n.props["aria-label"] === "Clear Token")[0];
-  const named = page().all(n => n.tag === "label" && n.props.for === "plugf-tele-token")[0], mark = () => [named.all(n => n.className === "plug-found")[0].textContent, clear.hidden, token.placeholder];
+  const clear = plugBox.all(n => n.props["aria-label"] === "Clear Token")[0];
+  const named = plugBox.all(n => n.tag === "label" && n.props.for === "plugf-tele-token")[0], mark = () => [named.all(n => n.className === "plug-found")[0].textContent, clear.hidden, token.placeholder];
   const change = (field, value) => { field.value = value; return field.props.onchange({ target: field }); };
-  out.fields = [token.props.type, token.props.autocomplete, token.props.value, chat.props.value, chat.props.maxlength, mark(), page().all(n => n.tag === "label" && n.kids.includes(chat))[0].all(n => n.className?.startsWith("plug-found")).length];
-  out.running = [word("tele"), open().includes("tele"), ...run(), $("plug-state-tele").textContent];
+  out.fields = [token.props.type, token.props.autocomplete, token.props.value, chat.props.value, chat.props.maxlength, mark(), plugBox.all(n => n.tag === "label" && n.kids.includes(chat))[0].all(n => n.className?.startsWith("plug-found")).length];
+  out.running = [state("tele"), cls("tele"), ...run(), $("plug-state-tele").textContent];
   await change(token, " 123:abc "); out.set = [saved.splice(0), token.value, ...mark()];
   await change(token, "  "); out.empty = saved.length;
-  refuse = true; await change(token, "nope"); refuse = false; out.refused = [saved.splice(0).length, token.value, mark()[0], page().all(n => n.props.class === "field" && n.kids.includes(named))[0].all(n => n.className === "ferr").map(n => n.textContent)];
+  refuse = true; await change(token, "nope"); refuse = false; out.refused = [saved.splice(0).length, token.value, mark()[0], plugBox.all(n => n.props.class === "field" && n.kids.includes(named))[0].all(n => n.className === "ferr").map(n => n.textContent)];
   // the cause gone, Enter tries the same text again: once, not while held down, and not a second time while on its way
   let stopped = 0; const enter = repeat => token.props.onkeydown({ key: "Enter", repeat, target: token, preventDefault: () => stopped++ });
   refuse = true; await change(token, "nope"); saved.length = 0; await enter(); await enter(true); out.again = [saved.splice(0).length, token.value, stopped];
@@ -1147,13 +1173,14 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
   let focused = 0; token.focus = () => focused++; document.activeElement = clear; await clear.props.onclick(); document.activeElement = null;
   out.cleared = [saved.splice(0), ...mark(), focused];
   await change(chat, " 7 "); out.text = [saved.splice(0), chat.value];
-  // read again by itself: trouble opens the row once, what is typed and a Reload button stay
-  chat.value = "typing"; const reload = $("plug-state-lost").kids[1]; Object.assign(tele, { run: { state: "waiting", since: null, next: "N", lines: ["one", "<b>two</b>"] } });
-  await readRuns(); out.waiting = [word("tele"), open().includes("tele"), ...run(), $("plugf-tele-chat") === chat && chat.value, $("plug-state-lost").kids[1] === reload && !!reload];
-  click("tele"); await readRuns(); out.shut = open().includes("tele");
-  tele.run = { state: "locked", since: null, next: null, lines: [] }; await readRuns(); out.locked = [word("tele"), ...run()];
+  // read again by itself: the card says it, and what is typed stays
+  chat.value = "typing"; Object.assign(tele, { run: { state: "waiting", since: null, next: "N", lines: ["one", "<b>two</b>"] } });
+  await readRuns(); out.waiting = [state("tele"), cls("tele"), ...run(), $("plugf-tele-chat") === chat && chat.value];
+  tele.run = { state: "locked", since: null, next: null, lines: [] }; await readRuns(); out.locked = [state("tele"), ...run()];
   view = "settings"; let n = gets; await readRuns(); const away = gets - n; view = "plugins";
-  tele.on = false; await plugRead(); plugPaint(); n = gets; await readRuns(); out.idle = [away, gets - n, word("tele"), ...run()];
+  tele.on = false; await plugRead(); plugPaint(); n = gets; await readRuns(); out.idle = [away, gets - n, state("tele"), cls("tele"), ...run()];
+  // a Reload button in a state line stays through repaints
+  shut(); click("lost"); const reload = $("plug-state-lost").kids[1]; plugPaint(); out.reload = [state("lost"), $("plug-state-lost").textContent, $("plug-state-lost").kids[1] === reload && !!reload];
   console.log(JSON.stringify(out));
 })();
 """
@@ -1161,27 +1188,31 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
         o = json.loads(r.stdout)
         rows = ["off", "broke", "fine", "bad", "lost", "kept", "warm"]
-        self.assertEqual(o["drawn"], [rows, ["broke", "lost"], ["", "failed", "", "can't be used", "", "", ""]])
+        self.assertEqual(o["drawn"], [rows, ["pcard off", "pcard on bad", "pcard on", "pcard off bad", "pcard on bad", "pcard off", "pcard off"],
+                                      ["", "Failed to start", "Running", "Can't be used", "K: not found", "", ""], "3 of 7 on"])  # trouble says it on the card
+        self.assertEqual(o["groups"], ["head", 6, "Colour themes", "Colours only. You can also choose one in Settings > General > Colours.", 1])
+        self.assertEqual(o["about"], ["does off", "needs a newer coteam"])  # why it can't be used shows on the card
+        self.assertEqual(o["look"], [{"--t-bg": "#fff"}, {"--t-bg": "#000", "--t-text": "#a1b2c3"}])
         self.assertEqual(o["field"], ["/gone", False])  # what is saved is in the field
-        self.assertEqual(o["groups"][:4], ["head", 6, "Colour themes", "Colours only. You can also choose one in Settings > General > Colours."])
-        self.assertEqual(o["groups"][4], 1)
-        self.assertEqual(o["about"], ["N-offdoes off", "N-badneeds a newer coteamcan't be used"])  # why it can't be used shows shut
-        self.assertEqual(o["click"], [[["off", "broke", "lost"], "true"], ["broke", "lost"], "false"])
-        self.assertEqual(o["gate"], [[], False, ["off", "broke", "lost"], "Not switched on yet: press On again to switch it on.", True])
-        self.assertEqual(o["on"], [[["off", True]], True, "", ["off", "broke", "lost"], "", True, "typing"])
-        self.assertEqual(o["shutOff"], [[["fine", False]], ["off", "broke", "lost"]])  # switching off needs no reading
-        self.assertEqual(o["theme"], [[["warm", True]], "", ["off", "broke", "lost"]])  # colours only: straight on
-        self.assertEqual(o["later"], [["off", "broke", "lost"], ["off", "broke", "fine", "lost"], ["off", "broke", "lost"], "", "typing"])
-        self.assertEqual(o["double"], [[], False, True])
-        self.assertEqual((o["read"], o["quickOff"]), ([["kept", True]], [["kept", False]]))  # the wait is for switching on only
-        self.assertEqual(o["shutTheme"], [[[["warm", True]], False, False, True, 0, "not only colours"], [True]])
-        self.assertEqual(o["thenGate"], [[], True])
-        self.assertEqual(o["openTheme"], [False, [["warm", True]], False, False, True, 0, "not only colours"])
-        self.assertEqual(o["nowTheme"], [[["kept", True]], [False], True, 1, True])
+        self.assertEqual(o["click"], [["off", True], "N-off", "ps-trust first", "Not switched on yet: switch it on above.", False])
+        self.assertEqual(o["closed"], [["", False], 1])
+        self.assertEqual(o["gate"], [[], False, "Off", ["off", True], "ps-trust first", "Not switched on yet: switch it on above.", True])
+        self.assertEqual(o["on"], [[["off", True]], True, "On", True, "ps-trust", "", True, "typing", "pcard on", "4 of 7 on"])
+        self.assertEqual(o["shutOff"], [[["fine", False]], ["", False], "pcard off", "Off", "3 of 7 on"])  # switching off needs no reading
+        self.assertEqual(o["theme"], [[["warm", True]], ["", False], "pcard on", "In use", "On"])  # colours only: straight on
+        self.assertEqual(o["themeOff"], [[["warm", False]], "pcard off", ""])
+        self.assertEqual(o["openOnly"], [[], ["fine", True]])
+        self.assertEqual(o["later"], [["pcard on", "Reload the page to start it"], "pcard on bad", "Hit an error", ["", False]])  # off and on again: a module can't be unloaded
+        self.assertEqual(o["twice"], [[], False, ["kept", True]])
+        self.assertEqual((o["read"], o["quickOff"]), ([[["kept", True]], "On", True], [[["kept", False]], "Off"]))
+        self.assertEqual(o["shutTheme"], [[[["warm", True]], False, ["", False], 0, "not only colours"], [True]])
+        self.assertEqual(o["thenGate"], [[], ["warm", True]])
+        self.assertEqual(o["openTheme"], [True, [["warm", True]], False, ["", False], 0, "not only colours"])
+        self.assertEqual(o["nowTheme"], [[["kept", True]], [False], True, 1, ["", False]])
         self.assertEqual(o["reopen"], [[True, True], False, False, True, True])
         self.assertEqual(o["down"], ["down", 7])
         self.assertEqual(o["fields"], ["password", "new-password", None, "42", "500", ["not set", True, ""], 0])
-        self.assertEqual(o["running"], ["", False, "Its program is running.", "", ""])  # and no word about a page part
+        self.assertEqual(o["running"], ["Running", "pcard on", "Its program is running.", "", ""])  # and no word about a page part
         ph = "Paste a new one to replace it"
         self.assertEqual(o["set"], [[{"token": "123:abc"}], "", "set", False, ph])
         self.assertEqual(o["empty"], 0)  # leaving it empty doesn't clear it
@@ -1190,10 +1221,10 @@ const click = id => $("plug-open-" + id).props.onclick(), first = id => $("plug-
         self.assertEqual((o["retried"], o["quiet"]), ([[{"token": "nope"}], "", 3], [0, 3]))
         self.assertEqual(o["cleared"], [[{"token": ""}], "not set", True, "", 1])
         self.assertEqual(o["text"], [[{"chat": "7"}], "7"])
-        self.assertEqual(o["waiting"], ["stopped", True, "Its program stopped. Starts again at T(N).", "one\n<b>two</b>", "typing", True])
-        self.assertEqual(o["shut"], False)
-        self.assertEqual(o["locked"], ["", "Another coteam runs its program.", ""])
-        self.assertEqual(o["idle"], [0, 0, "", "", ""])  # read only while the page is open and such a plugin is on
+        self.assertEqual(o["waiting"], ["Stopped. Starts again at T(N)", "pcard on bad", "Its program stopped. Starts again at T(N).", "one\n<b>two</b>", "typing"])
+        self.assertEqual(o["locked"], ["Another coteam runs its program", "Another coteam runs its program.", ""])
+        self.assertEqual(o["idle"], [0, 0, "", "pcard off", "", ""])  # read only while the page is open and such a plugin is on
+        self.assertEqual(o["reload"], ["K: not found", "Turned on: reload the page to start it. Reload", True])
 
     def wrapper(self, hang=True):
         """A fake program (a Python or a Whisper) that starts a worker with its output redirected, notes its pid, its TMPDIR and its

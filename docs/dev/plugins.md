@@ -105,9 +105,10 @@
 ## The page
 
 - Page side (app.js, the block `plugins:`; settings.js `drawPlugins`, the Plugins page; code is never switched on with
-  its trust text unseen: turning it on from a shut row only opens it, a second press within 0.5 s is ignored, and a
-  press on a theme's row sends `theme: true` to `/api/plugin`, which refuses a folder that holds code now; the page then
-  draws the rows again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
+  its trust text unseen: a card's switch turns a plugin off at once, but turning code on only opens its dialog, with the
+  trust text on top, where the dialog's own switch turns it on; a theme's switch (only colours) works at once both ways
+  and sends `theme: true` to `/api/plugin`, which refuses a folder that holds code now; the page then draws the cards
+  again): `plugLoad` runs when the scripts are done, asks `GET /api/plugins` and starts every plugin that
   is on at once (its `page.css` as a `<style>` and its `page.mjs` through `plug.imp`, a 404 for either meaning "not
   there"); the default export gets `plugApi(rec)`, the `coteam` object, and what it returns is `get(id)` once started.
 - `coteam.submit()` sends the box as the Send button does, and tells `sendMessage` (composer.js) which plugin did (`spokenBy`): to the personal
@@ -139,12 +140,18 @@
 
 ## The Plugins page
 
-- `#/plugins` (its own rail page under Automations, settings.js `drawPlugins`: a row per plugin with its On switch and a
-  word only when it is `failed`, `stopped` or `can't be used`, opening on its details and settings; a plugin that is on
-  and broke opens by itself; a `secret` setting's field is never filled ("set"/"not set", Clear; leaving it empty keeps
-  it), a `text` one has no found mark; while the page is open and a plugin with `run` is on, the list is read again
-  every 10 s (`readRuns`) for its program's state and last lines, repainting only what changed; the colour themes are a
-  group at the bottom).
+- `#/plugins` (its own rail page under Automations, settings.js `drawPlugins`): a card per plugin (`plugCard`: name, the
+  switch with On/Off in a word, three lines of `about`, a state line, Shipped / Your own), flat when off, raised when on,
+  with a red edge and one red line in trouble (`plugCardState`: can't be used, a set path not found, the program stopped,
+  failed to start, hit an error, reload to start; "In use" for a theme). The colour themes are a group below, each card
+  with its light and dark colours as two small pages (`look` in `/api/plugins`: the checked colours of `plugin.json`).
+  A card (or its name button, focusable) opens the plugin in one `<dialog>` (`plugDlgOpen`; Esc or × closes it, the
+  focus goes back to the card): the trust text (a warning on top while code is off), about, note, error, the program's
+  state and last lines, the settings (saved as you change them: a `secret` setting's field is never filled, "set"/"not
+  set", Clear, leaving it empty keeps it; a `text` one has no found mark) and where it lives. The switch is a checkbox
+  (`plugSw`, `.sw`). While the page is open and a plugin with `run` is on, the list is read again every 10 s
+  (`readRuns`) for its program's state and last lines, repainting only what changed (cards, and the open dialog's state
+  lines), so what is typed stays.
 
 ## via
 
