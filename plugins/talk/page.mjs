@@ -318,16 +318,7 @@ export default function (coteam, makeVoice = speaker) {  // the second argument 
   }
   // The person's own Mic off: the mic is let go of (not just ignored), what was being said is dropped, an answer on its way is still read.
   // Only the button or End Talk end it: a pause that comes later (the chat's mic, a page left) never turns the mic on.
-  // A request not yet voiced (its sentence waits for the voice, a first part for what may follow it) is dropped whole: nothing said before is posted.
-  function silence(s) {
-    const unfinished = s.said || s.flying.size;
-    s.muted = true; pause(s, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", false, true);
-    if (unfinished && s.talk) { newTurn(s); cancel(s, s.talk); }
-  }
-  async function cancel(s, talk) {  // after a `say` still on its way, which it must not overtake
-    while (s.flying.size && live(s)) await sleep(50);
-    if (live(s) && s.talk === talk) call("cancel", { talk }, s.ctl.signal).catch(() => {});
-  }
+  function silence(s) { s.muted = true; pause(s, "Mic off: Talk doesn't listen. Press the Mic off button again to go on.", false, true); }
   function unmute(s) {  // no hush: an answer being read goes on, and the mic opens when it can
     Object.assign(s, { paused: "", chat: false, muted: false }); set(note, "");
     ears()?.wake?.(); watch(ears());

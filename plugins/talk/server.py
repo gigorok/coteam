@@ -545,7 +545,7 @@ class Talk:
                 self.prep = self.id  # the worker starts the talker and gives it the opening now, so the first phrase needn't wait for it
                 self.cv.notify_all()
                 return {"talk": self.id}
-        calls = {"say": self.say, "cancel": self.cancel, "next": self.next, "close": self.close, "words": self.words}
+        calls = {"say": self.say, "next": self.next, "close": self.close, "words": self.words}
         if name not in calls:
             raise Failed(f"no call {name[:40]!r}")
         return calls[name](args)
@@ -629,18 +629,6 @@ class Talk:
             self.question = {"talk": self.id, "a": a, "heard": text, "focus": on.get("team"), "open": on, "before": []}
             self.cv.notify_all()
             return {"a": a}
-
-    def cancel(self, args):
-        """The person muted the mic while a request was unfinished: it is dropped whole, its answer and its post (the one that is posted already isn't)."""
-        with self.cv:
-            if over := self.over(args):
-                return over
-            self.a += 1
-            self.asked = self.a  # what the worker makes for the dropped phrase has no number to be told under
-            self.out.clear()
-            self.pending = self.question = None
-            self.cv.notify_all()
-        return {}
 
     def mark_feed(self, talk):
         """Once for each Talk, before the first thing it sends: what the assistant answers from here on is told."""
