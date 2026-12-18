@@ -102,11 +102,11 @@ def dir_fd(d, make=False):
 
 
 def open_safe(p, mode="w", perm=0o644):
-    """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "r", "rb"): refuses a symlink anywhere below ROOT, a hard link, a fifo.
+    """open(p, mode) under ROOT ("w", "a", "wb", "ab", "x", "r", "rb", "r+b": read and write in place, no truncating, no creating): refuses a symlink anywhere below ROOT, a hard link, a fifo.
     "x" creates only (FileExistsError); reading a missing file is FileNotFoundError. perm: of a file made now."""
     p, d = Path(p), dir_fd(Path(p).parent)
     read = mode[0] == "r"
-    flags = os.O_RDONLY if read else os.O_WRONLY | os.O_CREAT | (os.O_EXCL if "x" in mode else 0) | (os.O_APPEND if "a" in mode else 0)
+    flags = (os.O_RDWR if "+" in mode else os.O_RDONLY) if read else os.O_WRONLY | os.O_CREAT | (os.O_EXCL if "x" in mode else 0) | (os.O_APPEND if "a" in mode else 0)
     try:
         for i in range(5):
             try:

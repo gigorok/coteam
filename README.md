@@ -160,7 +160,7 @@ trust. If one breaks the page, open it as `/?plugins=off` (no plugin loads), the
 - **[Talk](plugins/talk/README.md)** puts a Talk button in the bottom bar: you speak with a fast assistant (Claude, on the same login) that
   knows what the teams are doing and answers aloud in a few seconds; a phrase costs about half a cent by the API price (on a subscription it counts towards the limit). It needs Voice input and Spoken summaries on, and your [personal assistant](#personal-assistant). It knows which chat you have
   open, whose last messages go to Claude with what you say. An order goes to a team's lead, or to the member of that chat, only after you confirm it, by a spoken yes once it was read back to the end, or by the Send button. What is for your personal assistant goes to it at once, with no read-back: it is told the words may be misheard. A question that takes a look at the code goes to
-  your personal assistant at once, to look only. The talk itself isn't saved.
+  your personal assistant at once, to look only. What you say to Talk and what it answers is kept as text in the assistant's chat, until you delete it there; the sound isn't.
 - **[Telegram](plugins/telegram/README.md)** brings your [personal assistant](#personal-assistant) to your phone, through a bot of your own:
   what it answers and needs from you comes there, as does every team's "Needs you", and what you write to the bot goes to it. While it is on, each of its answers to you is asked
   to end with a short summary, which costs some tokens. **So whoever holds your unlocked phone or Telegram account can order the assistant, which

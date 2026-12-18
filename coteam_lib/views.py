@@ -161,7 +161,7 @@ def members():
     r, gone = hued_roster(), archived(core.HOME)  # the overview has no rows for an archived team's chat: its "worked" comes from here
     topics = read_topics()
     return [{**member_base(n, m, role, bg), "busy": on and busy(n), "turn": read_pid(run_file(f"{n}.pid")) if on else None, "background": bg,
-             "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n),
+             "draft": draft(n) if on else None, "queued": queued(n) if on else 0, "topics": topic_marks(n, on, topics), "moves": moves_gen(n), **({"deleted": talk_deleted()} if core.TEAM == "assistant" and n == "lead" else {}),
              "answers": log_marks(n)[1].get(None, []) if on and not gone else [], "role": role, "status": read("status", f"{n}.md"),
              "groups": m["groups"], "repo": m["repo"], "workdir": m["workdir"], "branch": m.get("branch"), "suggestion": m.get("suggestion", ""),
              "context": context_use(m) if on else None, "state": m["state"], "fired_at": m.get("fired_at"),
@@ -223,7 +223,7 @@ def member_view(name, m, now):
     """A member's state for the overview, from their log, status file, queue and run lock."""
     marked = tail(path("logs", f"{name}.jsonl"))
     # shortcut: the mark, like any later tool line, can push an answer of about 128 KB out of the tail (answer: null; the chat has it); read further back if that bites
-    entries = [e for e in marked if e["kind"] != "result"]  # the result marks are only for the feed
+    entries = [e for e in marked if e["kind"] not in ("result", "talk")]  # the result marks are only for the feed; Talk's words are no turn's
     status_text = read("status", f"{name}.md")
     status = first_line(status_text)
     working, waiting = busy(name), queued(name)

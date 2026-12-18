@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -163,6 +164,17 @@ def build_prompt(name, msg, topic, to):
             and not SLASH.match(msg["text"]) and (said := said_lines(msg.get("said")))):
         # round brackets: a "]" in a phrase would end the note early
         prompt += SAID_NOTE.format(said="\n".join("- " + unmark(s).translate(str.maketrans("[]", "()")) for s in said))
+    if name == "lead" and core.TEAM == "assistant" and not SLASH.match(msg["text"]):
+        try:
+            spoken = talk_unsaid()
+        except Exception as e:  # the note is an extra: without it the message goes, and the next turn tries again
+            try:
+                print(f"coteam: no note of what was said in Talk: {type(e).__name__}: {e}"[:300], file=sys.stderr, flush=True)
+            except (OSError, ValueError):  # the diagnostic is an extra too: a closed or full stderr must not fail the turn
+                pass
+            spoken = []
+        if spoken:
+            prompt += TALK_NOTE.format(said="\n".join(f"- {who}: " + unmark(text).translate(str.maketrans("[]", "()")) for who, text in spoken))
     return prompt, feeds, cuts, offered
 
 

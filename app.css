@@ -736,6 +736,13 @@
   details.tools[open] > summary::before { content: "▾ "; }
   details.tools > summary:focus-visible { outline: 2px solid var(--focus); }
   details.tools > .entry.tool { margin: 0; }
+  details.talk { margin: 4px 44px 4px 112px; color: var(--muted); font: 12px/1.6 var(--sans); }
+  details.talk > summary { cursor: pointer; }
+  details.talk > summary:focus-visible { outline: 2px solid var(--focus); }
+  details.talk .tk-note { margin: 4px 0; max-width: 80ch; }
+  details.talk .tk-line { padding: 1px 0; max-width: 80ch; overflow-wrap: anywhere; }
+  details.talk .tk-acts { margin-top: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  details.talk .tk-fail { margin: 0; color: var(--block); }
   .entry.event { align-self: center; margin: 4px 0; font-size: 12px; color: var(--muted); }
   .entry.event .meta { display: inline; margin-right: 6px; } .entry.event .who { display: inline; margin-right: 6px; font-size: 12px; }
   /* a command the sandbox stopped on a domain: warning row with Allow, then a green row with Undo, then a quiet line */

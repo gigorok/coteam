@@ -656,8 +656,46 @@ let since = null, openSeq = 0;  // openSeq: bumped on every open, so an earlier 
 const startsTurn = (e, from) => !!e.incoming || from !== "" && ["msg", "reply"].includes(e.kind);
 // What a drawn entry was drawn from, to tell what a later read of the log changes (reread).
 const sigOf = e => `${e.ts}|${JSON.stringify([e.from, e.kind, e.topic ?? "", e.turn ?? "", e.filed ?? 0, e.moved ?? 0, e.text])}`;
+// Talk's phrases and answers, kept in the assistant's chat (docs/dev/talk.md): one folded row a talk, found again by its id as the talk goes on,
+// so a row that is open stays open and the lines are added where they belong by time. Not messages: no Reply, Pin, unread, answer tick or search hit.
+// shortcut: the phrase count and span are of the lines drawn (Show older may add earlier ones); after a move's reread the row stays above the redrawn messages.
+let seqHi = 0, seqLo = 0;  // a talk line's place in the log, to order lines of one second: later reads count up, Show older's count down
+function talkLine(e, log, t) {
+  const root = $("log");
+  let row = [...root.querySelectorAll(".talk")].find(r => r.dataset.talk === e.talk);
+  if (!row) {
+    const note = el("p", "tk-fail"), del = h("button", { type: "button", class: "small danger", onclick: () => deleteTalk(row, del, note, t) }, "Delete this talk");
+    row = h("details", { class: "entry talk", "data-talk": e.talk }, h("summary", null),
+      el("p", "tk-note", "The assistant is told what was said before its next answer. Talk hears everyone in the room: pause Talk, or delete the talk, when others speak."),
+      el("div", "tk-lines"), h("div", { class: "tk-acts" }, del, note));
+    row._es = [];
+    // a new row goes by the time of its first line among what is drawn (a reread may bring one older than the messages below); Show older's wrapper is read in order
+    const after = log === root && [...root.children].find(n => (nodeEntry(n)?.ts ?? n._es?.[0].ts) > e.ts);
+    let at = after || null;
+    while (at?.previousElementSibling?.matches(".tsep, .unread-line")) at = at.previousElementSibling;  // a topic line belongs to the node under it
+    at ? at.before(row) : log.append(row);
+  }
+  if (row._stale) { row._es = []; row._stale = false; }  // a reread brings every line again; each line is one entry, however alike
+  e._at ??= ++seqHi;
+  row._es.push(e); row._es.sort((a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a._at - b._at);
+  const n = row._es.filter(x => x.from === "you").length;
+  row.firstElementChild.textContent = `Talk ${time(row._es[0].ts, true)}–${time(row._es.at(-1).ts, true)} · ${n} ${n === 1 ? "phrase" : "phrases"}`;
+  row.querySelector(".tk-lines").replaceChildren(...row._es.map(x => el("div", "tk-line", `${x.from === "you" ? "You (heard)" : whoOf(x.from)}: ${x.text}`)));
+}
+// A second click within 4 s deletes; a failure is said in the row, where the button was.
+async function deleteTalk(row, del, note, t) {
+  if (!del._arm) {
+    del.textContent = "Delete this talk? Click again";
+    del._arm = setTimeout(() => { del._arm = 0; del.textContent = "Delete this talk"; }, 4000);
+    return;
+  }
+  clearTimeout(del._arm); del._arm = 0; del.disabled = true; note.textContent = "";
+  try { await api("/api/talk-delete", { talk: row.dataset.talk }, t); row.remove(); drawSeps(); }
+  catch (err) { del.disabled = false; del.textContent = "Delete this talk"; note.textContent = `Couldn't delete: ${err.message}`; }
+}
 function draw(entries, log, name, t, fresh, unseenAfter = null) {  // unseenAfter: put the divider before the first answer newer than this
   for (const e of entries) {
+    if (e.kind === "talk") { if (e.talk && name === "lead" && isAssistant(teamOf(t))) talkLine(e, log, t); continue; }
     const from = e.from === "you" ? " you" : e.from === name || e.from === "coteam" ? "" : " peer";
     if (e.kind === "block") {
       const [domain, cmd = ""] = e.text.split("\n"), box = el("div", "entry block");
@@ -733,6 +771,7 @@ async function loadOlder() {
   } while (movesSeen.get(key) !== was);  // a reread drew a move meanwhile: these lines are older than it, so ask again (from the same oldest)
   const top = btn.nextElementSibling, y = top?.getBoundingClientRect().top, w = h("div", { style: "display: contents" }), keep = lastIn;
   btn.after(w); lastIn = null;  // drawn in place (foldPeer measures there), in a wrapper that adds no box
+  d.entries.forEach((e, i) => { e._at = seqLo - d.entries.length + i; }); seqLo -= d.entries.length;  // before every line read so far
   draw(d.entries, w, name, t, []);
   lastIn = keep;
   w.replaceWith(...w.childNodes);
@@ -748,7 +787,7 @@ async function loadOlder() {
 // reads from its first drawn line again (reread) and draws only from where the lines differ. Not while a text is selected in the log or the
 // Move menu is open: it would be lost; the next poll tries again (so it does for an answer that finds one begun, or Show older done, meanwhile).
 const movesSeen = new Map();  // chatKey: the moves number the drawn log was read at
-const movesNow = () => members.find(m => m.name === current)?.moves;
+const movesNow = () => { const m = members.find(m => m.name === current); return m?.deleted === undefined ? m?.moves : `${m.moves}/${m.deleted}`; };  // a deleted talk (the assistant's lead) is a change to the lines drawn too
 const selecting = () => { const x = getSelection(); return !!x && !x.isCollapsed && $("log").contains(x.anchorNode); };
 const holding = () => selecting() || $("tp-menu").matches(":popover-open");
 const behind = () => movesNow() !== undefined && movesSeen.has(logKey) && movesSeen.get(logKey) !== movesNow();  // the drawn log is older than the moves
@@ -774,7 +813,7 @@ function cut(fresh) {
   const top = log.getBoundingClientRect().top, y = n => n.getBoundingClientRect().top - top;
   const anchor = pinned ? null : [...log.children].find(n => coreAt(n) && n.getBoundingClientRect().bottom > top), off = anchor && y(anchor), at = anchor && coreAt(anchor);
   draftBox?.remove();
-  if (from) [...log.children].slice([...log.children].indexOf(group || from)).forEach(n => n.remove());
+  if (from) [...log.children].slice([...log.children].indexOf(group || from)).filter(n => !n.classList.contains("talk")).forEach(n => n.remove());
   const kids = [...log.children];
   lastIn = kids.reverse().find(n => n._in) || null;
   if (lastIn) lastIn._open = [...log.children].slice([...log.children].indexOf(lastIn) + 1).some(n => n._answer);
@@ -804,10 +843,15 @@ async function loadLog() {
     // left above the view (New messages ↓, or a scroll to the bottom): this load doesn't go back to it
     const passed = had && had.getBoundingClientRect().top < log.getBoundingClientRect().top;
     let entries = d.entries, redo = [], restore;  // entries: the new ones; redo: what a move changed, drawn again first
-    if (re) ({ redo, tail: entries, restore } = cut(d.entries) || { redo: [], tail: [] });
+    if (re) {  // talk entries aren't drawn boxes: not compared, and their rows stay, then take their lines from this read (a row with none is gone)
+      for (const r of log.querySelectorAll(".talk")) r._stale = true;
+      ({ redo, tail: entries, restore } = cut(d.entries.filter(e => e.kind !== "talk")) || { redo: [], tail: [] });
+      entries = [...entries, ...d.entries.filter(e => e.kind === "talk")];
+    }
     if (entries.length) draftBox?.remove();  // new entries go after the older ones, then the same draft node is put back last
     draw(redo, log, name, t, []);
     draw(entries, log, name, t, fresh, had ? null : since);
+    if (re) [...log.querySelectorAll(".talk")].filter(r => r._stale).forEach(r => r.remove());
     restore?.();
     if (entries.length || redo.length) { settleChoices(); drawSeps(); if (redo.length) { drawPins(); if (was) toBottom(); } }
     const line = since !== null && !passed && log.querySelector(":scope > .unread-line");
@@ -821,7 +865,7 @@ async function loadLog() {
       const stop = line || (!first && fresh.find(b => b.offsetHeight > log.clientHeight));
       if (line && !log.offsetParent) lineWait = line;  // another tab is shown: nothing to measure yet
       else if (stop) showFrom(stop);
-    } else if (entries.length) { unseen = true; drawJump(); }  // not pinned: say so, leave the log alone
+    } else if (entries.some(e => e.kind !== "talk")) { unseen = true; drawJump(); }  // not pinned (a talk going on, in the assistant's chat, doesn't ask to be read): say so, leave the log alone
     drawDraft(d.draft);
     if (log.offsetParent) { if (!behind()) readTopics(known); readLog(); }  // topics: not while a move is undrawn (its answer would be marked read); a hidden log reads nothing, catchUp marks it once shown
     // For the assistant's hint (app.css): set only once loaded, while there is no message.

@@ -255,6 +255,8 @@ POST_TEAM = {
     "/api/group-save": lambda r: {"ok": True, "name": save_group(r.s("name"), r.s("text"), r.b.get("new") is True)},
     "/api/archive": lambda r: {"ok": True, "notes": archive()},
     "/api/say": post_say,
+    "/api/talk-log": lambda r: {"ok": True, "kept": talk_log(r.b.get("talk"), r.b.get("lines"))},
+    "/api/talk-delete": lambda r: {"ok": True, "removed": talk_delete(r.b.get("talk"))},
     "/api/move": lambda r: done(move(to_id(r.s("name")), r.s("turn"), r.b.get("topic") or None, "you")),
     "/api/hire": lambda r: done(hire(r.s("name"), r.s("role"), r.s("repo").strip() or None, split_groups(r.s("groups")), r.s("cli") or "claude",
                                      r.s("model").strip() or None, r.s("effort").strip() or None, r.b.get("permanent") is True, r.b.get("icon"))),
