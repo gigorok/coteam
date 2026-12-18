@@ -480,7 +480,7 @@ globalThis.OfflineAudioContext = class { constructor(...a) { made.push(a); } cre
   async startRendering() { return { getChannelData: () => new Float32Array([0, 1, -1, 2]) }; } };
 globalThis.MediaRecorder = class { constructor() { recs.push(this); this.mimeType = "audio/webm"; }
   start(ms) { this.state = "recording"; this.slice = ms; } stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["sound"]) }); this.done = this.onstop?.(); } };
-const chat = { team: "t", member: "lead", topic: "", shown: true, busy: false, queued: 0, at: 1 };
+const chat = { team: "t", member: "lead", topic: "", shown: true };
 const names = ["lead", "QA Bot"], coteam = {
   h, el, poll: f => async () => { try { await f(); } catch (e) { errNode.textContent = e.message; } },
   guard: f => async (...a) => { errNode.textContent = ""; try { await f(...a); } catch (e) { errNode.textContent = e.message; } },
@@ -503,14 +503,14 @@ const fresh = (win = {}, pre = {}) => {  // a new page: the module's function ag
   for (const k of Object.keys(mods)) delete mods[k];
   Object.assign(mods, pre);
   for (const a of [placed, calls, submits, sentLog, holds]) a.length = 0;
-  Object.assign(chat, { member: "lead", busy: false, queued: 0, at: 1 }); Object.assign(coteam.found, { bin: true, model: true });
+  Object.assign(chat, { member: "lead" }); Object.assign(coteam.found, { bin: true, model: true });
   for (const k of Object.keys(store)) delete store[k];
   for (const k of Object.keys(window)) delete window[k];
   Object.assign(window, win); nav.mediaDevices = { getUserMedia: () => gum() }; open = null; box = ""; errNode.textContent = ""; level = 0; tick = null; timers.clear();
   gum = async () => stream; reply = async () => ({ text: "hello" });
   booting = true; try { return boot(coteam); } finally { booting = false; }
 };
-const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok, at: chat.at });
+const sentOk = (ok = true, i = sentLog.length - 1) => emit("sent", { ...sentLog[i], ok });
 const shown = () => [node("micbtn").hidden];
 const stub = (over = {}) => { const s = { log: [], isbusy: false, on: () => true, busy: () => s.isbusy, hush() { s.log.push("hush"); },
   hold(v) { holds.push(v); }, lang: () => "uk-UA", ...over }; return s; };
@@ -605,7 +605,7 @@ const start = async () => { gum = async () => stream; reply = async () => ({ tex
 const done = async () => { await recs.at(-1).done; await wait(); };
 const end = () => [calls.length + calls.splice(0).length - calls.length, submits.splice(0), box, noteText(), mic(), track.stopped > 0 && !(track.stopped = 0)];
 const leave = () => emit("leave");
-const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: true, at: 1 }); };  // a send that was answered
+const cleanup = () => { sentLog.splice(0); emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: true }); };  // a send that was answered
 let notes = [];
 reply = async () => ({ text: "hello" });
 box = "typed"; await start(); out.listening = [noteText(), mic()];
@@ -986,12 +986,16 @@ s = await pair({ MediaRecorder, SpeechRecognition: Rec, speechSynthesis: synth }
 out.off = [micOn(), holds.slice(), box, track.stopped > 0]; track.stopped = 0;
 // a Cmd+K message to another member is none of the mic's: it stays open, also when that send fails
 const other = (more = {}) => ({ by: "palette", team: "t", member: "dev", topic: "", fixed: false, text: "to dev", ...more });
-await fresh({ SpeechRecognition: Rec }); await click(); emit("send", other()); out.cmdk = [micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false, at: chat.at }); out.cmdk.push(micOn());
+await fresh({ SpeechRecognition: Rec }); await click(); emit("send", other()); out.cmdk = [micOn(), lastRec().log.slice()]; emit("sent", { ...other(), ok: false }); out.cmdk.push(micOn());
+// a delayed form send of another chat (a file was being read) and its failure are none of this dictation: the mic stays open
+await fresh({ SpeechRecognition: Rec }); await click(); const late = { by: "form", team: "t", member: "dev", topic: "", fixed: false, text: "late" };
+emit("send", late); out.late = [micOn(), lastRec().log.slice()]; emit("sent", { ...late, ok: false, error: "files are over 25 MB" }); out.late.push(micOn(), lastRec().log.slice());
+emit("sent", { ...late, team: "u", ok: false }); out.late.push(micOn());  // nor another team's, whose member has this chat's name
 // a form send of this chat stops the mic and holds it off until its `sent`, even when the human has gone to another chat meanwhile
 await fresh({ SpeechRecognition: Rec }); await click(); box = "by hand"; coteam.submit(); const n8 = Rec.all.length; chat.member = "dev"; emit("leave");
 await click(); out.posting = [Rec.all.length - n8, micOn()]; sentOk(true, 0); await click(); out.posting.push(Rec.all.length - n8, micOn()); chat.member = "lead"; await click();
 // a send that fails before it is posted (files over 25 MB): no `send` came, `sent` stops the mic
-await fresh({ SpeechRecognition: Rec }); await click(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB", at: 1 }); out.early = [micOn()];
+await fresh({ SpeechRecognition: Rec }); await click(); box = "x"; emit("sent", { by: "form", team: "t", member: "lead", topic: "", fixed: false, text: "x", ok: false, error: "files are over 25 MB" }); out.early = [micOn()];
 // Talk that comes while the mic records is told to hold
 await fresh({ SpeechRecognition: Rec, speechSynthesis: synth }); await click(); s = mods["talk"] = stub(); emit("plugins"); out.hold = holds.slice(); holds.length = 0;
 // off: the audio context is closed, and a close that throws is no matter
@@ -1007,7 +1011,7 @@ console.log(JSON.stringify(out));
             'typed': [False], 'esc': [False, 'hush', [True, False, False]], 'button': [False, 'hush'], 'silent': [False, 0], 'leave': [False],
             'manual': [False, 'by hand'], 'failHush': [True], 'failHold': [True],
             'gone': [True], 'off': [False, [False], '', True],
-            'cmdk': [True, ['start'], True], 'posting': [0, False, 1, True], 'early': [False], 'hold': [True], 'closed': [1, 1], 'alone': [['alone']]})
+            'cmdk': [True, ['start'], True], 'late': [True, ['start'], True, ['start'], True], 'posting': [0, False, 1, True], 'early': [False], 'hold': [True], 'closed': [1, 1], 'alone': [['alone']]})
 
     PAIR_HEAD = r"""
 import assert from "node:assert/strict";

@@ -349,8 +349,10 @@ export default function (coteam) {
 
   // ---------- what the page tells ----------
   // Only the form's submit stops the mic and holds the button off a second one (it can't overlap itself); a Cmd+K message to another member is none of this chat's.
-  coteam.on("send", info => { if (info.by === "form") { posting = Date.now(); if (mic) unmic("sent"); } });  // sent by hand while listening: the box goes as it is, the mic stops
-  coteam.on("sent", info => { if (info.by === "form") { posting = 0; if (!info.ok) unmic("sent"); } });  // whichever chat is open now; a send that failed before it was posted (a file too big) stops the mic
+  // A send of another chat (a delayed one, a file being read) is none of the open chat's dictation, but the hold on a second send is global.
+  const here = info => { const c = coteam.chat(); return info.team === c.team && info.member === c.member; };
+  coteam.on("send", info => { if (info.by === "form") { posting = Date.now(); if (mic && here(info)) unmic("sent"); } });  // sent by hand while listening: the box goes as it is, the mic stops
+  coteam.on("sent", info => { if (info.by === "form") { posting = 0; if (!info.ok && here(info)) unmic("sent"); } });  // a send that failed before it was posted (a file too big) stops the mic
   coteam.on("leave", () => unmic());  // another chat or topic, a reply, a closed composer: nothing recorded is sent there
   coteam.on("typed", () => unmic(true));  // typing in the box takes over: the words are kept
   coteam.on("members", draw);
