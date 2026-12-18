@@ -466,7 +466,7 @@ function plugStateNodes(p) {
   if (plug.off) return p.on ? ["Not loaded in this window: it was opened with ?plugins=off."] : [];
   if (r?.state === "failed") return [el("span", "ferr", `Failed to start: ${r.err}`)];
   if (r?.state === "starting") return ["Starting…"];
-  if (r?.state === "started") return [p.on ? "Running." : ["Turned off elsewhere, still running here. ", reload], r.last && el("span", "ferr", ` Last error: ${r.last}`)];
+  if (r?.state === "started") return [p.on ? p.run?.state === "running" ? "" : "Running." : ["Turned off elsewhere, still running here. ", reload], r.last && el("span", "ferr", ` Last error: ${r.last}`)];
   return p.on ? ["Turned on: reload the page to start it. ", reload] : [];  // never loaded here, or turned off and on again (a module can't be unloaded)
 }
 const plugIsTheme = p => p.parts.includes("theme");
@@ -518,7 +518,9 @@ function plugRows() {
 // What changes while a plugin is open: the trust text's weight, the state lines, the controls its page part adds.
 function plugDlgPaint(p) {
   const first = !p.on && !plugIsTheme(p) && !p.error;  // code is never switched on with this text unseen
-  $(`plug-trust-${p.id}`).classList.toggle("first", first);
+  const trust = $(`plug-trust-${p.id}`);
+  if (first && !trust.classList.contains("first")) plugBox.scrollTop = 0;  // turned off in here: the warning is back on top, in view
+  trust.classList.toggle("first", first);
   plugShow($(`plug-first-${p.id}`), first ? "Not switched on yet: switch it on above." : "");
   const text = plugRunText(p);
   plugShow($(`plug-run-${p.id}`), text); plugShow($(`plug-lines-${p.id}`), text && p.run.lines.join("\n"));
@@ -532,16 +534,21 @@ function plugDlgOpen(id) {
   if (!p) return;
   if (!plugBox) {  // like Archive's: Esc closes, the browser keeps the focus in it
     plugBox = h("dialog", { class: "modal pdlg", "aria-labelledby": "plug-h" });
-    plugBox.onclose = () => { const was = plugId; plugId = ""; plugBox.replaceChildren(); if (document.activeElement === document.body) $(`plug-open-${was}`)?.focus(); };
+    plugBox.onclose = () => {
+      if (plugBox.open) return;  // the event comes late: the dialog was opened again meanwhile, and that one stays
+      const was = plugId; plugId = ""; plugBox.replaceChildren(); if (document.activeElement === document.body) $(`plug-open-${was}`)?.focus();
+    };
     document.body.append(plugBox);
     addEventListener("hashchange", () => plugBox.open && plugBox.close());
   }
   plugId = id;
   plugBox.replaceChildren(...plugDetails(p));
   plugBox.showModal(); plugRow(p);
+  plugBox.scrollTop = 0;  // the dialog is reused: not at the offset it was closed at, where the trust text would be out of view
+  if (!p.on && !plugIsTheme(p) && !p.error) $(`plug-trust-${id}`).focus();  // the warning first, not the switch
 }
 // The switch: a checkbox, with On or Off in a word too.
-function plugSw(p, id) {
+function plugSw(p, id, desc) {
   const flip = guard(async e => {
     const box = e.target;
     // code is never switched on with its trust text unseen: a card's switch only opens it, with the text on top, and the dialog's switch turns it on
@@ -556,7 +563,7 @@ function plugSw(p, id) {
       if (document.activeElement === document.body) (box.isConnected ? box : $(`plug-on-${p.id}`))?.focus();  // a disabled box lost the focus; one typed elsewhere meanwhile keeps it
     }
   });
-  return h("label", { class: "sw" }, h("input", { type: "checkbox", role: "switch", id, "data-plug": p.id, checked: p.on, disabled: !!p.error, "aria-label": p.name, onchange: flip }), el("i", "", ""), el("span", "", p.on ? "On" : "Off"));
+  return h("label", { class: "sw" }, h("input", { type: "checkbox", role: "switch", id, "data-plug": p.id, checked: p.on, disabled: !!p.error, "aria-label": p.name, "aria-describedby": desc, onchange: flip }), el("i", "", ""), el("span", "", p.on ? "On" : "Off"));
 }
 // A theme as two small pages, light and dark, in its own colours (checked #hex values from its plugin.json).
 function plugLook(p) {
@@ -632,9 +639,9 @@ function plugDetails(p) {  // the dialog's parts: its head and body
   });
   const r = plug.run.get(p.id), slot = h("div", { class: "plug-set", id: `plug-set-${p.id}` }, r && r.state !== "off" && r.state !== "failed" ? r.host : null);
   return [
-    h("div", { class: "ps-head" }, h("h2", { id: "plug-h" }, p.name), plugSw(p, `plug-dlg-${p.id}`), h("button", { type: "button", class: "small x", "aria-label": "Close", onclick: () => plugBox.close() }, "×")),
+    h("div", { class: "ps-head" }, h("h2", { id: "plug-h" }, p.name), plugSw(p, `plug-dlg-${p.id}`, `plug-trust-${p.id}`), h("button", { type: "button", class: "small x", "aria-label": "Close", onclick: () => plugBox.close() }, "×")),
     h("div", { class: "ps-body" },
-      h("div", { class: "ps-trust", id: `plug-trust-${p.id}` }, plugIsTheme(p) ? PLUG_COLOURS : PLUG_TRUST, h("b", { id: `plug-first-${p.id}`, role: "status" })),
+      h("div", { class: "ps-trust", id: `plug-trust-${p.id}`, tabindex: "-1" }, plugIsTheme(p) ? PLUG_COLOURS : PLUG_TRUST, h("b", { id: `plug-first-${p.id}`, role: "status" })),
       plugIsTheme(p) && plugLook(p), p.about && el("p", "", p.about), p.note && el("p", "muted", p.note),
       p.error && h("div", { class: "ps-state bad" }, el("div", "", `Can't be used: ${p.error}`)),
       h("div", { class: "ps-state" }, h("div", { id: `plug-state-${p.id}`, role: "status" }), h("div", { id: `plug-run-${p.id}`, role: "status" }), h("pre", { class: "plug-lines", id: `plug-lines-${p.id}` })),

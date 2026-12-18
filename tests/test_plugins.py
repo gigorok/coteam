@@ -11,7 +11,7 @@ const paintVia = () => {};  // app.js repaints the chat's via marks for every li
   Object.defineProperties(N.prototype, {
     parentNode: { get() { return this.parent; } }, lastChild: { get() { return this.kids[this.kids.length - 1]; } }, isConnected: { get() { return true; } },
     dataset: { get() { return this._ds ||= this.props["data-plug"] ? { plug: this.props["data-plug"] } : {}; } },
-    classList: { get() { const n = this; return { toggle: (c, on) => { const l = (n.className || "").split(" ").filter(x => x && x !== c); if (on) l.push(c); n.className = l.join(" "); } }; } },
+    classList: { get() { const n = this; return { contains: c => (n.className || "").split(" ").includes(c), toggle: (c, on) => { const l = (n.className || "").split(" ").filter(x => x && x !== c); if (on) l.push(c); n.className = l.join(" "); } }; } },
     style: { get() { return this._st ||= { vars: {}, setProperty(k, v) { this.vars[k] = v; } }; } } });
   Object.assign(N.prototype, { closest(t) { for (let n = this; n; n = n.parent) if (n.tag === t) return n; return null; }, focus() { this.focused = (this.focused || 0) + 1; },
     showModal() { this.open = true; }, close() { this.open = false; this.onclose?.(); } }); }
@@ -1113,10 +1113,19 @@ const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id)
   out.groups = page().kids.map(k => k.props.class === "pcards" ? k.all(n => n.tag === "article").length : k.props.class === "head" ? "head" : k.textContent);
   out.about = ["off", "bad"].map(id => $("plug-card-" + id).all(n => n.props.class === "pc-about")[0].textContent);
   out.look = $("plug-card-warm").all(n => n.props.class === "pc-look")[0].kids.map(half => half.style.vars);  // a value that is no #hex is not used
+  const fine = plug.list.find(q => q.id === "fine");  // a program that says "running" says it once
+  out.once = [plugStateNodes({ ...fine, run: { state: "running" } }).flat().filter(Boolean).length, plugStateNodes(fine).flat().filter(Boolean)];
   // a click opens the plugin in the dialog, with the trust text on top while it is off; shutting it gives the focus back to the card
   click("lost"); out.field = [$("plugf-lost-k").props.value, $("plugf-lost-k").props.disabled]; shut();
   click("off"); out.click = [dlg(), plugBox.all(n => n.tag === "h2")[0].textContent, firstCls("off"), first("off"), $("plug-dlg-off").checked];
   document.activeElement = document.body; shut(); out.closed = [dlg(), $("plug-open-off").focused];
+  // reopened at the top, the warning focused (not the switch, which names it); a plugin that is on gets no such focus
+  click("off"); out.focus = [$("plug-trust-off").focused, $("plug-trust-off").props.tabindex, $("plug-dlg-off").props["aria-describedby"]];
+  plugBox.scrollTop = 500; shut(); click("off"); out.scroll = [plugBox.scrollTop, $("plug-trust-off").focused]; shut();
+  click("fine"); out.noFocus = [$("plug-trust-fine").focused ?? 0, plugBox.scrollTop]; shut();
+  // the close event comes late, after the dialog was opened again: that one is left alone
+  click("lost"); const late = plugBox.onclose; plugBox.onclose = null; plugBox.close(); click("kept"); plugBox.onclose = late; late();
+  out.late = [dlg(), plugBox.kids.length > 0, !!$("plug-h")]; shut();
   // a card's switch turns code on only by opening the plugin; the dialog's own switch does it
   await press(sw("off")); out.gate = [posts.splice(0), sw("off").checked, word("off"), dlg(), firstCls("off"), first("off"), $("plug-trust-off").textContent.startsWith(PLUG_TRUST)];
   const field = $("plugf-off-k"); field.value = "typing";
@@ -1196,6 +1205,11 @@ const dlg = () => [plugId, !!plugBox?.open], first = id => $("plug-first-" + id)
         self.assertEqual(o["field"], ["/gone", False])  # what is saved is in the field
         self.assertEqual(o["click"], [["off", True], "N-off", "ps-trust first", "Not switched on yet: switch it on above.", False])
         self.assertEqual(o["closed"], [["", False], 1])
+        self.assertEqual(o["once"], [0, ["Running."]])
+        self.assertEqual(o["focus"], [1, "-1", "plug-trust-off"])
+        self.assertEqual(o["scroll"], [0, 1])  # the dialog is reused, but opens at the top
+        self.assertEqual(o["noFocus"], [0, 0])
+        self.assertEqual(o["late"], [["kept", True], True, True])
         self.assertEqual(o["gate"], [[], False, "Off", ["off", True], "ps-trust first", "Not switched on yet: switch it on above.", True])
         self.assertEqual(o["on"], [[["off", True]], True, "On", True, "ps-trust", "", True, "typing", "pcard on", "4 of 7 on"])
         self.assertEqual(o["shutOff"], [[["fine", False]], ["", False], "pcard off", "Off", "3 of 7 on"])  # switching off needs no reading
